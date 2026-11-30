@@ -19,6 +19,19 @@ pub struct Config {
     pub providers: Providers,
     /// Writing presets: a prompt template, how to show the result, and a hotkey.
     pub presets: Vec<Preset>,
+    /// Per-program overrides of the global on/off settings.
+    pub apps: Vec<AppRule>,
+}
+
+/// Overrides for one program. `None` follows the global setting.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AppRule {
+    /// The program name fcitx5 reports, such as `firefox`.
+    pub program: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -27,6 +40,8 @@ pub struct Assistant {
     pub enabled: bool,
     /// Opens the popup with every preset, in fcitx5 key syntax.
     pub palette_hotkey: String,
+    /// Where presets show their results.
+    pub popup: Popup,
     /// `provider[:model]` for presets without a route of their own.
     pub default_route: String,
     /// Your language, for explanations and translations. `auto` follows the locale.
@@ -63,8 +78,6 @@ pub struct Conversion {
     pub protect_code: bool,
     pub undo_with_language_key: bool,
     pub learn_after_reverts: u32,
-    /// Program names as fcitx5 reports them, such as `firefox`.
-    pub disabled_apps: Vec<String>,
     /// Keys or words that are never converted.
     pub never_convert: Vec<String>,
 }
@@ -113,6 +126,17 @@ pub struct Cloud {
     pub extra: Map<String, Value>,
 }
 
+/// Where presets show their results.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Popup {
+    /// The input method's candidate window, next to the text cursor.
+    #[default]
+    Panel,
+    /// A separate window with the full diff view.
+    Window,
+}
+
 /// How the popup shows a preset's result.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +183,7 @@ impl Default for Assistant {
         Assistant {
             enabled: true,
             palette_hotkey: "Control+Alt+space".into(),
+            popup: Popup::Panel,
             default_route: "local".into(),
             language: "auto".into(),
             translate_to: "auto".into(),
@@ -193,7 +218,6 @@ impl Default for Conversion {
             protect_code: true,
             undo_with_language_key: true,
             learn_after_reverts: 3,
-            disabled_apps: Vec::new(),
             never_convert: Vec::new(),
         }
     }
@@ -353,6 +377,7 @@ impl Default for Config {
             snippets: Snippets::default(),
             providers: Providers::default(),
             presets: default_presets(),
+            apps: Vec::new(),
         }
     }
 }
@@ -473,6 +498,39 @@ impl Config {
         self.presets
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    fn rule(&self, program: &str) -> Option<&AppRule> {
+        let program = program.trim();
+        if program.is_empty() {
+            return None;
+        }
+        self.apps
+            .iter()
+            .find(|r| r.program.trim().eq_ignore_ascii_case(program))
+    }
+
+    /// Whether auto-conversion runs in `program`.
+    pub fn conversion_on(&self, program: &str) -> bool {
+        self.rule(program)
+            .and_then(|r| r.conversion)
+            .unwrap_or(self.conversion.enabled)
+    }
+
+    /// Whether the writing assistant runs in `program`.
+    pub fn assistant_on(&self, program: &str) -> bool {
+        self.rule(program)
+            .and_then(|r| r.assistant)
+            .unwrap_or(self.assistant.enabled)
+    }
+
+    /// True when some program could use the feature, globally or by override.
+    pub fn conversion_anywhere(&self) -> bool {
+        self.conversion.enabled || self.apps.iter().any(|r| r.conversion == Some(true))
+    }
+
+    pub fn assistant_anywhere(&self) -> bool {
+        self.assistant.enabled || self.apps.iter().any(|r| r.assistant == Some(true))
     }
 
     /// The route a preset uses.
@@ -629,5 +687,19 @@ mod tests {
             ..Assistant::default()
         };
         assert_eq!(b.target_language(Some("English")), "Japanese");
+    }
+
+    #[test]
+    fn app_rules_override_global_settings() {
+        let config: Config = toml::from_str(
+            "[conversion]\nenabled = true\n[[apps]]\nprogram = \"code\"\nconversion = false\n\
+             [[apps]]\nprogram = \"firefox\"\nassistant = false\n",
+        )
+        .unwrap();
+        assert!(!config.conversion_on("code"));
+        assert!(config.assistant_on("code"));
+        assert!(config.conversion_on("Firefox"));
+        assert!(!config.assistant_on("firefox"));
+        assert!(config.conversion_on(""));
     }
 }

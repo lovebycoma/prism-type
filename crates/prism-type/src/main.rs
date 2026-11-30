@@ -66,6 +66,7 @@ fn writing(preset: Option<&str>, args: &[String]) {
         ..Default::default()
     };
     let mut rest = Vec::new();
+    let mut events = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = || {
@@ -74,6 +75,7 @@ fn writing(preset: Option<&str>, args: &[String]) {
                 .unwrap_or_else(|| fail(format!("{arg} needs a value")))
         };
         match arg.as_str() {
+            "--events" => events = true,
             "-p" | "--prompt" => req.prompt = Some(value()),
             "-r" | "--route" => req.route = Some(value()),
             "-o" | "--original" => req.original = Some(value()),
@@ -94,6 +96,10 @@ fn writing(preset: Option<&str>, args: &[String]) {
         ));
     }
     req.text = read_text(&rest);
+    if events {
+        run_with_events(req);
+        return;
+    }
     let mut stdout = std::io::stdout();
     let tty = stdout.is_terminal();
     let result = prism_ipc::run(req, |delta| {
@@ -112,6 +118,27 @@ fn writing(preset: Option<&str>, args: &[String]) {
         );
     } else {
         print!("{}", result.text);
+    }
+}
+
+/// Prints JSON lines: `{"delta":…}` while streaming, then `{"done":…}` or
+/// `{"error":…}`. Used by the fcitx5 addon. A closed stdout cancels.
+fn run_with_events(req: TaskRequest) {
+    let mut stdout = std::io::stdout();
+    let mut emit = |value: serde_json::Value| {
+        writeln!(stdout, "{value}")
+            .and_then(|_| stdout.flush())
+            .is_ok()
+    };
+    let result = prism_ipc::run(req, |delta| emit(serde_json::json!({ "delta": delta })));
+    match result {
+        Ok(done) => {
+            emit(serde_json::json!({ "done": done }));
+        }
+        Err(e) => {
+            emit(serde_json::json!({ "error": e }));
+            std::process::exit(1);
+        }
     }
 }
 

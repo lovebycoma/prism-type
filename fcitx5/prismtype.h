@@ -45,6 +45,19 @@ struct PendingAi {
     std::string result;
 };
 
+// A preset shown in the input method's candidate window.
+struct InlineRun {
+    enum class Stage { Hidden, Palette, Running, Result };
+    Stage stage = Stage::Hidden;
+    fcitx::TrackableObjectReference<fcitx::InputContext> ic;
+    int cursor = 0;
+    uint64_t id = 0;
+    std::string preset;
+    uint32_t output = 0;
+    bool failed = false;
+    PendingAi pending;
+};
+
 class PrismType : public fcitx::AddonInstance {
 public:
     explicit PrismType(fcitx::Instance *instance);
@@ -66,7 +79,16 @@ private:
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;
-    void startAi(fcitx::InputContext *ic, const std::string &preset);
+    PendingAi capture(fcitx::InputContext *ic);
+    void startAi(fcitx::InputContext *ic, const std::string &preset,
+                 const std::string &result = {});
+    void startPanel(fcitx::InputContext *ic, const std::string &preset);
+    void runInline(fcitx::InputContext *ic, const std::string &preset);
+    bool handleInlineKey(fcitx::KeyEvent &event);
+    void processInlineUpdates();
+    void drawPalette(fcitx::InputContext *ic);
+    void drawLines(fcitx::InputContext *ic, const std::string &title, const std::string &hint);
+    void closeInline();
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
@@ -84,6 +106,7 @@ private:
     std::vector<std::pair<std::string, fcitx::KeyList>> hotkeys_;
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
+    InlineRun inline_;
     // Input method names by PRISM_* language.
     std::string ims_[3];
     uint32_t langs_ = 0;

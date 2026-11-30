@@ -6,10 +6,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
@@ -22,6 +24,7 @@
 #include <fcitx/event.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputmethodgroup.h>
+#include <fcitx/candidatelist.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/instance.h>
@@ -197,6 +200,39 @@ struct Field {
     std::string text;
     // What each physical key types in the active Latin layout.
     std::string (*latin)(char) = nullptr;
+    // Like Wayland text-input-v3, a key's deletions apply before its commits.
+    bool batching = false;
+    int pendingBackspaces = 0;
+    std::string pendingCommits;
+
+    void commit(const std::string &s) {
+        if (batching) {
+            pendingCommits += s;
+        } else {
+            text += s;
+        }
+    }
+
+    void backspace() {
+        if (batching) {
+            pendingBackspaces++;
+        } else {
+            popChar(text);
+        }
+    }
+
+    bool send(const Key &key) {
+        batching = true;
+        const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
+        frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, true);
+        batching = false;
+        for (; pendingBackspaces > 0; pendingBackspaces--) {
+            popChar(text);
+        }
+        text += pendingCommits;
+        pendingCommits.clear();
+        return handled;
+    }
 
     void type(const std::string &physical) {
         for (char c : physical) {
@@ -208,18 +244,14 @@ struct Field {
             const bool hangul = instance->inputMethod(ic) == "hangul";
             std::string typed = latin && !hangul ? latin(c) : std::string(1, c);
             Key key(Key::keySymFromUnicode(static_cast<unsigned char>(typed[0])), states, codeFor(c));
-            const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
-            frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, true);
-            if (!handled) {
+            if (!send(key)) {
                 text += typed;
             }
         }
     }
 
     void press(Key key) {
-        const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
-        frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, true);
-        if (!handled && key.sym() == FcitxKey_BackSpace) {
+        if (!send(key) && key.sym() == FcitxKey_BackSpace) {
             popChar(text);
         }
     }
@@ -257,6 +289,22 @@ std::string dvorak(char c) {
     return std::string(1, c);
 }
 
+Field *field = nullptr;
+
+void finishInline(Instance *instance) {
+    auto *ic = instance->mostRecentInputContext();
+    const auto *list = ic->inputPanel().candidateList().get();
+    std::string shown;
+    for (int i = 0; list && i < list->size(); i++) {
+        shown += list->candidate(i).text().toString();
+    }
+    expect("panel shows the change", shown, "i has a appleI HAS A APPLE");
+    field->text.clear();
+    field->press(Key(FcitxKey_Return));
+    expect("Enter applies the result", field->text, "I HAS A APPLE");
+    expect("panel closes after applying", ic->inputPanel().auxUp().toString(), "");
+}
+
 void run(Instance *instance, const std::string &korean) {
     auto group = instance->inputMethodManager().currentGroup();
     group.inputMethodList().clear();
@@ -270,20 +318,33 @@ void run(Instance *instance, const std::string &korean) {
     FCITX_ASSERT(instance->addonManager().addon("prismtype")) << "addon failed to load";
     auto uuid = frontend->call<ITestFrontend::createInputContext>("testapp");
     auto *ic = instance->inputContextManager().findByUUID(uuid);
-    Field f{instance, frontend, uuid, ic, {}};
+    static Field f{instance, frontend, uuid, ic, {}};
+    field = &f;
     ic->focusIn();
 
     instance->watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PostInputMethod,
-                         [&f](Event &e) { f.text += static_cast<CommitStringEvent &>(e).text(); })
+                         [&f](Event &e) { f.commit(static_cast<CommitStringEvent &>(e).text()); })
         .release();
     instance->watchEvent(EventType::InputContextForwardKey, EventWatcherPhase::PostInputMethod,
                          [&f](Event &e) {
                              auto &fk = static_cast<ForwardKeyEvent &>(e);
                              if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_BackSpace) {
-                                 popChar(f.text);
+                                 f.backspace();
                              }
                          })
         .release();
+
+    if (korean == "inline") {
+        // A preset hotkey runs the preset and shows the result in the panel.
+        f.reset("keyboard-us");
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        ic->surroundingText().setText("i has a apple", 13, 13);
+        ic->updateSurroundingText();
+        f.press(Key("Control+Alt+g"));
+        expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
+               "Prism · Grammar · working…");
+        return;
+    }
 
     if (korean == "japanese") {
         setGroup(instance, {"keyboard-us", "mozc"});
@@ -337,6 +398,31 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("hello ");
     expect("English typed in Hangul mode", f.text, "hello ");
+
+    f.reset("hangul");
+    f.type("dkssud GUI ");
+    expect("English word after Korean leaves no syllable behind", f.text, "안녕 GUI ");
+
+    f.reset("hangul");
+    f.type("to the store ");
+    expect("next word fixes an ambiguous word", f.text, "to the store ");
+
+    f.reset("keyboard-us");
+    f.type("rm tkfkadms ");
+    expect("next Korean word fixes an ambiguous word", f.text, "그 사람은 ");
+
+    f.reset("hangul");
+    f.type("to\n");
+    f.type("the ");
+    expect("Enter ends the context", f.text, "새\nthe ");
+
+    f.reset("hangul");
+    f.type("Ema ");
+    expect("Shift for a double consonant keeps Korean", f.text, "뜸 ");
+
+    f.reset("hangul");
+    f.type("Snippet ");
+    expect("capitalized English in Hangul mode", f.text, "Snippet ");
     expect("switches to Latin", instance->inputMethod(ic), "keyboard-us");
 
     f.reset("hangul");
@@ -364,6 +450,28 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("keyboard-us");
     f.type("GitHubdp ");
     expect("English stem with Korean particle", f.text, "GitHub에 ");
+
+    // The palette opens in the candidate window when there is text to work on.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("I has a apple", 13, 13);
+    ic->updateSurroundingText();
+    f.press(Key("Control+Alt+space"));
+    expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
+           "Prism · pick a preset");
+    const auto *list = ic->inputPanel().candidateList().get();
+    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "9");
+    f.press(Key(FcitxKey_Down));
+    list = ic->inputPanel().candidateList().get();
+    expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
+           "1");
+    f.press(Key(FcitxKey_Escape));
+    expect("Esc closes the palette", ic->inputPanel().auxUp().toString(), "");
+    f.press(Key("Control+Alt+space"));
+    f.type("x");
+    expect("other keys close the palette and type", ic->inputPanel().auxUp().toString() + f.text,
+           "x");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     group.inputMethodList()[0] = InputMethodGroupItem("keyboard-us-dvorak");
     instance->inputMethodManager().setGroup(group);
@@ -401,9 +509,30 @@ int main(int argc, char **argv) {
     RomajiEngineFactory romaji;
     StaticAddonRegistry registry{{"keyboard", &keyboard}, {"mozc", &romaji}};
     instance.addonManager().registerDefaultLoader(&registry);
-    instance.eventDispatcher().schedule([&instance, korean]() {
+    std::unique_ptr<EventSourceTime> poll;
+    int waited = 0;
+    instance.eventDispatcher().schedule([&instance, korean, &poll, &waited]() {
         run(&instance, korean);
-        instance.exit();
+        if (korean != "inline") {
+            instance.exit();
+            return;
+        }
+        // Wait for the preset's result, then apply it with Enter.
+        poll = instance.eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 100000, 0,
+            [&instance, &waited](EventSourceTime *source, uint64_t) {
+                auto *ic = instance.mostRecentInputContext();
+                const auto aux = ic ? ic->inputPanel().auxUp().toString() : "";
+                if (aux.find("working") != std::string::npos && ++waited < 100) {
+                    source->setNextInterval(100000);
+                    source->setOneShot();
+                    return true;
+                }
+                expect("result shows in the panel", aux, "Prism · Grammar");
+                finishInline(&instance);
+                instance.exit();
+                return true;
+            });
     });
     instance.exec();
     std::printf("%s\n", failures ? "FAILED" : "OK");

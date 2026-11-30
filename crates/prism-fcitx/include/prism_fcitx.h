@@ -35,7 +35,10 @@ void prism_engine_free(PrismEngine *engine);
 void prism_engine_reload_if_changed(PrismEngine *engine);
 /* Reports the active fcitx5 keyboard input method, e.g. "keyboard-us-dvorak". */
 void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
+/* Whether auto-conversion runs in `program`, after per-app rules. */
 bool prism_engine_active(PrismEngine *engine, const char *program);
+/* Whether the writing assistant runs in `program`, after per-app rules. */
+bool prism_engine_assistant_active(PrismEngine *engine, const char *program);
 bool prism_engine_toggle_pause(PrismEngine *engine);
 bool prism_engine_undo_enabled(PrismEngine *engine);
 /* Hotkeys. Actions are "toggle_conversion", "palette", or "preset:NAME";
@@ -64,12 +67,34 @@ void prism_session_applied(PrismEngine *engine, PrismSession *session);
 
 /* Readable when AI replies are waiting. */
 int prism_engine_event_fd(PrismEngine *engine);
-/* Opens the AI popup for `text` with a preset name, or "" for the palette.
-   Returns a request id, or 0 on failure. */
+/* Opens the popup window for `text` with a preset name, or "" for the
+   palette. `result` is a finished result to show, or "". Returns a request
+   id, or 0 on failure. */
 uint64_t prism_ai_start(PrismEngine *engine, const char *preset, const char *text,
-                        const char *source);
+                        const char *source, const char *result);
 /* Pops one finished reply. `text` stays valid until the next call. */
 bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, const char **text);
+
+/* Presets in the input method's candidate window. */
+enum { PRISM_PROGRESS = 1, PRISM_DONE = 2, PRISM_ERROR = 3 };
+enum { PRISM_OUTPUT_DIFF = 0, PRISM_OUTPUT_REPLACE = 1, PRISM_OUTPUT_ANSWER = 2 };
+enum { PRISM_STYLE_PLAIN = 0, PRISM_STYLE_REMOVED = 1, PRISM_STYLE_ADDED = 2 };
+/* Whether results go to the candidate window instead of a separate window. */
+bool prism_engine_popup_in_panel(PrismEngine *engine);
+uint32_t prism_engine_preset_count(PrismEngine *engine);
+const char *prism_engine_preset_name(PrismEngine *engine, uint32_t index);
+uint32_t prism_engine_preset_output(PrismEngine *engine, const char *preset);
+/* Runs a preset in the background. Returns an id, or 0 on failure. */
+uint64_t prism_inline_start(PrismEngine *engine, const char *preset, const char *text);
+void prism_inline_cancel(PrismEngine *engine, uint64_t id);
+/* Pops one update (PRISM_PROGRESS with the text so far, PRISM_DONE with the
+   result, PRISM_ERROR with a message) and lays it out as display lines.
+   `text` stays valid until the next poll. */
+bool prism_inline_poll(PrismEngine *engine, uint64_t *id, uint32_t *kind, const char **text);
+uint32_t prism_inline_line_count(PrismEngine *engine);
+uint32_t prism_inline_run_count(PrismEngine *engine, uint32_t line);
+/* Text of a run in a display line; `style` gets a PRISM_STYLE_* value. */
+const char *prism_inline_run(PrismEngine *engine, uint32_t line, uint32_t run, uint32_t *style);
 
 #ifdef __cplusplus
 }

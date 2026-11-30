@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, RichText};
 use prism_ai::{catalog, download};
-use prism_config::{CLOUD_PROVIDERS, Config, Output, PROVIDERS, Preset, paths, split_route};
+use prism_config::{CLOUD_PROVIDERS, Config, Output, PROVIDERS, Popup, Preset, paths, split_route};
 use prism_core::{
     Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, lexicon::Lexicon, romaji,
 };
@@ -18,14 +18,16 @@ enum Tab {
     Presets,
     Models,
     Conversion,
+    Apps,
     About,
 }
 
-const TABS: [(Tab, &str); 5] = [
+const TABS: [(Tab, &str); 6] = [
     (Tab::Write, "Write"),
     (Tab::Presets, "Presets"),
     (Tab::Models, "Models"),
     (Tab::Conversion, "Conversion"),
+    (Tab::Apps, "Apps"),
     (Tab::About, "About"),
 ];
 
@@ -40,6 +42,7 @@ struct Download {
     total: u64,
     error: Option<String>,
     finished: bool,
+    cancel: bool,
 }
 
 pub struct Settings {
@@ -57,9 +60,10 @@ pub struct Settings {
     // Models tab
     extra_json: Vec<(String, String)>,
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
+    show_uncensored: bool,
+    confirm_delete: Option<String>,
     models: ModelLists,
     // Conversion tab
-    disabled_apps: String,
     never_convert: String,
     try_keys: String,
     new_snippet: (String, String),
@@ -120,7 +124,6 @@ impl Settings {
             .unwrap_or_default();
         Settings {
             tab: initial_tab(),
-            disabled_apps: lines(&config.conversion.disabled_apps),
             never_convert: lines(&config.conversion.never_convert),
             dictionary: lines(&config.assistant.dictionary),
             runner: Runner::new(&first, &config),
@@ -134,6 +137,8 @@ impl Settings {
             new_snippet: Default::default(),
             extra_json,
             downloads: Vec::new(),
+            show_uncensored: false,
+            confirm_delete: None,
             models: Default::default(),
             purge_confirm: false,
         }
@@ -141,7 +146,6 @@ impl Settings {
 
     fn synced(&self) -> Result<Config, String> {
         let mut c = self.config.clone();
-        c.conversion.disabled_apps = parse_lines(&self.disabled_apps);
         c.conversion.never_convert = parse_lines(&self.never_convert);
         c.assistant.dictionary = parse_lines(&self.dictionary);
         for (provider, text) in &self.extra_json {
@@ -254,6 +258,13 @@ impl Settings {
             egui::Grid::new("assistant").num_columns(2).show(ui, |ui| {
                 ui.label("Palette shortcut");
                 ui.add(egui::TextEdit::singleline(&mut a.palette_hotkey).desired_width(200.0));
+                ui.end_row();
+                ui.label("Show results");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut a.popup, Popup::Panel, "Next to the cursor")
+                        .on_hover_text("In the input method's candidate window");
+                    ui.radio_value(&mut a.popup, Popup::Window, "In a window");
+                });
                 ui.end_row();
                 ui.label("Your language");
                 ui.horizontal(|ui| {
@@ -426,83 +437,17 @@ impl Settings {
         });
 
         ui.add_space(10.0);
-        ui.heading("Local model (offline)");
+        ui.heading("Local models (offline)");
+        ui.weak(format!(
+            "Downloaded once from Hugging Face into {}. Pick the one presets use.",
+            paths::models_dir().display()
+        ));
+        let selected_uncensored =
+            catalog::find(&self.config.providers.local.model).is_some_and(|m| m.uncensored);
+        ui.checkbox(&mut self.show_uncensored, "Show uncensored models")
+            .on_hover_text("Abliterated Gemma 4 builds by huihui-ai, with refusals removed");
+        self.model_table(ui, self.show_uncensored || selected_uncensored);
         let local = &mut self.config.providers.local;
-        egui::ComboBox::from_label("Model")
-            .selected_text(
-                catalog::find(&local.model)
-                    .map(|m| m.label)
-                    .unwrap_or(&local.model),
-            )
-            .show_ui(ui, |ui| {
-                for m in catalog::MODELS {
-                    let mark = if m.is_installed() { "✓ " } else { "" };
-                    ui.selectable_value(
-                        &mut local.model,
-                        m.id.to_string(),
-                        format!("{mark}{} ({})", m.label, catalog::human_size(m.bytes)),
-                    );
-                }
-            });
-        if let Some(m) = catalog::find(&local.model) {
-            let state = self
-                .downloads
-                .iter()
-                .find(|(id, _)| id == m.id)
-                .map(|(_, s)| Arc::clone(s));
-            ui.horizontal(|ui| match state {
-                Some(state) => {
-                    let s = state.lock().unwrap();
-                    if let Some(e) = &s.error {
-                        ui.colored_label(ERROR, e);
-                    } else if s.finished {
-                        ui.label("✓ Downloaded");
-                    } else {
-                        let fraction = if s.total > 0 {
-                            s.done as f32 / s.total as f32
-                        } else {
-                            0.0
-                        };
-                        ui.add(
-                            egui::ProgressBar::new(fraction)
-                                .show_percentage()
-                                .desired_width(260.0),
-                        );
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(250));
-                    }
-                }
-                None if m.is_installed() => {
-                    ui.label(format!("✓ Installed at {}", m.path().display()));
-                    if ui.button("Delete").clicked() {
-                        let _ = download::remove(m);
-                    }
-                }
-                None => {
-                    if ui
-                        .button(format!("Download {}", catalog::human_size(m.bytes)))
-                        .clicked()
-                    {
-                        let state = Arc::new(Mutex::new(Download::default()));
-                        self.downloads.push((m.id.to_string(), Arc::clone(&state)));
-                        let ctx = ui.ctx().clone();
-                        std::thread::spawn(move || {
-                            let result = download::download(m, |done, total| {
-                                let mut s = state.lock().unwrap();
-                                s.done = done;
-                                s.total = total;
-                                true
-                            });
-                            let mut s = state.lock().unwrap();
-                            s.finished = true;
-                            s.error = result.err();
-                            ctx.request_repaint();
-                        });
-                    }
-                    ui.weak("from Hugging Face (ggml-org)");
-                }
-            });
-        }
         egui::CollapsingHeader::new("llama.cpp server").show(ui, |ui| {
             egui::Grid::new("local").num_columns(2).show(ui, |ui| {
                 ui.label("Server binary");
@@ -629,6 +574,119 @@ impl Settings {
         });
     }
 
+    /// Every catalog model with its state and actions.
+    fn model_table(&mut self, ui: &mut egui::Ui, uncensored: bool) {
+        self.downloads
+            .retain(|(_, d)| !d.lock().is_ok_and(|d| d.finished && d.error.is_none()));
+        egui::Grid::new("models")
+            .num_columns(4)
+            .striped(true)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for m in catalog::MODELS
+                    .iter()
+                    .filter(|m| uncensored || !m.uncensored)
+                {
+                    let local = &mut self.config.providers.local;
+                    let installed = m.is_installed();
+                    ui.radio_value(&mut local.model, m.id.to_string(), m.label)
+                        .on_hover_text(m.id);
+                    ui.label(catalog::human_size(m.bytes));
+                    let state = self
+                        .downloads
+                        .iter()
+                        .find(|(id, _)| id == m.id)
+                        .map(|(_, s)| Arc::clone(s));
+                    match state {
+                        Some(state) => {
+                            let mut s = state.lock().unwrap();
+                            if let Some(e) = s.error.clone() {
+                                ui.colored_label(ERROR, e);
+                                if ui.button("Retry").clicked() {
+                                    drop(s);
+                                    self.downloads.retain(|(id, _)| id != m.id);
+                                    self.start_download(m, ui.ctx());
+                                }
+                            } else {
+                                let fraction = s.done as f32 / s.total.max(1) as f32;
+                                ui.add(
+                                    egui::ProgressBar::new(fraction)
+                                        .show_percentage()
+                                        .desired_width(180.0),
+                                );
+                                if ui.button("Cancel").clicked() {
+                                    s.cancel = true;
+                                }
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_millis(250));
+                            }
+                        }
+                        None if installed => {
+                            ui.label("✓ Downloaded");
+                            if self.confirm_delete.as_deref() == Some(m.id) {
+                                ui.horizontal(|ui| {
+                                    if ui.button("Really delete").clicked() {
+                                        if let Err(e) = download::remove(m) {
+                                            self.status = e;
+                                        }
+                                        self.confirm_delete = None;
+                                    }
+                                    if ui.button("Keep").clicked() {
+                                        self.confirm_delete = None;
+                                    }
+                                });
+                            } else if ui.button("Delete").clicked() {
+                                self.confirm_delete = Some(m.id.to_string());
+                            }
+                        }
+                        None => {
+                            let partial = m.partial_bytes();
+                            if partial > 0 {
+                                ui.weak(format!("{} so far", catalog::human_size(partial)));
+                            } else {
+                                ui.label("");
+                            }
+                            let label = if partial > 0 { "Resume" } else { "Download" };
+                            if ui.button(label).clicked() {
+                                self.start_download(m, ui.ctx());
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        if !catalog::MODELS
+            .iter()
+            .any(|m| m.id == self.config.providers.local.model)
+        {
+            ui.weak(format!(
+                "Using a custom file: {}",
+                self.config.providers.local.model
+            ));
+        }
+    }
+
+    fn start_download(&mut self, m: &'static catalog::Model, ctx: &egui::Context) {
+        let state = Arc::new(Mutex::new(Download::default()));
+        self.downloads.push((m.id.to_string(), Arc::clone(&state)));
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = download::download(m, |done, total| {
+                let mut s = state.lock().unwrap();
+                s.done = done;
+                s.total = total;
+                !s.cancel
+            });
+            let mut s = state.lock().unwrap();
+            s.finished = true;
+            s.error = match result {
+                Err(e) if s.cancel => Some(format!("Paused ({e}); resume later")),
+                other => other.err(),
+            };
+            ctx.request_repaint();
+        });
+    }
+
     fn conversion_tab(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(
             &mut self.config.conversion.enabled,
@@ -719,12 +777,13 @@ impl Settings {
             }
 
             ui.add_space(8.0);
-            ui.columns(2, |cols| {
-                cols[0].label("Disabled in these programs (one per line)");
-                cols[0].add(egui::TextEdit::multiline(&mut self.disabled_apps).desired_rows(4));
-                cols[1].label("Never convert these words (one per line)");
-                cols[1].add(egui::TextEdit::multiline(&mut self.never_convert).desired_rows(4));
-            });
+            ui.label("Never convert these words (one per line)");
+            ui.add(
+                egui::TextEdit::multiline(&mut self.never_convert)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(3),
+            );
+            ui.weak("To turn conversion off in one program, use the Apps tab.");
 
             ui.add_space(8.0);
             egui::CollapsingHeader::new(format!("Learned words ({})", self.learned.iter().count()))
@@ -790,6 +849,45 @@ impl Settings {
                 });
             });
         });
+    }
+
+    fn apps_tab(&mut self, ui: &mut egui::Ui) {
+        ui.label("Settings for one program override the global ones.");
+        ui.weak(
+            "Use the program name fcitx5 reports, such as firefox or org.gnome.TextEditor. \
+             Some Wayland apps report no name; for those, the global settings apply.",
+        );
+        ui.add_space(6.0);
+        let mut remove = None;
+        egui::Grid::new("apps")
+            .num_columns(4)
+            .striped(true)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.strong("Program");
+                ui.strong("Auto-conversion");
+                ui.strong("Writing assistant");
+                ui.label("");
+                ui.end_row();
+                for (i, rule) in self.config.apps.iter_mut().enumerate() {
+                    ui.add_sized(
+                        [220.0, 20.0],
+                        egui::TextEdit::singleline(&mut rule.program).hint_text("program"),
+                    );
+                    override_combo(ui, ("conversion", i), &mut rule.conversion);
+                    override_combo(ui, ("assistant", i), &mut rule.assistant);
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+        if let Some(i) = remove {
+            self.config.apps.remove(i);
+        }
+        if ui.button("Add program").clicked() {
+            self.config.apps.push(prism_config::AppRule::default());
+        }
     }
 
     fn about_tab(&mut self, ui: &mut egui::Ui) {
@@ -956,6 +1054,26 @@ fn route_picker(
     };
 }
 
+/// Picks an override: follow the global setting, on, or off.
+fn override_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut Option<bool>,
+) {
+    let label = |v: Option<bool>| match v {
+        None => "Global",
+        Some(true) => "On",
+        Some(false) => "Off",
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label(*value))
+        .show_ui(ui, |ui| {
+            for v in [None, Some(true), Some(false)] {
+                ui.selectable_value(value, v, label(v));
+            }
+        });
+}
+
 fn layout_combo<'a>(
     ui: &mut egui::Ui,
     id: &str,
@@ -1027,6 +1145,7 @@ impl eframe::App for Settings {
                     Tab::Presets => self.presets_tab(ui),
                     Tab::Models => self.models_tab(ui),
                     Tab::Conversion => self.conversion_tab(ui),
+                    Tab::Apps => self.apps_tab(ui),
                     Tab::About => self.about_tab(ui),
                 });
         });

@@ -7,12 +7,12 @@ Guidance for coding agents working on Prism Type.
 Prism Type combines two tools for Linux desktops. Each one turns on and off
 on its own (`assistant.enabled`, `conversion.enabled`).
 
-1. **AI writing assistant** (like Refine). Everything is a **preset**: a prompt
+1. **AI writing assistant.** Everything is a **preset**: a prompt
    template, a result type (diff, replace, answer), a hotkey, and a
    `provider[:model]` route. Grammar, fluency, rewrite, translate, and explain
    are only default presets, not code paths. Local Gemma 4 by default; cloud
    providers have no default model and pick from the provider's model list.
-2. **Auto-conversion** (like Catchtype). An fcitx5 addon watches keystrokes and
+2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc or anthy, romaji), e.g.
    `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
@@ -44,7 +44,8 @@ language. Keep languages pluggable.
 
 ```
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
-crates/prism-config  Config schema (TOML), XDG paths
+crates/prism-config  Config schema (TOML), XDG paths, per-app rules
+crates/prism-diff    Word diff of a preset result and line layout for the panel
 crates/prism-ai      Prompts, providers (OpenAI, Anthropic, Mistral, Gemini, llama.cpp), model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
@@ -74,13 +75,29 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
   never from commit-callback timing, because fcitx5 frontends may defer events.
   The addon ignores its own commits through a per-field queue.
+- Context: a word left as typed whose other reading is also a common word is
+  held (`Session::held`). If the next word clearly belongs to that other
+  language, one action fixes both. Enter, clicks, and manual switches end it.
+- The addon drops the engine's preedit (`ic->reset()`) before switching input
+  methods instead of letting the switch commit it. On Wayland, text-input-v3
+  applies deletions before commits, so deleting a same-batch commit fails. The
+  integration test models that order; keep it.
 - `fcitx5/prismtype.cpp` must stay a thin translation layer. Put logic in Rust.
 
 ### How AI works
 
-- Preset hotkeys in the addon open `prism-type-gui popup --preset NAME` with the
-  text on stdin; the popup prints `{"action":"apply","text":...}` or
-  `{"action":"cancel"}`.
+- By default (`assistant.popup = "panel"`), preset hotkeys show the palette,
+  progress, and result in the input method's candidate window, so they appear
+  at the cursor on any compositor. The addon runs `prism-type run PRESET
+  --events` (JSON lines) and draws the lines that `prism-fcitx` lays out.
+- With `popup = "window"`, or Tab in the panel, the addon opens
+  `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
+  it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
+  app id is `prism-type-popup`.
+- Hotkey strings are normalized like fcitx5 key events (`Control+g` →
+  `Control+G`) before matching.
+- `[[apps]]` rules override `conversion.enabled` and `assistant.enabled` per
+  program (`Config::conversion_on`, `assistant_on`).
 - `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{language}}`,
   `{{your_language}}`, `{{target_language}}`, `{{original}}` for "Explain
   changes"). Don't add task-specific code; add placeholders or preset fields.
@@ -99,8 +116,9 @@ make test                                   # unit tests + fcitx5 integration te
 
 The integration test (`fcitx5/test/integration.cpp`) runs a **private** fcitx5
 instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
-romaji engine registered as `mozc`. Never restart or reconfigure the user's
-running fcitx5 to test.
+romaji engine registered as `mozc`. `prismtype-inline` also runs a mock
+provider (`fcitx5/test/mock_provider.py`, needs python3) and a private daemon
+socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
@@ -122,7 +140,8 @@ mode must never convert (the eval prints this count; keep it at 0).
   `data/dict/ja.txt` comes from `scripts/gen-ja-dict.py` (see `data/README.md`).
 - Keep `TODO.md` current: check items off when done, add new ones as found.
 - Cloud providers get no default model. Local model IDs live in
-  `crates/prism-ai/src/catalog.rs`; verify names against the source before
-  changing them.
+  `crates/prism-ai/src/catalog.rs`; verify repo, file name, and byte size
+  against Hugging Face before changing them. Uncensored entries set
+  `uncensored: true` and stay hidden unless the user asks for them.
 - User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
   both.

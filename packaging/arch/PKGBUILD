@@ -1,7 +1,7 @@
 # Maintainer: Prism Type contributors
 # Builds from the repository this file lives in. Run `makepkg -si` here.
 pkgname=prism-type
-pkgver=0.1.0
+pkgver=0.1.0.r2.64a9f81
 pkgrel=1
 pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5"
 arch=('x86_64' 'aarch64')

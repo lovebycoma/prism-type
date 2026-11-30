@@ -3,6 +3,8 @@
 
 #![allow(clippy::missing_safety_doc)]
 
+mod panel;
+
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
 use std::io::{Read, Write};
@@ -30,6 +32,8 @@ pub struct PrismEngine {
     ai: Arc<AiQueue>,
     next_id: u64,
     reply_text: CString,
+    preset_names: Vec<CString>,
+    display: panel::Display,
 }
 
 pub struct PrismSession {
@@ -56,14 +60,24 @@ struct Reply {
 struct AiQueue {
     fd: i32,
     replies: Mutex<VecDeque<Reply>>,
+    runs: panel::Runs,
 }
 
 impl AiQueue {
-    fn push(&self, reply: Reply) {
-        self.replies.lock().unwrap().push_back(reply);
+    fn wake(&self) {
         let one: u64 = 1;
         // SAFETY: writing 8 bytes to an eventfd we own.
         unsafe { libc::write(self.fd, (&one as *const u64).cast(), 8) };
+    }
+
+    fn push(&self, reply: Reply) {
+        self.replies.lock().unwrap().push_back(reply);
+        self.wake();
+    }
+
+    fn push_update(&self, update: panel::Update) {
+        self.runs.updates.lock().unwrap().push_back(update);
+        self.wake();
     }
 }
 
@@ -74,11 +88,11 @@ impl Drop for AiQueue {
     }
 }
 
-fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+pub(crate) fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
-unsafe fn str_arg<'a>(ptr: *const c_char) -> &'a str {
+pub(crate) unsafe fn str_arg<'a>(ptr: *const c_char) -> &'a str {
     if ptr.is_null() {
         return "";
     }
@@ -129,9 +143,12 @@ impl PrismEngine {
             ai: Arc::new(AiQueue {
                 fd,
                 replies: Mutex::new(VecDeque::new()),
+                runs: panel::Runs::default(),
             }),
             next_id: 1,
             reply_text: CString::default(),
+            preset_names: Vec::new(),
+            display: panel::Display::default(),
         };
         engine.reload();
         engine
@@ -144,18 +161,26 @@ impl PrismEngine {
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
         let c = &self.config;
         let mut hotkeys = Vec::new();
-        if c.conversion.enabled {
+        if c.conversion_anywhere() {
             hotkeys.push((
                 "toggle_conversion".to_string(),
                 c.conversion.toggle_hotkey.clone(),
             ));
         }
-        if c.assistant.enabled {
+        if c.assistant_anywhere() {
             hotkeys.push(("palette".to_string(), c.assistant.palette_hotkey.clone()));
             for p in &c.presets {
                 hotkeys.push((format!("preset:{}", p.name), p.hotkey.clone()));
             }
         }
+        self.preset_names = if c.assistant_anywhere() {
+            c.presets
+                .iter()
+                .map(|p| CString::new(p.name.as_str()).unwrap_or_default())
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.hotkeys = hotkeys
             .into_iter()
             .filter(|(_, keys)| !keys.trim().is_empty())
@@ -175,7 +200,8 @@ impl PrismEngine {
             korean: prism_config::fcitx_hangul_layout(),
         };
         self.settings = self.config.core_settings(detected, self.langs);
-        self.settings.enabled &= !self.paused;
+        // Per-program rules decide in prism_engine_active.
+        self.settings.enabled = !self.paused;
     }
 
     fn save_learned(&self) {
@@ -252,15 +278,17 @@ pub unsafe extern "C" fn prism_engine_active(
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&*engine, str_arg(program)) };
-    guard(false, || {
-        e.settings.enabled
-            && !e
-                .config
-                .conversion
-                .disabled_apps
-                .iter()
-                .any(|a| !a.is_empty() && a.eq_ignore_ascii_case(program))
-    })
+    guard(false, || !e.paused && e.config.conversion_on(program))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_assistant_active(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&*engine, str_arg(program)) };
+    guard(false, || e.config.assistant_on(program))
 }
 
 #[unsafe(no_mangle)]
@@ -473,10 +501,10 @@ pub unsafe extern "C" fn prism_engine_event_fd(engine: *mut PrismEngine) -> i32 
     unsafe { &*engine }.ai.fd
 }
 
-/// Finds the GUI next to the addon: `<prefix>/lib/.../libprismtype.so` -> `<prefix>/bin`.
-fn gui_binary() -> PathBuf {
+/// Finds a program next to the addon: `<prefix>/lib/.../libprismtype.so` -> `<prefix>/bin`.
+pub(crate) fn sibling_binary(name: &str) -> PathBuf {
     let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-    let addr = gui_binary as *const libc::c_void;
+    let addr = sibling_binary as *const libc::c_void;
     // SAFETY: dladdr fills `info` for an address inside this library.
     if unsafe { libc::dladdr(addr, &mut info) } != 0 && !info.dli_fname.is_null() {
         // SAFETY: dladdr returns a NUL-terminated path.
@@ -490,13 +518,13 @@ fn gui_binary() -> PathBuf {
             for _ in 0..up {
                 dir.pop();
             }
-            let candidate = dir.join("bin/prism-type-gui");
+            let candidate = dir.join("bin").join(name);
             if candidate.is_file() {
                 return candidate;
             }
         }
     }
-    PathBuf::from("prism-type-gui")
+    PathBuf::from(name)
 }
 
 #[unsafe(no_mangle)]
@@ -505,21 +533,27 @@ pub unsafe extern "C" fn prism_ai_start(
     preset: *const c_char,
     text: *const c_char,
     source: *const c_char,
+    result: *const c_char,
 ) -> u64 {
     // SAFETY: valid pointers from the addon.
-    let (e, preset, text, source) = unsafe {
+    let (e, preset, text, source, result) = unsafe {
         (
             &mut *engine,
             str_arg(preset),
             str_arg(text),
             str_arg(source),
+            str_arg(result),
         )
     };
     guard(0, || {
         let id = e.next_id;
         e.next_id += 1;
-        let child = Command::new(gui_binary())
-            .args(["popup", "--preset", preset, "--source", source])
+        let mut command = Command::new(sibling_binary("prism-type-gui"));
+        command.args(["popup", "--preset", preset, "--source", source]);
+        if !result.is_empty() {
+            command.args(["--result", result]);
+        }
+        let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

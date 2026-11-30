@@ -7,8 +7,8 @@ use eframe::egui::{self, Color32, Key, RichText, Sense, Stroke, TextFormat, text
 use prism_ai::{RunResult, TaskRequest};
 use prism_config::{Config, Output};
 
-use crate::diff::{self, Piece};
 use crate::worker::Job;
+use prism_diff::{self as diff, Piece};
 
 /// Runs a preset and shows its result. Shared by the popup and the Write tab.
 pub struct Runner {
@@ -57,6 +57,20 @@ impl Runner {
             ..Default::default()
         };
         self.job = Some(Job::start(request, ctx));
+    }
+
+    /// Shows a result that was already computed, e.g. in the input panel.
+    pub fn show_result(&mut self, source: &str, text: &str) {
+        self.source_text = source.to_string();
+        self.error = None;
+        if self.shows_diff() {
+            self.pieces = diff::pieces(source, text);
+        }
+        self.edited = text.to_string();
+        self.result = Some(RunResult {
+            text: text.to_string(),
+            ..Default::default()
+        });
     }
 
     pub fn explain_changes(&mut self, ctx: &egui::Context) {
@@ -288,15 +302,24 @@ impl Popup {
         preset: &str,
         source: &str,
         text: String,
+        result: Option<String>,
         decision: Arc<Mutex<Option<String>>>,
     ) -> Self {
+        let mut runner = Runner::new(preset, &config);
+        let started = match &result {
+            Some(r) => {
+                runner.show_result(&text, r);
+                true
+            }
+            None => false,
+        };
         Popup {
-            runner: Runner::new(preset, &config),
+            runner,
             config,
             editable: source == "none" || text.trim().is_empty(),
             input: text,
             decision,
-            started: false,
+            started,
         }
     }
 
