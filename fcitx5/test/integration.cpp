@@ -425,14 +425,27 @@ void run(Instance *instance, const std::string &korean) {
     f.type("roQkrcla dkssud ");
     expect("next Korean word decides an unknown word", f.text, "개빡침 안녕 ");
 
+    // Edits change the text, so reports after a conversion keep 한/영 working.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.type("rkatk ");
+    for (const char *text : {"감사 ", "감사  ", "감사 "}) {
+        ic->surroundingText().setText(text, 0, 0);
+        ic->updateSurroundingText();
+    }
+    f.press(Key(FcitxKey_Hangul));
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("reports after a conversion keep undo", f.text, "rkatk ");
+
     // A cursor move between words drops the context, so 한/영 can't undo the
     // conversion somewhere else.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
-    ic->surroundingText().setText("xx", 2, 2);
-    ic->updateSurroundingText();
     f.type("dkssud ");
-    ic->surroundingText().setText("ab|cd", 2, 2);
+    ic->surroundingText().setText("hello 안녕 ", 9, 9);
+    ic->updateSurroundingText();
+    // A click: the same text, another cursor position.
+    ic->surroundingText().setText("hello 안녕 ", 2, 2);
     ic->updateSurroundingText();
     f.press(Key(FcitxKey_Hangul));
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));

@@ -113,7 +113,7 @@ format** off under Settings → Models for a model that rejects it.
 | Ctrl+Alt+W | Pause or resume auto-conversion |
 | 한/영 or the language key right after a conversion | Undo it (3 undos teach Prism Type to leave the word alone) |
 
-Hotkeys act on the selection, or on the whole text field when nothing is
+Hotkeys act on the selection, or on the current line when nothing is
 selected. The palette, progress, and result appear in the input method's
 candidate window next to the cursor, the same box that shows Hanja or kanji
 candidates: Enter applies, Tab opens the full window, Esc cancels. Changes

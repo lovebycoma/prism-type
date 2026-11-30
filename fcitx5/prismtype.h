@@ -36,9 +36,10 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
-    // The start of the text after the cursor, from the client's last report.
-    std::string after;
-    bool afterKnown = false;
+    // The client's last surrounding text report.
+    std::string lastText;
+    unsigned int lastCursor = 0;
+    bool reported = false;
 };
 
 struct PendingAi {
@@ -48,6 +49,13 @@ struct PendingAi {
     unsigned int cursor = 0;
     unsigned int anchor = 0;
     std::string result;
+};
+
+// The line around the cursor: its text and the chars before and after the cursor.
+struct LineSpan {
+    std::string text;
+    int before = 0;
+    int after = 0;
 };
 
 // Switches shown in fcitx5's addon settings. Values live in Prism Type's own
@@ -99,6 +107,7 @@ private:
     void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
     void deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
+    void deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;
