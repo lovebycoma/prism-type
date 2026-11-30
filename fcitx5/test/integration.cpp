@@ -18,6 +18,7 @@
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonloader.h>
+#include <fcitx-config/rawconfig.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputmethodentry.h>
@@ -451,6 +452,15 @@ void run(Instance *instance, const std::string &korean) {
     f.type("GitHubdp ");
     expect("English stem with Korean particle", f.text, "GitHub에 ");
 
+    // Deleting through surrounding text leaves the client's report as it was.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("reported", 8, 8);
+    f.type("dkssud ");
+    expect("surrounding text is restored after deleting", ic->surroundingText().text(),
+           "reported");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+
     // The palette opens in the candidate window when there is text to work on.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
@@ -482,15 +492,39 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("jdpps ");
     expect("Dvorak: English typed in Hangul mode", f.text, "hello ");
+
+    // fcitx5's addon settings turn Prism Type off and on.
+    group.inputMethodList()[0] = InputMethodGroupItem("keyboard-us");
+    instance->inputMethodManager().setGroup(group);
+    f.latin = nullptr;
+    auto *addon = instance->addonManager().addon("prismtype");
+    RawConfig off;
+    addon->getConfig()->save(off);
+    off.setValueByPath("Enabled", "False");
+    addon->setConfig(off);
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("switching Prism Type off in fcitx5 stops conversion", f.text, "dkssud ");
+    RawConfig on;
+    addon->getConfig()->save(on);
+    expect("the switch reads back from Prism Type's config", on.valueByPath("Enabled") ? *on.valueByPath("Enabled") : "", "False");
+    on.setValueByPath("Enabled", "True");
+    addon->setConfig(on);
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("switching it back on converts again", f.text, "안녕 ");
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
     const std::string korean = argc > 1 ? argv[1] : "";
-    // Learned words from earlier runs would change the results.
+    // Learned words and settings from earlier runs would change the results.
     if (const char *data = std::getenv("XDG_DATA_HOME")) {
         std::filesystem::remove_all(std::filesystem::path(data) / "prism-type");
+    }
+    if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && korean != "inline") {
+        std::filesystem::remove_all(std::filesystem::path(config) / "prism-type");
     }
     // fcitx5-hangul reads its layout from the private config dir set by the test.
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {

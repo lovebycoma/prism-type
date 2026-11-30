@@ -192,6 +192,29 @@ PrismType::~PrismType() {
     prism_engine_free(engine_);
 }
 
+const Configuration *PrismType::getConfig() const {
+    if (!config_) {
+        config_ = std::make_unique<PrismTypeConfig>(prism_engine_gui_path(engine_));
+    }
+    bool enabled = true;
+    bool conversion = true;
+    bool assistant = true;
+    prism_engine_reload_if_changed(engine_);
+    prism_engine_switches(engine_, &enabled, &conversion, &assistant);
+    config_->enabled.setValue(enabled);
+    config_->conversion.setValue(conversion);
+    config_->assistant.setValue(assistant);
+    return config_.get();
+}
+
+void PrismType::setConfig(const RawConfig &raw) {
+    getConfig();
+    config_->load(raw, true);
+    prism_engine_set_switches(engine_, *config_->enabled, *config_->conversion,
+                              *config_->assistant);
+    loadHotkeys();
+}
+
 void PrismType::reloadConfig() {
     prism_engine_reload_if_changed(engine_);
     loadHotkeys();
@@ -287,6 +310,10 @@ int PrismType::modeOf(InputContext *ic) {
 bool PrismType::handleHotkey(KeyEvent &event) {
     const Key &key = event.key();
     auto *ic = event.inputContext();
+    // Leave our own windows their keys, so shortcut fields can record them.
+    if (ic->program() == "prism-type-gui") {
+        return false;
+    }
     for (const auto &[action, keys] : hotkeys_) {
         if (keys.empty() || !key.checkKeyList(keys)) {
             continue;
@@ -296,6 +323,10 @@ bool PrismType::handleHotkey(KeyEvent &event) {
         }
         if (action != "toggle_conversion" &&
             !prism_engine_assistant_active(engine_, ic->program().c_str())) {
+            return false;
+        }
+        if (action.rfind("preset:", 0) == 0 &&
+            !prism_engine_preset_allowed(engine_, ic->program().c_str(), action.c_str() + 7)) {
             return false;
         }
         prism_session_reset(ic->propertyFor(&factory_)->session);
@@ -398,8 +429,26 @@ void PrismType::switchTo(InputContext *ic, uint32_t lang) {
     switching_ = false;
 }
 
-void PrismType::deleteBefore(InputContext *ic, int chars) {
+void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
     if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText)) {
+        // The Wayland frontend turns chars into bytes using the surrounding
+        // text the client last reported, which lags behind fast typing. Show
+        // it exactly the text being deleted, then put the report back.
+        auto &surrounding = ic->surroundingText();
+        if (utf8::length(expect) == static_cast<size_t>(chars)) {
+            const bool valid = surrounding.isValid();
+            const std::string text = surrounding.text();
+            const auto cursor = surrounding.cursor();
+            const auto anchor = surrounding.anchor();
+            surrounding.setText(expect, chars, chars);
+            ic->deleteSurroundingText(-chars, chars);
+            if (valid) {
+                surrounding.setText(text, cursor, anchor);
+            } else {
+                surrounding.invalidate();
+            }
+            return;
+        }
         ic->deleteSurroundingText(-chars, chars);
         return;
     }
@@ -449,7 +498,7 @@ void PrismType::apply(InputContext *ic, State *state, const PrismAction &action)
         remove = static_cast<int>(prism_session_on_screen(state->session));
     }
     if (remove > 0) {
-        deleteBefore(ic, remove);
+        deleteBefore(ic, remove, action.expect ? action.expect : "");
     }
     if (action.kind == PRISM_COMMIT && !text.empty()) {
         commit(ic, state, text);
@@ -571,6 +620,13 @@ void PrismType::startPanel(InputContext *ic, const std::string &preset) {
     inline_ = InlineRun{};
     inline_.ic = ic->watch();
     inline_.pending = std::move(pending);
+    const uint32_t count = prism_engine_preset_count(engine_);
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = prism_engine_preset_name(engine_, i);
+        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), name)) {
+            inline_.presets.emplace_back(name);
+        }
+    }
     if (preset.empty()) {
         inline_.stage = InlineRun::Stage::Palette;
         drawPalette(ic);
@@ -597,10 +653,9 @@ void PrismType::runInline(InputContext *ic, const std::string &preset) {
 
 void PrismType::drawPalette(InputContext *ic) {
     std::vector<Text> rows;
-    const uint32_t count = prism_engine_preset_count(engine_);
-    for (uint32_t i = 0; i < count; i++) {
+    for (size_t i = 0; i < inline_.presets.size(); i++) {
         const std::string label = i < 9 ? std::to_string(i + 1) + "  " : "   ";
-        rows.emplace_back(label + prism_engine_preset_name(engine_, i));
+        rows.emplace_back(label + inline_.presets[i]);
     }
     auto list = std::make_unique<DisplayOnlyCandidateList>();
     list->setContent(std::move(rows));
@@ -707,7 +762,10 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     }
     switch (inline_.stage) {
     case InlineRun::Stage::Palette: {
-        const int count = static_cast<int>(prism_engine_preset_count(engine_));
+        const int count = static_cast<int>(inline_.presets.size());
+        if (count == 0) {
+            break;
+        }
         int pick = -1;
         if (sym == FcitxKey_Up || sym == FcitxKey_Down) {
             inline_.cursor = (inline_.cursor + (sym == FcitxKey_Up ? count - 1 : 1)) % count;
@@ -721,7 +779,8 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
             pick = static_cast<int>(sym - FcitxKey_1);
         }
         if (pick >= 0 && pick < count) {
-            runInline(ic, prism_engine_preset_name(engine_, static_cast<uint32_t>(pick)));
+            const std::string preset = inline_.presets[static_cast<size_t>(pick)];
+            runInline(ic, preset);
             event.filterAndAccept();
             return true;
         }

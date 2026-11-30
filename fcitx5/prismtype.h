@@ -7,6 +7,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <fcitx-config/configuration.h>
+#include <fcitx-config/option.h>
 #include <fcitx-utils/event.h>
 #include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/key.h>
@@ -45,6 +47,20 @@ struct PendingAi {
     std::string result;
 };
 
+// Switches shown in fcitx5's addon settings. Values live in Prism Type's own
+// config file, so fcitx5's config folder stays untouched.
+class PrismTypeConfig : public fcitx::Configuration {
+public:
+    explicit PrismTypeConfig(const std::string &gui)
+        : settings{this, "Settings", "Open Prism Type settings", gui} {}
+    const char *typeName() const override { return "PrismTypeConfig"; }
+
+    fcitx::Option<bool> enabled{this, "Enabled", "Enable Prism Type", true};
+    fcitx::Option<bool> conversion{this, "Conversion", "Auto-conversion", true};
+    fcitx::Option<bool> assistant{this, "Assistant", "Writing assistant", true};
+    fcitx::ExternalOption settings;
+};
+
 // A preset shown in the input method's candidate window.
 struct InlineRun {
     enum class Stage { Hidden, Palette, Running, Result };
@@ -56,6 +72,8 @@ struct InlineRun {
     uint32_t output = 0;
     bool failed = false;
     PendingAi pending;
+    // Presets the program's profile offers, as the palette lists them.
+    std::vector<std::string> presets;
 };
 
 class PrismType : public fcitx::AddonInstance {
@@ -64,6 +82,8 @@ public:
     ~PrismType() override;
 
     void reloadConfig() override;
+    const fcitx::Configuration *getConfig() const override;
+    void setConfig(const fcitx::RawConfig &raw) override;
 
 private:
     static constexpr int kInactive = -1;
@@ -75,7 +95,7 @@ private:
     bool isLanguageKey(const fcitx::Key &key) const;
     void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
-    void deleteBefore(fcitx::InputContext *ic, int chars);
+    void deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;
@@ -107,6 +127,7 @@ private:
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;
+    mutable std::unique_ptr<PrismTypeConfig> config_;
     // Input method names by PRISM_* language.
     std::string ims_[3];
     uint32_t langs_ = 0;

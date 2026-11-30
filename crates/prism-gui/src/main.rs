@@ -1,8 +1,11 @@
 mod fonts;
+mod i18n;
+mod keys;
 mod popup;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;
+mod theme;
 mod worker;
 
 use std::io::{IsTerminal, Read};
@@ -61,6 +64,7 @@ fn main() {
         }
         let decision = Arc::new(Mutex::new(None));
         let config = prism_config::Config::load_or_default();
+        i18n::init(&config.ui_language);
         let japanese = japanese_first(&config);
         let app = popup::Popup::new(
             config,
@@ -75,6 +79,7 @@ fn main() {
             options("prism-type-popup", [580.0, 380.0], true),
             Box::new(move |cc| {
                 fonts::install(&cc.egui_ctx, japanese);
+                theme::install(&cc.egui_ctx);
                 Ok(boxed(app))
             }),
         );
@@ -91,12 +96,15 @@ fn main() {
         );
         return;
     } else {
-        let japanese = japanese_first(&prism_config::Config::load_or_default());
+        let config = prism_config::Config::load_or_default();
+        i18n::init(&config.ui_language);
+        let japanese = japanese_first(&config);
         eframe::run_native(
             "Prism Type",
             options("prism-type", [780.0, 640.0], false),
             Box::new(move |cc| {
                 fonts::install(&cc.egui_ctx, japanese);
+                theme::install(&cc.egui_ctx);
                 Ok(boxed(settings::Settings::new()))
             }),
         )

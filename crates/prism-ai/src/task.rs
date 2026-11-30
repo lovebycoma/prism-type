@@ -120,6 +120,9 @@ pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, 
         (preset.prompt.clone(), preset.output)
     };
     let mut system = a.system_prompt.trim().to_string();
+    if a.structured_output {
+        system.push_str(r#" Reply only with JSON of the form {"result": "..."}."#);
+    }
     let terms: Vec<&str> = a
         .dictionary
         .iter()
@@ -135,9 +138,79 @@ pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, 
             user: render(&template, &values),
             temperature: a.temperature,
             max_tokens: a.max_output_tokens,
+            structured: a.structured_output,
         },
         output,
     ))
+}
+
+/// The `result` field of a structured reply. Falls back to `None` for models
+/// that ignored the format.
+pub fn structured_result(raw: &str) -> Option<String> {
+    let start = raw.find('{')?;
+    let end = raw.rfind('}')?;
+    let value: serde_json::Value = serde_json::from_str(raw.get(start..=end)?).ok()?;
+    value["result"].as_str().map(str::to_string)
+}
+
+/// Decodes as much of the `result` string as has streamed in so far.
+pub fn partial_result(raw: &str) -> String {
+    let Some(key) = raw.find("\"result\"") else {
+        return String::new();
+    };
+    let rest = raw[key + 8..].trim_start();
+    let Some(rest) = rest.strip_prefix(':') else {
+        return String::new();
+    };
+    let Some(body) = rest.trim_start().strip_prefix('"') else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => {
+                let decoded = match chars.next() {
+                    Some('n') => '\n',
+                    Some('t') => '\t',
+                    Some('r') => '\r',
+                    Some('b') => '\u{8}',
+                    Some('f') => '\u{c}',
+                    Some('u') => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        if hex.len() < 4 {
+                            break;
+                        }
+                        let Ok(code) = u32::from_str_radix(&hex, 16) else {
+                            break;
+                        };
+                        if (0xD800..0xDC00).contains(&code) {
+                            // A surrogate pair: wait until the low half arrives.
+                            let low: String = chars.by_ref().take(6).collect();
+                            let low = low
+                                .strip_prefix("\\u")
+                                .and_then(|h| u32::from_str_radix(h, 16).ok());
+                            match low {
+                                Some(low) if (0xDC00..0xE000).contains(&low) => char::from_u32(
+                                    0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00),
+                                )
+                                .unwrap_or('\u{fffd}'),
+                                _ => break,
+                            }
+                        } else {
+                            char::from_u32(code).unwrap_or('\u{fffd}')
+                        }
+                    }
+                    Some(other) => other,
+                    None => break,
+                };
+                out.push(decoded);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Removes wrappers models sometimes add around the answer.
@@ -270,9 +343,27 @@ pub fn run(
     let started = Instant::now();
     let (prompt, output) = build_prompt(config, req)?;
     let (name, provider) = provider_for(config, req, local_url)?;
-    let raw = provider.complete(&prompt, on_delta)?;
+    let raw = if prompt.structured {
+        // Stream the decoded result, not the JSON around it.
+        let mut shown = 0;
+        let mut raw = String::new();
+        provider.complete(&prompt, &mut |delta| {
+            raw.push_str(delta);
+            let decoded = partial_result(&raw);
+            let fresh: String = decoded.chars().skip(shown).collect();
+            shown += fresh.chars().count();
+            fresh.is_empty() || on_delta(&fresh)
+        })?
+    } else {
+        provider.complete(&prompt, on_delta)?
+    };
+    let text = if prompt.structured {
+        structured_result(&raw).unwrap_or(raw)
+    } else {
+        raw
+    };
     Ok(RunResult {
-        text: clean_output(output, &req.text, &raw),
+        text: clean_output(output, &req.text, &text),
         provider: name,
         model: provider.model,
         elapsed_ms: started.elapsed().as_millis() as u64,
@@ -300,6 +391,20 @@ mod tests {
         );
         assert_eq!(clean_output(r, "teh cat\n", "\"the cat\""), "the cat\n");
         assert_eq!(clean_output(r, "x", "<think>hmm</think>y"), "y");
+    }
+
+    #[test]
+    fn reads_structured_results() {
+        assert_eq!(
+            structured_result(r#"{"result": "I have an apple."}"#).as_deref(),
+            Some("I have an apple.")
+        );
+        assert_eq!(structured_result("plain text"), None);
+        assert_eq!(partial_result(r#"{"result": "Hel"#), "Hel");
+        assert_eq!(partial_result(r#"{"result":"a\nb\u00e9"#), "a\nbé");
+        assert_eq!(partial_result(r#"{"result":"x\"#), "x");
+        assert_eq!(partial_result(r#"{"result":"\ud83d\ude00!"}"#), "😀!");
+        assert_eq!(partial_result(r#"{"res"#), "");
     }
 
     #[test]

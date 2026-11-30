@@ -152,7 +152,7 @@ fn detected_layouts() -> Layouts {
 fn convert(args: &[String]) {
     let config = Config::load_or_default();
     let mut layouts = config
-        .core_settings(detected_layouts(), Default::default())
+        .core_settings(detected_layouts(), Default::default(), &Default::default())
         .layouts;
     let mut rest = Vec::new();
     let mut it = args.iter();

@@ -17,9 +17,10 @@ for fcitx5 on Linux. [한국어](README.ko.md)
 - **Offline first.** Presets run on a local Gemma 4 model through llama.cpp.
   You can also use OpenAI, Claude, Mistral, or Gemini with your own API key;
   pick from the models your account offers.
-- **Use only what you need.** The writing assistant and auto-conversion turn
-  on and off separately. If you write in one language, the writing assistant
-  works without any Korean or Japanese input method.
+- **Use only what you need.** Profiles decide what runs where: the writing
+  assistant, auto-conversion, and which presets, with a different profile (or
+  nothing) per app. Languages without an input method are never loaded, so
+  if you write in one language, the writing assistant works on its own.
 - **Free software** under the MIT license. No telemetry, no account.
 
 Auto-conversion works with any Latin layout (QWERTY, Dvorak, Colemak,
@@ -35,7 +36,7 @@ fcitx5 group, so add the ones you use:
 | --- | --- | --- |
 | English | a keyboard layout such as `keyboard-us` | `fcitx5` |
 | Korean | `hangul` | `fcitx5-hangul` |
-| Japanese | `mozc` or `anthy` (romaji input) | `fcitx5-mozc`, `fcitx5-anthy` |
+| Japanese | `mozc` (romaji input) | `fcitx5-mozc` |
 
 With a single input method, auto-conversion stays off and the writing
 assistant still works.
@@ -94,6 +95,11 @@ requests.
 To use a cloud provider, enter its API key in Settings → Models, press
 **Fetch models**, and pick one. Prism Type sets no default cloud model.
 
+Models must reply in a fixed JSON shape (`{"result": "..."}`) through each
+provider's structured output; llama.cpp enforces it with a grammar. A confused
+model can't add chatter that ends up in your text. Turn **Strict reply
+format** off under Settings → Models for a model that rejects it.
+
 ## Use
 
 | Hotkey | Action |
@@ -131,10 +137,47 @@ window-rule {
 # Hyprland: windowrulev2 = float, class:^(prism-type-popup)$
 ```
 
-Per-program settings live in Settings → Apps. For example, turn
-auto-conversion off in your terminal, or the writing assistant off in a game.
+Settings: run `prism-type-gui` (also in your app menu). The window follows
+your system font and theme, adapts to narrow screens, and speaks Korean when
+your locale is Korean. Shortcuts are set by clicking the field and pressing
+the keys. Prism Type can also be turned off and on from fcitx5's own addon
+settings (fcitx5-configtool → Addons → Prism Type).
 
-Settings and a floating editor: run `prism-type-gui` (also in your app menu).
+### Profiles and apps
+
+A profile is a set of behavior settings: auto-conversion and how it works
+(mid-word, Enter, code, undo key, snippets), the writing assistant, and which
+presets it offers. One profile applies everywhere; Settings → Apps gives
+matching programs another profile or turns Prism Type off there. Program
+patterns are regular expressions over the name fcitx5 reports:
+
+```toml
+profile = "Default"
+
+[[profiles]]
+name = "Default"
+
+[[profiles]]
+name = "Code"
+conversion = false
+presets = ["Explain", "Translate"]
+
+[[apps]]
+program = "code|codium|.*terminal.*"
+profile = "Code"
+
+[[apps]]
+program = "steam_app_.*"
+profile = "off"
+```
+
+### Learned words
+
+When a word reads well in two languages, add it under Settings →
+Auto-conversion → Learned words with the language it should end up in, such as
+`뜸` → Korean or `github` → English. It wins over the dictionaries, but the
+words around it still count: after a clearly Korean word, Korean wins, and a
+clearly English next word flips it back.
 
 ### Presets
 

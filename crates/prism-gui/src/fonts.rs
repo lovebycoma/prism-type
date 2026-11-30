@@ -1,4 +1,6 @@
-//! Adds system fonts with Hangul and Japanese glyphs, found through fontconfig.
+//! Uses the system's fonts through fontconfig: its default sans-serif and
+//! monospace faces first, then faces with Hangul and Japanese glyphs, then
+//! egui's built-in fonts for symbols.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -6,13 +8,9 @@ use std::sync::Arc;
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 
-fn find_font(lang: &str) -> Option<(PathBuf, u32)> {
+fn find_font(pattern: &str) -> Option<(PathBuf, u32)> {
     let out = Command::new("fc-match")
-        .args([
-            "-f",
-            "%{file}\n%{index}",
-            &format!("sans-serif:lang={lang}"),
-        ])
+        .args(["-f", "%{file}\n%{index}", pattern])
         .output()
         .ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -28,29 +26,65 @@ fn find_font(lang: &str) -> Option<(PathBuf, u32)> {
 /// `japanese_first` prefers Japanese glyph shapes for shared characters.
 pub fn install(ctx: &egui::Context, japanese_first: bool) {
     let mut fonts = FontDefinitions::default();
-    let langs = if japanese_first {
-        ["ja", "ko"]
+    let cjk = if japanese_first {
+        ["sans-serif:lang=ja", "sans-serif:lang=ko"]
     } else {
-        ["ko", "ja"]
+        ["sans-serif:lang=ko", "sans-serif:lang=ja"]
     };
-    let mut seen = Vec::new();
-    for lang in langs {
-        let Some(found) = find_font(lang) else {
-            continue;
+    let mut seen: Vec<(PathBuf, u32)> = Vec::new();
+    let mut add = |fonts: &mut FontDefinitions, pattern: &str, families: &[FontFamily]| {
+        let Some(found) = find_font(pattern) else {
+            return;
         };
-        if seen.contains(&found) {
-            continue;
+        let name = format!("{}#{}", found.0.display(), found.1);
+        if !seen.contains(&found) {
+            let Ok(bytes) = std::fs::read(&found.0) else {
+                return;
+            };
+            let mut data = FontData::from_owned(bytes);
+            data.index = found.1;
+            fonts.font_data.insert(name.clone(), Arc::new(data));
+            seen.push(found);
         }
-        let Ok(bytes) = std::fs::read(&found.0) else {
-            continue;
-        };
-        let mut data = FontData::from_owned(bytes);
-        data.index = found.1;
-        fonts.font_data.insert(lang.into(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            fonts.families.entry(family).or_default().push(lang.into());
+        for family in families {
+            let list = fonts.families.entry(family.clone()).or_default();
+            if !list.contains(&name) {
+                list.push(name.clone());
+            }
         }
-        seen.push(found);
+    };
+    // System faces go in front of egui's own; CJK faces follow them.
+    let builtin_sans = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let builtin_mono = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(FontFamily::Proportional, Vec::new());
+    fonts.families.insert(FontFamily::Monospace, Vec::new());
+    add(&mut fonts, "sans-serif", &[FontFamily::Proportional]);
+    add(&mut fonts, "monospace", &[FontFamily::Monospace]);
+    for pattern in cjk {
+        add(
+            &mut fonts,
+            pattern,
+            &[FontFamily::Proportional, FontFamily::Monospace],
+        );
+    }
+    for (family, builtin) in [
+        (FontFamily::Proportional, builtin_sans),
+        (FontFamily::Monospace, builtin_mono),
+    ] {
+        let list = fonts.families.entry(family).or_default();
+        for name in builtin {
+            if !list.contains(&name) {
+                list.push(name);
+            }
+        }
     }
     ctx.set_fonts(fonts);
 }
