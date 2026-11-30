@@ -9,7 +9,8 @@ from OpenSubtitles 2018 (http://opus.nlpl.eu/OpenSubtitles2018.php).
 
 Licensed under Creative Commons Attribution-ShareAlike 4.0 International
 (https://creativecommons.org/licenses/by-sa/4.0/). Changes: kept only words
-made of lowercase ASCII letters (en) or Hangul syllables (ko).
+made of lowercase ASCII letters (en) or Hangul syllables (ko), and for ko the
+100,000 most frequent such words of the full list.
 
 data/dict/ja.txt
 ----------------

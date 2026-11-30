@@ -302,9 +302,13 @@ impl Session {
             h.kana_pending = false;
             return;
         }
-        // A romaji input method commits earlier text, never the current word.
-        if self.start_lang.is_some_and(|l| l != Lang::Kana) {
-            self.screen.push_str(text);
+        // Only Hangul is composed by the engine; Latin letters are counted from
+        // the keys, and a romaji engine commits earlier text, never this word.
+        // Some frontends also deliver unused keys such as Space as late commits,
+        // which belong to no word.
+        if self.start_lang == Some(Lang::Hangul) {
+            self.screen
+                .extend(text.chars().filter(|&c| crate::hangul::is_hangul(c)));
         }
     }
 
@@ -504,7 +508,7 @@ impl Session {
             && !self.locked
             && (ch != '\n' || settings.convert_on_enter);
         let mut user = None;
-        let judgement = if !convertible {
+        let mut judgement = if !convertible {
             None
         } else if self.snippet {
             settings
@@ -522,6 +526,20 @@ impl Session {
                 .filter(|j| !settings.never_convert.contains(&j.text))
                 .map(|j| (j.text, j.lang))
         };
+        // A word that reads well in two languages follows the previous word.
+        if judgement.is_none()
+            && user.is_none()
+            && convertible
+            && !self.snippet
+            && !is_excluded(&self.keys, settings, learned)
+            && let Some(prev) = self.prev_lang
+            && prev != lang
+            && prev != Lang::Kana
+            && let Some(alt) = detector(settings).alternative(&self.keys, lang)
+            && alt.lang == prev
+        {
+            judgement = Some((alt.text, alt.lang));
+        }
         let attached = CODE_PUNCTUATION.contains(ch);
         // A word converted mid-word is locked but can still decide the held word.
         let fixable = !self.keys.is_empty() && !self.dirty && !self.code && !self.snippet;
@@ -757,6 +775,9 @@ impl Session {
     /// conversion that just happened, if any.
     pub fn undo(&mut self, settings: &Settings) -> Option<Action> {
         let last = self.last.take()?;
+        // An undo says the words around it are not a guide.
+        self.prev_lang = None;
+        self.held = None;
         self.pending = Some(Pending::Undo {
             keys: last.keys.clone(),
         });
@@ -1055,6 +1076,23 @@ mod flow_tests {
     }
 
     #[test]
+    fn late_commits_of_other_keys_do_not_count() {
+        let mut s = Session::new();
+        let settings = Settings::default();
+        let learned = Learned::default();
+        s.key('R', Lang::Hangul, &settings, &learned);
+        // The previous Space arrives as a commit after the next word started.
+        s.committed(" ");
+        s.key('e', Lang::Hangul, &settings, &learned);
+        s.committed("ㄲ");
+        assert_eq!(s.screen(), "ㄲ");
+        let mut latin = Session::new();
+        latin.key('a', Lang::Latin, &settings, &learned);
+        latin.committed("a");
+        assert_eq!(latin.screen(), "a");
+    }
+
+    #[test]
     fn kana_commits_do_not_count_as_the_word() {
         let mut s = Session::new();
         let settings = Settings {
@@ -1161,5 +1199,34 @@ mod flow_tests {
         let last = actions.last().expect("fix");
         assert_eq!(last.text, "해 사랑해");
         assert_eq!(last.expect, "go ");
+    }
+
+    #[test]
+    fn next_word_decides_an_unknown_word() {
+        let mut s = Session::new();
+        let settings = Settings::default();
+        let actions = type_keys(&mut s, "roQkrcla dkssud ", Lang::Latin, &settings);
+        let last = actions.last().expect("fix");
+        assert_eq!(last.text, "개빡침 안녕", "{actions:?}");
+    }
+
+    #[test]
+    fn previous_word_decides_an_ambiguous_word() {
+        let settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        // After a clearly Korean word, `so` typed in Latin mode means 내.
+        let mut s = Session::new();
+        let mut actions = type_keys(&mut s, "dkssud ", Lang::Latin, &settings);
+        actions.extend(type_keys(&mut s, "so ", Lang::Latin, &settings));
+        assert_eq!(
+            actions.last().map(|a| a.text.as_str()),
+            Some("내"),
+            "{actions:?}"
+        );
+        // Alone, it stays English.
+        let mut s = Session::new();
+        assert!(type_keys(&mut s, "so ", Lang::Latin, &settings).is_empty());
     }
 }

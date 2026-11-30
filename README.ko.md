@@ -145,22 +145,30 @@ window-rule {
 
 ### 프로필과 앱별 설정
 
-프로필은 동작 설정의 묶음입니다. 자동 변환 여부와 방식(단어 중간 변환,
-Enter, 코드 보호, 되돌리기 키, 스니펫), 글쓰기 도우미 여부, 쓸 프리셋을
-정합니다. 전체에 프로필 하나를 쓰고, 설정 → 앱별 설정에서 일치하는
-프로그램에 다른 프로필을 주거나 Prism Type을 끕니다. 프로그램은 fcitx5가
-알려 주는 이름을 정규 표현식으로 비교합니다.
+Prism Type이 하는 일은 모두 프로필 안에 있습니다. 자동 변환과 글쓰기 도우미를
+쓸지, 그 프로필의 프리셋과 모델, 모든 자동 변환 설정(자판, 학습한 단어,
+스니펫)을 프로필마다 정합니다. 설정 창 사이드바에서 프로필을 고르면 기능,
+프리셋, 모델, 자동 변환이 하위 메뉴로 열립니다. 기본 프로필(★)이 전체에
+적용되고, 설정 → 앱별 설정에서 일치하는 프로그램에 다른 프로필을 주거나
+Prism Type을 끕니다. API 키와 내려받은 모델은 모든 프로필이 함께 씁니다.
+프로그램은 fcitx5가 알려 주는 이름을 정규 표현식으로 비교합니다.
 
 ```toml
-profile = "Default"
+profile = "Default"            # the default profile
 
 [[profiles]]
 name = "Default"
 
 [[profiles]]
 name = "Code"
-conversion = false
-presets = ["Explain", "Translate"]
+[profiles.conversion]
+enabled = false
+[profiles.assistant]
+default_route = "anthropic"
+[[profiles.presets]]
+name = "Explain"
+prompt = "Explain this code briefly.\n\n{{text}}"
+output = "answer"
 
 [[apps]]
 program = "code|codium|.*terminal.*"
@@ -173,7 +181,7 @@ profile = "off"
 
 ### 학습한 단어
 
-두 언어로 모두 읽히는 단어는 설정 → 자동 변환 → 학습한 단어에 최종 언어와
+두 언어로 모두 읽히는 단어는 프로필의 자동 변환 → 학습한 단어에 최종 언어와
 함께 추가하세요. 예: `뜸` → 한국어, `github` → 영어. 사전보다 우선하지만
 앞뒤 단어도 봅니다. 앞 단어가 분명한 한국어면 한국어를, 다음 단어가 분명한
 영어면 다시 영어로 바꿉니다.
@@ -187,15 +195,15 @@ profile = "off"
 | --- | --- |
 | `{{text}}` | 선택한 글. 없으면 프롬프트 끝에 붙입니다. |
 | `{{language}}` | 글의 언어(문자로 추측) |
-| `{{your_language}}` | 내 언어(설정 → Presets, `auto`는 시스템 로캘을 따름) |
+| `{{your_language}}` | 내 언어(프로필의 프리셋 페이지, `auto`는 시스템 로캘을 따름) |
 | `{{target_language}}` | 내 언어. 글이 이미 내 언어면 "번역할 언어" |
 
 결과는 하나씩 고를 수 있는 변경 사항, 고칠 수 있는 대체 글, 읽기 전용 답변
-중 하나로 보여 줍니다. 프리셋은 `~/.config/prism-type/config.toml`에
-저장됩니다.
+중 하나로 보여 줍니다. 프리셋은 프로필마다 따로
+`~/.config/prism-type/config.toml`에 저장됩니다.
 
 ```toml
-[[presets]]
+[[profiles.presets]]          # [[profiles]] 항목 안에 씁니다
 name = "존댓말"
 prompt = "다음 글을 공손한 존댓말로 바꿔 주세요. 결과만 답하세요.\n\n{{text}}"
 output = "replace"          # diff, replace, answer 중 하나
@@ -206,7 +214,7 @@ route = "anthropic"         # 제공자[:모델], 비우면 기본 모델
 ### 터미널
 
 ```sh
-prism-type presets
+prism-type presets --profile Code
 echo "I has a apple" | prism-type grammar
 prism-type translate "오늘 회의는 3시에 시작합니다"
 prism-type run formal < draft.txt

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, Key, RichText, Sense, Stroke, TextFormat, text::LayoutJob};
 use prism_ai::{RunResult, TaskRequest};
-use prism_config::{Config, Output};
+use prism_config::{Output, Profile};
 
 use crate::i18n::t;
 use crate::worker::Job;
@@ -13,6 +13,7 @@ use prism_diff::{self as diff, Piece};
 
 /// Runs a preset and shows its result. Shared by the popup and the Write tab.
 pub struct Runner {
+    profile: String,
     pub preset: String,
     output: Output,
     pub job: Option<Job>,
@@ -26,9 +27,10 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub fn new(preset: &str, config: &Config) -> Self {
-        let found = config.preset(preset);
+    pub fn new(preset: &str, profile: &Profile) -> Self {
+        let found = profile.preset(preset);
         Runner {
+            profile: profile.name.clone(),
             preset: found.map(|p| p.name.clone()).unwrap_or_default(),
             output: found.map(|p| p.output).unwrap_or_default(),
             job: None,
@@ -53,6 +55,7 @@ impl Runner {
         self.explanation_text.clear();
         self.error = None;
         let request = TaskRequest {
+            profile: Some(self.profile.clone()),
             preset: self.preset.clone(),
             text: text.to_string(),
             ..Default::default()
@@ -76,6 +79,7 @@ impl Runner {
 
     pub fn explain_changes(&mut self, ctx: &egui::Context) {
         let request = TaskRequest {
+            profile: Some(self.profile.clone()),
             preset: self.preset.clone(),
             text: self.output(),
             original: Some(self.source_text.clone()),
@@ -141,10 +145,10 @@ impl Runner {
     }
 
     /// Preset picker. Returns true when the user picked another preset.
-    pub fn preset_bar(&mut self, ui: &mut egui::Ui, config: &Config, numbered: bool) -> bool {
+    pub fn preset_bar(&mut self, ui: &mut egui::Ui, profile: &Profile, numbered: bool) -> bool {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
-            for (i, p) in config.presets.iter().enumerate() {
+            for (i, p) in profile.presets.iter().enumerate() {
                 let label = if numbered && i < 9 {
                     format!("{}  {}", p.name, i + 1)
                 } else {
@@ -157,7 +161,7 @@ impl Runner {
                 if button.clicked() && self.preset != p.name {
                     *self = Runner {
                         source_text: std::mem::take(&mut self.source_text),
-                        ..Runner::new(&p.name, config)
+                        ..Runner::new(&p.name, profile)
                     };
                     changed = true;
                 }
@@ -289,7 +293,7 @@ fn diff_view(ui: &mut egui::Ui, pieces: &mut [Piece]) {
 }
 
 pub struct Popup {
-    config: Config,
+    profile: Profile,
     runner: Runner,
     input: String,
     editable: bool,
@@ -299,14 +303,14 @@ pub struct Popup {
 
 impl Popup {
     pub fn new(
-        config: Config,
+        profile: Profile,
         preset: &str,
         source: &str,
         text: String,
         result: Option<String>,
         decision: Arc<Mutex<Option<String>>>,
     ) -> Self {
-        let mut runner = Runner::new(preset, &config);
+        let mut runner = Runner::new(preset, &profile);
         let started = match &result {
             Some(r) => {
                 runner.show_result(&text, r);
@@ -316,7 +320,7 @@ impl Popup {
         };
         Popup {
             runner,
-            config,
+            profile,
             editable: source == "none" || text.trim().is_empty(),
             input: text,
             decision,
@@ -344,7 +348,7 @@ impl eframe::App for Popup {
             self.runner.start(&self.input, &ctx);
         }
 
-        let presets = self.config.presets.len().min(9);
+        let presets = self.profile.presets.len().min(9);
         let (escape, apply_key, copy_key, explain_key, retry_key, number) = ctx.input(|i| {
             let number = (1..=presets).find(|n| {
                 let key = Key::from_name(&n.to_string()).unwrap_or(Key::Num1);
@@ -363,14 +367,14 @@ impl eframe::App for Popup {
             self.finish(&ctx, false);
         }
         if let Some(n) = number {
-            let name = self.config.presets[n - 1].name.clone();
-            self.runner = Runner::new(&name, &self.config);
+            let name = self.profile.presets[n - 1].name.clone();
+            self.runner = Runner::new(&name, &self.profile);
             self.runner.start(&self.input, &ctx);
         }
 
         egui::Panel::top("presets").show(ui, |ui| {
             ui.add_space(4.0);
-            if self.runner.preset_bar(ui, &self.config, true) {
+            if self.runner.preset_bar(ui, &self.profile, true) {
                 self.runner.start(&self.input, &ctx);
             }
             ui.add_space(2.0);

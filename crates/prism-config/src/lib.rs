@@ -17,61 +17,54 @@ pub struct Config {
     pub enabled: bool,
     /// Language of the settings window: `auto` follows the locale, or `en`, `ko`.
     pub ui_language: String,
-    pub assistant: Assistant,
-    pub conversion: Conversion,
-    pub snippets: Snippets,
-    pub providers: Providers,
     /// The profile used everywhere unless an app rule picks another.
     pub profile: String,
-    /// Writing presets: a prompt template, how to show the result, and a hotkey.
-    pub presets: Vec<Preset>,
-    /// Named sets of behavior settings. Apps can each use a different one.
+    /// The background service exits after this many idle minutes. 0 keeps it running.
+    pub idle_exit_minutes: u64,
+    /// API keys and local models, shared by every profile.
+    pub providers: Providers,
+    /// Everything Prism Type does lives in a profile. Apps can each use a different one.
     pub profiles: Vec<Profile>,
     /// Programs that use another profile, or none.
     pub apps: Vec<AppRule>,
 }
 
-/// What Prism Type does in a program: which features run and how.
+/// What Prism Type does in a program, and how.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Profile {
     pub name: String,
-    /// Auto-conversion.
-    pub conversion: bool,
-    pub midword: bool,
-    pub midword_min_keys: usize,
-    pub convert_on_enter: bool,
-    pub protect_code: bool,
-    pub undo_with_language_key: bool,
-    pub snippets: bool,
-    /// The writing assistant.
-    pub assistant: bool,
-    /// Writing presets offered here. Empty offers all of them.
-    pub presets: Vec<String>,
+    pub conversion: Conversion,
+    pub assistant: Assistant,
+    /// Writing presets: a prompt template, how to show the result, and a hotkey.
+    pub presets: Vec<Preset>,
 }
 
 impl Default for Profile {
     fn default() -> Self {
         Profile {
             name: "Default".into(),
-            conversion: true,
-            midword: true,
-            midword_min_keys: 3,
-            convert_on_enter: true,
-            protect_code: true,
-            undo_with_language_key: true,
-            snippets: true,
-            assistant: true,
-            presets: Vec::new(),
+            conversion: Conversion::default(),
+            assistant: Assistant::default(),
+            presets: default_presets(),
         }
     }
 }
 
 impl Profile {
-    pub fn offers(&self, preset: &str) -> bool {
-        self.assistant
-            && (self.presets.is_empty()
-                || self.presets.iter().any(|p| p.eq_ignore_ascii_case(preset)))
+    pub fn preset(&self, name: &str) -> Option<&Preset> {
+        self.presets
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The route a preset uses.
+    pub fn route_for(&self, preset: Option<&Preset>) -> String {
+        preset
+            .map(|p| p.route.trim())
+            .filter(|r| !r.is_empty())
+            .unwrap_or(self.assistant.default_route.trim())
+            .to_string()
     }
 }
 
@@ -91,6 +84,7 @@ pub struct AppRule {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Assistant {
+    pub enabled: bool,
     /// Opens the popup with every preset, in fcitx5 key syntax.
     pub palette_hotkey: String,
     /// Where presets show their results.
@@ -114,30 +108,36 @@ pub struct Assistant {
     /// Ask models for `{"result": "..."}` through structured output, so a
     /// confused model can't reply with chatter. Turn off for models without it.
     pub structured_output: bool,
-    /// The daemon exits after this many idle minutes. 0 keeps it running.
-    pub idle_exit_minutes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Conversion {
+    pub enabled: bool,
     /// Pauses and resumes conversion, in fcitx5 key syntax.
     pub toggle_hotkey: String,
     /// `auto` follows the active fcitx5 keyboard, or a layout id such as `dvorak`.
     pub latin_layout: String,
     /// `auto` follows fcitx5-hangul, or a layout id such as `sebeolsik-390`.
     pub korean_layout: String,
+    pub midword: bool,
+    pub midword_min_keys: usize,
+    pub convert_on_enter: bool,
+    pub protect_code: bool,
+    pub undo_with_language_key: bool,
     pub learn_after_reverts: u32,
     /// Keys or words that are never converted.
     pub never_convert: Vec<String>,
     /// Words with the language they should end up in: `en`, `ko`, or `ja`.
     /// They win over the dictionaries, but not over clear context.
     pub words: BTreeMap<String, String>,
+    pub snippets: Snippets,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Snippets {
+    pub enabled: bool,
     pub prefix: String,
     pub items: BTreeMap<String, String>,
 }
@@ -278,6 +278,7 @@ pub fn app_pattern_error(pattern: &str) -> Option<String> {
 impl Default for Assistant {
     fn default() -> Self {
         Assistant {
+            enabled: true,
             palette_hotkey: "Control+Alt+space".into(),
             popup: Popup::Panel,
             default_route: "local".into(),
@@ -297,7 +298,6 @@ impl Default for Assistant {
             max_output_tokens: 2048,
             max_input_chars: 12_000,
             structured_output: true,
-            idle_exit_minutes: 30,
         }
     }
 }
@@ -305,12 +305,19 @@ impl Default for Assistant {
 impl Default for Conversion {
     fn default() -> Self {
         Conversion {
+            enabled: true,
             toggle_hotkey: "Control+Alt+w".into(),
             latin_layout: "auto".into(),
             korean_layout: "auto".into(),
+            midword: true,
+            midword_min_keys: 3,
+            convert_on_enter: true,
+            protect_code: true,
+            undo_with_language_key: true,
             learn_after_reverts: 3,
             never_convert: Vec::new(),
             words: BTreeMap::new(),
+            snippets: Snippets::default(),
         }
     }
 }
@@ -318,6 +325,7 @@ impl Default for Conversion {
 impl Default for Snippets {
     fn default() -> Self {
         Snippets {
+            enabled: true,
             prefix: ";".into(),
             items: BTreeMap::new(),
         }
@@ -465,12 +473,9 @@ impl Default for Config {
         Config {
             enabled: true,
             ui_language: "auto".into(),
-            assistant: Assistant::default(),
-            conversion: Conversion::default(),
-            snippets: Snippets::default(),
-            providers: Providers::default(),
             profile: "Default".into(),
-            presets: default_presets(),
+            idle_exit_minutes: 30,
+            providers: Providers::default(),
             profiles: vec![Profile::default()],
             apps: Vec::new(),
         }
@@ -589,12 +594,6 @@ impl Assistant {
 }
 
 impl Config {
-    pub fn preset(&self, name: &str) -> Option<&Preset> {
-        self.presets
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
-    }
-
     /// Index of the profile named `name`, falling back to the first profile.
     pub fn profile_index(&self, name: &str) -> Option<usize> {
         if self.profiles.is_empty() {
@@ -634,26 +633,35 @@ impl Config {
 
     /// True when some program could use the feature.
     pub fn conversion_anywhere(&self) -> bool {
-        self.reachable_profiles().any(|p| p.conversion)
+        self.reachable_profiles().any(|p| p.conversion.enabled)
     }
 
     pub fn assistant_anywhere(&self) -> bool {
-        self.reachable_profiles().any(|p| p.assistant)
+        self.reachable_profiles().any(|p| p.assistant.enabled)
     }
 
-    /// The global profile, which fcitx5's addon settings and the first page edit.
+    /// The profile used everywhere without an app rule.
+    pub fn global_profile(&self) -> Profile {
+        self.profile_index(&self.profile)
+            .and_then(|i| self.profiles.get(i))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn global_profile_mut(&mut self) -> Option<&mut Profile> {
         let i = self.profile_index(&self.profile.clone())?;
         self.profiles.get_mut(i)
     }
 
-    /// The route a preset uses.
-    pub fn route_for(&self, preset: Option<&Preset>) -> String {
-        preset
-            .map(|p| p.route.trim())
-            .filter(|r| !r.is_empty())
-            .unwrap_or(self.assistant.default_route.trim())
-            .to_string()
+    /// The profile named `name`, or the global one when it is `None` or unknown.
+    pub fn profile_named(&self, name: Option<&str>) -> Profile {
+        name.and_then(|n| {
+            self.profiles
+                .iter()
+                .find(|p| p.name.trim().eq_ignore_ascii_case(n.trim()))
+        })
+        .cloned()
+        .unwrap_or_else(|| self.global_profile())
     }
 }
 
@@ -683,26 +691,25 @@ impl Config {
         write_private(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Builds engine settings. `auto` layouts fall back to `detected`.
+    /// Builds engine settings for a profile. `auto` layouts fall back to `detected`.
     pub fn core_settings(
-        &self,
         detected: Layouts,
         langs: Langs,
         profile: &Profile,
     ) -> prism_core::Settings {
-        let c = &self.conversion;
+        let c = &profile.conversion;
         let layouts = Layouts {
             latin: LatinLayout::from_id(&c.latin_layout).unwrap_or(detected.latin),
             korean: KoreanLayout::from_id(&c.korean_layout).unwrap_or(detected.korean),
         };
         prism_core::Settings {
-            enabled: profile.conversion,
+            enabled: c.enabled,
             layouts,
             langs,
-            midword: profile.midword,
-            midword_min_keys: profile.midword_min_keys.max(2),
-            convert_on_enter: profile.convert_on_enter,
-            protect_code: profile.protect_code,
+            midword: c.midword,
+            midword_min_keys: c.midword_min_keys.max(2),
+            convert_on_enter: c.convert_on_enter,
+            protect_code: c.protect_code,
             learn_after_reverts: c.learn_after_reverts.max(1),
             never_convert: c.never_convert.iter().cloned().collect(),
             words: c
@@ -711,13 +718,13 @@ impl Config {
                 .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
                 .filter(|(word, _)| !word.is_empty())
                 .collect(),
-            snippet_prefix: if profile.snippets {
-                self.snippets.prefix.chars().next()
+            snippet_prefix: if c.snippets.enabled {
+                c.snippets.prefix.chars().next()
             } else {
                 None
             },
-            snippets: if profile.snippets {
-                self.snippets.items.clone().into_iter().collect()
+            snippets: if c.snippets.enabled {
+                c.snippets.items.clone().into_iter().collect()
             } else {
                 Default::default()
             },
@@ -821,25 +828,29 @@ mod tests {
 
     #[test]
     fn partial_files_use_defaults() {
-        let config: Config =
-            toml::from_str("[assistant]\ndefault_route = \"openai:some-model\"\n").unwrap();
+        let config: Config = toml::from_str(
+            "[[profiles]]\nname = \"Default\"\n[profiles.assistant]\ndefault_route = \"openai:some-model\"\n",
+        )
+        .unwrap();
+        let p = config.global_profile();
         assert_eq!(
-            split_route(&config.route_for(config.preset("grammar"))),
+            split_route(&p.route_for(p.preset("grammar"))),
             ("openai".into(), Some("some-model".into()))
         );
-        assert!(config.profiles[0].conversion);
-        assert_eq!(config.presets.len(), default_presets().len());
+        assert!(p.conversion.enabled);
+        assert_eq!(p.presets.len(), default_presets().len());
     }
 
     #[test]
     fn presets_parse_with_optional_fields() {
         let config: Config = toml::from_str(
-            "[[presets]]\nname = \"Pirate\"\nprompt = \"Talk like a pirate: {{text}}\"\n",
+            "[[profiles]]\nname = \"A\"\n[[profiles.presets]]\nname = \"Pirate\"\nprompt = \"Talk like a pirate: {{text}}\"\n",
         )
         .unwrap();
-        assert_eq!(config.presets.len(), 1);
-        assert_eq!(config.presets[0].output, Output::Replace);
-        assert!(config.presets[0].hotkey.is_empty());
+        let p = &config.profiles[0];
+        assert_eq!(p.presets.len(), 1);
+        assert_eq!(p.presets[0].output, Output::Replace);
+        assert!(p.presets[0].hotkey.is_empty());
     }
 
     #[test]
@@ -863,7 +874,7 @@ mod tests {
         let config: Config = toml::from_str(
             "profile = \"Writing\"\n\
              [[profiles]]\nname = \"Writing\"\n\
-             [[profiles]]\nname = \"Code\"\nconversion = false\npresets = [\"Explain\"]\n\
+             [[profiles]]\nname = \"Code\"\n[profiles.conversion]\nenabled = false\n\
              [[apps]]\nprogram = \"code|codium\"\nprofile = \"Code\"\n\
              [[apps]]\nprogram = \"org\\\\.gnome\\\\..*\"\nprofile = \"off\"\n\
              [[apps]]\nprogram = \"c++(\"\nprofile = \"Code\"\n",
@@ -875,10 +886,24 @@ mod tests {
         assert_eq!(config.profile_for(&apps, ""), Some(0));
         assert_eq!(config.profile_for(&apps, "org.gnome.TextEditor"), None);
         assert_eq!(config.profile_for(&apps, "c++("), Some(1));
-        let code = &config.profiles[1];
-        assert!(!code.conversion);
-        assert!(code.offers("explain") && !code.offers("Grammar"));
+        assert!(!config.profiles[1].conversion.enabled);
         assert!(config.conversion_anywhere());
         assert!(app_pattern_error("c++(").is_some());
+    }
+
+    #[test]
+    fn profiles_round_trip_with_their_presets() {
+        let mut config = Config::default();
+        let mut code = Profile {
+            name: "Code".into(),
+            ..Profile::default()
+        };
+        code.presets.truncate(2);
+        code.conversion.words.insert("뜸".into(), "ko".into());
+        config.profiles.push(code);
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(config, back);
+        assert_eq!(config.profile_named(Some("code")).presets.len(), 2);
     }
 }

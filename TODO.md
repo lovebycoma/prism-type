@@ -54,7 +54,11 @@ today; unchecked items are planned or open.
 ### Control
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
 - [x] Turn auto-conversion on or off in settings, independently of the writing assistant
-- [x] Profiles: named sets of behavior settings (conversion and its options, assistant, offered presets)
+- [x] Profiles hold everything: conversion settings, learned words, snippets, assistant, presets, default model
+- [x] Context from the next word also decides words in no dictionary (`roQkrcla dkssud` → `개빡침 안녕`)
+- [x] Context from the previous word decides ambiguous words (`so` after Korean → 내)
+- [x] Reset the word when the cursor moves (text after the cursor changes)
+- [ ] Korean spelling suggestions with libhunspell and a separately installed hunspell-ko dictionary (GPL, so not bundled), shown in the candidate window after Space; optional auto-fix for common confusions (됬→됐, 께요→게요) with undo
 - [x] Per-app rules with regular expressions: a profile or Off for matching programs
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [ ] Autocomplete settings in profiles, once autocomplete exists
