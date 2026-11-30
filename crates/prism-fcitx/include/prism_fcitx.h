@@ -70,6 +70,11 @@ void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
 void prism_session_reset(PrismSession *session);
+/* True while a word is being typed. */
+bool prism_session_typing(PrismSession *session);
+/* The debug log, when `debug_log` is on in the config. */
+bool prism_engine_debug(PrismEngine *engine);
+void prism_engine_log(PrismEngine *engine, const char *message);
 void prism_session_mode_switched(PrismSession *session);
 void prism_session_committed(PrismSession *session, const char *text);
 void prism_session_backspace(PrismSession *session, uint32_t lang, bool preedit_empty);

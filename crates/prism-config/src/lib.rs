@@ -21,6 +21,9 @@ pub struct Config {
     pub profile: String,
     /// The background service exits after this many idle minutes. 0 keeps it running.
     pub idle_exit_minutes: u64,
+    /// Logs keys and actions to `debug.log` in the runtime directory, for
+    /// reporting problems. It records what you type, so it is off by default.
+    pub debug_log: bool,
     /// API keys and local models, shared by every profile.
     pub providers: Providers,
     /// Everything Prism Type does lives in a profile. Apps can each use a different one.
@@ -475,6 +478,7 @@ impl Default for Config {
             ui_language: "auto".into(),
             profile: "Default".into(),
             idle_exit_minutes: 30,
+            debug_log: false,
             providers: Providers::default(),
             profiles: vec![Profile::default()],
             apps: Vec::new(),

@@ -222,6 +222,13 @@ prism-type run -p "{{text}}에서 할 일만 뽑아 주세요" < notes.txt
 prism-type convert "dkssudgktpdy"          # 안녕하세요
 ```
 
+## 문제 해결
+
+특정 앱에서 변환이 이상하면 설정 → 정보 → 디버그 기록을 켜고 문제를 다시
+일으킨 뒤 `$XDG_RUNTIME_DIR/prism-type/debug.log`를 확인하세요. 입력한 키가
+기록되므로 다 쓰면 끄세요. 이 파일은 재부팅하거나 `prism-type purge`를 하면
+사라집니다.
+
 ## 개인정보
 
 자동 변환은 fcitx5 애드온 안에서 처리되고, 입력한 내용이 컴퓨터 밖으로

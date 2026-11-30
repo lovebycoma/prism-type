@@ -1424,6 +1424,17 @@ impl Settings {
                     }
                 });
         });
+        card(ui, Some(t("Troubleshooting")), |ui| {
+            row(
+                ui,
+                t("Debug log"),
+                Some(&tf(
+                    "Records keys and actions in {}. It contains what you type; turn it off when done.",
+                    &paths::runtime_dir().join("debug.log").display().to_string(),
+                )),
+                |ui| toggle(ui, &mut self.config.debug_log),
+            );
+        });
         card(ui, Some(t("Reset settings")), |ui| {
             ui.label(t("Puts every setting back to its default. API keys, downloaded models, and learned words stay. Takes effect when you save."));
             if ui.button(t("Reset settings")).clicked() {

@@ -157,8 +157,16 @@ PrismType::PrismType(Instance *instance)
             const auto from = utf8::nextNChar(text.begin(), cursor);
             const auto to = utf8::nextNChar(from, std::min<size_t>(32, length - cursor));
             std::string after(from, to);
-            if (state->afterKnown && after != state->after && !switching_) {
+            // Only between words: some clients report the cursor in the wrong
+            // unit, so the text after it seems to change on every key.
+            if (state->afterKnown && after != state->after && !switching_ &&
+                !prism_session_typing(state->session)) {
                 prism_session_reset(state->session);
+                debugLog("reset: text after the cursor changed");
+            }
+            if (prism_engine_debug(engine_)) {
+                debugLog("surrounding cursor=" + std::to_string(surrounding.cursor()) +
+                         " length=" + std::to_string(length) + " after=" + after);
             }
             state->after = std::move(after);
             state->afterKnown = true;
@@ -457,6 +465,12 @@ void PrismType::switchTo(InputContext *ic, uint32_t lang) {
     switching_ = false;
 }
 
+void PrismType::debugLog(const std::string &message) {
+    if (prism_engine_debug(engine_)) {
+        prism_engine_log(engine_, message.c_str());
+    }
+}
+
 void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
     // Delete through surrounding text only when the client's report shows the
     // text being deleted right before the cursor. Reports lag behind fast
@@ -471,9 +485,11 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
         if (before.size() >= expect.size() &&
             before.compare(before.size() - expect.size(), expect.size(), expect) == 0) {
             ic->deleteSurroundingText(-chars, chars);
+            debugLog("delete " + std::to_string(chars) + " through surrounding text");
             return;
         }
     }
+    debugLog("delete " + std::to_string(chars) + " with BackSpace");
     for (int i = 0; i < chars; i++) {
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
