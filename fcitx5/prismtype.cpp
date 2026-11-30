@@ -458,27 +458,21 @@ void PrismType::switchTo(InputContext *ic, uint32_t lang) {
 }
 
 void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
-    if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText)) {
-        // The Wayland frontend turns chars into bytes using the surrounding
-        // text the client last reported, which lags behind fast typing. Show
-        // it exactly the text being deleted, then put the report back.
-        auto &surrounding = ic->surroundingText();
-        if (utf8::length(expect) == static_cast<size_t>(chars)) {
-            const bool valid = surrounding.isValid();
-            const std::string text = surrounding.text();
-            const auto cursor = surrounding.cursor();
-            const auto anchor = surrounding.anchor();
-            surrounding.setText(expect, chars, chars);
+    // Delete through surrounding text only when the client's report shows the
+    // text being deleted right before the cursor. Reports lag behind fast
+    // typing, and editors such as VS Code report a hidden buffer instead of
+    // the document; BackSpace deletes exactly in both cases.
+    const auto &surrounding = ic->surroundingText();
+    if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
+        !expect.empty() && utf8::length(expect) == static_cast<size_t>(chars)) {
+        const auto &text = surrounding.text();
+        const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+        const std::string before(text.begin(), utf8::nextNChar(text.begin(), cursor));
+        if (before.size() >= expect.size() &&
+            before.compare(before.size() - expect.size(), expect.size(), expect) == 0) {
             ic->deleteSurroundingText(-chars, chars);
-            if (valid) {
-                surrounding.setText(text, cursor, anchor);
-            } else {
-                surrounding.invalidate();
-            }
             return;
         }
-        ic->deleteSurroundingText(-chars, chars);
-        return;
     }
     for (int i = 0; i < chars; i++) {
         ic->forwardKey(Key(FcitxKey_BackSpace), false);

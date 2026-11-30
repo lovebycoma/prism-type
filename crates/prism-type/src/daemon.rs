@@ -19,6 +19,12 @@ struct Shared {
     active: AtomicUsize,
 }
 
+/// True when the program file was replaced, e.g. by a package update. An old
+/// daemon would misread a newer config, so it steps aside for a new one.
+fn replaced() -> bool {
+    std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
+}
+
 fn config_mtime() -> Option<SystemTime> {
     std::fs::metadata(paths::config_file())
         .and_then(|m| m.modified())
@@ -173,6 +179,10 @@ pub fn run() -> Result<(), String> {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(20));
+            if replaced() && watchdog.active.load(Ordering::SeqCst) == 0 {
+                cleanup(&watchdog);
+                std::process::exit(0);
+            }
             let config = watchdog.config();
             watchdog
                 .local
@@ -193,6 +203,12 @@ pub fn run() -> Result<(), String> {
 
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
+        // Close without answering; the client starts the new version.
+        if replaced() && shared.active.load(Ordering::SeqCst) == 0 {
+            drop(stream);
+            cleanup(&shared);
+            std::process::exit(0);
+        }
         let shared = Arc::clone(&shared);
         std::thread::spawn(move || handle(&shared, stream));
     }

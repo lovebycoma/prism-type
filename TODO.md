@@ -58,7 +58,8 @@ today; unchecked items are planned or open.
 - [x] Context from the next word also decides words in no dictionary (`roQkrcla dkssud` → `개빡침 안녕`)
 - [x] Context from the previous word decides ambiguous words (`so` after Korean → 내)
 - [x] Reset the word when the cursor moves (text after the cursor changes)
-- [ ] Korean spelling suggestions with libhunspell and a separately installed hunspell-ko dictionary (GPL, so not bundled), shown in the candidate window after Space; optional auto-fix for common confusions (됬→됐, 께요→게요) with undo
+- [ ] Korean auto-correct: fix common spelling mistakes as you type (됬다 → 됐다, 할께요 → 할게요), with undo
+- [ ] English auto-correct: proper noun capitals (korean → Korean), contractions (ive → I've, dont → don't), `i` → `I`, and common typos (teh → the), with undo
 - [x] Per-app rules with regular expressions: a profile or Off for matching programs
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [ ] Autocomplete settings in profiles, once autocomplete exists

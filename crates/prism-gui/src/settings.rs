@@ -1424,6 +1424,17 @@ impl Settings {
                     }
                 });
         });
+        card(ui, Some(t("Reset settings")), |ui| {
+            ui.label(t("Puts every setting back to its default. API keys, downloaded models, and learned words stay. Takes effect when you save."));
+            if ui.button(t("Reset settings")).clicked() {
+                let providers = self.config.providers.clone();
+                self.config = Config {
+                    providers,
+                    ..Config::default()
+                };
+                self.profile = 0;
+            }
+        });
         card(ui, Some(t("Remove everything")), |ui| {
             ui.label(t("Deletes settings, learned words, and downloaded models. Program files are removed by your package manager or `prism-type uninstall`."));
             ui.checkbox(&mut self.purge_confirm, t("I understand"));
