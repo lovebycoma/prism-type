@@ -84,9 +84,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). If the next word clearly belongs to that other
   language, one action fixes both. Enter, clicks, and manual switches end it.
-- Actions carry `expect`, the exact text a deletion removes. On Wayland the
-  frontend converts the char count to bytes using the client's last reported
-  surrounding text, which lags; the addon swaps in `expect` for that call.
+- Actions carry `expect`, the exact text a deletion removes. The addon deletes
+  through surrounding text only when the client's report shows `expect` right
+  before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
+  typing (Wayland counts bytes from them), and editors such as VS Code report
+  a hidden buffer instead of the document.
+- The daemon exits when its program file is replaced (a package update), and
+  clients retry once, so an old daemon never misreads a newer config.
 - The addon drops the engine's preedit (`ic->reset()`) before switching input
   methods instead of letting the switch commit it. On Wayland, text-input-v3
   applies deletions before commits, so deleting a same-batch commit fails. The

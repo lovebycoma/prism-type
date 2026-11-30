@@ -39,6 +39,11 @@ pub fn tf(template: &str, arg: &str) -> String {
 }
 
 const KO: &[(&str, &str)] = &[
+    (r#"Reset settings"#, r#"설정 초기화"#),
+    (
+        r#"Puts every setting back to its default. API keys, downloaded models, and learned words stay. Takes effect when you save."#,
+        r#"모든 설정을 기본값으로 되돌립니다. API 키, 내려받은 모델, 학습한 단어는 그대로 둡니다. 저장하면 적용됩니다."#,
+    ),
     (r#"Add profile"#, r#"프로필 추가"#),
     (r#"Default profile"#, r#"기본 프로필"#),
     (r#"Features"#, r#"기능"#),

@@ -106,15 +106,37 @@ pub fn send(stream: &mut UnixStream, request: &Request) -> Result<()> {
 
 /// Sends a request and calls `on_event` for each reply until a final event.
 pub fn call(request: &Request, mut on_event: impl FnMut(&Event) -> bool) -> Result<Event> {
+    // An outdated daemon closes the first connection without a word and exits;
+    // the second attempt starts the current one.
+    for attempt in 0..2 {
+        match call_once(request, &mut on_event) {
+            Err(e) if e == CLOSED_EARLY && attempt == 0 => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            other => return other,
+        }
+    }
+    Err("daemon closed the connection".into())
+}
+
+const CLOSED_EARLY: &str = "daemon closed the connection before answering";
+
+fn call_once(request: &Request, on_event: &mut impl FnMut(&Event) -> bool) -> Result<Event> {
     let mut stream = connect()?;
-    send(&mut stream, request)?;
+    send(&mut stream, request).map_err(|_| CLOSED_EARLY.to_string())?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
+    let mut answered = false;
     loop {
         line.clear();
-        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Err("daemon closed the connection".into());
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return Err(if answered {
+                "daemon closed the connection".into()
+            } else {
+                CLOSED_EARLY.into()
+            });
         }
+        answered = true;
         let event: Event = serde_json::from_str(line.trim()).map_err(|e| e.to_string())?;
         match event {
             Event::Delta { .. } => {

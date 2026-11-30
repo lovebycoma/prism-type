@@ -60,6 +60,24 @@ impl LocalServer {
 
     /// Starts the server for `model` if needed and returns its base URL.
     pub fn ensure(&mut self, config: &Local, model: &str) -> Result<String> {
+        if let Some(m) = catalog::find(model)
+            && !m.is_installed()
+        {
+            let partial = m.partial_bytes();
+            return Err(if partial > 0 {
+                format!(
+                    "{} is still downloading ({}%). Finish it in Settings → Models, or run: prism-type model pull {}",
+                    m.label,
+                    partial * 100 / m.bytes.max(1),
+                    m.id
+                )
+            } else {
+                format!(
+                    "{} is not downloaded. Download it in Settings → Models, or run: prism-type model pull {}",
+                    m.label, m.id
+                )
+            });
+        }
         let path = catalog::resolve(model).ok_or_else(|| {
             format!("local model `{model}` is not downloaded. Run: prism-type model pull {model}")
         })?;
