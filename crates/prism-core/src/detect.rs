@@ -160,13 +160,21 @@ const PARTICLES: &[&str] = &[
     "써서",
 ];
 
-/// Jamo-only slang such as ㅋㅋ or ㅠㅠ.
+/// Chat words made of jamo, written without full syllables.
+const JAMO_WORDS: &[&str] = &[
+    "ㅇㅇ", "ㄴㄴ", "ㄱㄱ", "ㅂㅂ", "ㅃㅃ", "ㄷㄷ", "ㅇㅋ", "ㄱㅅ", "ㄳ", "ㅈㅅ", "ㅊㅋ", "ㅎㅇ",
+    "ㄹㅇ", "ㅇㅈ", "ㅅㄱ",
+];
+
+/// Jamo-only slang such as ㅋㅋ, ㅠㅠ, or ㅇㅇ.
 fn is_jamo_slang(c: &Composition) -> bool {
     c.syllables == 0
         && c.text.chars().count() >= 2
-        && c.text
+        && (c
+            .text
             .chars()
             .all(|j| matches!(j, 'ㅋ' | 'ㅎ' | 'ㅠ' | 'ㅜ'))
+            || JAMO_WORDS.contains(&c.text.as_str()))
 }
 
 /// True for a composition of complete syllables with no stray symbols.
@@ -319,6 +327,9 @@ impl<'a> Detector<'a> {
         let to = |text: String, lang| Some(Judgement { text, lang });
         match current {
             Lang::Latin if self.langs.has(Lang::Hangul) && !self.has_english_case(keys) => {
+                if is_jamo_slang(&r.ko) {
+                    return to(r.ko.text.clone(), Lang::Hangul);
+                }
                 if !ko_clean(&r.ko) {
                     return None;
                 }
@@ -436,7 +447,11 @@ impl<'a> Detector<'a> {
                     && (self.lex.ja_segment_score(&kana) > JA_STRONG
                         || self.lex.ja_rank(&kana).is_some_and(|j| j < JA_COMMON_RANK))
             }
-            None => self.ja_likely(&kana, self.en_score(&r, true)),
+            // Two kana is too little to tell an unknown word (niri → にり) apart.
+            None => {
+                (kana.chars().count() >= 3 || self.lex.ja_rank(&kana).is_some())
+                    && self.ja_likely(&kana, self.en_score(&r, true))
+            }
         };
         japanese.then(|| Judgement {
             text: self.layouts.latin.text(keys),
@@ -844,6 +859,8 @@ mod tests {
             "zzz",
             "qkqh",
             "Ema",
+            "dd",
+            "ss",
             "Tkfka",
         ] {
             assert_eq!(word(keys, Lang::Hangul), None, "{keys}");
@@ -988,5 +1005,12 @@ mod tests {
             !lex.loaded().1,
             "Korean loaded without a Korean input method"
         );
+    }
+
+    #[test]
+    fn short_unknown_words_stay_out_of_japanese() {
+        let d = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        assert_eq!(d.judge_word("niri", Lang::Latin), None);
+        assert!(d.judge_word("arigatou", Lang::Latin).is_some());
     }
 }

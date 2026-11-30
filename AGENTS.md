@@ -89,9 +89,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
   typing (Wayland counts bytes from them), and editors such as VS Code report
   a hidden buffer instead of the document.
-- A change in the text after the cursor (from surrounding text reports)
-  resets the context only between words. Some clients report the cursor in
-  the wrong unit, so mid-word resets would stop all conversion there.
+- A surrounding report with the same text and another cursor position means
+  the user moved the cursor, and resets the context between words. Typing and
+  our own edits change the text, so they never count; this works even for
+  clients that report the cursor in the wrong unit.
+- Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
+  byte counts into a different count for multibyte text and deletes too much.
+- Without a selection, presets work on the current line. The addon checks the
+  line is unchanged before replacing it, deletes it with keys (or surrounding
+  text for ASCII), then commits.
 - `debug_log = true` makes the addon log keys, actions, and deletions to
   `$XDG_RUNTIME_DIR/prism-type/debug.log`. Ask users for it when a bug only
   shows in one app.

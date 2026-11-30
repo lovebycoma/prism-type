@@ -3,6 +3,9 @@
 
 #include "prismtype.h"
 
+#include <algorithm>
+#include <optional>
+
 #include <clipboard_public.h>
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/log.h>
@@ -99,6 +102,29 @@ Key keyForTyped(char c) {
     }
 }
 
+bool isAscii(const std::string &text) {
+    return std::all_of(text.begin(), text.end(),
+                       [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+}
+
+std::optional<LineSpan> currentLine(InputContext *ic) {
+    const auto &surrounding = ic->surroundingText();
+    if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid()) {
+        return std::nullopt;
+    }
+    const auto &text = surrounding.text();
+    const auto cursorChars = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+    const auto cursor = static_cast<size_t>(utf8::nextNChar(text.begin(), cursorChars) - text.begin());
+    const auto newline = cursor == 0 ? std::string::npos : text.rfind('\n', cursor - 1);
+    const size_t start = newline == std::string::npos ? 0 : newline + 1;
+    const size_t end = std::min(text.find('\n', cursor), text.size());
+    LineSpan span;
+    span.text = text.substr(start, end - start);
+    span.before = static_cast<int>(utf8::length(text.begin() + start, text.begin() + cursor));
+    span.after = static_cast<int>(utf8::length(text.begin() + cursor, text.begin() + end));
+    return span;
+}
+
 } // namespace
 
 PrismType::PrismType(Instance *instance)
@@ -139,8 +165,9 @@ PrismType::PrismType(Instance *instance)
     resetOn(EventType::InputContextFocusOut);
     resetOn(EventType::InputContextReset);
 
-    // Typing never changes the text right after the cursor. When it changes,
-    // the cursor moved or the text was edited, so the word state is stale.
+    // A report with the same text but another cursor position means the user
+    // moved the cursor; typing and our own edits change the text. This holds
+    // even for clients that report the cursor in the wrong unit.
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextSurroundingTextUpdated, EventWatcherPhase::PreInputMethod,
         [this](Event &event) {
@@ -148,28 +175,22 @@ PrismType::PrismType(Instance *instance)
             auto *state = ic->propertyFor(&factory_);
             const auto &surrounding = ic->surroundingText();
             if (!surrounding.isValid()) {
-                state->afterKnown = false;
+                state->reported = false;
                 return;
             }
-            const auto &text = surrounding.text();
-            const auto length = utf8::length(text);
-            const auto cursor = std::min<size_t>(surrounding.cursor(), length);
-            const auto from = utf8::nextNChar(text.begin(), cursor);
-            const auto to = utf8::nextNChar(from, std::min<size_t>(32, length - cursor));
-            std::string after(from, to);
-            // Only between words: some clients report the cursor in the wrong
-            // unit, so the text after it seems to change on every key.
-            if (state->afterKnown && after != state->after && !switching_ &&
-                !prism_session_typing(state->session)) {
+            const bool moved = state->reported && surrounding.text() == state->lastText &&
+                               surrounding.cursor() != state->lastCursor;
+            if (moved && !switching_) {
                 prism_session_reset(state->session);
-                debugLog("reset: text after the cursor changed");
+                debugLog("reset: the cursor moved");
             }
             if (prism_engine_debug(engine_)) {
                 debugLog("surrounding cursor=" + std::to_string(surrounding.cursor()) +
-                         " length=" + std::to_string(length) + " after=" + after);
+                         " length=" + std::to_string(utf8::length(surrounding.text())));
             }
-            state->after = std::move(after);
-            state->afterKnown = true;
+            state->lastText = surrounding.text();
+            state->lastCursor = surrounding.cursor();
+            state->reported = true;
         }));
 
     handlers_.emplace_back(instance_->watchEvent(
@@ -476,9 +497,11 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
     // text being deleted right before the cursor. Reports lag behind fast
     // typing, and editors such as VS Code report a hidden buffer instead of
     // the document; BackSpace deletes exactly in both cases.
+    // Chromium also turns the byte count Wayland sends into a different count
+    // for non-ASCII text, deleting too much, so only ASCII goes this way.
     const auto &surrounding = ic->surroundingText();
     if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
-        !expect.empty() && utf8::length(expect) == static_cast<size_t>(chars)) {
+        !expect.empty() && isAscii(expect) && utf8::length(expect) == static_cast<size_t>(chars)) {
         const auto &text = surrounding.text();
         const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
         const std::string before(text.begin(), utf8::nextNChar(text.begin(), cursor));
@@ -491,6 +514,21 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
     }
     debugLog("delete " + std::to_string(chars) + " with BackSpace");
     for (int i = 0; i < chars; i++) {
+        ic->forwardKey(Key(FcitxKey_BackSpace), false);
+        ic->forwardKey(Key(FcitxKey_BackSpace), true);
+    }
+}
+
+void PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii) {
+    if (ascii) {
+        ic->deleteSurroundingText(-before, before + after);
+        return;
+    }
+    for (int i = 0; i < after; i++) {
+        ic->forwardKey(Key(FcitxKey_Delete), false);
+        ic->forwardKey(Key(FcitxKey_Delete), true);
+    }
+    for (int i = 0; i < before; i++) {
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
     }
@@ -561,9 +599,11 @@ PendingAi PrismType::capture(InputContext *ic) {
         if (surrounding.cursor() != surrounding.anchor()) {
             pending.source = "selection";
             pending.original = surrounding.selectedText();
-        } else if (!surrounding.text().empty()) {
-            pending.source = "field";
-            pending.original = surrounding.text();
+        } else if (auto line = currentLine(ic); line && !line->text.empty()) {
+            // Without a selection, work on the line around the cursor. Clients
+            // such as Chromium report only part of a long field.
+            pending.source = "line";
+            pending.original = line->text;
         }
     }
     if (pending.original.empty()) {
@@ -629,11 +669,11 @@ void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
             ic->commitString(pending.result);
             done = true;
         }
-    } else if (pending.source == "field") {
-        if (known && surrounding.text() == pending.original &&
+    } else if (pending.source == "line") {
+        auto line = currentLine(ic);
+        if (known && line && line->text == pending.original &&
             surrounding.cursor() == surrounding.anchor()) {
-            ic->deleteSurroundingText(-static_cast<int>(surrounding.cursor()),
-                                      utf8::length(surrounding.text()));
+            deleteAround(ic, line->before, line->after, isAscii(line->text));
             ic->commitString(pending.result);
             done = true;
         }
