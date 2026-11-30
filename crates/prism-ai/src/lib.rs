@@ -1,5 +1,4 @@
-//! Writing tasks (grammar, fluency, rewrite, translate, explain, custom) and
-//! the providers that run them.
+//! Writing presets and the providers that run them.
 
 pub mod catalog;
 pub mod download;

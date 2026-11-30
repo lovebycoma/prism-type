@@ -123,16 +123,11 @@ fn handle(shared: &Shared, mut stream: UnixStream) {
         }
         Request::Models { provider } => {
             let config = shared.config();
-            let task = prism_ai::TaskRequest {
-                task: "custom".into(),
-                route: Some(provider),
-                ..Default::default()
+            let result = if provider == "local" {
+                Err("local models are listed by `prism-type model list`".to_string())
+            } else {
+                prism_ai::task::cloud_provider(&config, &provider).and_then(|p| p.list_models())
             };
-            let mut no_local = |_: &str| {
-                Err::<String, String>("local models are listed by `prism-type model list`".into())
-            };
-            let result = prism_ai::task::provider_for(&config, &task, &mut no_local)
-                .and_then(|(_, p)| p.list_models());
             match result {
                 Ok(ids) => write_event(&mut stream, &Event::Models { ids }),
                 Err(message) => write_event(&mut stream, &Event::Error { message }),
@@ -185,7 +180,7 @@ pub fn run() -> Result<(), String> {
                 .unwrap()
                 .stop_if_idle(config.providers.local.unload_after_minutes);
             let idle = watchdog.last_activity.lock().unwrap().elapsed();
-            let minutes = config.ai.idle_exit_minutes;
+            let minutes = config.assistant.idle_exit_minutes;
             if minutes > 0
                 && watchdog.active.load(Ordering::SeqCst) == 0
                 && idle > Duration::from_secs(minutes * 60)

@@ -12,7 +12,7 @@ extern "C" {
 typedef struct PrismEngine PrismEngine;
 typedef struct PrismSession PrismSession;
 
-enum { PRISM_LATIN = 0, PRISM_HANGUL = 1 };
+enum { PRISM_LATIN = 0, PRISM_HANGUL = 1, PRISM_KANA = 2 };
 enum { PRISM_NONE = 0, PRISM_COMMIT = 1, PRISM_REPLAY = 2 };
 
 typedef struct {
@@ -24,7 +24,8 @@ typedef struct {
     bool pass_key;
     /* Word length to report after applying, or -1 to leave it alone. */
     int32_t on_screen_after;
-    /* UTF-8 text (commit) or physical keys (replay). Valid until the next call. */
+    /* UTF-8 text to commit, or keys to replay: physical keys for Hangul and
+       typed characters for Kana. Valid until the next call. */
     const char *text;
 } PrismAction;
 
@@ -37,8 +38,15 @@ void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
 bool prism_engine_active(PrismEngine *engine, const char *program);
 bool prism_engine_toggle_pause(PrismEngine *engine);
 bool prism_engine_undo_enabled(PrismEngine *engine);
-/* Hotkey for "toggle_conversion", "palette", "grammar", ... or "". */
-const char *prism_engine_hotkey(PrismEngine *engine, const char *name);
+/* Hotkeys. Actions are "toggle_conversion", "palette", or "preset:NAME";
+   keys use fcitx5 key syntax. */
+uint32_t prism_engine_hotkey_count(PrismEngine *engine);
+const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
+const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
+/* The PRISM_* language an input method types, or -1. */
+int32_t prism_engine_lang_of_im(PrismEngine *engine, const char *unique_name, bool is_keyboard);
+/* Reports which languages the current input method group has, as 1 << PRISM_*. */
+void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
@@ -56,8 +64,9 @@ void prism_session_applied(PrismEngine *engine, PrismSession *session);
 
 /* Readable when AI replies are waiting. */
 int prism_engine_event_fd(PrismEngine *engine);
-/* Opens the AI popup for `text`. Returns a request id, or 0 on failure. */
-uint64_t prism_ai_start(PrismEngine *engine, const char *task, const char *text,
+/* Opens the AI popup for `text` with a preset name, or "" for the palette.
+   Returns a request id, or 0 on failure. */
+uint64_t prism_ai_start(PrismEngine *engine, const char *preset, const char *text,
                         const char *source);
 /* Pops one finished reply. `text` stays valid until the next call. */
 bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, const char **text);

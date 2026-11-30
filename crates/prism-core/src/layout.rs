@@ -468,6 +468,7 @@ impl Layouts {
         match lang {
             crate::Lang::Latin => self.latin.text(keys),
             crate::Lang::Hangul => self.korean.compose(keys).text,
+            crate::Lang::Kana => crate::romaji::reading(&self.latin.text(keys)).kana,
         }
     }
 }

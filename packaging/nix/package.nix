@@ -45,9 +45,9 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Offline Korean/English auto-conversion and AI writing assistant for fcitx5";
+    description = "AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5";
     homepage = "https://github.com/lovebycoma/prism-type";
-    license = with lib.licenses; [ mit cc-by-sa-40 ];
+    license = with lib.licenses; [ mit cc-by-sa-40 free ];
     platforms = lib.platforms.linux;
     mainProgram = "prism-type";
   };

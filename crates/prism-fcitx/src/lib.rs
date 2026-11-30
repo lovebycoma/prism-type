@@ -13,16 +13,20 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use prism_config::{Config, paths};
-use prism_core::{Action, ActionKind, Lang, LatinLayout, Layouts, Learned, Session, Settings};
+use prism_core::{
+    Action, ActionKind, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings,
+};
 
 pub struct PrismEngine {
     config: Config,
     stamps: Vec<Option<SystemTime>>,
     latin: LatinLayout,
+    langs: Langs,
     settings: Settings,
     learned: Learned,
     paused: bool,
-    hotkeys: Vec<(&'static str, CString)>,
+    /// (action, keys): `toggle_conversion`, `palette`, or `preset:NAME`.
+    hotkeys: Vec<(CString, CString)>,
     ai: Arc<AiQueue>,
     next_id: u64,
     reply_text: CString,
@@ -83,8 +87,11 @@ unsafe fn str_arg<'a>(ptr: *const c_char) -> &'a str {
 }
 
 fn lang_of(code: u32) -> Lang {
-    if code == 1 { Lang::Hangul } else { Lang::Latin }
+    Lang::from_code(code).unwrap_or(Lang::Latin)
 }
+
+/// Input methods that compose romaji in a preedit, like mozc.
+const KANA_IMS: [&str; 2] = ["mozc", "anthy"];
 
 fn hangul_conf() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -114,6 +121,7 @@ impl PrismEngine {
             config: Config::default(),
             stamps: Vec::new(),
             latin: LatinLayout::Qwerty,
+            langs: Langs::default(),
             settings: Settings::default(),
             learned: Learned::default(),
             paused: false,
@@ -134,19 +142,30 @@ impl PrismEngine {
         self.config = Config::load_or_default();
         self.learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
-        let h = &self.config.hotkeys;
-        self.hotkeys = [
-            ("toggle_conversion", &h.toggle_conversion),
-            ("palette", &h.palette),
-            ("grammar", &h.grammar),
-            ("fluency", &h.fluency),
-            ("rewrite", &h.rewrite),
-            ("translate", &h.translate),
-            ("explain", &h.explain),
-        ]
-        .into_iter()
-        .map(|(name, key)| (name, CString::new(key.as_str()).unwrap_or_default()))
-        .collect();
+        let c = &self.config;
+        let mut hotkeys = Vec::new();
+        if c.conversion.enabled {
+            hotkeys.push((
+                "toggle_conversion".to_string(),
+                c.conversion.toggle_hotkey.clone(),
+            ));
+        }
+        if c.assistant.enabled {
+            hotkeys.push(("palette".to_string(), c.assistant.palette_hotkey.clone()));
+            for p in &c.presets {
+                hotkeys.push((format!("preset:{}", p.name), p.hotkey.clone()));
+            }
+        }
+        self.hotkeys = hotkeys
+            .into_iter()
+            .filter(|(_, keys)| !keys.trim().is_empty())
+            .map(|(action, keys)| {
+                (
+                    CString::new(action).unwrap_or_default(),
+                    CString::new(keys).unwrap_or_default(),
+                )
+            })
+            .collect();
         self.rebuild_settings();
     }
 
@@ -155,7 +174,7 @@ impl PrismEngine {
             latin: self.latin,
             korean: prism_config::fcitx_hangul_layout(),
         };
-        self.settings = self.config.core_settings(detected);
+        self.settings = self.config.core_settings(detected, self.langs);
         self.settings.enabled &= !self.paused;
     }
 
@@ -175,10 +194,7 @@ fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismActi
             ActionKind::Commit => 1,
             ActionKind::Replay => 2,
         },
-        lang: match action.lang {
-            Lang::Latin => 0,
-            Lang::Hangul => 1,
-        },
+        lang: action.lang.code(),
         delete_chars: action.delete.map(|d| d as i32).unwrap_or(-1),
         pass_key: action.pass_key,
         on_screen_after: action.on_screen_after.map(|n| n as i32).unwrap_or(-1),
@@ -265,17 +281,71 @@ pub unsafe extern "C" fn prism_engine_undo_enabled(engine: *mut PrismEngine) -> 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_hotkey(
+pub unsafe extern "C" fn prism_engine_hotkey_count(engine: *mut PrismEngine) -> u32 {
+    // SAFETY: valid engine pointer.
+    unsafe { &*engine }.hotkeys.len() as u32
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hotkey_action(
     engine: *mut PrismEngine,
-    name: *const c_char,
+    index: u32,
 ) -> *const c_char {
-    // SAFETY: valid pointers from the addon.
-    let (e, name) = unsafe { (&*engine, str_arg(name)) };
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
     e.hotkeys
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, k)| k.as_ptr())
+        .get(index as usize)
+        .map(|(action, _)| action.as_ptr())
         .unwrap_or(c"".as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hotkey_keys(
+    engine: *mut PrismEngine,
+    index: u32,
+) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    e.hotkeys
+        .get(index as usize)
+        .map(|(_, keys)| keys.as_ptr())
+        .unwrap_or(c"".as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_lang_of_im(
+    _engine: *mut PrismEngine,
+    name: *const c_char,
+    is_keyboard: bool,
+) -> i32 {
+    // SAFETY: valid string from the addon.
+    let name = unsafe { str_arg(name) };
+    if is_keyboard {
+        Lang::Latin.code() as i32
+    } else if name == "hangul" {
+        Lang::Hangul.code() as i32
+    } else if KANA_IMS.contains(&name) {
+        Lang::Kana.code() as i32
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_set_langs(engine: *mut PrismEngine, mask: u32) {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard((), || {
+        let langs: Vec<Lang> = Lang::ALL
+            .into_iter()
+            .filter(|l| mask & (1 << l.code()) != 0)
+            .collect();
+        let langs = Langs::of(&langs);
+        if langs != e.langs {
+            e.langs = langs;
+            e.rebuild_settings();
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -432,18 +502,24 @@ fn gui_binary() -> PathBuf {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_ai_start(
     engine: *mut PrismEngine,
-    task: *const c_char,
+    preset: *const c_char,
     text: *const c_char,
     source: *const c_char,
 ) -> u64 {
     // SAFETY: valid pointers from the addon.
-    let (e, task, text, source) =
-        unsafe { (&mut *engine, str_arg(task), str_arg(text), str_arg(source)) };
+    let (e, preset, text, source) = unsafe {
+        (
+            &mut *engine,
+            str_arg(preset),
+            str_arg(text),
+            str_arg(source),
+        )
+    };
     guard(0, || {
         let id = e.next_id;
         e.next_id += 1;
         let child = Command::new(gui_binary())
-            .args(["popup", "--task", task, "--source", source])
+            .args(["popup", "--preset", preset, "--source", source])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

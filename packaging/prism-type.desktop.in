@@ -7,4 +7,4 @@ Exec=@BINDIR@/prism-type-gui
 Icon=accessories-text-editor
 Terminal=false
 Categories=Utility;TextTools;
-Keywords=korean;hangul;grammar;translate;fcitx;
+Keywords=korean;hangul;japanese;grammar;translate;writing;fcitx;

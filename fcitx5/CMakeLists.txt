@@ -50,6 +50,8 @@ if(PRISM_BUILD_TESTS)
     file(MAKE_DIRECTORY "${test_data}/addon" "${test_data}/home/config" "${test_data}/home/data")
     file(WRITE "${test_data}/addon/testfrontend.conf"
         "[Addon]\nName=testfrontend\nCategory=Frontend\nLibrary=libtestfrontend\nType=SharedLibrary\nOnDemand=False\n")
+    file(WRITE "${test_data}/addon/mozc.conf"
+        "[Addon]\nName=mozc\nCategory=InputMethod\nLibrary=mozc\nType=StaticLibrary\nOnDemand=False\n")
     add_custom_command(TARGET prismtype POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
         "${CMAKE_CURRENT_BINARY_DIR}/prismtype.conf" "${test_data}/addon/prismtype.conf")
     enable_testing()
@@ -61,5 +63,6 @@ if(PRISM_BUILD_TESTS)
         "HOME=${test_data}/home")
     add_test(NAME prismtype COMMAND prismtype-test)
     add_test(NAME prismtype-390 COMMAND prismtype-test 390)
-    set_tests_properties(prismtype prismtype-390 PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
+    add_test(NAME prismtype-japanese COMMAND prismtype-test japanese)
+    set_tests_properties(prismtype prismtype-390 prismtype-japanese PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
 endif()

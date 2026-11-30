@@ -86,6 +86,18 @@ Key keyForPhysical(char c) {
     return Key(Key::keySymFromUnicode(static_cast<unsigned char>(c)));
 }
 
+// Romaji input methods read the keysym, so Kana replays typed characters.
+Key keyForTyped(char c) {
+    switch (c) {
+    case '\n':
+        return Key(FcitxKey_Return);
+    case '\t':
+        return Key(FcitxKey_Tab);
+    default:
+        return Key(Key::keySymFromUnicode(static_cast<unsigned char>(c)));
+    }
+}
+
 } // namespace
 
 PrismType::PrismType(Instance *instance)
@@ -182,9 +194,10 @@ void PrismType::reloadConfig() {
 
 void PrismType::loadHotkeys() {
     hotkeys_.clear();
-    for (const char *name : {"toggle_conversion", "palette", "grammar", "fluency", "rewrite",
-                             "translate", "explain"}) {
-        hotkeys_[name] = Key::keyListFromString(prism_engine_hotkey(engine_, name));
+    const uint32_t count = prism_engine_hotkey_count(engine_);
+    for (uint32_t i = 0; i < count; i++) {
+        hotkeys_.emplace_back(prism_engine_hotkey_action(engine_, i),
+                              Key::keyListFromString(prism_engine_hotkey_keys(engine_, i)));
     }
 }
 
@@ -203,57 +216,69 @@ void PrismType::copyToClipboard(const std::string &text) {
 }
 
 bool PrismType::isLanguageKey(const Key &key) const {
-    return key.sym() == FcitxKey_Hangul ||
+    return key.sym() == FcitxKey_Hangul || key.sym() == FcitxKey_Zenkaku_Hankaku ||
+           key.sym() == FcitxKey_Eisu_toggle ||
            key.checkKeyList(instance_->globalConfig().triggerKeys());
 }
 
-PrismType::Mode PrismType::modeOf(InputContext *ic) {
+int PrismType::modeOf(InputContext *ic) {
     const auto caps = ic->capabilityFlags();
     if (caps.test(CapabilityFlag::Password) || caps.test(CapabilityFlag::Sensitive)) {
-        return Mode::Inactive;
+        return kInactive;
     }
     if (!prism_engine_active(engine_, ic->program().c_str())) {
-        return Mode::Inactive;
+        return kInactive;
     }
     const auto *entry = instance_->inputMethodEntry(ic);
     if (!entry) {
-        return Mode::Inactive;
+        return kInactive;
     }
     auto &manager = instance_->inputMethodManager();
-    std::string latin;
-    std::string hangul;
+    std::string found[3];
     for (const auto &item : manager.currentGroup().inputMethodList()) {
         const auto *e = manager.entry(item.name());
         if (!e) {
             continue;
         }
-        if (e->uniqueName() == "hangul" && hangul.empty()) {
-            hangul = item.name();
-        } else if (e->isKeyboard() && latin.empty()) {
-            latin = item.name();
+        const int lang =
+            prism_engine_lang_of_im(engine_, e->uniqueName().c_str(), e->isKeyboard());
+        if (lang >= 0 && found[lang].empty()) {
+            found[lang] = e->uniqueName();
         }
     }
-    if (entry->isKeyboard()) {
-        latin = entry->uniqueName();
+    const int current =
+        prism_engine_lang_of_im(engine_, entry->uniqueName().c_str(), entry->isKeyboard());
+    if (current < 0) {
+        return kInactive;
     }
-    if (latin.empty() || hangul.empty()) {
-        return Mode::Inactive;
+    found[current] = entry->uniqueName();
+    uint32_t langs = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!found[i].empty()) {
+            langs |= 1u << i;
+        }
     }
-    if (latin != latinIm_) {
-        latinIm_ = latin;
-        prism_engine_set_latin_im(engine_, latin.c_str());
+    // Conversion needs at least two languages to choose from.
+    if (__builtin_popcount(langs) < 2) {
+        return kInactive;
     }
-    hangulIm_ = hangul;
-    if (entry->uniqueName() == hangul) {
-        return Mode::Hangul;
+    if (found[PRISM_LATIN] != ims_[PRISM_LATIN]) {
+        prism_engine_set_latin_im(engine_, found[PRISM_LATIN].c_str());
     }
-    return entry->isKeyboard() ? Mode::Latin : Mode::Inactive;
+    if (langs != langs_) {
+        langs_ = langs;
+        prism_engine_set_langs(engine_, langs);
+    }
+    for (int i = 0; i < 3; i++) {
+        ims_[i] = found[i];
+    }
+    return current;
 }
 
 bool PrismType::handleHotkey(KeyEvent &event) {
     const Key &key = event.key();
     auto *ic = event.inputContext();
-    for (const auto &[name, keys] : hotkeys_) {
+    for (const auto &[action, keys] : hotkeys_) {
         if (keys.empty() || !key.checkKeyList(keys)) {
             continue;
         }
@@ -261,11 +286,13 @@ bool PrismType::handleHotkey(KeyEvent &event) {
             return false;
         }
         prism_session_reset(ic->propertyFor(&factory_)->session);
-        if (name == "toggle_conversion") {
+        static const std::string presetPrefix = "preset:";
+        if (action == "toggle_conversion") {
             const bool on = prism_engine_toggle_pause(engine_);
             showInfo(ic, on ? "Prism: auto conversion on" : "Prism: auto conversion paused");
         } else if (ic->program() != "prism-type-gui") {
-            startAi(ic, name);
+            startAi(ic, action.rfind(presetPrefix, 0) == 0 ? action.substr(presetPrefix.size())
+                                                            : std::string());
         }
         event.filterAndAccept();
         return true;
@@ -298,12 +325,12 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
-    const Mode mode = modeOf(ic);
-    if (mode == Mode::Inactive) {
+    const int mode = modeOf(ic);
+    if (mode == kInactive) {
         prism_session_reset(state->session);
         return;
     }
-    const uint32_t lang = mode == Mode::Hangul ? PRISM_HANGUL : PRISM_LATIN;
+    const auto lang = static_cast<uint32_t>(mode);
 
     if (isLanguageKey(key)) {
         PrismAction action{};
@@ -340,7 +367,10 @@ void PrismType::onKey(KeyEvent &event) {
 }
 
 void PrismType::switchTo(InputContext *ic, uint32_t lang) {
-    const auto &name = lang == PRISM_HANGUL ? hangulIm_ : latinIm_;
+    if (lang > PRISM_KANA) {
+        return;
+    }
+    const auto &name = ims_[lang];
     if (name.empty()) {
         return;
     }
@@ -365,14 +395,15 @@ void PrismType::commit(InputContext *ic, State *state, const std::string &text) 
     ic->commitString(text);
 }
 
-void PrismType::replay(InputContext *ic, State *state, const std::string &keys) {
+void PrismType::replay(InputContext *ic, State *state, const std::string &keys, uint32_t lang) {
     state->replaying = true;
     for (char c : keys) {
-        KeyEvent press(ic, keyForPhysical(c));
+        const Key key = lang == PRISM_KANA ? keyForTyped(c) : keyForPhysical(c);
+        KeyEvent press(ic, key);
         if (!ic->keyEvent(press)) {
             ic->commitString(std::string(1, c));
         }
-        KeyEvent release(ic, keyForPhysical(c), true);
+        KeyEvent release(ic, key, true);
         ic->keyEvent(release);
     }
     state->replaying = false;
@@ -380,13 +411,24 @@ void PrismType::replay(InputContext *ic, State *state, const std::string &keys) 
 
 void PrismType::apply(InputContext *ic, State *state, const PrismAction &action) {
     const std::string text = action.text ? action.text : "";
-    const uint32_t current = modeOf(ic) == Mode::Hangul ? PRISM_HANGUL : PRISM_LATIN;
+    const int mode = modeOf(ic);
+    const uint32_t current = mode == kInactive ? PRISM_LATIN : static_cast<uint32_t>(mode);
     const std::string preedit = preeditText(ic);
     const int preeditChars = static_cast<int>(utf8::length(preedit));
     int remove = action.delete_chars;
 
     switching_ = true;
-    if (action.lang != current) {
+    if (action.lang != current && current == PRISM_KANA) {
+        // A romaji preedit holds the whole word and nothing else, so drop it.
+        if (!preedit.empty()) {
+            ic->reset();
+        }
+        switchTo(ic, action.lang);
+        switching_ = true;
+        if (remove < 0) {
+            remove = static_cast<int>(prism_session_on_screen(state->session));
+        }
+    } else if (action.lang != current) {
         // Switching away from Hangul commits the preedit, so delete it too.
         if (!preedit.empty()) {
             state->ignore.push_back(preedit);
@@ -413,14 +455,14 @@ void PrismType::apply(InputContext *ic, State *state, const PrismAction &action)
     prism_session_applied(engine_, state->session);
     switching_ = false;
     if (action.kind == PRISM_REPLAY) {
-        replay(ic, state, text);
+        replay(ic, state, text, action.lang);
     }
     if (action.on_screen_after >= 0) {
         prism_session_set_on_screen(state->session, action.on_screen_after);
     }
 }
 
-void PrismType::startAi(InputContext *ic, const std::string &task) {
+void PrismType::startAi(InputContext *ic, const std::string &preset) {
     PendingAi pending;
     pending.ic = ic->watch();
     const auto &surrounding = ic->surroundingText();
@@ -447,7 +489,7 @@ void PrismType::startAi(InputContext *ic, const std::string &task) {
         pending.source = "none";
     }
     const uint64_t id =
-        prism_ai_start(engine_, task.c_str(), pending.original.c_str(), pending.source.c_str());
+        prism_ai_start(engine_, preset.c_str(), pending.original.c_str(), pending.source.c_str());
     if (id == 0) {
         showInfo(ic, "Prism: cannot start prism-type-gui");
         return;

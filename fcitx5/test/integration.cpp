@@ -1,9 +1,10 @@
 // Runs a private fcitx5 instance with the test frontend, keyboard-us,
-// fcitx5-hangul, and the Prism Type addon, then types into a simulated
-// text field. It never talks to the user's running fcitx5.
+// fcitx5-hangul, a stand-in romaji engine, and the Prism Type addon, then
+// types into a simulated text field. It never talks to the user's running fcitx5.
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -21,6 +22,7 @@
 #include <fcitx/event.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputmethodgroup.h>
+#include <fcitx/inputpanel.h>
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/instance.h>
 
@@ -49,6 +51,111 @@ class PassThroughKeyboardFactory : public AddonFactory {
 public:
     AddonInstance *create(AddonManager *) override { return new PassThroughKeyboard; }
 };
+
+// Stands in for mozc: romaji become kana in a preedit, Space and Enter commit
+// it. Like the worst case of a real engine, deactivating commits the preedit.
+class RomajiEngine : public InputMethodEngineV2 {
+public:
+    std::vector<InputMethodEntry> listInputMethods() override {
+        std::vector<InputMethodEntry> list;
+        list.emplace_back("mozc", "Mozc", "ja", "mozc");
+        return list;
+    }
+
+    void keyEvent(const InputMethodEntry &, KeyEvent &event) override {
+        if (event.isRelease()) {
+            return;
+        }
+        auto *ic = event.inputContext();
+        const auto sym = event.key().sym();
+        if ((sym == FcitxKey_space || sym == FcitxKey_Return) && !romaji_.empty()) {
+            commit(ic);
+            event.filterAndAccept();
+            return;
+        }
+        if (sym == FcitxKey_BackSpace && !romaji_.empty()) {
+            romaji_.pop_back();
+            update(ic);
+            event.filterAndAccept();
+            return;
+        }
+        if ((sym >= FcitxKey_a && sym <= FcitxKey_z) || sym == FcitxKey_minus) {
+            romaji_ += static_cast<char>(sym);
+            update(ic);
+            event.filterAndAccept();
+        }
+    }
+
+    void reset(const InputMethodEntry &, InputContextEvent &event) override {
+        romaji_.clear();
+        update(event.inputContext());
+    }
+
+    void deactivate(const InputMethodEntry &, InputContextEvent &event) override {
+        if (!romaji_.empty()) {
+            commit(event.inputContext());
+        }
+    }
+
+private:
+    static std::string kana(const std::string &romaji) {
+        static const std::pair<const char *, const char *> table[] = {
+            {"shi", "し"}, {"ri", "り"}, {"ga", "が"}, {"to", "と"}, {"wa", "わ"}, {"ta", "た"},
+            {"ha", "は"},  {"he", "へ"}, {"a", "あ"},  {"i", "い"},  {"u", "う"},  {"e", "え"},
+            {"o", "お"},
+        };
+        std::string out;
+        size_t i = 0;
+        while (i < romaji.size()) {
+            bool matched = false;
+            for (const auto &[r, k] : table) {
+                if (romaji.compare(i, std::strlen(r), r) == 0) {
+                    out += k;
+                    i += std::strlen(r);
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                out += romaji[i++];
+            }
+        }
+        return out;
+    }
+
+    void update(InputContext *ic) {
+        Text preedit;
+        if (!romaji_.empty()) {
+            preedit.append(kana(romaji_));
+        }
+        ic->inputPanel().setClientPreedit(preedit);
+        ic->updatePreedit();
+    }
+
+    void commit(InputContext *ic) {
+        const auto text = kana(romaji_);
+        romaji_.clear();
+        update(ic);
+        ic->commitString(text);
+    }
+
+    std::string romaji_;
+};
+
+class RomajiEngineFactory : public AddonFactory {
+public:
+    AddonInstance *create(AddonManager *) override { return new RomajiEngine; }
+};
+
+void setGroup(Instance *instance, const std::vector<std::string> &ims) {
+    auto group = instance->inputMethodManager().currentGroup();
+    group.inputMethodList().clear();
+    for (const auto &im : ims) {
+        group.inputMethodList().push_back(InputMethodGroupItem(im));
+    }
+    group.setDefaultInputMethod("");
+    instance->inputMethodManager().setGroup(group);
+}
 
 void popChar(std::string &text) {
     if (text.empty()) {
@@ -178,6 +285,43 @@ void run(Instance *instance, const std::string &korean) {
                          })
         .release();
 
+    if (korean == "japanese") {
+        setGroup(instance, {"keyboard-us", "mozc"});
+        f.reset("keyboard-us");
+        f.type("arigatou ");
+        expect("Japanese typed in Latin mode", f.text, "ありがとう");
+        expect("switches to the romaji engine", instance->inputMethod(ic), "mozc");
+
+        f.reset("mozc");
+        f.type("hello ");
+        expect("English typed in Japanese mode", f.text, "hello ");
+        expect("switches to Latin from Japanese", instance->inputMethod(ic), "keyboard-us");
+
+        f.reset("mozc");
+        f.type("arigatou ");
+        expect("Japanese typed in Japanese mode stays", f.text, "ありがとう");
+
+        f.reset("keyboard-us");
+        f.type("hello world ");
+        expect("English stays with a romaji engine", f.text, "hello world ");
+
+        setGroup(instance, {"keyboard-us", "hangul", "mozc"});
+        f.reset("mozc");
+        f.type("dkssud ");
+        expect("Korean typed in Japanese mode", f.text, "안녕 ");
+        expect("switches to Hangul from Japanese", instance->inputMethod(ic), "hangul");
+
+        f.reset("hangul");
+        f.type("watashiha ");
+        expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        setGroup(instance, {"keyboard-us"});
+        f.reset("keyboard-us");
+        f.type("dkssud ");
+        expect("one input method: no conversion", f.text, "dkssud ");
+        return;
+    }
+
     if (korean == "390") {
         f.reset("keyboard-us");
         f.type("kfs ");  // 간 in Sebeolsik 390
@@ -249,12 +393,13 @@ int main(int argc, char **argv) {
     }
     char arg0[] = "prismtype-test";
     char arg1[] = "--disable=all";
-    char arg2[] = "--enable=testfrontend,keyboard,hangul,prismtype";
+    char arg2[] = "--enable=testfrontend,keyboard,hangul,mozc,prismtype";
     char *args[] = {arg0, arg1, arg2};
     Log::setLogRule(std::getenv("PRISM_TEST_LOG") ? std::getenv("PRISM_TEST_LOG") : "default=1");
     Instance instance(3, args);
     PassThroughKeyboardFactory keyboard;
-    StaticAddonRegistry registry{{"keyboard", &keyboard}};
+    RomajiEngineFactory romaji;
+    StaticAddonRegistry registry{{"keyboard", &keyboard}, {"mozc", &romaji}};
     instance.addonManager().registerDefaultLoader(&registry);
     instance.eventDispatcher().schedule([&instance, korean]() {
         run(&instance, korean);

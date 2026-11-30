@@ -1,25 +1,38 @@
 //! The main window: a floating editor plus every setting, on a few tabs.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, RichText};
 use prism_ai::{catalog, download};
-use prism_config::{Config, PROVIDERS, Preset, TASKS, paths};
-use prism_core::{Detector, KoreanLayout, Lang, LatinLayout, Layouts, Learned, lexicon::Lexicon};
+use prism_config::{CLOUD_PROVIDERS, Config, Output, PROVIDERS, Preset, paths, split_route};
+use prism_core::{
+    Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, lexicon::Lexicon, romaji,
+};
 
 use crate::popup::Runner;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Write,
+    Presets,
+    Models,
     Conversion,
-    Ai,
-    Prompts,
-    Shortcuts,
     About,
 }
 
+const TABS: [(Tab, &str); 5] = [
+    (Tab::Write, "Write"),
+    (Tab::Presets, "Presets"),
+    (Tab::Models, "Models"),
+    (Tab::Conversion, "Conversion"),
+    (Tab::About, "About"),
+];
+
 type ModelList = Result<Vec<String>, String>;
+type ModelLists = Arc<Mutex<HashMap<String, ModelList>>>;
+
+const ERROR: Color32 = Color32::from_rgb(0xd0, 0x40, 0x40);
 
 #[derive(Default)]
 struct Download {
@@ -38,16 +51,18 @@ pub struct Settings {
     // Write tab
     text: String,
     runner: Runner,
+    // Presets tab
+    selected: usize,
+    dictionary: String,
+    // Models tab
+    extra_json: Vec<(String, String)>,
+    downloads: Vec<(String, Arc<Mutex<Download>>)>,
+    models: ModelLists,
     // Conversion tab
     disabled_apps: String,
     never_convert: String,
     try_keys: String,
     new_snippet: (String, String),
-    // AI tab
-    extra_json: Vec<(String, String)>,
-    downloads: Vec<(String, Arc<Mutex<Download>>)>,
-    fetched_models: Arc<Mutex<Vec<(String, ModelList)>>>,
-    dictionary: String,
     purge_confirm: bool,
 }
 
@@ -63,6 +78,14 @@ fn parse_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn initial_tab() -> Tab {
+    let wanted = std::env::var("PRISM_GUI_TAB").unwrap_or_default();
+    TABS.iter()
+        .find(|(_, label)| label.eq_ignore_ascii_case(&wanted))
+        .map(|(tab, _)| *tab)
+        .unwrap_or(Tab::Write)
+}
+
 impl Settings {
     pub fn new() -> Self {
         let (config, status) = match Config::load() {
@@ -74,10 +97,10 @@ impl Settings {
         };
         let learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
-        let extra_json = ["openai", "anthropic", "mistral", "gemini"]
+        let extra_json = CLOUD_PROVIDERS
             .iter()
             .map(|p| {
-                let extra = &config
+                let extra = config
                     .providers
                     .cloud(p)
                     .map(|c| c.extra.clone())
@@ -85,35 +108,42 @@ impl Settings {
                 let text = if extra.is_empty() {
                     String::new()
                 } else {
-                    serde_json::to_string(extra).unwrap_or_default()
+                    serde_json::to_string(&extra).unwrap_or_default()
                 };
                 (p.to_string(), text)
             })
             .collect();
+        let first = config
+            .presets
+            .first()
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         Settings {
-            tab: Tab::Write,
+            tab: initial_tab(),
             disabled_apps: lines(&config.conversion.disabled_apps),
             never_convert: lines(&config.conversion.never_convert),
-            dictionary: lines(&config.ai.dictionary),
-            runner: Runner::new("grammar", &config),
+            dictionary: lines(&config.assistant.dictionary),
+            runner: Runner::new(&first, &config),
             saved: config.clone(),
             config,
             status,
             learned,
             text: String::new(),
+            selected: 0,
             try_keys: String::new(),
             new_snippet: Default::default(),
             extra_json,
             downloads: Vec::new(),
-            fetched_models: Default::default(),
+            models: Default::default(),
             purge_confirm: false,
         }
     }
 
-    fn sync_text_fields(&mut self) -> Result<(), String> {
-        self.config.conversion.disabled_apps = parse_lines(&self.disabled_apps);
-        self.config.conversion.never_convert = parse_lines(&self.never_convert);
-        self.config.ai.dictionary = parse_lines(&self.dictionary);
+    fn synced(&self) -> Result<Config, String> {
+        let mut c = self.config.clone();
+        c.conversion.disabled_apps = parse_lines(&self.disabled_apps);
+        c.conversion.never_convert = parse_lines(&self.never_convert);
+        c.assistant.dictionary = parse_lines(&self.dictionary);
         for (provider, text) in &self.extra_json {
             let extra = if text.trim().is_empty() {
                 Default::default()
@@ -121,17 +151,28 @@ impl Settings {
                 serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
                     .map_err(|e| format!("{provider} extra JSON: {e}"))?
             };
-            if let Some(c) = self.config.providers.cloud_mut(provider) {
-                c.extra = extra;
+            if let Some(cloud) = c.providers.cloud_mut(provider) {
+                cloud.extra = extra;
             }
         }
-        Ok(())
+        let mut names = std::collections::HashSet::new();
+        for p in &c.presets {
+            let name = p.name.trim().to_lowercase();
+            if name.is_empty() {
+                return Err("every preset needs a name".into());
+            }
+            if !names.insert(name) {
+                return Err(format!("two presets are named \"{}\"", p.name.trim()));
+            }
+        }
+        Ok(c)
     }
 
     fn save(&mut self) {
-        match self.sync_text_fields().and_then(|_| self.config.save()) {
-            Ok(()) => {
-                self.saved = self.config.clone();
+        match self.synced().and_then(|c| c.save().map(|_| c)) {
+            Ok(c) => {
+                self.config = c.clone();
+                self.saved = c;
                 self.status = format!("Saved to {}", paths::config_file().display());
             }
             Err(e) => self.status = format!("Not saved: {e}"),
@@ -146,8 +187,19 @@ impl Settings {
     }
 
     fn write_tab(&mut self, ui: &mut egui::Ui) {
+        if !self.config.assistant.enabled {
+            ui.label("The writing assistant is off.");
+            if ui.button("Turn it on").clicked() {
+                self.config.assistant.enabled = true;
+            }
+            return;
+        }
+        if self.config.presets.is_empty() {
+            ui.label("There are no presets. Add one in the Presets tab.");
+            return;
+        }
         let ctx = ui.ctx().clone();
-        if self.runner.task_bar(ui, &self.config, false) && !self.text.trim().is_empty() {
+        if self.runner.preset_bar(ui, &self.config, false) && !self.text.trim().is_empty() {
             self.runner.start(&self.text, &ctx);
         }
         ui.add(
@@ -181,195 +233,197 @@ impl Settings {
                 ctx.copy_text(self.runner.output());
             }
             if self.runner.has_output()
-                && matches!(self.runner.task.as_str(), "grammar" | "fluency")
+                && self.runner.shows_diff()
                 && ui.button("Explain changes").clicked()
             {
                 self.runner.explain_changes(&ctx);
             }
             ui.weak(self.runner.status());
         });
+        if self.saved != self.config {
+            ui.weak("Unsaved settings take effect after you save them.");
+        }
         ui.separator();
         self.runner.result_view(ui);
     }
 
-    fn conversion_tab(&mut self, ui: &mut egui::Ui) {
-        let c = &mut self.config.conversion;
-        ui.checkbox(
-            &mut c.enabled,
-            "Convert Korean/English typed in the wrong mode",
-        );
-        ui.checkbox(&mut c.midword, "Convert while typing, before the word ends");
-        ui.add_enabled(
-            c.midword,
-            egui::Slider::new(&mut c.midword_min_keys, 2..=6)
-                .text("keys before converting mid-word"),
-        );
-        ui.checkbox(&mut c.convert_on_enter, "Convert when pressing Enter");
-        ui.checkbox(&mut c.protect_code, "Leave code alone (build.sh, v2, URLs)");
-        ui.checkbox(
-            &mut c.undo_with_language_key,
-            "Undo a conversion with the 한/영 key right after it",
-        );
-        ui.add(
-            egui::Slider::new(&mut c.learn_after_reverts, 1..=10)
-                .text("undos before a word is never converted"),
-        );
-
-        ui.add_space(8.0);
-        egui::Grid::new("layouts").num_columns(2).show(ui, |ui| {
-            ui.label("English layout");
-            layout_combo(
-                ui,
-                "latin",
-                &mut c.latin_layout,
-                LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
-            );
-            ui.end_row();
-            ui.label("Korean layout");
-            layout_combo(
-                ui,
-                "korean",
-                &mut c.korean_layout,
-                KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
-            );
-            ui.end_row();
+    fn presets_tab(&mut self, ui: &mut egui::Ui) {
+        let a = &mut self.config.assistant;
+        ui.checkbox(&mut a.enabled, "Writing assistant");
+        ui.add_enabled_ui(a.enabled, |ui| {
+            egui::Grid::new("assistant").num_columns(2).show(ui, |ui| {
+                ui.label("Palette shortcut");
+                ui.add(egui::TextEdit::singleline(&mut a.palette_hotkey).desired_width(200.0));
+                ui.end_row();
+                ui.label("Your language");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.language).desired_width(120.0));
+                    ui.weak(format!("now {}", a.your_language()));
+                });
+                ui.end_row();
+                ui.label("Translate your language to");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.translate_to).desired_width(120.0));
+                    ui.weak(format!(
+                        "now {}",
+                        a.target_language(Some(&a.your_language()))
+                    ));
+                });
+                ui.end_row();
+            });
+            ui.weak("Languages: a name or code such as ko, ja, en, or auto.");
         });
 
-        ui.add_space(8.0);
-        ui.label("Try it: type keys as if in English mode");
-        ui.text_edit_singleline(&mut self.try_keys);
-        if !self.try_keys.is_empty() {
-            let layouts = self
-                .config
-                .core_settings(Layouts {
-                    latin: LatinLayout::Qwerty,
-                    korean: prism_config::fcitx_hangul_layout(),
-                })
-                .layouts;
-            let detector = Detector::new(Lexicon::global(), layouts);
-            let out: Vec<String> = self
-                .try_keys
-                .split_whitespace()
-                .map(|w| {
-                    let keys = layouts.latin.keys_for(w);
-                    detector
-                        .judge_word(&keys, Lang::Latin)
-                        .map(|j| j.text)
-                        .unwrap_or_else(|| w.to_string())
-                })
-                .collect();
-            ui.label(RichText::new(out.join(" ")).strong());
+        ui.add_space(10.0);
+        ui.heading("Presets");
+        ui.weak(
+            "A preset fills its prompt with your text and sends it to a model. \
+             Placeholders: {{text}}, {{language}} (of the text), {{your_language}}, \
+             {{target_language}}.",
+        );
+        ui.add_space(4.0);
+        let models = Arc::clone(&self.models);
+        let defaults = provider_defaults(&self.config);
+        let presets = &mut self.config.presets;
+        if self.selected >= presets.len() {
+            self.selected = presets.len().saturating_sub(1);
         }
-
-        ui.add_space(8.0);
-        ui.columns(2, |cols| {
-            cols[0].label("Disabled in these programs (one per line)");
-            cols[0].add(egui::TextEdit::multiline(&mut self.disabled_apps).desired_rows(4));
-            cols[1].label("Never convert these words (one per line)");
-            cols[1].add(egui::TextEdit::multiline(&mut self.never_convert).desired_rows(4));
-        });
-
-        ui.add_space(8.0);
-        egui::CollapsingHeader::new(format!("Learned words ({})", self.learned.iter().count()))
-            .show(ui, |ui| {
-                ui.weak("Words you undid often enough are no longer converted.");
-                let mut remove = None;
-                let mut words: Vec<(String, u32)> = self
-                    .learned
-                    .iter()
-                    .map(|(k, n)| (k.to_string(), n))
-                    .collect();
-                words.sort();
-                for (keys, count) in words {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(170.0);
+                let mut swap = None;
+                for (i, p) in presets.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        let hangul = KoreanLayout::Dubeolsik.compose(&keys).text;
-                        ui.label(format!("{keys}  ({hangul})  ×{count}"));
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(keys.clone());
+                        let mut item = ui.selectable_label(self.selected == i, &p.name);
+                        if !p.hotkey.is_empty() {
+                            item = item.on_hover_text(&p.hotkey);
                         }
+                        if item.clicked() {
+                            self.selected = i;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("↓").clicked() && i + 1 < presets.len() {
+                                swap = Some((i, i + 1));
+                            }
+                            if ui.small_button("↑").clicked() && i > 0 {
+                                swap = Some((i, i - 1));
+                            }
+                        });
                     });
                 }
-                if let Some(keys) = remove {
-                    self.learned.remove(&keys);
-                    self.save_learned();
+                if let Some((a, b)) = swap {
+                    presets.swap(a, b);
+                    if self.selected == a {
+                        self.selected = b;
+                    }
                 }
-            });
-
-        egui::CollapsingHeader::new("Snippets").show(ui, |ui| {
-            let s = &mut self.config.snippets;
-            ui.checkbox(&mut s.enabled, "Expand snippets");
-            ui.horizontal(|ui| {
-                ui.label("Prefix");
-                ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(30.0));
-                ui.weak(format!("Type {}name then space to expand.", s.prefix));
-            });
-            let mut remove = None;
-            let prefix = s.prefix.clone();
-            for (name, text) in s.items.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{prefix}{name}"));
-                    ui.text_edit_singleline(text);
-                    if ui.small_button("Remove").clicked() {
-                        remove = Some(name.clone());
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Add").clicked() {
+                        presets.push(Preset {
+                            name: format!("Preset {}", presets.len() + 1),
+                            prompt: "Improve the text below. Reply with the result only.\n\n\
+                                     <text>\n{{text}}\n</text>"
+                                .into(),
+                            output: Output::Replace,
+                            hotkey: String::new(),
+                            route: String::new(),
+                        });
+                        self.selected = presets.len() - 1;
+                    }
+                    if !presets.is_empty() && ui.button("Duplicate").clicked() {
+                        let mut copy = presets[self.selected].clone();
+                        copy.name = format!("{} copy", copy.name);
+                        copy.hotkey.clear();
+                        presets.insert(self.selected + 1, copy);
+                        self.selected += 1;
+                    }
+                    if !presets.is_empty() && ui.button("Remove").clicked() {
+                        presets.remove(self.selected);
+                        self.selected = self.selected.saturating_sub(1);
                     }
                 });
-            }
-            let s = &mut self.config.snippets;
-            if let Some(name) = remove {
-                s.items.remove(&name);
-            }
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_snippet.0)
-                        .hint_text("name")
-                        .desired_width(80.0),
-                );
-                ui.add(egui::TextEdit::singleline(&mut self.new_snippet.1).hint_text("expansion"));
-                if ui.button("Add").clicked() && !self.new_snippet.0.trim().is_empty() {
-                    let (name, text) = std::mem::take(&mut self.new_snippet);
-                    s.items.insert(name.trim().to_string(), text);
+                if ui.small_button("Restore defaults").clicked() {
+                    *presets = prism_config::default_presets();
+                    self.selected = 0;
                 }
             });
+            ui.separator();
+            ui.vertical(|ui| {
+                let Some(p) = presets.get_mut(self.selected) else {
+                    ui.weak("No presets.");
+                    return;
+                };
+                egui::Grid::new("preset").num_columns(2).show(ui, |ui| {
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut p.name);
+                    ui.end_row();
+                    ui.label("Result");
+                    egui::ComboBox::from_id_salt("output")
+                        .selected_text(p.output.label())
+                        .show_ui(ui, |ui| {
+                            for o in Output::ALL {
+                                ui.selectable_value(&mut p.output, o, o.label());
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Shortcut");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut p.hotkey)
+                            .hint_text("e.g. Control+Alt+g")
+                            .desired_width(200.0),
+                    );
+                    ui.end_row();
+                    ui.label("Model");
+                    route_picker(ui, "preset-route", &mut p.route, true, &models, &defaults);
+                    ui.end_row();
+                });
+                ui.label("Prompt");
+                ui.add(
+                    egui::TextEdit::multiline(&mut p.prompt)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(8),
+                );
+            });
+        });
+
+        ui.add_space(10.0);
+        ui.label("Never change these terms (one per line)");
+        ui.add(egui::TextEdit::multiline(&mut self.dictionary).desired_rows(3));
+
+        egui::CollapsingHeader::new("Advanced").show(ui, |ui| {
+            let a = &mut self.config.assistant;
+            ui.label("System prompt, sent with every request");
+            ui.add(
+                egui::TextEdit::multiline(&mut a.system_prompt)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2),
+            );
+            ui.label("Explain changes ({{original}} is the text before the change)");
+            ui.add(
+                egui::TextEdit::multiline(&mut a.explain_changes_prompt)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4),
+            );
         });
     }
 
-    fn ai_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Tasks");
-        ui.weak("Pick a provider per task. Add :model to override its model, e.g. openai:gpt-5.");
-        egui::Grid::new("tasks")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                for task in TASKS {
-                    ui.label(task);
-                    let route = self.config.tasks.get_mut(task);
-                    ui.horizontal(|ui| {
-                        let (mut provider, model) = match route.split_once(':') {
-                            Some((p, m)) => (p.to_string(), m.to_string()),
-                            None => (route.clone(), String::new()),
-                        };
-                        let mut model = model;
-                        egui::ComboBox::from_id_salt(("route", task))
-                            .selected_text(&provider)
-                            .show_ui(ui, |ui| {
-                                for p in PROVIDERS {
-                                    ui.selectable_value(&mut provider, p.to_string(), p);
-                                }
-                            });
-                        ui.add(
-                            egui::TextEdit::singleline(&mut model)
-                                .hint_text("default model")
-                                .desired_width(180.0),
-                        );
-                        *route = if model.trim().is_empty() {
-                            provider
-                        } else {
-                            format!("{provider}:{}", model.trim())
-                        };
-                    });
-                    ui.end_row();
-                }
-            });
+    fn models_tab(&mut self, ui: &mut egui::Ui) {
+        let models = Arc::clone(&self.models);
+        let defaults = provider_defaults(&self.config);
+        ui.horizontal(|ui| {
+            ui.label("Default model for presets");
+            route_picker(
+                ui,
+                "default-route",
+                &mut self.config.assistant.default_route,
+                false,
+                &models,
+                &defaults,
+            );
+        });
 
         ui.add_space(10.0);
         ui.heading("Local model (offline)");
@@ -400,7 +454,7 @@ impl Settings {
                 Some(state) => {
                     let s = state.lock().unwrap();
                     if let Some(e) = &s.error {
-                        ui.colored_label(Color32::from_rgb(0xd0, 0x40, 0x40), e);
+                        ui.colored_label(ERROR, e);
                     } else if s.finished {
                         ui.label("✓ Downloaded");
                     } else {
@@ -481,17 +535,18 @@ impl Settings {
 
         ui.add_space(10.0);
         ui.heading("Cloud providers (optional)");
-        ui.weak("Text is sent to a provider only for tasks you route to it.");
-        for (i, name) in ["openai", "anthropic", "mistral", "gemini"]
-            .into_iter()
-            .enumerate()
-        {
+        ui.weak("Text goes to a provider only for presets that use it. Models come from the provider's own list.");
+        let snapshot = self.synced().unwrap_or_else(|_| self.config.clone());
+        for (i, name) in CLOUD_PROVIDERS.into_iter().enumerate() {
             let Some(cloud) = self.config.providers.cloud_mut(name) else {
                 continue;
             };
-            let configured = cloud.key().is_some();
-            let title = format!("{name}{}", if configured { "  ✓" } else { "" });
-            egui::CollapsingHeader::new(title)
+            let state = match (cloud.key().is_some(), cloud.model.is_empty()) {
+                (false, _) => "",
+                (true, true) => "  · pick a model",
+                (true, false) => "  ✓",
+            };
+            egui::CollapsingHeader::new(format!("{name}{state}"))
                 .id_salt(name)
                 .show(ui, |ui| {
                     egui::Grid::new(("cloud", name))
@@ -509,139 +564,232 @@ impl Settings {
                             ui.end_row();
                             ui.label("Model");
                             ui.horizontal(|ui| {
-                                ui.text_edit_singleline(&mut cloud.model);
-                                if ui.button("Fetch list").clicked() {
-                                    let store = Arc::clone(&self.fetched_models);
-                                    let provider = name.to_string();
-                                    let ctx = ui.ctx().clone();
-                                    std::thread::spawn(move || {
-                                        let result = match prism_ipc::call(
-                                            &prism_ipc::Request::Models {
-                                                provider: provider.clone(),
-                                            },
-                                            |_| true,
-                                        ) {
-                                            Ok(prism_ipc::Event::Models { ids }) => Ok(ids),
-                                            Ok(other) => Err(format!("{other:?}")),
-                                            Err(e) => Err(e),
-                                        };
-                                        let mut s = store.lock().unwrap();
-                                        s.retain(|(p, _)| *p != provider);
-                                        s.push((provider, result));
-                                        ctx.request_repaint();
+                                let list = models.lock().unwrap().get(name).cloned();
+                                let ids = list.as_ref().and_then(|l| l.as_ref().ok());
+                                let shown = if cloud.model.is_empty() {
+                                    "none".to_string()
+                                } else {
+                                    cloud.model.clone()
+                                };
+                                egui::ComboBox::from_id_salt(("model", name))
+                                    .selected_text(shown)
+                                    .width(240.0)
+                                    .show_ui(ui, |ui| match ids {
+                                        Some(ids) => {
+                                            for id in ids {
+                                                ui.selectable_value(
+                                                    &mut cloud.model,
+                                                    id.clone(),
+                                                    id,
+                                                );
+                                            }
+                                        }
+                                        None => {
+                                            ui.weak("Fetch the list first.");
+                                        }
                                     });
+                                let can_fetch = cloud.key().is_some();
+                                let fetch = ui
+                                    .add_enabled(can_fetch, egui::Button::new("Fetch models"))
+                                    .on_disabled_hover_text("Enter an API key first");
+                                if fetch.clicked() {
+                                    fetch_models(&models, &snapshot, name, ui.ctx());
                                 }
                             });
                             ui.end_row();
                             ui.label("Extra request JSON");
-                            ui.text_edit_singleline(&mut self.extra_json[i].1);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.extra_json[i].1)
+                                    .hint_text(r#"e.g. {"reasoning_effort":"low"}"#),
+                            );
                             ui.end_row();
                         });
-                    let fetched = self.fetched_models.lock().unwrap();
-                    if let Some((_, result)) = fetched.iter().find(|(p, _)| p == name) {
-                        match result {
-                            Ok(ids) => {
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("models", name))
-                                    .max_height(120.0)
-                                    .show(ui, |ui| {
-                                        for id in ids {
-                                            if ui.selectable_label(cloud.model == *id, id).clicked()
-                                            {
-                                                cloud.model = id.clone();
-                                            }
-                                        }
-                                    });
-                            }
-                            Err(e) => {
-                                ui.colored_label(Color32::from_rgb(0xd0, 0x40, 0x40), e);
-                            }
-                        }
+                    if let Some(Err(e)) = models.lock().unwrap().get(name) {
+                        ui.colored_label(ERROR, e);
                     }
                 });
         }
 
         ui.add_space(10.0);
-        ui.heading("Writing");
-        egui::Grid::new("writing").num_columns(2).show(ui, |ui| {
-            ui.label("Explanation language");
-            ui.text_edit_singleline(&mut self.config.ai.explanation_language);
-            ui.end_row();
-            ui.label("Default translation target");
-            ui.text_edit_singleline(&mut self.config.ai.translate_target);
-            ui.end_row();
+        ui.heading("Generation");
+        let a = &mut self.config.assistant;
+        egui::Grid::new("generation").num_columns(2).show(ui, |ui| {
             ui.label("Temperature");
-            ui.add(egui::Slider::new(
-                &mut self.config.ai.temperature,
-                0.0..=1.5,
-            ));
+            ui.add(egui::Slider::new(&mut a.temperature, 0.0..=1.5));
             ui.end_row();
             ui.label("Max output tokens");
-            ui.add(egui::DragValue::new(&mut self.config.ai.max_output_tokens).range(64..=32768));
+            ui.add(egui::DragValue::new(&mut a.max_output_tokens).range(64..=32768));
+            ui.end_row();
+            ui.label("Max input characters");
+            ui.add(egui::DragValue::new(&mut a.max_input_chars).range(100..=200_000));
             ui.end_row();
             ui.label("Stop the daemon after idle (min)");
-            ui.add(egui::DragValue::new(&mut self.config.ai.idle_exit_minutes).range(0..=1440));
+            ui.add(egui::DragValue::new(&mut a.idle_exit_minutes).range(0..=1440));
             ui.end_row();
         });
-        ui.label("Never change these terms (one per line)");
-        ui.add(egui::TextEdit::multiline(&mut self.dictionary).desired_rows(3));
     }
 
-    fn prompts_tab(&mut self, ui: &mut egui::Ui) {
-        for (title, list) in [
-            ("Rewrite presets", &mut self.config.rewrite_presets),
-            ("Custom prompts", &mut self.config.custom_prompts),
-        ] {
-            ui.heading(title);
-            let mut remove = None;
-            for (i, preset) in list.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut preset.name).desired_width(110.0));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut preset.instruction)
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-                if ui.small_button(format!("Remove {}", preset.name)).clicked() {
-                    remove = Some(i);
-                }
-            }
-            if let Some(i) = remove {
-                list.remove(i);
-            }
-            if ui.button("Add").clicked() {
-                list.push(Preset {
-                    name: "New".into(),
-                    instruction: String::new(),
-                });
-            }
-            ui.add_space(10.0);
-        }
-    }
-
-    fn shortcuts_tab(&mut self, ui: &mut egui::Ui) {
-        ui.weak("fcitx5 key syntax, e.g. Control+Alt+g. Several keys: separate with spaces. Empty disables.");
-        let h = &mut self.config.hotkeys;
-        egui::Grid::new("hotkeys")
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                for (label, value) in [
-                    ("Pause/resume auto conversion", &mut h.toggle_conversion),
-                    ("Open the task palette", &mut h.palette),
-                    ("Grammar", &mut h.grammar),
-                    ("Fluency", &mut h.fluency),
-                    ("Rewrite", &mut h.rewrite),
-                    ("Translate", &mut h.translate),
-                    ("Explain", &mut h.explain),
-                ] {
-                    ui.label(label);
-                    ui.text_edit_singleline(value);
-                    ui.end_row();
-                }
+    fn conversion_tab(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(
+            &mut self.config.conversion.enabled,
+            "Auto-convert text typed in the wrong input mode",
+        );
+        ui.weak(
+            "Works between the input methods in your fcitx5 group: a keyboard layout for \
+             English, Hangul (fcitx5-hangul) for Korean, and mozc or anthy (romaji) for \
+             Japanese. It needs at least two of them.",
+        );
+        ui.add_space(6.0);
+        let enabled = self.config.conversion.enabled;
+        ui.add_enabled_ui(enabled, |ui| {
+            let c = &mut self.config.conversion;
+            ui.horizontal(|ui| {
+                ui.label("Pause/resume shortcut");
+                ui.add(egui::TextEdit::singleline(&mut c.toggle_hotkey).desired_width(200.0));
             });
-        ui.add_space(8.0);
-        ui.weak("Hotkeys work in any app through fcitx5. They act on the selection, or on the whole field when nothing is selected.");
+            ui.checkbox(&mut c.midword, "Convert while typing, before the word ends");
+            ui.add_enabled(
+                c.midword,
+                egui::Slider::new(&mut c.midword_min_keys, 2..=6)
+                    .text("keys before converting mid-word"),
+            );
+            ui.checkbox(&mut c.convert_on_enter, "Convert when pressing Enter");
+            ui.checkbox(&mut c.protect_code, "Leave code alone (build.sh, v2, URLs)");
+            ui.checkbox(
+                &mut c.undo_with_language_key,
+                "Undo a conversion with the 한/영 or language key right after it",
+            );
+            ui.add(
+                egui::Slider::new(&mut c.learn_after_reverts, 1..=10)
+                    .text("undos before a word is never converted"),
+            );
+
+            ui.add_space(8.0);
+            egui::Grid::new("layouts").num_columns(2).show(ui, |ui| {
+                ui.label("English layout");
+                layout_combo(
+                    ui,
+                    "latin",
+                    &mut c.latin_layout,
+                    LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                );
+                ui.end_row();
+                ui.label("Korean layout");
+                layout_combo(
+                    ui,
+                    "korean",
+                    &mut c.korean_layout,
+                    KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                );
+                ui.end_row();
+            });
+            ui.weak("Japanese uses romaji input on the English layout.");
+
+            ui.add_space(8.0);
+            ui.label("Try it: type keys as if in English mode");
+            ui.text_edit_singleline(&mut self.try_keys);
+            if !self.try_keys.is_empty() {
+                let layouts = self
+                    .config
+                    .core_settings(
+                        Layouts {
+                            latin: LatinLayout::Qwerty,
+                            korean: prism_config::fcitx_hangul_layout(),
+                        },
+                        Langs::NONE,
+                    )
+                    .layouts;
+                let detector =
+                    Detector::new(Lexicon::global(), layouts).with_langs(Langs::of(&Lang::ALL));
+                let out: Vec<String> = self
+                    .try_keys
+                    .split_whitespace()
+                    .map(|w| {
+                        let keys = layouts.latin.keys_for(w);
+                        match detector.judge_word(&keys, Lang::Latin) {
+                            Some(j) if j.lang == Lang::Kana => {
+                                romaji::reading(&j.text).complete().unwrap_or(j.text)
+                            }
+                            Some(j) => j.text,
+                            None => w.to_string(),
+                        }
+                    })
+                    .collect();
+                ui.label(RichText::new(out.join(" ")).strong());
+            }
+
+            ui.add_space(8.0);
+            ui.columns(2, |cols| {
+                cols[0].label("Disabled in these programs (one per line)");
+                cols[0].add(egui::TextEdit::multiline(&mut self.disabled_apps).desired_rows(4));
+                cols[1].label("Never convert these words (one per line)");
+                cols[1].add(egui::TextEdit::multiline(&mut self.never_convert).desired_rows(4));
+            });
+
+            ui.add_space(8.0);
+            egui::CollapsingHeader::new(format!("Learned words ({})", self.learned.iter().count()))
+                .show(ui, |ui| {
+                    ui.weak("Words you undid often enough are no longer converted.");
+                    let mut remove = None;
+                    let mut words: Vec<(String, u32)> = self
+                        .learned
+                        .iter()
+                        .map(|(k, n)| (k.to_string(), n))
+                        .collect();
+                    words.sort();
+                    for (keys, count) in words {
+                        ui.horizontal(|ui| {
+                            let hangul = KoreanLayout::Dubeolsik.compose(&keys).text;
+                            ui.label(format!("{keys}  ({hangul})  ×{count}"));
+                            if ui.small_button("Remove").clicked() {
+                                remove = Some(keys.clone());
+                            }
+                        });
+                    }
+                    if let Some(keys) = remove {
+                        self.learned.remove(&keys);
+                        self.save_learned();
+                    }
+                });
+
+            egui::CollapsingHeader::new("Snippets").show(ui, |ui| {
+                let s = &mut self.config.snippets;
+                ui.checkbox(&mut s.enabled, "Expand snippets");
+                ui.horizontal(|ui| {
+                    ui.label("Prefix");
+                    ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(30.0));
+                    ui.weak(format!("Type {}name then space to expand.", s.prefix));
+                });
+                let mut remove = None;
+                let prefix = s.prefix.clone();
+                for (name, text) in s.items.iter_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{prefix}{name}"));
+                        ui.text_edit_singleline(text);
+                        if ui.small_button("Remove").clicked() {
+                            remove = Some(name.clone());
+                        }
+                    });
+                }
+                if let Some(name) = remove {
+                    s.items.remove(&name);
+                }
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_snippet.0)
+                            .hint_text("name")
+                            .desired_width(80.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_snippet.1).hint_text("expansion"),
+                    );
+                    if ui.button("Add").clicked() && !self.new_snippet.0.trim().is_empty() {
+                        let (name, text) = std::mem::take(&mut self.new_snippet);
+                        s.items.insert(name.trim().to_string(), text);
+                    }
+                });
+            });
+        });
     }
 
     fn about_tab(&mut self, ui: &mut egui::Ui) {
@@ -698,6 +846,116 @@ impl Settings {
     }
 }
 
+/// What an empty model means for each provider, for labels.
+fn provider_defaults(config: &Config) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let local = catalog::find(&config.providers.local.model)
+        .map(|m| m.label.to_string())
+        .unwrap_or_else(|| config.providers.local.model.clone());
+    out.insert("local".to_string(), local);
+    for name in CLOUD_PROVIDERS {
+        let model = config
+            .providers
+            .cloud(name)
+            .map(|c| c.model.clone())
+            .unwrap_or_default();
+        out.insert(name.to_string(), model);
+    }
+    out
+}
+
+/// Fetches a provider's models in the background, with the settings as shown.
+fn fetch_models(store: &ModelLists, config: &Config, name: &str, ctx: &egui::Context) {
+    let store = Arc::clone(store);
+    let config = config.clone();
+    let name = name.to_string();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let result = prism_ai::task::cloud_provider(&config, &name).and_then(|p| p.list_models());
+        store.lock().unwrap().insert(name, result);
+        ctx.request_repaint();
+    });
+}
+
+/// Picks `provider[:model]`. With `allow_default`, an empty route means the default.
+fn route_picker(
+    ui: &mut egui::Ui,
+    id: &str,
+    route: &mut String,
+    allow_default: bool,
+    models: &ModelLists,
+    defaults: &HashMap<String, String>,
+) {
+    let (mut provider, model) = split_route(route);
+    let mut model = model.unwrap_or_default();
+    if provider.is_empty() && !allow_default {
+        provider = "local".into();
+    }
+    ui.horizontal(|ui| {
+        let shown = if provider.is_empty() {
+            "Default".to_string()
+        } else {
+            provider.clone()
+        };
+        egui::ComboBox::from_id_salt((id, "provider"))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if allow_default {
+                    ui.selectable_value(&mut provider, String::new(), "Default");
+                }
+                for p in PROVIDERS {
+                    ui.selectable_value(&mut provider, p.to_string(), p);
+                }
+            });
+        if provider.is_empty() {
+            model.clear();
+            return;
+        }
+        let fallback = defaults.get(&provider).cloned().unwrap_or_default();
+        let fallback = if fallback.is_empty() {
+            "no model chosen".to_string()
+        } else {
+            fallback
+        };
+        let choices: Vec<String> = if provider == "local" {
+            catalog::MODELS.iter().map(|m| m.id.to_string()).collect()
+        } else {
+            models
+                .lock()
+                .unwrap()
+                .get(&provider)
+                .and_then(|l| l.as_ref().ok().cloned())
+                .unwrap_or_default()
+        };
+        let shown = if model.is_empty() {
+            format!("Provider's model ({fallback})")
+        } else {
+            model.clone()
+        };
+        egui::ComboBox::from_id_salt((id, "model"))
+            .selected_text(shown)
+            .width(240.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut model,
+                    String::new(),
+                    format!("Provider's model ({fallback})"),
+                );
+                for c in &choices {
+                    ui.selectable_value(&mut model, c.clone(), c);
+                }
+                if choices.is_empty() && provider != "local" {
+                    ui.weak("Fetch models in the Models tab for more.");
+                }
+            });
+    });
+    *route = if model.trim().is_empty() {
+        provider
+    } else {
+        format!("{provider}:{}", model.trim())
+    };
+}
+
 fn layout_combo<'a>(
     ui: &mut egui::Ui,
     id: &str,
@@ -726,25 +984,15 @@ impl eframe::App for Settings {
         egui::Panel::top("tabs").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                for (tab, label) in [
-                    (Tab::Write, "Write"),
-                    (Tab::Conversion, "Conversion"),
-                    (Tab::Ai, "AI"),
-                    (Tab::Prompts, "Prompts"),
-                    (Tab::Shortcuts, "Shortcuts"),
-                    (Tab::About, "About"),
-                ] {
+                for (tab, label) in TABS {
                     ui.selectable_value(&mut self.tab, tab, label);
                 }
             });
             ui.add_space(2.0);
         });
-        let dirty = {
-            let mut probe = self.config.clone();
-            probe.conversion.disabled_apps = parse_lines(&self.disabled_apps);
-            probe.conversion.never_convert = parse_lines(&self.never_convert);
-            probe.ai.dictionary = parse_lines(&self.dictionary);
-            probe != self.saved
+        let dirty = match self.synced() {
+            Ok(c) => c != self.saved,
+            Err(_) => true,
         };
         if self.tab != Tab::Write {
             egui::Panel::bottom("save").show(ui, |ui| {
@@ -776,10 +1024,9 @@ impl eframe::App for Settings {
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.tab {
                     Tab::Write => self.write_tab(ui),
+                    Tab::Presets => self.presets_tab(ui),
+                    Tab::Models => self.models_tab(ui),
                     Tab::Conversion => self.conversion_tab(ui),
-                    Tab::Ai => self.ai_tab(ui),
-                    Tab::Prompts => self.prompts_tab(ui),
-                    Tab::Shortcuts => self.shortcuts_tab(ui),
                     Tab::About => self.about_tab(ui),
                 });
         });

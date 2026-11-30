@@ -5,38 +5,15 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, Key, RichText, Sense, Stroke, TextFormat, text::LayoutJob};
 use prism_ai::{RunResult, TaskRequest};
-use prism_config::Config;
+use prism_config::{Config, Output};
 
 use crate::diff::{self, Piece};
 use crate::worker::Job;
 
-pub const TASKS: [(&str, &str); 6] = [
-    ("grammar", "Grammar"),
-    ("fluency", "Fluency"),
-    ("rewrite", "Rewrite"),
-    ("translate", "Translate"),
-    ("explain", "Explain"),
-    ("custom", "Custom"),
-];
-
-pub const TRANSLATE_TARGETS: [(&str, &str); 6] = [
-    ("auto", "Auto (Korean ↔ English)"),
-    ("en", "English"),
-    ("ko", "Korean"),
-    ("ja", "Japanese"),
-    ("zh", "Chinese"),
-    ("es", "Spanish"),
-];
-
-fn shows_diff(task: &str) -> bool {
-    matches!(task, "grammar" | "fluency")
-}
-
-/// Shared state for running a task and showing its result.
+/// Runs a preset and shows its result. Shared by the popup and the Write tab.
 pub struct Runner {
-    pub task: String,
     pub preset: String,
-    pub target: String,
+    output: Output,
     pub job: Option<Job>,
     pub result: Option<RunResult>,
     pub pieces: Vec<Piece>,
@@ -48,16 +25,11 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub fn new(task: &str, config: &Config) -> Self {
-        let default_preset = |task: &str| match task {
-            "rewrite" => config.rewrite_presets.first().map(|p| p.name.clone()),
-            "custom" => config.custom_prompts.first().map(|p| p.name.clone()),
-            _ => None,
-        };
+    pub fn new(preset: &str, config: &Config) -> Self {
+        let found = config.preset(preset);
         Runner {
-            task: task.to_string(),
-            preset: default_preset(task).unwrap_or_default(),
-            target: config.ai.translate_target.clone(),
+            preset: found.map(|p| p.name.clone()).unwrap_or_default(),
+            output: found.map(|p| p.output).unwrap_or_default(),
             job: None,
             result: None,
             pieces: Vec::new(),
@@ -70,7 +42,7 @@ impl Runner {
     }
 
     pub fn start(&mut self, text: &str, ctx: &egui::Context) {
-        if self.task.is_empty() || text.trim().is_empty() {
+        if self.preset.is_empty() || text.trim().is_empty() {
             return;
         }
         self.source_text = text.to_string();
@@ -80,20 +52,17 @@ impl Runner {
         self.explanation_text.clear();
         self.error = None;
         let request = TaskRequest {
-            task: self.task.clone(),
+            preset: self.preset.clone(),
             text: text.to_string(),
-            preset: (!self.preset.is_empty()).then(|| self.preset.clone()),
-            target: (self.task == "translate").then(|| self.target.clone()),
             ..Default::default()
         };
         self.job = Some(Job::start(request, ctx));
     }
 
     pub fn explain_changes(&mut self, ctx: &egui::Context) {
-        let revised = self.output();
         let request = TaskRequest {
-            task: "explain".into(),
-            text: revised,
+            preset: self.preset.clone(),
+            text: self.output(),
             original: Some(self.source_text.clone()),
             ..Default::default()
         };
@@ -105,7 +74,7 @@ impl Runner {
         if let Some(job) = &mut self.job {
             match job.poll() {
                 Some(Ok(result)) => {
-                    if shows_diff(&self.task) {
+                    if self.shows_diff() {
                         self.pieces = diff::pieces(&self.source_text, &result.text);
                     }
                     self.edited = result.text.clone();
@@ -138,74 +107,47 @@ impl Runner {
         self.job.is_some()
     }
 
+    pub fn shows_diff(&self) -> bool {
+        self.output == Output::Diff
+    }
+
     /// The text to apply: accepted diff hunks, or the edited result.
     pub fn output(&self) -> String {
-        if shows_diff(&self.task) && !self.pieces.is_empty() {
+        if self.shows_diff() && !self.pieces.is_empty() {
             diff::result(&self.pieces)
         } else {
             self.edited.clone()
         }
     }
 
+    /// True when there is a result that can replace the text.
     pub fn has_output(&self) -> bool {
-        self.result.is_some() && self.task != "explain"
+        self.result.is_some() && self.output != Output::Answer
     }
 
-    /// Task picker with preset and target menus. Returns true when the user changed something.
-    pub fn task_bar(&mut self, ui: &mut egui::Ui, config: &Config, numbered: bool) -> bool {
+    /// Preset picker. Returns true when the user picked another preset.
+    pub fn preset_bar(&mut self, ui: &mut egui::Ui, config: &Config, numbered: bool) -> bool {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
-            for (i, (id, label)) in TASKS.iter().enumerate() {
-                let text = if numbered {
-                    format!("{label}  {}", i + 1)
+            for (i, p) in config.presets.iter().enumerate() {
+                let label = if numbered && i < 9 {
+                    format!("{}  {}", p.name, i + 1)
                 } else {
-                    label.to_string()
+                    p.name.clone()
                 };
-                if ui.selectable_label(self.task == *id, text).clicked() && self.task != *id {
+                let mut button = ui.selectable_label(self.preset == p.name, label);
+                if !p.hotkey.is_empty() {
+                    button = button.on_hover_text(&p.hotkey);
+                }
+                if button.clicked() && self.preset != p.name {
                     *self = Runner {
                         source_text: std::mem::take(&mut self.source_text),
-                        ..Runner::new(id, config)
+                        ..Runner::new(&p.name, config)
                     };
                     changed = true;
                 }
             }
         });
-        let presets: Vec<String> = match self.task.as_str() {
-            "rewrite" => config
-                .rewrite_presets
-                .iter()
-                .map(|p| p.name.clone())
-                .collect(),
-            "custom" => config
-                .custom_prompts
-                .iter()
-                .map(|p| p.name.clone())
-                .collect(),
-            _ => Vec::new(),
-        };
-        if !presets.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                for name in presets {
-                    if ui.selectable_label(self.preset == name, &name).clicked()
-                        && self.preset != name
-                    {
-                        self.preset = name;
-                        changed = true;
-                    }
-                }
-            });
-        }
-        if self.task == "translate" {
-            ui.horizontal_wrapped(|ui| {
-                for (id, label) in TRANSLATE_TARGETS {
-                    if ui.selectable_label(self.target == id, label).clicked() && self.target != id
-                    {
-                        self.target = id.to_string();
-                        changed = true;
-                    }
-                }
-            });
-        }
         changed
     }
 
@@ -228,22 +170,26 @@ impl Runner {
         if self.result.is_none() {
             return;
         }
-        if shows_diff(&self.task) {
-            if diff::changes(&self.pieces) == 0 {
+        match self.output {
+            Output::Diff if diff::changes(&self.pieces) == 0 => {
                 ui.label(RichText::new("✓ No changes needed").strong());
                 ui.label(self.source_text.as_str());
                 return;
             }
-            ui.weak("Click a change to accept or reject it.");
-            diff_view(ui, &mut self.pieces);
-        } else if self.task == "explain" {
-            ui.label(self.edited.as_str());
-        } else {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.edited)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(4),
-            );
+            Output::Diff => {
+                ui.weak("Click a change to accept or reject it.");
+                diff_view(ui, &mut self.pieces);
+            }
+            Output::Answer => {
+                ui.label(self.edited.as_str());
+            }
+            Output::Replace => {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.edited)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(4),
+                );
+            }
         }
         if self.explanation.is_some() || !self.explanation_text.is_empty() {
             ui.separator();
@@ -338,15 +284,14 @@ pub struct Popup {
 
 impl Popup {
     pub fn new(
-        task: &str,
+        config: Config,
+        preset: &str,
         source: &str,
         text: String,
         decision: Arc<Mutex<Option<String>>>,
     ) -> Self {
-        let config = Config::load_or_default();
-        let task = if task == "palette" { "" } else { task };
         Popup {
-            runner: Runner::new(task, &config),
+            runner: Runner::new(preset, &config),
             config,
             editable: source == "none" || text.trim().is_empty(),
             input: text,
@@ -370,13 +315,14 @@ impl eframe::App for Popup {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.runner.poll();
-        if !self.started && !self.editable && !self.runner.task.is_empty() {
+        if !self.started && !self.editable && !self.runner.preset.is_empty() {
             self.started = true;
             self.runner.start(&self.input, &ctx);
         }
 
+        let presets = self.config.presets.len().min(9);
         let (escape, apply_key, copy_key, explain_key, retry_key, number) = ctx.input(|i| {
-            let number = (1..=TASKS.len()).find(|n| {
+            let number = (1..=presets).find(|n| {
                 let key = Key::from_name(&n.to_string()).unwrap_or(Key::Num1);
                 i.modifiers.alt && i.key_pressed(key)
             });
@@ -393,14 +339,14 @@ impl eframe::App for Popup {
             self.finish(&ctx, false);
         }
         if let Some(n) = number {
-            let id = TASKS[n - 1].0;
-            self.runner = Runner::new(id, &self.config);
+            let name = self.config.presets[n - 1].name.clone();
+            self.runner = Runner::new(&name, &self.config);
             self.runner.start(&self.input, &ctx);
         }
 
-        egui::Panel::top("tasks").show(ui, |ui| {
+        egui::Panel::top("presets").show(ui, |ui| {
             ui.add_space(4.0);
-            if self.runner.task_bar(ui, &self.config, true) {
+            if self.runner.preset_bar(ui, &self.config, true) {
                 self.runner.start(&self.input, &ctx);
             }
             ui.add_space(2.0);
@@ -425,7 +371,7 @@ impl eframe::App for Popup {
                 {
                     ctx.copy_text(self.runner.output());
                 }
-                if shows_diff(&self.runner.task)
+                if self.runner.shows_diff()
                     && can_apply
                     && (ui.button("Explain changes").clicked() || explain_key)
                 {
@@ -455,19 +401,19 @@ impl eframe::App for Popup {
                     if self.editable {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.input)
-                                .hint_text("Type or paste text, then pick a task")
+                                .hint_text("Type or paste text, then pick a preset")
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(4),
                         );
                         if ui
-                            .add_enabled(!self.runner.task.is_empty(), egui::Button::new("Run"))
+                            .add_enabled(!self.runner.preset.is_empty(), egui::Button::new("Run"))
                             .clicked()
                         {
                             self.runner.start(&self.input, &ctx);
                         }
                         ui.separator();
-                    } else if self.runner.task.is_empty() {
-                        ui.weak("Pick a task above (Alt+1…6).");
+                    } else if self.runner.preset.is_empty() {
+                        ui.weak("Pick a preset above (Alt+1…9).");
                         ui.label(self.input.as_str());
                     } else {
                         egui::CollapsingHeader::new("Original")

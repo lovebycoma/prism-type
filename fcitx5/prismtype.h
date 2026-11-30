@@ -53,19 +53,20 @@ public:
     void reloadConfig() override;
 
 private:
-    enum class Mode { Inactive, Latin, Hangul };
+    static constexpr int kInactive = -1;
 
     void onKey(fcitx::KeyEvent &event);
     bool handleHotkey(fcitx::KeyEvent &event);
-    Mode modeOf(fcitx::InputContext *ic);
+    // The PRISM_* language of the active input method, or kInactive.
+    int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
     void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
     void deleteBefore(fcitx::InputContext *ic, int chars);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
-    void replay(fcitx::InputContext *ic, State *state, const std::string &keys);
+    void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;
-    void startAi(fcitx::InputContext *ic, const std::string &task);
+    void startAi(fcitx::InputContext *ic, const std::string &preset);
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
@@ -80,11 +81,12 @@ private:
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> handlers_;
     std::unique_ptr<fcitx::EventSourceIO> aiEvent_;
     std::unique_ptr<fcitx::EventSourceTime> applyTimer_;
-    std::unordered_map<std::string, fcitx::KeyList> hotkeys_;
+    std::vector<std::pair<std::string, fcitx::KeyList>> hotkeys_;
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
-    std::string latinIm_;
-    std::string hangulIm_;
+    // Input method names by PRISM_* language.
+    std::string ims_[3];
+    uint32_t langs_ = 0;
     bool switching_ = false;
 };
 

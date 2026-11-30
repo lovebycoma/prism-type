@@ -31,6 +31,10 @@ fn boxed<A: eframe::App + 'static>(app: A) -> Box<dyn eframe::App> {
     Box::new(app)
 }
 
+fn japanese_first(config: &prism_config::Config) -> bool {
+    config.assistant.your_language() == "Japanese"
+}
+
 fn options(size: [f32; 2], always_on_top: bool) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Prism Type")
@@ -49,19 +53,21 @@ fn options(size: [f32; 2], always_on_top: bool) -> eframe::NativeOptions {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = if args.first().map(String::as_str) == Some("popup") {
-        let task = arg(&args, "--task").unwrap_or_else(|| "palette".into());
+        let preset = arg(&args, "--preset").unwrap_or_default();
         let source = arg(&args, "--source").unwrap_or_else(|| "none".into());
         let mut text = arg(&args, "--text").unwrap_or_default();
         if text.is_empty() && !std::io::stdin().is_terminal() {
             let _ = std::io::stdin().read_to_string(&mut text);
         }
         let decision = Arc::new(Mutex::new(None));
-        let app = popup::Popup::new(&task, &source, text, Arc::clone(&decision));
+        let config = prism_config::Config::load_or_default();
+        let japanese = japanese_first(&config);
+        let app = popup::Popup::new(config, &preset, &source, text, Arc::clone(&decision));
         let result = eframe::run_native(
             "Prism Type",
             options([580.0, 380.0], true),
-            Box::new(|cc| {
-                fonts::install(&cc.egui_ctx);
+            Box::new(move |cc| {
+                fonts::install(&cc.egui_ctx, japanese);
                 Ok(boxed(app))
             }),
         );
@@ -73,14 +79,15 @@ fn main() {
         result
     } else if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
         println!("Usage: prism-type-gui              Open the editor and settings");
-        println!("       prism-type-gui popup [--task TASK] [--source SOURCE] [--text TEXT]");
+        println!("       prism-type-gui popup [--preset NAME] [--source SOURCE] [--text TEXT]");
         return;
     } else {
+        let japanese = japanese_first(&prism_config::Config::load_or_default());
         eframe::run_native(
             "Prism Type",
-            options([760.0, 620.0], false),
-            Box::new(|cc| {
-                fonts::install(&cc.egui_ctx);
+            options([780.0, 640.0], false),
+            Box::new(move |cc| {
+                fonts::install(&cc.egui_ctx, japanese);
                 Ok(boxed(settings::Settings::new()))
             }),
         )

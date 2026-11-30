@@ -1,0 +1,179 @@
+# Prism Type
+
+Linux의 fcitx5에서 쓰는 AI 글쓰기 도우미와, 오프라인으로 동작하는
+영어·한국어·일본어 자동 변환기입니다. [English](README.md)
+
+- **어디서나 더 나은 글쓰기.** 아무 앱에서나 글을 선택하고 단축키를 누르세요.
+  프리셋이 글을 프롬프트로 만들어 모델에 보내고, 받은 결과를 바로 적용할 수
+  있습니다. 문법, 다듬기, 다시 쓰기, 번역, 설명이 기본 프리셋으로 들어
+  있습니다. 프리셋은 원하는 만큼 추가할 수 있고, 프리셋마다 단축키와 모델을
+  따로 정할 수 있습니다.
+- **입력 모드를 바꾸지 않고 타이핑.** 잘못된 모드로 친 단어를 치는 동안
+  고칩니다. `dkssud`는 `안녕`, `ㅗ디ㅣㅐ`는 `hello`가 되고, `arigatou`는
+  mozc에서 `ありがとう`가 됩니다. 입력기도 함께 바뀝니다. 판단은 컴퓨터 안의
+  단어 목록과 통계로 하므로 즉시 끝나고, 입력한 내용이 밖으로 나가지 않습니다.
+- **오프라인 우선.** 프리셋은 llama.cpp로 로컬 Gemma 4 모델에서 실행됩니다.
+  본인 API 키로 OpenAI, Claude, Mistral, Gemini도 쓸 수 있고, 모델은 계정에서
+  쓸 수 있는 목록에서 고릅니다.
+- **필요한 기능만.** 글쓰기 도우미와 자동 변환은 따로 켜고 끕니다. 한 언어만
+  쓴다면 한국어·일본어 입력기 없이 글쓰기 도우미만 써도 됩니다.
+- **자유 소프트웨어.** MIT 라이선스입니다. 사용 정보 수집도, 계정도 없습니다.
+
+자동 변환은 모든 라틴 자판(QWERTY, Dvorak, Colemak, Colemak-DH, Workman)과
+모든 한글 자판(두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래)에서 동작합니다.
+일본어는 로마자 입력을 씁니다.
+
+## 설치
+
+fcitx5가 필요합니다. 자동 변환은 fcitx5 입력기 그룹에 있는 입력기 사이에서
+동작하므로, 쓰는 입력기를 그룹에 추가하세요.
+
+| 언어 | 입력기 | Arch 패키지 |
+| --- | --- | --- |
+| 영어 | `keyboard-us` 같은 키보드 자판 | `fcitx5` |
+| 한국어 | `hangul` | `fcitx5-hangul` |
+| 일본어 | `mozc` 또는 `anthy` (로마자 입력) | `fcitx5-mozc`, `fcitx5-anthy` |
+
+입력기가 하나뿐이면 자동 변환은 꺼진 채로 있고, 글쓰기 도우미는 그대로
+동작합니다.
+
+### Arch Linux, Artix
+
+홈 디렉터리 밖은 건드리지 않는 사용자 단위 설치입니다.
+
+```sh
+sudo pacman -S --needed rust cmake fcitx5
+./install.sh
+```
+
+패키지로 만들 수도 있습니다.
+
+```sh
+cd packaging/arch && makepkg -si
+```
+
+설치한 뒤 fcitx5를 다시 시작하세요. 로그아웃했다가 다시 로그인하거나
+`fcitx5 -rd`를 실행하면 됩니다.
+
+### NixOS
+
+```nix
+# flake.nix inputs
+prism-type.url = "github:lovebycoma/prism-type";
+
+# configuration.nix
+i18n.inputMethod = {
+  enable = true;
+  type = "fcitx5";
+  fcitx5.addons = [
+    inputs.prism-type.packages.${pkgs.system}.default
+    pkgs.fcitx5-hangul   # 선택, 한국어
+    pkgs.fcitx5-mozc     # 선택, 일본어
+  ];
+};
+```
+
+### 모델
+
+프리셋은 기본으로 로컬 모델을 씁니다. llama.cpp를 설치하고(Arch는 AUR의
+`llama.cpp`, `llama.cpp-vulkan`, `llama.cpp-cuda` 중 하나, NixOS는
+`llama-cpp`) 모델을 한 번 내려받으세요.
+
+```sh
+prism-type model list
+prism-type model pull gemma-4-e4b-it-q4_0     # 4.6 GB, 권장
+```
+
+설정 → Models에서 내려받아도 됩니다. 그다음부터는 인터넷에 연결하지 않습니다.
+
+클라우드 제공자를 쓰려면 설정 → Models에서 API 키를 넣고 **Fetch models**를
+누른 뒤 모델을 고르세요. 클라우드 모델은 미리 정해 두지 않습니다.
+
+## 사용법
+
+| 단축키 | 동작 |
+| --- | --- |
+| Ctrl+Alt+G | 문법 프리셋 |
+| Ctrl+Alt+F | 다듬기 프리셋 |
+| Ctrl+Alt+R | 다시 쓰기 프리셋 |
+| Ctrl+Alt+N | 번역 프리셋 |
+| Ctrl+Alt+E | 설명 프리셋 |
+| Ctrl+Alt+Space | 모든 프리셋을 고르는 팔레트 |
+| Ctrl+Alt+W | 자동 변환 일시 정지·재개 |
+| 변환 직후 한/영 키(또는 언어 전환 키) | 변환 되돌리기 (세 번 되돌린 단어는 다시 변환하지 않음) |
+
+단축키는 선택한 글에 적용되고, 선택한 글이 없으면 입력란 전체에 적용됩니다.
+팝업에서는 Enter로 적용, Esc로 닫기, Alt+1…9로 프리셋을 바꿉니다.
+
+설정과 떠 있는 편집기는 `prism-type-gui`로 엽니다(앱 메뉴에도 있습니다).
+
+### 프리셋
+
+프리셋은 프롬프트 템플릿, 결과 형식, 단축키, 모델로 이루어집니다.
+템플릿에는 다음 자리표시자를 쓸 수 있습니다.
+
+| 자리표시자 | 값 |
+| --- | --- |
+| `{{text}}` | 선택한 글. 없으면 프롬프트 끝에 붙입니다. |
+| `{{language}}` | 글의 언어(문자로 추측) |
+| `{{your_language}}` | 내 언어(설정 → Presets, `auto`는 시스템 로캘을 따름) |
+| `{{target_language}}` | 내 언어. 글이 이미 내 언어면 "번역할 언어" |
+
+결과는 하나씩 고를 수 있는 변경 사항, 고칠 수 있는 대체 글, 읽기 전용 답변
+중 하나로 보여 줍니다. 프리셋은 `~/.config/prism-type/config.toml`에
+저장됩니다.
+
+```toml
+[[presets]]
+name = "존댓말"
+prompt = "다음 글을 공손한 존댓말로 바꿔 주세요. 결과만 답하세요.\n\n{{text}}"
+output = "replace"          # diff, replace, answer 중 하나
+hotkey = "Control+Alt+j"
+route = "anthropic"         # 제공자[:모델], 비우면 기본 모델
+```
+
+### 터미널
+
+```sh
+prism-type presets
+echo "I has a apple" | prism-type grammar
+prism-type translate "오늘 회의는 3시에 시작합니다"
+prism-type run formal < draft.txt
+prism-type run -p "{{text}}에서 할 일만 뽑아 주세요" < notes.txt
+prism-type convert "dkssudgktpdy"          # 안녕하세요
+```
+
+## 개인정보
+
+자동 변환은 fcitx5 애드온 안에서 처리되고, 입력한 내용이 컴퓨터 밖으로
+나가지 않습니다. 프리셋은 클라우드 제공자로 보내도록 정하지 않는 한 로컬
+모델을 씁니다. 클라우드로 정한 경우에도 그 프리셋의 글만 해당 제공자에게
+직접 보냅니다. Prism Type은 아무것도 수집하지 않습니다.
+
+## 제거
+
+프로그램을 지운 뒤 데이터를 지우세요.
+
+```sh
+./install.sh uninstall --purge     # 사용자 단위 설치: 파일과 데이터 삭제
+# 또는
+prism-type purge                   # 설정, 학습한 단어, 모델 삭제
+sudo pacman -R prism-type          # 패키지로 설치한 경우
+```
+
+모든 데이터는 `~/.config/prism-type`, `~/.local/share/prism-type`,
+`$XDG_RUNTIME_DIR/prism-type`에 있습니다.
+
+## 소스에서 빌드
+
+```sh
+cargo build --release
+make test        # 단위 테스트와 fcitx5 통합 테스트
+```
+
+구조는 [AGENTS.md](AGENTS.md), 기능 목록은 [TODO.md](TODO.md)를 보세요.
+
+## 라이선스
+
+MIT입니다. 함께 들어 있는 단어 목록은 CC BY-SA 4.0이고, 일본어 읽기 데이터에는
+IPAdic 고지가 붙습니다. [data/LICENSE](data/LICENSE)를 보세요.
