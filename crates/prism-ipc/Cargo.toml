@@ -1,0 +1,13 @@
+[package]
+name = "prism-ipc"
+description = "Protocol and client for the Prism Type daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prism-ai.workspace = true
+prism-config.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true

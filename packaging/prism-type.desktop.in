@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Prism Type
+GenericName=Writing Assistant
+Comment=Korean/English auto-conversion and offline writing tools
+Exec=@BINDIR@/prism-type-gui
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextTools;
+Keywords=korean;hangul;grammar;translate;fcitx;

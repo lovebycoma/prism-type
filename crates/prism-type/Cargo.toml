@@ -1,0 +1,19 @@
+[package]
+name = "prism-type"
+description = "Prism Type daemon and command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "prism-type"
+path = "src/main.rs"
+
+[dependencies]
+prism-core.workspace = true
+prism-config.workspace = true
+prism-ai.workspace = true
+prism-ipc.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+libc.workspace = true

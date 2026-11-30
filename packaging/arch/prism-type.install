@@ -1,0 +1,9 @@
+post_install() {
+    echo ">>> Restart fcitx5 (or log out and in) to load Prism Type."
+    echo ">>> Settings: prism-type-gui. Local models: prism-type model pull gemma-4-e4b-it-q4_0"
+}
+
+pre_remove() {
+    echo ">>> Prism Type keeps your settings, learned words, and models in your home directory."
+    echo ">>> To delete them, run as your user: rm -rf ~/.config/prism-type ~/.local/share/prism-type"
+}
