@@ -115,6 +115,7 @@ private:
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
+    void debugLog(const std::string &message);
     void copyToClipboard(const std::string &text);
     void loadHotkeys();
 

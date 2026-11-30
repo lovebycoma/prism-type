@@ -364,6 +364,52 @@ pub unsafe extern "C" fn prism_engine_assistant_active(
     })
 }
 
+impl PrismEngine {
+    /// Appends a line to the debug log when `debug_log` is on.
+    fn log(&self, message: &str) {
+        if !self.config.debug_log {
+            return;
+        }
+        let dir = paths::runtime_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("debug.log"))
+        {
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default();
+            let _ = writeln!(
+                file,
+                "{}.{:03} {message}",
+                now.as_secs(),
+                now.subsec_millis()
+            );
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_log(engine: *mut PrismEngine, message: *const c_char) {
+    // SAFETY: valid pointers from the addon.
+    let (e, message) = unsafe { (&*engine, str_arg(message)) };
+    guard((), || e.log(message));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_debug(engine: *mut PrismEngine) -> bool {
+    // SAFETY: valid engine pointer.
+    unsafe { &*engine }.config.debug_log
+}
+
+/// True while a word is being typed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_typing(session: *mut PrismSession) -> bool {
+    // SAFETY: valid session pointer.
+    !unsafe { &*session }.session.keys().is_empty()
+}
+
 /// Reads the switches fcitx5's addon settings show.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_switches(
@@ -617,10 +663,23 @@ pub unsafe extern "C" fn prism_session_key(
     let (e, s) = unsafe { (&*engine, &mut *session) };
     let action = guard(None, || {
         let ch = char::from_u32(physical)?;
-        Some(
-            s.session
-                .key(ch, lang_of(lang), &e.profiles[e.current], &e.learned),
-        )
+        let action = s
+            .session
+            .key(ch, lang_of(lang), &e.profiles[e.current], &e.learned);
+        if e.config.debug_log {
+            e.log(&format!(
+                "key {ch:?} {:?} keys={:?} screen={:?} -> {:?} {:?} {:?} delete={:?} expect={:?}",
+                lang_of(lang),
+                s.session.keys(),
+                s.session.screen(),
+                action.kind,
+                action.lang,
+                action.text,
+                action.delete,
+                action.expect
+            ));
+        }
+        Some(action)
     });
     let action = action.unwrap_or(Action {
         kind: ActionKind::None,

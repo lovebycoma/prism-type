@@ -425,17 +425,34 @@ void run(Instance *instance, const std::string &korean) {
     f.type("roQkrcla dkssud ");
     expect("next Korean word decides an unknown word", f.text, "개빡침 안녕 ");
 
-    // A cursor move between keys must not carry the word over.
+    // A cursor move between words drops the context, so 한/영 can't undo the
+    // conversion somewhere else.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
     ic->surroundingText().setText("xx", 2, 2);
     ic->updateSurroundingText();
-    f.type("dk");
+    f.type("dkssud ");
     ic->surroundingText().setText("ab|cd", 2, 2);
     ic->updateSurroundingText();
-    f.type("ssud ");
+    f.press(Key(FcitxKey_Hangul));
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
-    expect("a cursor move starts a new word", f.text, "dkssud ");
+    expect("a cursor move drops the context", f.text, "안녕 ");
+
+    // A client whose reports change the text after the cursor on every key,
+    // like Chromium reporting the cursor in the wrong unit.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    {
+        int n = 0;
+        for (char c : std::string("dkssud ")) {
+            const std::string noise = "|" + std::to_string(n++);
+            ic->surroundingText().setText(f.text + noise, 0, 0);
+            ic->updateSurroundingText();
+            f.type(std::string(1, c));
+        }
+    }
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("noisy surrounding reports don't stop conversion", f.text, "안녕 ");
 
     f.reset("hangul");
     f.type("Ema ");

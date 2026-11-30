@@ -224,6 +224,13 @@ prism-type run -p "List the action items in {{text}}" < notes.txt
 prism-type convert "dkssudgktpdy"          # 안녕하세요
 ```
 
+## Troubleshooting
+
+If conversion misbehaves in one app, turn on Settings → About → Debug log,
+reproduce the problem, and look at `$XDG_RUNTIME_DIR/prism-type/debug.log`.
+It records the keys you type, so turn it off afterwards; the file is gone
+after a reboot or `prism-type purge`.
+
 ## Privacy
 
 Conversion runs in the fcitx5 addon and never leaves your machine. Presets use

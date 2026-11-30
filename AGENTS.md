@@ -89,6 +89,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
   typing (Wayland counts bytes from them), and editors such as VS Code report
   a hidden buffer instead of the document.
+- A change in the text after the cursor (from surrounding text reports)
+  resets the context only between words. Some clients report the cursor in
+  the wrong unit, so mid-word resets would stop all conversion there.
+- `debug_log = true` makes the addon log keys, actions, and deletions to
+  `$XDG_RUNTIME_DIR/prism-type/debug.log`. Ask users for it when a bug only
+  shows in one app.
 - The daemon exits when its program file is replaced (a package update), and
   clients retry once, so an old daemon never misreads a newer config.
 - The addon drops the engine's preedit (`ic->reset()`) before switching input

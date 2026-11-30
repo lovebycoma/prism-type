@@ -39,6 +39,12 @@ pub fn tf(template: &str, arg: &str) -> String {
 }
 
 const KO: &[(&str, &str)] = &[
+    (r#"Troubleshooting"#, r#"문제 해결"#),
+    (r#"Debug log"#, r#"디버그 기록"#),
+    (
+        r#"Records keys and actions in {}. It contains what you type; turn it off when done."#,
+        r#"키와 동작을 {}에 기록합니다. 입력한 내용이 담기므로 다 쓰면 끄세요."#,
+    ),
     (r#"Reset settings"#, r#"설정 초기화"#),
     (
         r#"Puts every setting back to its default. API keys, downloaded models, and learned words stay. Takes effect when you save."#,
