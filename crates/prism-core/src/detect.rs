@@ -77,6 +77,8 @@ const JA_ENGLISH_OVERRIDE: f32 = -2.45;
 const JA_PREFIX: f32 = -1.8;
 const KA_ENGLISH_RANK: u32 = 5_000;
 const JA_COMMON_RANK: u32 = 2_000;
+const ALT_KO_RANK: u32 = 5_000;
+const ALT_EN_RANK: u32 = 10_000;
 
 /// Korean particles and endings that often follow an English word.
 const PARTICLES: &[&str] = &[
@@ -279,8 +281,10 @@ impl<'a> Detector<'a> {
                 if ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some() {
                     return None;
                 }
+                let rare_english = self.en_rank(&r).is_some_and(|rank| rank > EN_RARE_RANK);
                 if has(Lang::Kana)
                     && !self.ko_plausible(&r)
+                    && !(rare_english && ko_clean(&r.ko) && self.korean_shift(keys))
                     && let Some(j) = self.to_kana(keys)
                 {
                     return Some(j);
@@ -295,9 +299,50 @@ impl<'a> Detector<'a> {
         }
     }
 
+    /// For a word that stays as typed: its reading in another available
+    /// language when that reading is a common word too, like `to` typed in
+    /// Hangul mode (새). The next word may decide between them.
+    pub fn alternative(&self, keys: &str, current: Lang) -> Option<Judgement> {
+        let r = self.readings(keys);
+        let to = |text: String, lang| Some(Judgement { text, lang });
+        match current {
+            Lang::Latin if self.langs.has(Lang::Hangul) && !self.has_english_case(keys) => {
+                let rank = ko_clean(&r.ko)
+                    .then(|| self.lex.ko_rank(&r.ko.text))
+                    .flatten()?;
+                (rank < ALT_KO_RANK).then(|| to(r.ko.text.clone(), Lang::Hangul))?
+            }
+            Lang::Hangul | Lang::Kana if self.langs.has(Lang::Latin) => {
+                let rank = self.en_rank(&r)?;
+                (rank < ALT_EN_RANK).then(|| to(r.latin.clone(), Lang::Latin))?
+            }
+            _ => None,
+        }
+    }
+
+    /// True when keys kept in `lang` are a dictionary word there without
+    /// another reading, so they can decide an earlier ambiguous word.
+    pub fn is_confident(&self, keys: &str, lang: Lang) -> bool {
+        let r = self.readings(keys);
+        let known = match lang {
+            Lang::Latin => self.en_rank(&r).is_some(),
+            Lang::Hangul => ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some(),
+            Lang::Kana => false,
+        };
+        known && self.alternative(keys, lang).is_none()
+    }
+
     /// The kana a romaji input method would show for these keys.
     fn kana(&self, keys: &str) -> romaji::Reading {
         romaji::reading(&self.layouts.latin.text(keys))
+    }
+
+    /// True when a key was shifted to type a different Korean letter, like ㄸ.
+    fn korean_shift(&self, keys: &str) -> bool {
+        let korean = self.layouts.korean;
+        keys.chars().any(|k| {
+            unshifted(k).is_some() && korean.is_jamo_key(k) && korean.shift_matters(k)
+        })
     }
 
     fn ko_plausible(&self, r: &Readings) -> bool {
@@ -315,7 +360,8 @@ impl<'a> Detector<'a> {
 
     /// Japanese typed while a Latin keyboard or Hangul was active.
     fn to_kana(&self, keys: &str) -> Option<Judgement> {
-        if self.has_english_case(keys) {
+        // Shift makes a romaji engine type Latin letters, so it can't be Japanese.
+        if self.layouts.latin.text(keys).chars().any(|c| c.is_ascii_uppercase()) {
             return None;
         }
         let reading = self.kana(keys);
@@ -472,6 +518,11 @@ impl<'a> Detector<'a> {
         let ko_plausible =
             ko_clean(ko) && self.lex.ko_known_syllables(&ko.text) && ko_score >= KO_IMPLAUSIBLE;
         if let Some(en_rank) = self.en_rank(&r) {
+            // Shift for a Korean double consonant (ㄸ in 뜸) beats a rare
+            // English word that happens to share the keys (Ema).
+            if en_rank > EN_RARE_RANK && ko_clean(ko) && self.korean_shift(keys) {
+                return None;
+            }
             if !ko_plausible || (en_rank < 5_000 && ko_score < -1.8) {
                 return to_latin();
             }
@@ -724,6 +775,8 @@ mod tests {
             "rkatkgkqslek",
             "zzz",
             "qkqh",
+            "Ema",
+            "Tkfka",
         ] {
             assert_eq!(word(keys, Lang::Hangul), None, "{keys}");
         }
@@ -818,5 +871,16 @@ mod tests {
         assert_eq!(d.judge_prefix("dks", Lang::Kana), Some(Lang::Hangul));
         assert_eq!(d.judge_prefix("arigat", Lang::Kana), None);
         assert_eq!(d.judge_prefix("hel", Lang::Hangul), None);
+    }
+
+    #[test]
+    fn finds_alternatives_for_ambiguous_words() {
+        let d = Detector::default();
+        let alt = |keys: &str, lang| d.alternative(keys, lang).map(|j| (j.text, j.lang));
+        assert_eq!(alt("to", Lang::Hangul), Some(("to".into(), Lang::Latin)));
+        assert_eq!(alt("rm", Lang::Latin), Some(("그".into(), Lang::Hangul)));
+        assert_eq!(alt("dkssud", Lang::Hangul), None);
+        assert!(d.is_confident("the", Lang::Latin));
+        assert!(!d.is_confident("to", Lang::Latin) || alt("to", Lang::Latin).is_none());
     }
 }

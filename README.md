@@ -10,6 +10,8 @@ for fcitx5 on Linux. [한국어](README.ko.md)
 - **Type without switching input modes.** Words typed in the wrong mode are
   fixed as you type: `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and
   `arigatou` becomes `ありがとう` in mozc. The input method switches with them.
+  The next word can fix the one before: typing `to the` in Korean mode first
+  shows `새`, then both become `to the`.
   Detection uses word lists and statistics on your machine, so it is instant
   and private.
 - **Offline first.** Presets run on a local Gemma 4 model through llama.cpp.
@@ -84,7 +86,10 @@ prism-type model list
 prism-type model pull gemma-4-e4b-it-q4_0     # 4.6 GB, recommended
 ```
 
-Or download it in Settings → Models. After that, nothing goes online.
+Or use Settings → Models, which lists every model with download, resume,
+cancel, and delete. After that, nothing goes online. Tick **Show uncensored
+models** for abliterated Gemma 4 builds (by huihui-ai) that don't refuse
+requests.
 
 To use a cloud provider, enter its API key in Settings → Models, press
 **Fetch models**, and pick one. Prism Type sets no default cloud model.
@@ -103,7 +108,31 @@ To use a cloud provider, enter its API key in Settings → Models, press
 | 한/영 or the language key right after a conversion | Undo it (3 undos teach Prism Type to leave the word alone) |
 
 Hotkeys act on the selection, or on the whole text field when nothing is
-selected. In the popup: Enter applies, Esc closes, Alt+1…9 switches presets.
+selected. The palette, progress, and result appear in the input method's
+candidate window next to the cursor, the same box that shows Hanja or kanji
+candidates: Enter applies, Tab opens the full window, Esc cancels. Changes
+show as ~~removed~~ and underlined additions.
+
+To use a separate window instead, set **Show results → In a window** in
+Settings → Presets. In the window, Enter applies, Esc closes, and Alt+1…9
+switches presets. The window's app id is `prism-type-popup`; tiling window
+managers can float it, for example:
+
+```kdl
+// niri: ~/.config/niri/config.kdl
+window-rule {
+    match app-id="^prism-type-popup$"
+    open-floating true
+}
+```
+
+```
+# sway: for_window [app_id="prism-type-popup"] floating enable
+# Hyprland: windowrulev2 = float, class:^(prism-type-popup)$
+```
+
+Per-program settings live in Settings → Apps. For example, turn
+auto-conversion off in your terminal, or the writing assistant off in a game.
 
 Settings and a floating editor: run `prism-type-gui` (also in your app menu).
 

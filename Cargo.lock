@@ -1979,12 +1979,20 @@ name = "prism-core"
 version = "0.1.0"
 
 [[package]]
+name = "prism-diff"
+version = "0.1.0"
+dependencies = [
+ "similar",
+]
+
+[[package]]
 name = "prism-fcitx"
 version = "0.1.0"
 dependencies = [
  "libc",
  "prism-config",
  "prism-core",
+ "prism-diff",
  "serde_json",
 ]
 
@@ -1996,9 +2004,9 @@ dependencies = [
  "prism-ai",
  "prism-config",
  "prism-core",
+ "prism-diff",
  "prism-ipc",
  "serde_json",
- "similar",
 ]
 
 [[package]]

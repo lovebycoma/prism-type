@@ -12,6 +12,8 @@ Linux의 fcitx5에서 쓰는 AI 글쓰기 도우미와, 오프라인으로 동�
   고칩니다. `dkssud`는 `안녕`, `ㅗ디ㅣㅐ`는 `hello`가 되고, `arigatou`는
   mozc에서 `ありがとう`가 됩니다. 입력기도 함께 바뀝니다. 판단은 컴퓨터 안의
   단어 목록과 통계로 하므로 즉시 끝나고, 입력한 내용이 밖으로 나가지 않습니다.
+  다음 단어를 보고 앞 단어를 고치기도 합니다. 한글 모드에서 `to the`를 치면
+  처음에는 `새`로 보이다가 둘 다 `to the`가 됩니다.
 - **오프라인 우선.** 프리셋은 llama.cpp로 로컬 Gemma 4 모델에서 실행됩니다.
   본인 API 키로 OpenAI, Claude, Mistral, Gemini도 쓸 수 있고, 모델은 계정에서
   쓸 수 있는 목록에서 고릅니다.
@@ -84,7 +86,10 @@ prism-type model list
 prism-type model pull gemma-4-e4b-it-q4_0     # 4.6 GB, 권장
 ```
 
-설정 → Models에서 내려받아도 됩니다. 그다음부터는 인터넷에 연결하지 않습니다.
+설정 → Models에서도 모든 모델을 내려받고, 이어 받고, 멈추고, 지울 수
+있습니다. 그다음부터는 인터넷에 연결하지 않습니다. **Show uncensored
+models**를 켜면 요청을 거절하지 않도록 만든 Gemma 4 모델(huihui-ai의
+abliterated 판)도 고를 수 있습니다.
 
 클라우드 제공자를 쓰려면 설정 → Models에서 API 키를 넣고 **Fetch models**를
 누른 뒤 모델을 고르세요. 클라우드 모델은 미리 정해 두지 않습니다.
@@ -103,7 +108,30 @@ prism-type model pull gemma-4-e4b-it-q4_0     # 4.6 GB, 권장
 | 변환 직후 한/영 키(또는 언어 전환 키) | 변환 되돌리기 (세 번 되돌린 단어는 다시 변환하지 않음) |
 
 단축키는 선택한 글에 적용되고, 선택한 글이 없으면 입력란 전체에 적용됩니다.
-팝업에서는 Enter로 적용, Esc로 닫기, Alt+1…9로 프리셋을 바꿉니다.
+팔레트, 진행 상황, 결과는 커서 옆 입력기 후보 창(한자 후보가 뜨는 그 창)에
+나옵니다. Enter로 적용, Tab으로 큰 창 열기, Esc로 취소합니다. 바뀐 부분은
+지운 글에 취소선, 더한 글에 밑줄로 표시합니다.
+
+따로 창을 띄우고 싶다면 설정 → Presets에서 **Show results → In a window**를
+고르세요. 창에서는 Enter로 적용, Esc로 닫기, Alt+1…9로 프리셋을 바꿉니다.
+창의 app id는 `prism-type-popup`이라서, 타일링 창 관리자에서 떠 있는 창으로
+띄울 수 있습니다. 예를 들면 다음과 같습니다.
+
+```kdl
+// niri: ~/.config/niri/config.kdl
+window-rule {
+    match app-id="^prism-type-popup$"
+    open-floating true
+}
+```
+
+```
+# sway: for_window [app_id="prism-type-popup"] floating enable
+# Hyprland: windowrulev2 = float, class:^(prism-type-popup)$
+```
+
+프로그램별 설정은 설정 → Apps에 있습니다. 예를 들어 터미널에서는 자동
+변환을, 게임에서는 글쓰기 도우미를 끌 수 있습니다.
 
 설정과 떠 있는 편집기는 `prism-type-gui`로 엽니다(앱 메뉴에도 있습니다).
 

@@ -1,5 +1,6 @@
 //! Local models known to work with llama.cpp. Files come from the ggml-org
-//! Gemma 4 GGUF repositories on Hugging Face.
+//! Gemma 4 GGUF repositories on Hugging Face. Uncensored variants are
+//! huihui-ai's abliterated Gemma 4 builds, which remove refusals.
 
 use std::path::PathBuf;
 
@@ -10,6 +11,8 @@ pub struct Model {
     pub repo: &'static str,
     pub file: &'static str,
     pub bytes: u64,
+    /// Refusals removed (abliterated). Shown only when the user asks for them.
+    pub uncensored: bool,
 }
 
 macro_rules! gemma {
@@ -20,6 +23,28 @@ macro_rules! gemma {
             repo: $repo,
             file: $file,
             bytes: $bytes,
+            uncensored: false,
+        }
+    };
+}
+
+macro_rules! abliterated {
+    ($id:literal, $label:literal, $size:literal, $bytes:literal) => {
+        Model {
+            id: $id,
+            label: $label,
+            repo: concat!(
+                "huihui-ai/Huihui-gemma-4-",
+                $size,
+                "-it-qat-q4_0-unquantized-abliterated-GGUF"
+            ),
+            file: concat!(
+                "Huihui-gemma-4-",
+                $size,
+                "-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf"
+            ),
+            bytes: $bytes,
+            uncensored: true,
         }
     };
 }
@@ -109,6 +134,36 @@ pub const MODELS: &[Model] = &[
         "gemma-4-31B-it-Q8_0.gguf",
         32_635_676_896
     ),
+    abliterated!(
+        "gemma-4-e2b-it-abliterated-q4_k",
+        "Gemma 4 E2B · uncensored · Q4_K",
+        "E2B",
+        3_416_118_240
+    ),
+    abliterated!(
+        "gemma-4-e4b-it-abliterated-q4_k",
+        "Gemma 4 E4B · uncensored · Q4_K",
+        "E4B",
+        5_302_272_352
+    ),
+    abliterated!(
+        "gemma-4-12b-it-abliterated-q4_k",
+        "Gemma 4 12B · uncensored · Q4_K",
+        "12B",
+        7_381_382_240
+    ),
+    abliterated!(
+        "gemma-4-26b-a4b-it-abliterated-q4_k",
+        "Gemma 4 26B A4B (MoE) · uncensored · Q4_K",
+        "26B-A4B",
+        16_796_015_648
+    ),
+    abliterated!(
+        "gemma-4-31b-it-abliterated-q4_k",
+        "Gemma 4 31B · uncensored · Q4_K",
+        "31B",
+        18_687_062_272
+    ),
 ];
 
 pub fn find(id: &str) -> Option<&'static Model> {
@@ -130,6 +185,13 @@ impl Model {
     pub fn is_installed(&self) -> bool {
         std::fs::metadata(self.path()).is_ok_and(|m| m.len() == self.bytes)
     }
+
+    /// Bytes of an interrupted download that can be resumed.
+    pub fn partial_bytes(&self) -> u64 {
+        std::fs::metadata(self.path().with_extension("gguf.part"))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
 }
 
 /// Resolves a configured model (catalog id or file path) to a GGUF path.
@@ -143,4 +205,22 @@ pub fn resolve(model: &str) -> Option<PathBuf> {
 
 pub fn human_size(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_and_files_are_unique() {
+        for (i, a) in MODELS.iter().enumerate() {
+            for b in &MODELS[i + 1..] {
+                assert_ne!(a.id, b.id);
+                assert_ne!(a.file, b.file);
+            }
+        }
+        let m = find("gemma-4-e4b-it-abliterated-q4_k").unwrap();
+        assert!(m.uncensored);
+        assert!(m.url().ends_with("abliterated-Q4_K.gguf"));
+    }
 }

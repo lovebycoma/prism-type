@@ -1,9 +1,9 @@
 # Feature list
 
-Every feature of the two products Prism Type combines, plus the platform
-goals. Checked items work today; unchecked items are planned or open.
+Every feature of Prism Type, plus the platform goals. Checked items work
+today; unchecked items are planned or open.
 
-## Auto-conversion (Catchtype)
+## Auto-conversion
 
 ### Conversion
 - [x] Convert English typed in Korean mode, and Korean typed in English mode
@@ -15,8 +15,11 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Handle Korean attached directly to an English word
 - [x] Leave code alone: `v2`, `build.sh`, URLs, ALL-CAPS acronyms
 - [x] Convert on Enter (configurable)
-- [ ] Retroactive correction: hold ambiguous words (`to`/새, `is`/지) and fix them once the next word decides
-- [ ] Don't touch earlier words after a click or Enter (needs retroactive correction first)
+- [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
+- [x] Don't touch earlier words after a click, Enter, or a manual input method switch
+- [ ] Context for Japanese words held in a romaji engine (needs the engine's committed text)
+- [ ] Look further back than one word, e.g. a sentence started in the wrong mode
+- [ ] Use the previous word's language to decide an ambiguous current word
 
 ### Detection
 - [x] Read each keystroke both as English and as Korean, pick the reading that makes sense
@@ -48,7 +51,9 @@ goals. Checked items work today; unchecked items are planned or open.
 ### Control
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
 - [x] Turn auto-conversion on or off in settings, independently of the writing assistant
-- [x] Disable per program
+- [x] Per-program overrides for auto-conversion and the writing assistant (Apps tab)
+- [ ] Per-program override for autocomplete, once autocomplete exists
+- [ ] Per-website overrides (fcitx5 gets no URL; needs browser support)
 - [x] Never act in password or sensitive fields (also `sudo` prompts that set the flag)
 - [ ] Preset exclusions (games, remote desktop clients)
 - [ ] Per-program disable on compositors that report no program name (e.g. some Wayland clients)
@@ -59,8 +64,9 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Try-it box in settings
 - [x] Snippets (`;name` + space expands)
 - [ ] Hanja and symbol input: provided by fcitx5-hangul, nothing to add
+- [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 
-## Writing assistant (Refine)
+## Writing assistant
 
 ### Presets
 - [x] Everything is a preset: prompt template, result type, hotkey, model
@@ -88,15 +94,16 @@ goals. Checked items work today; unchecked items are planned or open.
 
 ### Where it works
 - [x] Any app through fcitx5 hotkeys: selection, whole field, or primary selection
-- [x] Popup result window that applies the result back into the app
+- [x] Palette, progress, and results in the input method's candidate window, next to the cursor
+- [x] Optional result window with the full diff view (Tab from the panel, or the "window" setting)
 - [x] Floating editor (Write tab) for apps without surrounding text
 - [x] CLI for scripts and editors (`prism-type grammar < file`, `prism-type run PRESET`)
-- [ ] Editor plugins (Neovim, Obsidian, Sublime Text)
-- [ ] Per-app and per-website filters for AI hotkeys
 
 ### Models
 - [x] Local models by default: Gemma 4 E2B, E4B, 12B, 26B A4B, 31B in Q4_0/Q8_0 (BF16 for small ones)
 - [x] One-command model download with resume (`prism-type model pull`)
+- [x] Model manager in settings: download, resume, cancel, delete, pick
+- [x] Uncensored (abliterated) Gemma 4 models, shown only when asked for
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
 - [x] Bring your own provider per preset: OpenAI, Anthropic (Claude), Mistral, Gemini
 - [x] Per-preset model (`provider:model`) and a default model
@@ -104,10 +111,9 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Streaming results
 - [x] Expert knobs: extra request JSON per provider, llama.cpp arguments, context, GPU layers
 
-### Beta features in Refine
-- [ ] Autocomplete: next-word suggestions with the local model
+### Experimental
+- [ ] Autocomplete: next-word suggestions with the local model, shown in the candidate window
 - [ ] Insights: categories of applied suggestions and common mistakes, stored locally
-- [ ] Text-to-speech (offline engine such as Piper)
 
 ### Out of scope
 - Cloud sync, licensing, crash reports, auto-update: Prism Type is offline and installed through package managers.
@@ -122,7 +128,4 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)
-- [ ] IBus support
-- [ ] More languages (Chinese)
-- [ ] Native-looking GUI option (GTK4/libadwaita) if the egui look is a problem
 - [ ] CI (GitHub Actions) once the repository is public

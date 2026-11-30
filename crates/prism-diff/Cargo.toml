@@ -1,0 +1,9 @@
+[package]
+name = "prism-diff"
+description = "Word-level diff of a preset result, for the popup and the input panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+similar = { version = "3", features = ["unicode"] }

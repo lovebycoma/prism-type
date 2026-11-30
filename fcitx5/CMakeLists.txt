@@ -60,9 +60,15 @@ if(PRISM_BUILD_TESTS)
         "FCITX_DATA_DIRS=${test_data}:${PRISM_TEST_FCITX_DATADIR}"
         "XDG_CONFIG_HOME=${test_data}/home/config"
         "XDG_DATA_HOME=${test_data}/home/data"
-        "HOME=${test_data}/home")
+        "HOME=${test_data}/home"
+        "XDG_RUNTIME_DIR=${test_data}/run")
     add_test(NAME prismtype COMMAND prismtype-test)
     add_test(NAME prismtype-390 COMMAND prismtype-test 390)
     add_test(NAME prismtype-japanese COMMAND prismtype-test japanese)
-    set_tests_properties(prismtype prismtype-390 prismtype-japanese PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
+    set(PRISM_TEST_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../target/release" CACHE PATH
+        "Directory with the prism-type binary for the panel test")
+    add_test(NAME prismtype-inline
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run-inline.sh"
+                "$<TARGET_FILE:prismtype-test>" "${PRISM_TEST_BIN_DIR}")
+    set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-inline PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
 endif()
