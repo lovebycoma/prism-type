@@ -1,0 +1,14 @@
+[Addon]
+Name=Prism Type
+Category=Module
+Version=@PROJECT_VERSION@
+Library=@PRISM_ADDON_LIBRARY@
+Type=SharedLibrary
+OnDemand=False
+Configurable=False
+
+[Addon/Dependencies]
+0=core:5.1.0
+
+[Addon/OptionalDependencies]
+0=clipboard

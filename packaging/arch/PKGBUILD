@@ -1,0 +1,45 @@
+# Maintainer: Prism Type contributors
+# Builds from the repository this file lives in. Run `makepkg -si` here.
+pkgname=prism-type
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Offline Korean/English auto-conversion and AI writing assistant for fcitx5"
+arch=('x86_64' 'aarch64')
+url="https://github.com/lovebycoma/prism-type"
+license=('MIT' 'CC-BY-SA-4.0')
+depends=('fcitx5' 'fcitx5-hangul' 'gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon' 'wayland' 'fontconfig')
+makedepends=('cargo' 'cmake' 'git')
+optdepends=('llama.cpp: run local Gemma 4 models (AUR; also llama.cpp-vulkan, -cuda, -hip)'
+            'noto-fonts-cjk: Hangul glyphs in the settings window')
+install=prism-type.install
+source=("$pkgname::git+file://${startdir%/packaging/arch}")
+sha256sums=('SKIP')
+options=('!lto')
+
+pkgver() {
+    cd "$pkgname"
+    printf "0.1.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    make build PREFIX=/usr CARGO="cargo --frozen" 2>&1
+}
+
+check() {
+    cd "$pkgname"
+    cargo test --frozen --release -p prism-core -p prism-config -p prism-ai
+}
+
+package() {
+    cd "$pkgname"
+    make install PREFIX=/usr DESTDIR="$pkgdir"
+}

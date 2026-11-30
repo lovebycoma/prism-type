@@ -1,0 +1,100 @@
+#ifndef PRISMTYPE_H
+#define PRISMTYPE_H
+
+#include <deque>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <fcitx-utils/event.h>
+#include <fcitx-utils/handlertable.h>
+#include <fcitx-utils/key.h>
+#include <fcitx-utils/trackableobject.h>
+#include <fcitx/addonfactory.h>
+#include <fcitx/addoninstance.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/event.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputcontextproperty.h>
+#include <fcitx/instance.h>
+
+#include "prism_fcitx.h"
+
+namespace prismtype {
+
+class State : public fcitx::InputContextProperty {
+public:
+    State() : session(prism_session_new()) {}
+    ~State() override { prism_session_free(session); }
+    State(const State &) = delete;
+    State &operator=(const State &) = delete;
+
+    PrismSession *session;
+    // Commits we caused that must not count as typed text.
+    std::deque<std::string> ignore;
+    bool replaying = false;
+};
+
+struct PendingAi {
+    fcitx::TrackableObjectReference<fcitx::InputContext> ic;
+    std::string source;
+    std::string original;
+    unsigned int cursor = 0;
+    unsigned int anchor = 0;
+    std::string result;
+};
+
+class PrismType : public fcitx::AddonInstance {
+public:
+    explicit PrismType(fcitx::Instance *instance);
+    ~PrismType() override;
+
+    void reloadConfig() override;
+
+private:
+    enum class Mode { Inactive, Latin, Hangul };
+
+    void onKey(fcitx::KeyEvent &event);
+    bool handleHotkey(fcitx::KeyEvent &event);
+    Mode modeOf(fcitx::InputContext *ic);
+    bool isLanguageKey(const fcitx::Key &key) const;
+    void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
+    void switchTo(fcitx::InputContext *ic, uint32_t lang);
+    void deleteBefore(fcitx::InputContext *ic, int chars);
+    void commit(fcitx::InputContext *ic, State *state, const std::string &text);
+    void replay(fcitx::InputContext *ic, State *state, const std::string &keys);
+    std::string preeditText(fcitx::InputContext *ic) const;
+    void startAi(fcitx::InputContext *ic, const std::string &task);
+    void processAiReplies();
+    void applyAi(fcitx::InputContext *ic, PendingAi &pending);
+    void showInfo(fcitx::InputContext *ic, const std::string &message);
+    void copyToClipboard(const std::string &text);
+    void loadHotkeys();
+
+    fcitx::AddonInstance *clipboard();
+
+    fcitx::Instance *instance_;
+    PrismEngine *engine_;
+    fcitx::FactoryFor<State> factory_;
+    std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> handlers_;
+    std::unique_ptr<fcitx::EventSourceIO> aiEvent_;
+    std::unique_ptr<fcitx::EventSourceTime> applyTimer_;
+    std::unordered_map<std::string, fcitx::KeyList> hotkeys_;
+    std::unordered_map<uint64_t, PendingAi> pending_;
+    std::vector<PendingAi> waiting_;
+    std::string latinIm_;
+    std::string hangulIm_;
+    bool switching_ = false;
+};
+
+class PrismTypeFactory : public fcitx::AddonFactory {
+public:
+    fcitx::AddonInstance *create(fcitx::AddonManager *manager) override {
+        return new PrismType(manager->instance());
+    }
+};
+
+} // namespace prismtype
+
+#endif

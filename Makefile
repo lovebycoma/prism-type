@@ -1,0 +1,34 @@
+# For packagers. Users can run ./install.sh for a per-user install instead.
+PREFIX ?= /usr
+DESTDIR ?=
+CARGO ?= cargo
+BUILD := build/fcitx5
+
+.PHONY: all build install test clean
+
+all: build
+
+build:
+	$(CARGO) build --release --locked -p prism-type -p prism-gui -p prism-fcitx
+	cmake -S fcitx5 -B $(BUILD) -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$(PREFIX) \
+		-DPRISM_ADDON_DIR="$(ADDON_DIR)" -DPRISM_ADDON_CONF_DIR="$(ADDON_CONF_DIR)"
+	cmake --build $(BUILD)
+
+install:
+	install -Dm755 target/release/prism-type $(DESTDIR)$(PREFIX)/bin/prism-type
+	install -Dm755 target/release/prism-type-gui $(DESTDIR)$(PREFIX)/bin/prism-type-gui
+	DESTDIR=$(DESTDIR) cmake --install $(BUILD)
+	sed "s|@BINDIR@|$(PREFIX)/bin|" packaging/prism-type.desktop.in > $(BUILD)/prism-type.desktop
+	install -Dm644 $(BUILD)/prism-type.desktop $(DESTDIR)$(PREFIX)/share/applications/prism-type.desktop
+	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/LICENSE
+	install -Dm644 data/LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/DATA-LICENSE
+
+test:
+	$(CARGO) test --release --workspace
+	cmake -S fcitx5 -B build/fcitx5-test -DCMAKE_BUILD_TYPE=Release -DPRISM_BUILD_TESTS=ON
+	cmake --build build/fcitx5-test
+	cd build/fcitx5-test && ctest --output-on-failure
+
+clean:
+	$(CARGO) clean
+	rm -rf build

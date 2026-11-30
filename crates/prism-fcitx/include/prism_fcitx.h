@@ -1,0 +1,69 @@
+/* C interface between the fcitx5 addon and the Rust engine. */
+#ifndef PRISM_FCITX_H
+#define PRISM_FCITX_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct PrismEngine PrismEngine;
+typedef struct PrismSession PrismSession;
+
+enum { PRISM_LATIN = 0, PRISM_HANGUL = 1 };
+enum { PRISM_NONE = 0, PRISM_COMMIT = 1, PRISM_REPLAY = 2 };
+
+typedef struct {
+    uint32_t kind;
+    uint32_t lang;
+    /* Chars to delete before the cursor, or -1 for the whole current word. */
+    int32_t delete_chars;
+    /* Whether the triggering key should continue to the input method. */
+    bool pass_key;
+    /* Word length to report after applying, or -1 to leave it alone. */
+    int32_t on_screen_after;
+    /* UTF-8 text (commit) or physical keys (replay). Valid until the next call. */
+    const char *text;
+} PrismAction;
+
+PrismEngine *prism_engine_new(void);
+void prism_engine_free(PrismEngine *engine);
+/* Reloads settings if any config file changed. */
+void prism_engine_reload_if_changed(PrismEngine *engine);
+/* Reports the active fcitx5 keyboard input method, e.g. "keyboard-us-dvorak". */
+void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
+bool prism_engine_active(PrismEngine *engine, const char *program);
+bool prism_engine_toggle_pause(PrismEngine *engine);
+bool prism_engine_undo_enabled(PrismEngine *engine);
+/* Hotkey for "toggle_conversion", "palette", "grammar", ... or "". */
+const char *prism_engine_hotkey(PrismEngine *engine, const char *name);
+
+PrismSession *prism_session_new(void);
+void prism_session_free(PrismSession *session);
+void prism_session_reset(PrismSession *session);
+void prism_session_mode_switched(PrismSession *session);
+void prism_session_committed(PrismSession *session, const char *text);
+void prism_session_backspace(PrismSession *session, uint32_t lang, bool preedit_empty);
+uint32_t prism_session_on_screen(PrismSession *session);
+void prism_session_set_on_screen(PrismSession *session, uint32_t chars);
+/* `physical` is the key's US QWERTY character; '\n' is Return, '\t' is Tab. */
+void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t physical,
+                       uint32_t lang, PrismAction *out);
+bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction *out);
+void prism_session_applied(PrismEngine *engine, PrismSession *session);
+
+/* Readable when AI replies are waiting. */
+int prism_engine_event_fd(PrismEngine *engine);
+/* Opens the AI popup for `text`. Returns a request id, or 0 on failure. */
+uint64_t prism_ai_start(PrismEngine *engine, const char *task, const char *text,
+                        const char *source);
+/* Pops one finished reply. `text` stays valid until the next call. */
+bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, const char **text);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -1,0 +1,15 @@
+[package]
+name = "prism-fcitx"
+description = "C ABI used by the Prism Type fcitx5 addon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+prism-core.workspace = true
+prism-config.workspace = true
+serde_json.workspace = true
+libc.workspace = true
