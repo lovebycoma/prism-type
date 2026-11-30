@@ -79,18 +79,99 @@ impl CharModel {
     }
 }
 
+/// Word lists per language. Each loads on first use, so a language whose
+/// input method is not in use never costs memory or startup time.
+#[derive(Default)]
 pub struct Lexicon {
-    en: HashMap<&'static str, u32>,
-    en_sorted: Vec<&'static str>,
-    ko: HashMap<&'static str, u32>,
-    ja: HashMap<&'static str, u32>,
+    en: OnceLock<English>,
+    ko: OnceLock<Korean>,
+    ja: OnceLock<Japanese>,
+}
+
+struct English {
+    ranks: HashMap<&'static str, u32>,
+    sorted: Vec<&'static str>,
+    trigram: Vec<f32>,
+    bigram: Vec<f32>,
+}
+
+struct Korean {
+    ranks: HashMap<&'static str, u32>,
+    model: CharModel,
+}
+
+struct Japanese {
+    ranks: HashMap<&'static str, u32>,
     /// log10 probability of each reading as a morpheme.
-    ja_logp: HashMap<&'static str, f32>,
-    ja_sorted: Vec<&'static str>,
-    en_trigram: Vec<f32>,
-    en_bigram: Vec<f32>,
-    ko_model: CharModel,
-    ja_model: CharModel,
+    logp: HashMap<&'static str, f32>,
+    sorted: Vec<&'static str>,
+    model: CharModel,
+}
+
+impl English {
+    fn build() -> Self {
+        let mut ranks = HashMap::with_capacity(50_000);
+        let mut sorted = Vec::with_capacity(50_000);
+        let mut trigram = vec![0.0f32; LETTERS * LETTERS * LETTERS];
+        let mut bigram = vec![0.0f32; LETTERS * LETTERS];
+        for (rank, (word, count)) in parse(EN_DATA).enumerate() {
+            ranks.insert(word, rank as u32 + 1);
+            sorted.push(word);
+            let w = weight(count);
+            let mut a = 0;
+            let mut b = 0;
+            for c in word.chars().chain(std::iter::once(' ')) {
+                let x = letter_index(c);
+                trigram[(a * LETTERS + b) * LETTERS + x] += w;
+                bigram[a * LETTERS + b] += w;
+                a = b;
+                b = x;
+            }
+        }
+        sorted.sort_unstable();
+        English {
+            ranks,
+            sorted,
+            trigram,
+            bigram,
+        }
+    }
+}
+
+impl Korean {
+    fn build() -> Self {
+        let mut ranks = HashMap::with_capacity(50_000);
+        let mut model = CharModel::new(0.1, 11172.0, 0.6);
+        for (rank, (word, count)) in parse(KO_DATA).enumerate() {
+            ranks.insert(word, rank as u32 + 1);
+            model.add(word, weight(count));
+        }
+        Korean { ranks, model }
+    }
+}
+
+impl Japanese {
+    fn build() -> Self {
+        let mut ranks = HashMap::with_capacity(40_000);
+        let mut sorted = Vec::with_capacity(40_000);
+        let mut model = CharModel::new(0.1, 90.0, 0.7);
+        let entries: Vec<(&'static str, u32)> = parse(JA_DATA).collect();
+        let total: f32 = entries.iter().map(|(_, n)| *n as f32).sum();
+        let mut logp = HashMap::with_capacity(entries.len());
+        for (rank, &(word, count)) in entries.iter().enumerate() {
+            ranks.insert(word, rank as u32 + 1);
+            sorted.push(word);
+            model.add(word, weight(count));
+            logp.insert(word, (count as f32 / total).log10());
+        }
+        sorted.sort_unstable();
+        Japanese {
+            ranks,
+            logp,
+            sorted,
+            model,
+        }
+    }
 }
 
 fn parse(data: &'static str) -> impl Iterator<Item = (&'static str, u32)> {
@@ -123,93 +204,59 @@ fn prefix_count(sorted: &[&str], prefix: &str, cap: usize) -> usize {
 impl Lexicon {
     pub fn global() -> &'static Lexicon {
         static LEXICON: OnceLock<Lexicon> = OnceLock::new();
-        LEXICON.get_or_init(Lexicon::build)
+        LEXICON.get_or_init(Lexicon::default)
     }
 
-    fn build() -> Self {
-        let mut en = HashMap::with_capacity(50_000);
-        let mut en_sorted = Vec::with_capacity(50_000);
-        let mut en_trigram = vec![0.0f32; LETTERS * LETTERS * LETTERS];
-        let mut en_bigram = vec![0.0f32; LETTERS * LETTERS];
-        for (rank, (word, count)) in parse(EN_DATA).enumerate() {
-            en.insert(word, rank as u32 + 1);
-            en_sorted.push(word);
-            let w = weight(count);
-            let mut a = 0;
-            let mut b = 0;
-            for c in word.chars().chain(std::iter::once(' ')) {
-                let x = letter_index(c);
-                en_trigram[(a * LETTERS + b) * LETTERS + x] += w;
-                en_bigram[a * LETTERS + b] += w;
-                a = b;
-                b = x;
-            }
-        }
-        en_sorted.sort_unstable();
+    fn en(&self) -> &English {
+        self.en.get_or_init(English::build)
+    }
 
-        let mut ko = HashMap::with_capacity(50_000);
-        let mut ko_model = CharModel::new(0.1, 11172.0, 0.6);
-        for (rank, (word, count)) in parse(KO_DATA).enumerate() {
-            ko.insert(word, rank as u32 + 1);
-            ko_model.add(word, weight(count));
-        }
+    fn ko(&self) -> &Korean {
+        self.ko.get_or_init(Korean::build)
+    }
 
-        let mut ja = HashMap::with_capacity(40_000);
-        let mut ja_sorted = Vec::with_capacity(40_000);
-        let mut ja_model = CharModel::new(0.1, 90.0, 0.7);
-        for (rank, (word, count)) in parse(JA_DATA).enumerate() {
-            ja.insert(word, rank as u32 + 1);
-            ja_sorted.push(word);
-            ja_model.add(word, weight(count));
-        }
-        ja_sorted.sort_unstable();
-        let ja_total: f32 = parse(JA_DATA).map(|(_, n)| n as f32).sum();
-        let ja_logp = parse(JA_DATA)
-            .map(|(w, n)| (w, (n as f32 / ja_total).log10()))
-            .collect();
+    fn ja(&self) -> &Japanese {
+        self.ja.get_or_init(Japanese::build)
+    }
 
-        Lexicon {
-            en,
-            en_sorted,
-            ko,
-            ja,
-            ja_logp,
-            ja_sorted,
-            en_trigram,
-            en_bigram,
-            ko_model,
-            ja_model,
-        }
+    /// Which word lists are loaded, as (English, Korean, Japanese).
+    pub fn loaded(&self) -> (bool, bool, bool) {
+        (
+            self.en.get().is_some(),
+            self.ko.get().is_some(),
+            self.ja.get().is_some(),
+        )
     }
 
     /// Frequency rank of an English word (1 is most common).
     pub fn en_rank(&self, word: &str) -> Option<u32> {
-        self.en.get(word).copied()
+        self.en().ranks.get(word).copied()
     }
 
     /// Frequency rank of a Korean word (1 is most common).
     pub fn ko_rank(&self, word: &str) -> Option<u32> {
-        self.ko.get(word).copied()
+        self.ko().ranks.get(word).copied()
     }
 
     /// Frequency rank of a Japanese reading in hiragana (1 is most common).
     pub fn ja_rank(&self, reading: &str) -> Option<u32> {
-        self.ja.get(reading).copied()
+        self.ja().ranks.get(reading).copied()
     }
 
     /// Number of dictionary words that start with `prefix`, capped at `cap`.
     pub fn en_prefix_count(&self, prefix: &str, cap: usize) -> usize {
-        prefix_count(&self.en_sorted, prefix, cap)
+        prefix_count(&self.en().sorted, prefix, cap)
     }
 
     /// Number of Japanese readings that start with `prefix`, capped at `cap`.
     pub fn ja_prefix_count(&self, prefix: &str, cap: usize) -> usize {
-        prefix_count(&self.ja_sorted, prefix, cap)
+        prefix_count(&self.ja().sorted, prefix, cap)
     }
 
     /// Mean log10 probability per character under a letter trigram model.
     /// `complete` adds the end-of-word transition.
     pub fn en_score(&self, word: &str, complete: bool) -> f32 {
+        let en = self.en();
         let mut a = 0;
         let mut b = 0;
         let mut total = 0.0;
@@ -217,8 +264,8 @@ impl Lexicon {
         let tail = if complete { Some(' ') } else { None };
         for c in word.chars().chain(tail) {
             let x = letter_index(c.to_ascii_lowercase());
-            let num = self.en_trigram[(a * LETTERS + b) * LETTERS + x] + EN_SMOOTHING;
-            let den = self.en_bigram[a * LETTERS + b] + EN_SMOOTHING * LETTERS as f32;
+            let num = en.trigram[(a * LETTERS + b) * LETTERS + x] + EN_SMOOTHING;
+            let den = en.bigram[a * LETTERS + b] + EN_SMOOTHING * LETTERS as f32;
             total += (num / den).log10();
             n += 1;
             a = b;
@@ -229,18 +276,20 @@ impl Lexicon {
 
     /// Mean log10 probability per syllable under an interpolated bigram model.
     pub fn ko_score(&self, text: &str, complete: bool) -> f32 {
-        self.ko_model.score(text, complete)
+        self.ko().model.score(text, complete)
     }
 
     /// True when every syllable appears somewhere in the Korean word list.
     pub fn ko_known_syllables(&self, text: &str) -> bool {
+        let ko = self.ko();
         text.chars()
-            .all(|c| !hangul::is_syllable(c) || self.ko_model.knows(c))
+            .all(|c| !hangul::is_syllable(c) || ko.model.knows(c))
     }
 
     /// Mean log10 probability per kana of the best split into known morphemes.
     pub fn ja_segment_score(&self, kana: &str) -> f32 {
         const MAX_LEN: usize = 8;
+        let logp = &self.ja().logp;
         const UNKNOWN: f32 = -8.0;
         let chars: Vec<char> = kana.chars().collect();
         let n = chars.len();
@@ -257,7 +306,7 @@ impl Lexicon {
                 }
                 word.clear();
                 word.extend(&chars[start..end]);
-                let p = match self.ja_logp.get(word.as_str()) {
+                let p = match logp.get(word.as_str()) {
                     Some(&p) => p,
                     None if end - start == 1 => UNKNOWN,
                     None => continue,
@@ -270,6 +319,19 @@ impl Lexicon {
 
     /// Mean log10 probability per kana under an interpolated bigram model.
     pub fn ja_score(&self, kana: &str, complete: bool) -> f32 {
-        self.ja_model.score(kana, complete)
+        self.ja().model.score(kana, complete)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_languages_on_demand() {
+        let lex = Lexicon::default();
+        assert_eq!(lex.loaded(), (false, false, false));
+        assert!(lex.en_rank("the").is_some());
+        assert_eq!(lex.loaded(), (true, false, false));
     }
 }

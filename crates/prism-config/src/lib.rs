@@ -13,31 +13,84 @@ use serde_json::{Map, Value};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    /// Master switch for everything Prism Type does inside fcitx5.
+    pub enabled: bool,
+    /// Language of the settings window: `auto` follows the locale, or `en`, `ko`.
+    pub ui_language: String,
     pub assistant: Assistant,
     pub conversion: Conversion,
     pub snippets: Snippets,
     pub providers: Providers,
+    /// The profile used everywhere unless an app rule picks another.
+    pub profile: String,
     /// Writing presets: a prompt template, how to show the result, and a hotkey.
     pub presets: Vec<Preset>,
-    /// Per-program overrides of the global on/off settings.
+    /// Named sets of behavior settings. Apps can each use a different one.
+    pub profiles: Vec<Profile>,
+    /// Programs that use another profile, or none.
     pub apps: Vec<AppRule>,
 }
 
-/// Overrides for one program. `None` follows the global setting.
+/// What Prism Type does in a program: which features run and how.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Profile {
+    pub name: String,
+    /// Auto-conversion.
+    pub conversion: bool,
+    pub midword: bool,
+    pub midword_min_keys: usize,
+    pub convert_on_enter: bool,
+    pub protect_code: bool,
+    pub undo_with_language_key: bool,
+    pub snippets: bool,
+    /// The writing assistant.
+    pub assistant: bool,
+    /// Writing presets offered here. Empty offers all of them.
+    pub presets: Vec<String>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Profile {
+            name: "Default".into(),
+            conversion: true,
+            midword: true,
+            midword_min_keys: 3,
+            convert_on_enter: true,
+            protect_code: true,
+            undo_with_language_key: true,
+            snippets: true,
+            assistant: true,
+            presets: Vec::new(),
+        }
+    }
+}
+
+impl Profile {
+    pub fn offers(&self, preset: &str) -> bool {
+        self.assistant
+            && (self.presets.is_empty()
+                || self.presets.iter().any(|p| p.eq_ignore_ascii_case(preset)))
+    }
+}
+
+/// The profile name app rules use to turn Prism Type off.
+pub const PROFILE_OFF: &str = "off";
+
+/// A profile for matching programs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AppRule {
-    /// The program name fcitx5 reports, such as `firefox`.
+    /// A regular expression over the program name fcitx5 reports.
     pub program: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversion: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub assistant: Option<bool>,
+    /// A profile name, or `off`.
+    #[serde(default)]
+    pub profile: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Assistant {
-    pub enabled: bool,
     /// Opens the popup with every preset, in fcitx5 key syntax.
     pub palette_hotkey: String,
     /// Where presets show their results.
@@ -58,6 +111,9 @@ pub struct Assistant {
     pub temperature: f32,
     pub max_output_tokens: u32,
     pub max_input_chars: usize,
+    /// Ask models for `{"result": "..."}` through structured output, so a
+    /// confused model can't reply with chatter. Turn off for models without it.
+    pub structured_output: bool,
     /// The daemon exits after this many idle minutes. 0 keeps it running.
     pub idle_exit_minutes: u64,
 }
@@ -65,27 +121,23 @@ pub struct Assistant {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Conversion {
-    pub enabled: bool,
     /// Pauses and resumes conversion, in fcitx5 key syntax.
     pub toggle_hotkey: String,
     /// `auto` follows the active fcitx5 keyboard, or a layout id such as `dvorak`.
     pub latin_layout: String,
     /// `auto` follows fcitx5-hangul, or a layout id such as `sebeolsik-390`.
     pub korean_layout: String,
-    pub midword: bool,
-    pub midword_min_keys: usize,
-    pub convert_on_enter: bool,
-    pub protect_code: bool,
-    pub undo_with_language_key: bool,
     pub learn_after_reverts: u32,
     /// Keys or words that are never converted.
     pub never_convert: Vec<String>,
+    /// Words with the language they should end up in: `en`, `ko`, or `ja`.
+    /// They win over the dictionaries, but not over clear context.
+    pub words: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Snippets {
-    pub enabled: bool,
     pub prefix: String,
     pub items: BTreeMap<String, String>,
 }
@@ -178,10 +230,54 @@ pub struct Preset {
     pub route: String,
 }
 
+/// App rules with their patterns compiled. A pattern is a regular expression
+/// matched against the whole program name, ignoring case. A pattern that
+/// doesn't compile matches the name literally.
+pub struct AppMatcher {
+    rules: Vec<(regex_lite::Regex, String)>,
+}
+
+impl AppMatcher {
+    pub fn new(rules: &[AppRule]) -> Self {
+        let rules = rules
+            .iter()
+            .filter(|r| !r.program.trim().is_empty())
+            .filter_map(|r| {
+                let pattern = r.program.trim();
+                let regex = app_pattern(pattern)
+                    .or_else(|_| app_pattern(&regex_lite::escape(pattern)))
+                    .ok()?;
+                Some((regex, r.profile.trim().to_string()))
+            })
+            .collect();
+        AppMatcher { rules }
+    }
+
+    /// The profile name a rule picks for `program`, if any rule matches.
+    pub fn profile(&self, program: &str) -> Option<&str> {
+        let program = program.trim();
+        if program.is_empty() {
+            return None;
+        }
+        self.rules
+            .iter()
+            .find(|(re, _)| re.is_match(program))
+            .map(|(_, profile)| profile.as_str())
+    }
+}
+
+fn app_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
+    regex_lite::Regex::new(&format!("(?i)^(?:{pattern})$"))
+}
+
+/// The error for an app pattern that isn't a valid regular expression.
+pub fn app_pattern_error(pattern: &str) -> Option<String> {
+    app_pattern(pattern.trim()).err().map(|e| e.to_string())
+}
+
 impl Default for Assistant {
     fn default() -> Self {
         Assistant {
-            enabled: true,
             palette_hotkey: "Control+Alt+space".into(),
             popup: Popup::Panel,
             default_route: "local".into(),
@@ -200,6 +296,7 @@ impl Default for Assistant {
             temperature: 0.2,
             max_output_tokens: 2048,
             max_input_chars: 12_000,
+            structured_output: true,
             idle_exit_minutes: 30,
         }
     }
@@ -208,17 +305,12 @@ impl Default for Assistant {
 impl Default for Conversion {
     fn default() -> Self {
         Conversion {
-            enabled: true,
             toggle_hotkey: "Control+Alt+w".into(),
             latin_layout: "auto".into(),
             korean_layout: "auto".into(),
-            midword: true,
-            midword_min_keys: 3,
-            convert_on_enter: true,
-            protect_code: true,
-            undo_with_language_key: true,
             learn_after_reverts: 3,
             never_convert: Vec::new(),
+            words: BTreeMap::new(),
         }
     }
 }
@@ -226,7 +318,6 @@ impl Default for Conversion {
 impl Default for Snippets {
     fn default() -> Self {
         Snippets {
-            enabled: true,
             prefix: ";".into(),
             items: BTreeMap::new(),
         }
@@ -372,11 +463,15 @@ pub fn default_presets() -> Vec<Preset> {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            enabled: true,
+            ui_language: "auto".into(),
             assistant: Assistant::default(),
             conversion: Conversion::default(),
             snippets: Snippets::default(),
             providers: Providers::default(),
+            profile: "Default".into(),
             presets: default_presets(),
+            profiles: vec![Profile::default()],
             apps: Vec::new(),
         }
     }
@@ -500,37 +595,56 @@ impl Config {
             .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 
-    fn rule(&self, program: &str) -> Option<&AppRule> {
-        let program = program.trim();
-        if program.is_empty() {
+    /// Index of the profile named `name`, falling back to the first profile.
+    pub fn profile_index(&self, name: &str) -> Option<usize> {
+        if self.profiles.is_empty() {
             return None;
         }
-        self.apps
-            .iter()
-            .find(|r| r.program.trim().eq_ignore_ascii_case(program))
+        Some(
+            self.profiles
+                .iter()
+                .position(|p| p.name.trim().eq_ignore_ascii_case(name.trim()))
+                .unwrap_or(0),
+        )
     }
 
-    /// Whether auto-conversion runs in `program`.
-    pub fn conversion_on(&self, program: &str) -> bool {
-        self.rule(program)
-            .and_then(|r| r.conversion)
-            .unwrap_or(self.conversion.enabled)
+    /// The profile `program` uses, or `None` when Prism Type is off there.
+    pub fn profile_for(&self, apps: &AppMatcher, program: &str) -> Option<usize> {
+        if !self.enabled {
+            return None;
+        }
+        match apps.profile(program) {
+            Some(name) if name.eq_ignore_ascii_case(PROFILE_OFF) => None,
+            Some(name) if !name.is_empty() => self.profile_index(name),
+            _ => self.profile_index(&self.profile),
+        }
     }
 
-    /// Whether the writing assistant runs in `program`.
-    pub fn assistant_on(&self, program: &str) -> bool {
-        self.rule(program)
-            .and_then(|r| r.assistant)
-            .unwrap_or(self.assistant.enabled)
+    /// Profiles some program can end up with.
+    fn reachable_profiles(&self) -> impl Iterator<Item = &Profile> {
+        let mut names = vec![self.profile.as_str()];
+        names.extend(self.apps.iter().map(|r| r.profile.as_str()));
+        self.profiles.iter().enumerate().filter_map(move |(i, p)| {
+            let used = names
+                .iter()
+                .any(|n| !n.eq_ignore_ascii_case(PROFILE_OFF) && self.profile_index(n) == Some(i));
+            (self.enabled && used).then_some(p)
+        })
     }
 
-    /// True when some program could use the feature, globally or by override.
+    /// True when some program could use the feature.
     pub fn conversion_anywhere(&self) -> bool {
-        self.conversion.enabled || self.apps.iter().any(|r| r.conversion == Some(true))
+        self.reachable_profiles().any(|p| p.conversion)
     }
 
     pub fn assistant_anywhere(&self) -> bool {
-        self.assistant.enabled || self.apps.iter().any(|r| r.assistant == Some(true))
+        self.reachable_profiles().any(|p| p.assistant)
+    }
+
+    /// The global profile, which fcitx5's addon settings and the first page edit.
+    pub fn global_profile_mut(&mut self) -> Option<&mut Profile> {
+        let i = self.profile_index(&self.profile.clone())?;
+        self.profiles.get_mut(i)
     }
 
     /// The route a preset uses.
@@ -570,34 +684,89 @@ impl Config {
     }
 
     /// Builds engine settings. `auto` layouts fall back to `detected`.
-    pub fn core_settings(&self, detected: Layouts, langs: Langs) -> prism_core::Settings {
+    pub fn core_settings(
+        &self,
+        detected: Layouts,
+        langs: Langs,
+        profile: &Profile,
+    ) -> prism_core::Settings {
         let c = &self.conversion;
         let layouts = Layouts {
             latin: LatinLayout::from_id(&c.latin_layout).unwrap_or(detected.latin),
             korean: KoreanLayout::from_id(&c.korean_layout).unwrap_or(detected.korean),
         };
         prism_core::Settings {
-            enabled: c.enabled,
+            enabled: profile.conversion,
             layouts,
             langs,
-            midword: c.midword,
-            midword_min_keys: c.midword_min_keys.max(2),
-            convert_on_enter: c.convert_on_enter,
-            protect_code: c.protect_code,
+            midword: profile.midword,
+            midword_min_keys: profile.midword_min_keys.max(2),
+            convert_on_enter: profile.convert_on_enter,
+            protect_code: profile.protect_code,
             learn_after_reverts: c.learn_after_reverts.max(1),
             never_convert: c.never_convert.iter().cloned().collect(),
-            snippet_prefix: if self.snippets.enabled {
+            words: c
+                .words
+                .iter()
+                .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
+                .filter(|(word, _)| !word.is_empty())
+                .collect(),
+            snippet_prefix: if profile.snippets {
                 self.snippets.prefix.chars().next()
             } else {
                 None
             },
-            snippets: if self.snippets.enabled {
+            snippets: if profile.snippets {
                 self.snippets.items.clone().into_iter().collect()
             } else {
                 Default::default()
             },
         }
     }
+}
+
+/// Parses a language code from the config.
+pub fn lang_from_code(code: &str) -> Option<prism_core::Lang> {
+    match code.trim().to_ascii_lowercase().as_str() {
+        "en" | "english" | "latin" => Some(prism_core::Lang::Latin),
+        "ko" | "korean" | "hangul" => Some(prism_core::Lang::Hangul),
+        "ja" | "japanese" | "kana" => Some(prism_core::Lang::Kana),
+        _ => None,
+    }
+}
+
+pub fn lang_code(lang: prism_core::Lang) -> &'static str {
+    match lang {
+        prism_core::Lang::Latin => "en",
+        prism_core::Lang::Hangul => "ko",
+        prism_core::Lang::Kana => "ja",
+    }
+}
+
+/// Input methods in fcitx5's groups, from its profile. Read only.
+pub fn fcitx_input_methods() -> Vec<String> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            paths::config_dir()
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default()
+        });
+    let text = std::fs::read_to_string(base.join("fcitx5/profile")).unwrap_or_default();
+    let mut in_item = false;
+    let mut names = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_item = line.contains("/Items/");
+        } else if in_item
+            && let Some(name) = line.strip_prefix("Name=")
+            && !names.iter().any(|n| n == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
 }
 
 /// Reads the Korean layout from fcitx5-hangul's config. Read only.
@@ -658,7 +827,7 @@ mod tests {
             split_route(&config.route_for(config.preset("grammar"))),
             ("openai".into(), Some("some-model".into()))
         );
-        assert!(config.conversion.enabled);
+        assert!(config.profiles[0].conversion);
         assert_eq!(config.presets.len(), default_presets().len());
     }
 
@@ -690,16 +859,26 @@ mod tests {
     }
 
     #[test]
-    fn app_rules_override_global_settings() {
+    fn apps_pick_profiles() {
         let config: Config = toml::from_str(
-            "[conversion]\nenabled = true\n[[apps]]\nprogram = \"code\"\nconversion = false\n\
-             [[apps]]\nprogram = \"firefox\"\nassistant = false\n",
+            "profile = \"Writing\"\n\
+             [[profiles]]\nname = \"Writing\"\n\
+             [[profiles]]\nname = \"Code\"\nconversion = false\npresets = [\"Explain\"]\n\
+             [[apps]]\nprogram = \"code|codium\"\nprofile = \"Code\"\n\
+             [[apps]]\nprogram = \"org\\\\.gnome\\\\..*\"\nprofile = \"off\"\n\
+             [[apps]]\nprogram = \"c++(\"\nprofile = \"Code\"\n",
         )
         .unwrap();
-        assert!(!config.conversion_on("code"));
-        assert!(config.assistant_on("code"));
-        assert!(config.conversion_on("Firefox"));
-        assert!(!config.assistant_on("firefox"));
-        assert!(config.conversion_on(""));
+        let apps = AppMatcher::new(&config.apps);
+        assert_eq!(config.profile_for(&apps, "Codium"), Some(1));
+        assert_eq!(config.profile_for(&apps, "firefox"), Some(0));
+        assert_eq!(config.profile_for(&apps, ""), Some(0));
+        assert_eq!(config.profile_for(&apps, "org.gnome.TextEditor"), None);
+        assert_eq!(config.profile_for(&apps, "c++("), Some(1));
+        let code = &config.profiles[1];
+        assert!(!code.conversion);
+        assert!(code.offers("explain") && !code.offers("Grammar"));
+        assert!(config.conversion_anywhere());
+        assert!(app_pattern_error("c++(").is_some());
     }
 }

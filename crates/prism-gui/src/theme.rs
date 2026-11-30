@@ -1,0 +1,290 @@
+//! Look and building blocks: rounded cards, setting rows, and toggle switches,
+//! in light and dark variants that follow the system theme.
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke,
+    TextStyle, Theme, Vec2,
+};
+
+const ACCENT_LIGHT: Color32 = Color32::from_rgb(0x3d, 0x6b, 0xf5);
+const ACCENT_DARK: Color32 = Color32::from_rgb(0x74, 0x9b, 0xff);
+
+pub fn accent(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        ACCENT_DARK
+    } else {
+        ACCENT_LIGHT
+    }
+}
+
+pub fn error(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0xff, 0x7b, 0x72)
+    } else {
+        Color32::from_rgb(0xc9, 0x2a, 0x2a)
+    }
+}
+
+pub fn success(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0x6c, 0xd4, 0x8a)
+    } else {
+        Color32::from_rgb(0x1f, 0x8a, 0x4c)
+    }
+}
+
+fn card_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x25, 0x28, 0x2f)
+    } else {
+        Color32::WHITE
+    }
+}
+
+fn card_stroke(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x32, 0x36, 0x3f)
+    } else {
+        Color32::from_rgb(0xe3, 0xe6, 0xec)
+    }
+}
+
+pub fn sidebar_fill(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0x1e, 0x20, 0x26)
+    } else {
+        Color32::from_rgb(0xee, 0xf0, 0xf4)
+    }
+}
+
+pub fn install(ctx: &egui::Context) {
+    for theme in [Theme::Dark, Theme::Light] {
+        ctx.style_mut_of(theme, |style| apply(style, theme == Theme::Dark));
+    }
+}
+
+fn apply(style: &mut egui::Style, dark: bool) {
+    let accent = if dark { ACCENT_DARK } else { ACCENT_LIGHT };
+    let (bg, field, text, weak) = if dark {
+        (
+            Color32::from_rgb(0x18, 0x1a, 0x1f),
+            Color32::from_rgb(0x1c, 0x1f, 0x25),
+            Color32::from_rgb(0xe6, 0xe8, 0xee),
+            Color32::from_rgb(0x9a, 0xa0, 0xad),
+        )
+    } else {
+        (
+            Color32::from_rgb(0xf6, 0xf7, 0xf9),
+            Color32::from_rgb(0xf1, 0xf3, 0xf7),
+            Color32::from_rgb(0x1d, 0x21, 0x2b),
+            Color32::from_rgb(0x66, 0x6d, 0x7b),
+        )
+    };
+    let v = &mut style.visuals;
+    v.dark_mode = dark;
+    v.panel_fill = bg;
+    v.window_fill = card_fill(dark);
+    v.extreme_bg_color = field;
+    v.text_edit_bg_color = Some(field);
+    v.faint_bg_color = if dark {
+        Color32::from_rgb(0x2a, 0x2d, 0x35)
+    } else {
+        Color32::from_rgb(0xf3, 0xf5, 0xf8)
+    };
+    v.override_text_color = Some(text);
+    v.weak_text_color = Some(weak);
+    v.hyperlink_color = accent;
+    v.selection.bg_fill = accent.gamma_multiply(if dark { 0.55 } else { 0.85 });
+    v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0, card_stroke(dark));
+    let radius = CornerRadius::same(8);
+    let base = if dark {
+        Color32::from_rgb(0x2e, 0x32, 0x3b)
+    } else {
+        Color32::from_rgb(0xe9, 0xec, 0xf1)
+    };
+    let hover = if dark {
+        Color32::from_rgb(0x38, 0x3d, 0x48)
+    } else {
+        Color32::from_rgb(0xdf, 0xe3, 0xea)
+    };
+    let w = &mut v.widgets;
+    w.noninteractive.corner_radius = radius;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, card_stroke(dark));
+    w.noninteractive.fg_stroke = Stroke::new(1.0, text);
+    for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = radius;
+        state.expansion = 0.0;
+    }
+    w.inactive.bg_fill = base;
+    w.inactive.weak_bg_fill = base;
+    w.inactive.bg_stroke = Stroke::NONE;
+    w.inactive.fg_stroke = Stroke::new(1.0, text);
+    w.hovered.bg_fill = hover;
+    w.hovered.weak_bg_fill = hover;
+    w.hovered.bg_stroke = Stroke::new(1.0, accent.gamma_multiply(0.5));
+    w.hovered.fg_stroke = Stroke::new(1.0, text);
+    w.active.bg_fill = accent.gamma_multiply(0.35);
+    w.active.weak_bg_fill = accent.gamma_multiply(0.35);
+    w.active.bg_stroke = Stroke::new(1.0, accent);
+    w.active.fg_stroke = Stroke::new(1.0, text);
+    w.open.bg_fill = hover;
+    w.open.weak_bg_fill = hover;
+
+    let s = &mut style.spacing;
+    s.item_spacing = Vec2::new(10.0, 8.0);
+    s.button_padding = Vec2::new(12.0, 5.0);
+    s.interact_size.y = 28.0;
+    s.window_margin = Margin::same(14);
+    s.menu_margin = Margin::same(8);
+    s.combo_width = 160.0;
+    s.text_edit_width = 260.0;
+
+    style.text_styles = [
+        (
+            TextStyle::Small,
+            FontId::new(12.0, FontFamily::Proportional),
+        ),
+        (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(14.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(22.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.5, FontFamily::Monospace),
+        ),
+    ]
+    .into();
+}
+
+/// A rounded group of settings with an optional title above it.
+pub fn card<R>(ui: &mut egui::Ui, title: Option<&str>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if let Some(title) = title {
+        ui.add_space(6.0);
+        ui.label(RichText::new(title).strong().size(15.5));
+        ui.add_space(2.0);
+    }
+    let dark = ui.visuals().dark_mode;
+    let inner = egui::Frame::new()
+        .fill(card_fill(dark))
+        .stroke(Stroke::new(1.0, card_stroke(dark)))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        });
+    ui.add_space(8.0);
+    inner.inner
+}
+
+/// Below this width, rows and split views stack vertically.
+const NARROW: f32 = 520.0;
+
+pub fn is_narrow(ui: &egui::Ui) -> bool {
+    ui.available_width() < NARROW
+}
+
+/// Side by side when there is room, stacked otherwise.
+pub fn split_layout(ui: &egui::Ui, min_width: f32) -> egui::Layout {
+    if ui.available_width() < min_width {
+        egui::Layout::top_down(egui::Align::Min)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Min)
+    }
+}
+
+/// A setting: label and description on the left, the control on the right.
+/// On narrow screens the control goes below the label.
+pub fn row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    if is_narrow(ui) {
+        return ui
+            .vertical(|ui| {
+                ui.label(label);
+                if let Some(d) = description {
+                    ui.label(RichText::new(d).weak().small());
+                }
+                ui.horizontal_wrapped(control).inner
+            })
+            .inner;
+    }
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() * 0.55).max(200.0));
+            ui.label(label);
+            if let Some(d) = description {
+                ui.label(RichText::new(d).weak().small());
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+            .inner
+    })
+    .inner
+}
+
+/// A thin line between rows inside a card.
+pub fn divider(ui: &mut egui::Ui) {
+    ui.add_space(2.0);
+    let dark = ui.visuals().dark_mode;
+    let rect = ui.available_rect_before_wrap();
+    let y = rect.top();
+    ui.painter()
+        .hline(rect.x_range(), y, Stroke::new(1.0, card_stroke(dark)));
+    ui.add_space(6.0);
+}
+
+/// An on/off switch.
+pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
+    let size = Vec2::new(40.0, 22.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *on, ""));
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        let off = ui.visuals().widgets.inactive.bg_fill;
+        let fill = if *on {
+            accent(ui)
+        } else if response.hovered() {
+            ui.visuals().widgets.hovered.bg_fill
+        } else {
+            off
+        };
+        let fill = if ui.is_enabled() {
+            fill
+        } else {
+            fill.gamma_multiply(0.5)
+        };
+        let radius = rect.height() / 2.0;
+        ui.painter().rect_filled(rect, radius, fill);
+        let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
+        ui.painter()
+            .circle_filled(egui::pos2(x, rect.center().y), radius - 3.0, Color32::WHITE);
+    }
+    response
+}
+
+/// A page title with a short explanation.
+pub fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.add_space(4.0);
+    ui.heading(title);
+    if !subtitle.is_empty() {
+        ui.label(RichText::new(subtitle).weak());
+    }
+    ui.add_space(8.0);
+}

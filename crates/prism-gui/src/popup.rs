@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, Key, RichText, Sense, Stroke, TextFormat, text
 use prism_ai::{RunResult, TaskRequest};
 use prism_config::{Config, Output};
 
+use crate::i18n::t;
 use crate::worker::Job;
 use prism_diff::{self as diff, Piece};
 
@@ -109,7 +110,7 @@ impl Runner {
                     self.explanation = None;
                 }
                 Some(Err(e)) => {
-                    self.explanation_text = format!("Error: {e}");
+                    self.explanation_text = format!("{}: {e}", t("Error"));
                     self.explanation = None;
                 }
                 None => self.explanation_text = job.streamed.clone(),
@@ -174,7 +175,7 @@ impl Runner {
         if let Some(job) = &self.job {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak("Working…");
+                ui.weak(t("Working…"));
             });
             if !job.streamed.is_empty() {
                 ui.label(job.streamed.as_str());
@@ -186,12 +187,12 @@ impl Runner {
         }
         match self.output {
             Output::Diff if diff::changes(&self.pieces) == 0 => {
-                ui.label(RichText::new("✓ No changes needed").strong());
+                ui.label(RichText::new(t("✓ No changes needed")).strong());
                 ui.label(self.source_text.as_str());
                 return;
             }
             Output::Diff => {
-                ui.weak("Click a change to accept or reject it.");
+                ui.weak(t("Click a change to accept or reject it."));
                 diff_view(ui, &mut self.pieces);
             }
             Output::Answer => {
@@ -274,9 +275,9 @@ fn diff_view(ui: &mut egui::Ui, pieces: &mut [Piece]) {
                     let response = ui
                         .add(egui::Label::new(job).sense(Sense::click()))
                         .on_hover_text(if *accepted {
-                            "Click to keep the original"
+                            t("Click to keep the original")
                         } else {
-                            "Click to accept"
+                            t("Click to accept")
                         });
                     if response.clicked() {
                         *accepted = !*accepted;
@@ -380,7 +381,10 @@ impl eframe::App for Popup {
             ui.horizontal(|ui| {
                 let can_apply = self.runner.has_output() && !self.runner.busy();
                 if ui
-                    .add_enabled(can_apply, egui::Button::new("Apply  Enter"))
+                    .add_enabled(
+                        can_apply,
+                        egui::Button::new(format!("{}  Enter", t("Apply"))),
+                    )
                     .clicked()
                     || (apply_key && can_apply)
                 {
@@ -388,7 +392,7 @@ impl eframe::App for Popup {
                 }
                 let can_copy = self.runner.result.is_some();
                 if ui
-                    .add_enabled(can_copy, egui::Button::new("Copy"))
+                    .add_enabled(can_copy, egui::Button::new(t("Copy")))
                     .clicked()
                     || (copy_key && can_copy)
                 {
@@ -396,18 +400,18 @@ impl eframe::App for Popup {
                 }
                 if self.runner.shows_diff()
                     && can_apply
-                    && (ui.button("Explain changes").clicked() || explain_key)
+                    && (ui.button(t("Explain changes")).clicked() || explain_key)
                 {
                     self.runner.explain_changes(&ctx);
                 }
                 if ui
-                    .add_enabled(!self.runner.busy(), egui::Button::new("Retry"))
+                    .add_enabled(!self.runner.busy(), egui::Button::new(t("Retry")))
                     .clicked()
                     || retry_key
                 {
                     self.runner.start(&self.input, &ctx);
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(t("Close")).clicked() {
                     self.finish(&ctx, false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -424,22 +428,25 @@ impl eframe::App for Popup {
                     if self.editable {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.input)
-                                .hint_text("Type or paste text, then pick a preset")
+                                .hint_text(t("Type or paste text, then pick a preset"))
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(4),
                         );
                         if ui
-                            .add_enabled(!self.runner.preset.is_empty(), egui::Button::new("Run"))
+                            .add_enabled(
+                                !self.runner.preset.is_empty(),
+                                egui::Button::new(t("Run")),
+                            )
                             .clicked()
                         {
                             self.runner.start(&self.input, &ctx);
                         }
                         ui.separator();
                     } else if self.runner.preset.is_empty() {
-                        ui.weak("Pick a preset above (Alt+1…9).");
+                        ui.weak(t("Pick a preset above (Alt+1…9)."));
                         ui.label(self.input.as_str());
                     } else {
-                        egui::CollapsingHeader::new("Original")
+                        egui::CollapsingHeader::new(t("Original"))
                             .default_open(false)
                             .show(ui, |ui| {
                                 ui.label(self.input.as_str());

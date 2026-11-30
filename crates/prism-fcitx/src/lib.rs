@@ -24,7 +24,10 @@ pub struct PrismEngine {
     stamps: Vec<Option<SystemTime>>,
     latin: LatinLayout,
     langs: Langs,
-    settings: Settings,
+    /// Engine settings per profile, in config order.
+    profiles: Vec<Settings>,
+    /// The profile of the program that sent the last key.
+    current: usize,
     learned: Learned,
     paused: bool,
     /// (action, keys): `toggle_conversion`, `palette`, or `preset:NAME`.
@@ -34,11 +37,16 @@ pub struct PrismEngine {
     reply_text: CString,
     preset_names: Vec<CString>,
     display: panel::Display,
+    apps: prism_config::AppMatcher,
+    /// The last program and its profile, since rules are regular expressions.
+    last_program: Option<(String, Option<usize>)>,
+    gui_path: CString,
 }
 
 pub struct PrismSession {
     session: Session,
     text: CString,
+    expect: CString,
 }
 
 #[repr(C)]
@@ -49,6 +57,7 @@ pub struct PrismAction {
     pass_key: bool,
     on_screen_after: i32,
     text: *const c_char,
+    expect: *const c_char,
 }
 
 struct Reply {
@@ -105,7 +114,7 @@ fn lang_of(code: u32) -> Lang {
 }
 
 /// Input methods that compose romaji in a preedit, like mozc.
-const KANA_IMS: [&str; 2] = ["mozc", "anthy"];
+const KANA_IMS: [&str; 1] = ["mozc"];
 
 fn hangul_conf() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
@@ -136,7 +145,8 @@ impl PrismEngine {
             stamps: Vec::new(),
             latin: LatinLayout::Qwerty,
             langs: Langs::default(),
-            settings: Settings::default(),
+            profiles: vec![Settings::default()],
+            current: 0,
             learned: Learned::default(),
             paused: false,
             hotkeys: Vec::new(),
@@ -149,6 +159,9 @@ impl PrismEngine {
             reply_text: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
+            apps: prism_config::AppMatcher::new(&[]),
+            last_program: None,
+            gui_path: CString::default(),
         };
         engine.reload();
         engine
@@ -159,6 +172,8 @@ impl PrismEngine {
         self.config = Config::load_or_default();
         self.learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
+        self.apps = prism_config::AppMatcher::new(&self.config.apps);
+        self.last_program = None;
         let c = &self.config;
         let mut hotkeys = Vec::new();
         if c.conversion_anywhere() {
@@ -199,9 +214,20 @@ impl PrismEngine {
             latin: self.latin,
             korean: prism_config::fcitx_hangul_layout(),
         };
-        self.settings = self.config.core_settings(detected, self.langs);
-        // Per-program rules decide in prism_engine_active.
-        self.settings.enabled = !self.paused;
+        self.profiles = self
+            .config
+            .profiles
+            .iter()
+            .map(|p| {
+                let mut s = self.config.core_settings(detected, self.langs, p);
+                s.enabled &= !self.paused;
+                s
+            })
+            .collect();
+        if self.profiles.is_empty() {
+            self.profiles.push(Settings::default());
+        }
+        self.current = self.current.min(self.profiles.len() - 1);
     }
 
     fn save_learned(&self) {
@@ -214,6 +240,7 @@ impl PrismEngine {
 
 fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismAction) {
     session.text = CString::new(action.text.as_str()).unwrap_or_default();
+    session.expect = CString::new(action.expect.as_str()).unwrap_or_default();
     let value = PrismAction {
         kind: match action.kind {
             ActionKind::None => 0,
@@ -225,6 +252,7 @@ fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismActi
         pass_key: action.pass_key,
         on_screen_after: action.on_screen_after.map(|n| n as i32).unwrap_or(-1),
         text: session.text.as_ptr(),
+        expect: session.expect.as_ptr(),
     };
     if !out.is_null() {
         // SAFETY: the caller passes a valid pointer to a PrismAction.
@@ -277,8 +305,46 @@ pub unsafe extern "C" fn prism_engine_active(
     program: *const c_char,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
-    let (e, program) = unsafe { (&*engine, str_arg(program)) };
-    guard(false, || !e.paused && e.config.conversion_on(program))
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(false, || match e.profile_index(program) {
+        Some(i) if i < e.profiles.len() => {
+            e.current = i;
+            e.profiles[i].enabled
+        }
+        _ => false,
+    })
+}
+
+fn profile_of<'a>(e: &'a mut PrismEngine, program: &str) -> Option<&'a prism_config::Profile> {
+    let i = e.profile_index(program)?;
+    e.config.profiles.get(i)
+}
+
+impl PrismEngine {
+    fn profile_index(&mut self, program: &str) -> Option<usize> {
+        if let Some((last, index)) = &self.last_program
+            && last == program
+        {
+            return *index;
+        }
+        let index = self.config.profile_for(&self.apps, program);
+        self.last_program = Some((program.to_string(), index));
+        index
+    }
+}
+
+/// Whether `program`'s profile offers a writing preset.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_preset_allowed(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    preset: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, program, preset) = unsafe { (&mut *engine, str_arg(program), str_arg(preset)) };
+    guard(false, || {
+        profile_of(e, program).is_some_and(|p| p.offers(preset))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -287,8 +353,71 @@ pub unsafe extern "C" fn prism_engine_assistant_active(
     program: *const c_char,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
-    let (e, program) = unsafe { (&*engine, str_arg(program)) };
-    guard(false, || e.config.assistant_on(program))
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(false, || {
+        profile_of(e, program).is_some_and(|p| p.assistant)
+    })
+}
+
+/// Reads the switches fcitx5's addon settings show.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_switches(
+    engine: *mut PrismEngine,
+    enabled: *mut bool,
+    conversion: *mut bool,
+    assistant: *mut bool,
+) {
+    // SAFETY: valid pointers from the addon.
+    let c = unsafe { &mut (*engine).config };
+    let on = c.enabled;
+    let (conv, assist) = c
+        .global_profile_mut()
+        .map(|p| (p.conversion, p.assistant))
+        .unwrap_or((false, false));
+    unsafe {
+        enabled.write(on);
+        conversion.write(conv);
+        assistant.write(assist);
+    }
+}
+
+/// Saves switches changed in fcitx5's addon settings to Prism Type's own
+/// config file, so they live with the rest of its settings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_set_switches(
+    engine: *mut PrismEngine,
+    enabled: bool,
+    conversion: bool,
+    assistant: bool,
+) {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard((), || {
+        let mut config = Config::load().unwrap_or_else(|_| e.config.clone());
+        let before = config.clone();
+        config.enabled = enabled;
+        if let Some(p) = config.global_profile_mut() {
+            p.conversion = conversion;
+            p.assistant = assistant;
+        }
+        if config != before && config.save().is_ok() {
+            e.reload();
+        }
+    })
+}
+
+/// The settings program, for fcitx5's "Open settings" button.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_gui_path(engine: *mut PrismEngine) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    e.gui_path = CString::new(
+        sibling_binary("prism-type-gui")
+            .to_string_lossy()
+            .into_owned(),
+    )
+    .unwrap_or_default();
+    e.gui_path.as_ptr()
 }
 
 #[unsafe(no_mangle)]
@@ -305,7 +434,11 @@ pub unsafe extern "C" fn prism_engine_toggle_pause(engine: *mut PrismEngine) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_undo_enabled(engine: *mut PrismEngine) -> bool {
     // SAFETY: valid engine pointer.
-    unsafe { &*engine }.config.conversion.undo_with_language_key
+    let e = unsafe { &*engine };
+    e.config
+        .profiles
+        .get(e.current)
+        .is_some_and(|p| p.undo_with_language_key)
 }
 
 #[unsafe(no_mangle)]
@@ -381,6 +514,7 @@ pub extern "C" fn prism_session_new() -> *mut PrismSession {
     Box::into_raw(Box::new(PrismSession {
         session: Session::new(),
         text: CString::default(),
+        expect: CString::default(),
     }))
 }
 
@@ -449,7 +583,10 @@ pub unsafe extern "C" fn prism_session_key(
     let (e, s) = unsafe { (&*engine, &mut *session) };
     let action = guard(None, || {
         let ch = char::from_u32(physical)?;
-        Some(s.session.key(ch, lang_of(lang), &e.settings, &e.learned))
+        Some(
+            s.session
+                .key(ch, lang_of(lang), &e.profiles[e.current], &e.learned),
+        )
     });
     let action = action.unwrap_or(Action {
         kind: ActionKind::None,
@@ -458,6 +595,7 @@ pub unsafe extern "C" fn prism_session_key(
         delete: None,
         pass_key: true,
         on_screen_after: None,
+        expect: String::new(),
     });
     write_action(s, &action, out);
 }
@@ -470,7 +608,7 @@ pub unsafe extern "C" fn prism_session_undo(
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, s) = unsafe { (&*engine, &mut *session) };
-    match guard(None, || s.session.undo(&e.settings)) {
+    match guard(None, || s.session.undo(&e.profiles[e.current])) {
         Some(action) => {
             write_action(s, &action, out);
             true

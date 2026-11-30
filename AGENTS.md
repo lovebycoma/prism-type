@@ -14,7 +14,7 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    providers have no default model and pick from the provider's model list.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
-   layout), Korean (fcitx5-hangul), and Japanese (mozc or anthy, romaji), e.g.
+   layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
    `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
    statistics based, never AI, so it is fast and works offline.
 
@@ -75,9 +75,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
   never from commit-callback timing, because fcitx5 frontends may defer events.
   The addon ignores its own commits through a per-field queue.
+- Learned words (`conversion.words`) map a word to a language. They beat the
+  dictionaries; a clear previous word in another language beats them, and
+  they are held so a clear next word can flip them.
+- Each language's word lists load on first use (`Lexicon`), and the detector
+  only touches languages in `Langs`, so unused languages cost nothing. A test
+  checks this.
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). If the next word clearly belongs to that other
   language, one action fixes both. Enter, clicks, and manual switches end it.
+- Actions carry `expect`, the exact text a deletion removes. On Wayland the
+  frontend converts the char count to bytes using the client's last reported
+  surrounding text, which lags; the addon swaps in `expect` for that call.
 - The addon drops the engine's preedit (`ic->reset()`) before switching input
   methods instead of letting the switch commit it. On Wayland, text-input-v3
   applies deletions before commits, so deleting a same-batch commit fails. The
@@ -96,8 +105,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   app id is `prism-type-popup`.
 - Hotkey strings are normalized like fcitx5 key events (`Control+g` →
   `Control+G`) before matching.
-- `[[apps]]` rules override `conversion.enabled` and `assistant.enabled` per
-  program (`Config::conversion_on`, `assistant_on`).
+- Behavior lives in **profiles** (`[[profiles]]`): conversion and its options,
+  the assistant, and which presets are offered. `profile` names the global
+  one; `[[apps]]` rules (regular expressions over the program name) pick a
+  profile or `off`. `prism_engine_active(program)` selects the profile for the
+  session calls that follow. Don't add global on/off switches; add profile
+  fields.
+- Replies use structured output (`ChatRequest::structured`): JSON schema on
+  OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
+  schema on Gemini. `task::partial_result` streams the decoded `result`.
 - `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{language}}`,
   `{{your_language}}`, `{{target_language}}`, `{{original}}` for "Explain
   changes"). Don't add task-specific code; add placeholders or preset fields.
@@ -122,7 +138,8 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=presets` to pick a tab, and a scratch `XDG_CONFIG_HOME`).
+`PRISM_GUI_TAB=presets` to pick a page, `PRISM_GUI_SIZE=420x900` to check a narrow
+layout, and a scratch `XDG_CONFIG_HOME`).
 
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
@@ -145,3 +162,7 @@ mode must never convert (the eval prints this count; keep it at 0).
   `uncensored: true` and stay hidden unless the user asks for them.
 - User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
   both.
+- GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
+  the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
+- The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
+  from about 360 px wide: rows stack and split views use `theme::split_layout`.

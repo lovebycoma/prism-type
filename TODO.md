@@ -7,7 +7,9 @@ today; unchecked items are planned or open.
 
 ### Conversion
 - [x] Convert English typed in Korean mode, and Korean typed in English mode
-- [x] Japanese: convert between English, Korean, and romaji input (mozc, anthy)
+- [x] Japanese: convert between English, Korean, and romaji input (mozc)
+- [x] Load a language's word lists only when its input method is in use
+- [x] Exact deletions on Wayland, where fcitx5 counts bytes from stale surrounding text
 - [x] Work with any subset of input methods; stay off with only one
 - [x] Switch the fcitx5 input method along with the text
 - [x] Convert mid-word once the other language is clearly right
@@ -45,14 +47,17 @@ today; unchecked items are planned or open.
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] View and edit learned words in settings
 - [x] User list of words never to convert
+- [x] Learned words you add with a language; they win over the dictionaries but yield to clear context
 - [ ] Undo with Ctrl+Z before a click or Enter
 - [ ] Double-press 한/영 within 0.6 s to revert the previous word after more typing
 
 ### Control
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
 - [x] Turn auto-conversion on or off in settings, independently of the writing assistant
-- [x] Per-program overrides for auto-conversion and the writing assistant (Apps tab)
-- [ ] Per-program override for autocomplete, once autocomplete exists
+- [x] Profiles: named sets of behavior settings (conversion and its options, assistant, offered presets)
+- [x] Per-app rules with regular expressions: a profile or Off for matching programs
+- [x] Turn Prism Type off and on from fcitx5's addon settings
+- [ ] Autocomplete settings in profiles, once autocomplete exists
 - [ ] Per-website overrides (fcitx5 gets no URL; needs browser support)
 - [x] Never act in password or sensitive fields (also `sudo` prompts that set the flag)
 - [ ] Preset exclusions (games, remote desktop clients)
@@ -96,7 +101,8 @@ today; unchecked items are planned or open.
 - [x] Any app through fcitx5 hotkeys: selection, whole field, or primary selection
 - [x] Palette, progress, and results in the input method's candidate window, next to the cursor
 - [x] Optional result window with the full diff view (Tab from the panel, or the "window" setting)
-- [x] Floating editor (Write tab) for apps without surrounding text
+- [x] Popup editor when an app gives no text to work on
+- [x] Strict reply format: structured output (`{"result": ...}`) on every provider, grammar-enforced on llama.cpp
 - [x] CLI for scripts and editors (`prism-type grammar < file`, `prism-type run PRESET`)
 
 ### Models
@@ -125,6 +131,8 @@ today; unchecked items are planned or open.
 - [x] fcitx5 addon
 - [x] English, Korean, and Japanese
 - [x] English and Korean READMEs
+- [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
+- [x] Bind shortcuts by pressing the keys
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)

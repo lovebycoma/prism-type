@@ -1,4 +1,4 @@
-//! Romaji to kana, following the default table of mozc and anthy.
+//! Romaji to kana, following mozc's default table.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

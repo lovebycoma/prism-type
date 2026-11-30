@@ -20,6 +20,8 @@ pub struct Settings {
     pub protect_code: bool,
     pub learn_after_reverts: u32,
     pub never_convert: HashSet<String>,
+    /// Words with the language they should end up in, written in that language.
+    pub words: HashMap<String, Lang>,
     pub snippet_prefix: Option<char>,
     pub snippets: HashMap<String, String>,
 }
@@ -36,6 +38,7 @@ impl Default for Settings {
             protect_code: true,
             learn_after_reverts: 3,
             never_convert: HashSet::new(),
+            words: HashMap::new(),
             snippet_prefix: Some(';'),
             snippets: HashMap::new(),
         }
@@ -107,6 +110,8 @@ pub struct Action {
     /// Word length to report via `set_on_screen` after applying, when the
     /// committed text stays part of the current word.
     pub on_screen_after: Option<usize>,
+    /// The text the deletion removes. Wayland needs it to count bytes.
+    pub expect: String,
 }
 
 impl Action {
@@ -118,6 +123,7 @@ impl Action {
             delete: None,
             pass_key: true,
             on_screen_after: None,
+            expect: String::new(),
         }
     }
 }
@@ -127,8 +133,8 @@ struct LastConversion {
     keys: String,
     original_text: String,
     original_lang: Lang,
-    /// Chars to delete when undoing, trailing key included.
-    delete: usize,
+    /// Text to delete when undoing, trailing key included.
+    screen: String,
     trailing: String,
     midword: bool,
 }
@@ -142,9 +148,9 @@ struct Held {
     shown_text: String,
     alt: Judgement,
     trailing: char,
-    /// Chars on screen for the word and its trailing key.
-    shown: usize,
-    /// The word still sits in a romaji engine; `shown` is known once it commits.
+    /// Text on screen for the word and its trailing key.
+    screen: String,
+    /// The word still sits in a romaji engine; `screen` is known once it commits.
     kana_pending: bool,
 }
 
@@ -157,6 +163,8 @@ enum Pending {
         last: LastConversion,
         key: char,
         lang: Lang,
+        /// Visible text of the word after the conversion.
+        screen: String,
     },
     Undo {
         keys: String,
@@ -169,7 +177,8 @@ enum Pending {
 pub struct Session {
     keys: String,
     start_lang: Option<Lang>,
-    on_screen: usize,
+    /// Text of the current word that is visible in the application.
+    screen: String,
     code: bool,
     dirty: bool,
     locked: bool,
@@ -180,6 +189,8 @@ pub struct Session {
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
     held: Option<Held>,
+    /// Language of the previous word, when it was clear.
+    prev_lang: Option<Lang>,
     last: Option<LastConversion>,
     pending: Option<Pending>,
 }
@@ -214,6 +225,14 @@ fn classify(physical: char, lang: Lang, layouts: &Layouts) -> KeyClass {
     }
 }
 
+/// The character a key types in `lang`, for keys that bypass composition.
+fn typed(physical: char, lang: Lang, layouts: &Layouts) -> char {
+    match lang {
+        Lang::Hangul => layouts.korean.symbol(physical),
+        _ => layouts.latin.output(physical),
+    }
+}
+
 fn detector(settings: &Settings) -> Detector<'static> {
     Detector::new(Lexicon::global(), settings.layouts).with_langs(settings.langs)
 }
@@ -237,13 +256,18 @@ impl Session {
 
     /// Chars of the current word that are visible in the application.
     pub fn on_screen(&self) -> usize {
-        self.on_screen
+        self.screen.chars().count()
+    }
+
+    /// The visible text of the current word.
+    pub fn screen(&self) -> &str {
+        &self.screen
     }
 
     fn end_word(&mut self) {
         self.keys.clear();
         self.start_lang = None;
-        self.on_screen = 0;
+        self.screen.clear();
         self.code = false;
         self.dirty = false;
         self.locked = false;
@@ -257,25 +281,30 @@ impl Session {
         self.attached = false;
         self.kana_composing = false;
         self.held = None;
+        self.prev_lang = None;
         self.last = None;
         self.pending = None;
     }
 
+    /// Keeps the first `chars` of the visible text, after the frontend
+    /// committed text that stays part of the word.
     pub fn set_on_screen(&mut self, chars: usize) {
-        self.on_screen = chars;
+        if chars != self.on_screen() {
+            self.screen = self.screen.chars().take(chars).collect();
+        }
     }
 
     /// Reports text the input method committed for this field.
     pub fn committed(&mut self, text: &str) {
         if let Some(h) = self.held.as_mut().filter(|h| h.kana_pending) {
-            h.shown = text.chars().count();
+            h.screen = text.to_string();
             h.shown_text = text.to_string();
             h.kana_pending = false;
             return;
         }
         // A romaji input method commits earlier text, never the current word.
         if self.start_lang.is_some_and(|l| l != Lang::Kana) {
-            self.on_screen += text.chars().count();
+            self.screen.push_str(text);
         }
     }
 
@@ -286,6 +315,7 @@ impl Session {
         }
         self.last = None;
         self.held = None;
+        self.prev_lang = None;
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
@@ -298,7 +328,7 @@ impl Session {
         }
         if lang == Lang::Hangul && preedit_empty {
             self.dirty = true;
-            self.on_screen = self.on_screen.saturating_sub(1);
+            self.screen.pop();
             return;
         }
         // Backspace removes a whole kana, so the keys no longer match.
@@ -308,7 +338,7 @@ impl Session {
         }
         self.keys.pop();
         if lang == Lang::Latin {
-            self.on_screen = self.on_screen.saturating_sub(1);
+            self.screen.pop();
         }
         if self.keys.is_empty() {
             self.end_word();
@@ -343,14 +373,16 @@ impl Session {
                 self.attached = false;
             }
             self.code = true;
-            self.on_screen += 1;
+            if lang != Lang::Kana {
+                self.screen.push(typed(physical, lang, &settings.layouts));
+            }
             return Action::none();
         }
         if self.keys.is_empty() && !self.code && settings.snippet_prefix == Some(ch) {
             self.last = None;
             self.start_lang = Some(lang);
             self.snippet = true;
-            self.on_screen = 1;
+            self.screen = ch.to_string();
             return Action::none();
         }
         self.boundary(ch, lang, settings, learned)
@@ -365,7 +397,7 @@ impl Session {
         self.last = None;
         if self.keys.is_empty() && !self.snippet {
             if self.start_lang.is_none() {
-                self.on_screen = 0;
+                self.screen.clear();
             }
             self.start_lang = Some(lang);
             self.code |= self.attached && settings.protect_code;
@@ -380,7 +412,12 @@ impl Session {
         if settings.midword && !blocked && self.keys.len() + 1 >= settings.midword_min_keys {
             let mut candidate = self.keys.clone();
             candidate.push(ch);
-            if !is_excluded(&candidate, settings, learned)
+            let learned_here = settings
+                .words
+                .get(&detector(settings).reading(&candidate, lang))
+                == Some(&lang);
+            if !learned_here
+                && !is_excluded(&candidate, settings, learned)
                 && let Some(target) = detector(settings).judge_prefix(&candidate, lang)
             {
                 return self.midword(ch, lang, target, settings);
@@ -388,7 +425,7 @@ impl Session {
         }
         self.keys.push(ch);
         if counts_now {
-            self.on_screen += 1;
+            self.screen.push(typed(ch, lang, &settings.layouts));
         }
         Action::none()
     }
@@ -403,7 +440,7 @@ impl Session {
             keys: self.keys.clone(),
             original_text: layouts.text(&self.keys, lang),
             original_lang: lang,
-            delete: 0,
+            screen: String::new(),
             trailing: String::new(),
             midword: true,
         };
@@ -415,6 +452,7 @@ impl Session {
                 delete: None,
                 pass_key: false,
                 on_screen_after: None,
+                expect: self.screen.clone(),
             },
             Lang::Latin => {
                 let text = layouts.latin.text(&keys);
@@ -424,9 +462,10 @@ impl Session {
                         kind: ActionKind::Commit,
                         lang: target,
                         text: format!("{}{}{text}", h.alt.text, h.trailing),
-                        delete: Some(h.shown + self.on_screen),
+                        delete: Some(h.screen.chars().count() + self.on_screen()),
                         pass_key: false,
                         on_screen_after,
+                        expect: format!("{}{}", h.screen, self.screen),
                     },
                     None => Action {
                         kind: ActionKind::Commit,
@@ -435,14 +474,22 @@ impl Session {
                         delete: None,
                         pass_key: false,
                         on_screen_after,
+                        expect: self.screen.clone(),
                     },
                 }
             }
+        };
+        // A Latin commit stays on screen as part of the word; engines commit their own.
+        let screen = if action.kind == ActionKind::Commit {
+            layouts.latin.text(&keys)
+        } else {
+            String::new()
         };
         self.pending = Some(Pending::Midword {
             last,
             key: ch,
             lang: target,
+            screen,
         });
         action
     }
@@ -456,6 +503,7 @@ impl Session {
             && !self.code
             && !self.locked
             && (ch != '\n' || settings.convert_on_enter);
+        let mut user = None;
         let judgement = if !convertible {
             None
         } else if self.snippet {
@@ -463,6 +511,9 @@ impl Session {
                 .snippets
                 .get(&settings.layouts.latin.text(&self.keys))
                 .map(|text| (text.clone(), lang))
+        } else if let Some(target) = self.user_word(settings) {
+            user = Some(target);
+            (target != lang).then(|| (self.text_in(target, settings), target))
         } else if is_excluded(&self.keys, settings, learned) {
             None
         } else {
@@ -481,9 +532,19 @@ impl Session {
             self.attached = attached;
             return action;
         }
-        let held = (convertible && !self.snippet && judgement.is_none() && ch == ' ')
-            .then(|| self.hold(lang, settings))
-            .flatten();
+        let final_lang = judgement.as_ref().map_or(lang, |(_, target)| *target);
+        let confident = user.is_some()
+            || judgement.is_some()
+            || (convertible && detector(settings).is_confident(&self.keys, lang));
+        let prev_lang = (ch == ' ' && confident).then_some(final_lang);
+        let held = match user {
+            // A learned word can still be flipped by the next word.
+            Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
+            _ if convertible && !self.snippet && judgement.is_none() && ch == ' ' => {
+                self.hold(lang, settings)
+            }
+            _ => None,
+        };
         let Some((text, target)) = judgement else {
             // A word converted mid-word stays undoable until the next key.
             let undo = match self.midword_from {
@@ -491,7 +552,7 @@ impl Session {
                     keys: self.keys.clone(),
                     original_text: settings.layouts.text(&self.keys, from),
                     original_lang: from,
-                    delete: shown_after(&settings.layouts.text(&self.keys, lang), lang, ch),
+                    screen: shown_after(&settings.layouts.text(&self.keys, lang), lang, ch),
                     trailing: ch.to_string(),
                     midword: false,
                 }),
@@ -500,11 +561,13 @@ impl Session {
             self.end_word();
             self.last = undo;
             self.held = held;
+            self.prev_lang = prev_lang;
             self.attached = attached;
             self.kana_composing = composing;
             return Action::none();
         };
-        self.held = None;
+        self.held = held;
+        self.prev_lang = prev_lang;
         let original_text = if self.snippet {
             format!(
                 "{}{}",
@@ -522,7 +585,7 @@ impl Session {
             keys: self.keys.clone(),
             original_text,
             original_lang: lang,
-            delete: shown_after(&shown, target, ch),
+            screen: shown_after(&shown, target, ch),
             trailing: ch.to_string(),
             midword: false,
         };
@@ -540,13 +603,79 @@ impl Session {
             delete: None,
             pass_key: true,
             on_screen_after: None,
+            expect: self.screen.clone(),
         }
+    }
+
+    /// The language a learned word asks for, unless the previous word clearly
+    /// belongs to another language this word also exists in.
+    fn user_word(&self, settings: &Settings) -> Option<Lang> {
+        if settings.words.is_empty() {
+            return None;
+        }
+        let d = detector(settings);
+        let wanted = Lang::ALL
+            .into_iter()
+            .filter(|l| settings.langs.has(*l))
+            .find(|&l| {
+                let reading = d.reading(&self.keys, l);
+                let typed = settings.layouts.latin.text(&self.keys);
+                settings.words.get(&reading) == Some(&l)
+                    || (l == Lang::Latin && settings.words.get(&reading.to_lowercase()) == Some(&l))
+                    || (l == Lang::Kana && settings.words.get(&typed) == Some(&l))
+            })?;
+        match self.prev_lang {
+            Some(prev) if prev != wanted && d.is_word(&self.keys, prev) => Some(prev),
+            _ => Some(wanted),
+        }
+    }
+
+    /// The current word as it would read in `lang`, as an action's text.
+    fn text_in(&self, lang: Lang, settings: &Settings) -> String {
+        match lang {
+            Lang::Kana => replay_text(&self.keys, Lang::Kana, &settings.layouts),
+            _ => detector(settings).reading(&self.keys, lang),
+        }
+    }
+
+    /// Holds a learned word with its reading in another language that is also
+    /// a word, so the next word can flip it.
+    fn hold_user_word(
+        &self,
+        shown_lang: Lang,
+        judgement: Option<&(String, Lang)>,
+        settings: &Settings,
+    ) -> Option<Held> {
+        if shown_lang == Lang::Kana {
+            return None;
+        }
+        let d = detector(settings);
+        let alt_lang = [Lang::Latin, Lang::Hangul]
+            .into_iter()
+            .find(|&l| l != shown_lang && d.is_word(&self.keys, l))?;
+        let shown_text = match judgement {
+            Some((text, _)) => text.clone(),
+            None => settings.layouts.text(&self.keys, shown_lang),
+        };
+        Some(Held {
+            lang: shown_lang,
+            screen: format!("{shown_text} "),
+            shown_text,
+            alt: Judgement {
+                text: d.reading(&self.keys, alt_lang),
+                lang: alt_lang,
+            },
+            trailing: ' ',
+            kana_pending: false,
+        })
     }
 
     /// The held word, when the current word shows it was meant in `lang`.
     fn take_held(&mut self, lang: Lang) -> Option<Held> {
         match &self.held {
-            Some(h) if h.alt.lang == lang && !h.kana_pending && h.shown > 0 => self.held.take(),
+            Some(h) if h.alt.lang == lang && !h.kana_pending && !h.screen.is_empty() => {
+                self.held.take()
+            }
             _ => None,
         }
     }
@@ -558,10 +687,10 @@ impl Session {
         let kana = lang == Lang::Kana;
         Some(Held {
             lang,
-            shown: if kana {
-                0
+            screen: if kana {
+                String::new()
             } else {
-                shown_text.chars().count() + 1
+                format!("{shown_text} ")
             },
             shown_text,
             alt,
@@ -594,7 +723,7 @@ impl Session {
         }
         let h = self.take_held(target)?;
         let text = format!("{}{}{current_text}", h.alt.text, h.trailing);
-        let delete = h.shown + self.on_screen;
+        let expect = format!("{}{}", h.screen, self.screen);
         // Undo restores both words; words from a romaji engine can't be restored.
         let last = (h.lang != Lang::Kana && lang != Lang::Kana).then(|| LastConversion {
             keys: self.keys.clone(),
@@ -605,7 +734,7 @@ impl Session {
                 layouts.text(&self.keys, self.midword_from.unwrap_or(lang))
             ),
             original_lang: self.midword_from.unwrap_or(lang),
-            delete: shown_after(&text, target, ch),
+            screen: shown_after(&text, target, ch),
             trailing: ch.to_string(),
             midword: false,
         });
@@ -617,7 +746,8 @@ impl Session {
             kind: ActionKind::Commit,
             lang: target,
             text,
-            delete: Some(delete),
+            delete: Some(expect.chars().count()),
+            expect,
             pass_key: true,
             on_screen_after: None,
         })
@@ -649,6 +779,7 @@ impl Session {
                 delete: None,
                 pass_key: false,
                 on_screen_after: None,
+                expect: self.screen.clone(),
             });
         }
         let text = if to_kana {
@@ -660,7 +791,8 @@ impl Session {
             kind,
             lang: last.original_lang,
             text,
-            delete: Some(last.delete),
+            delete: Some(last.screen.chars().count()),
+            expect: last.screen.clone(),
             pass_key: false,
             on_screen_after: None,
         })
@@ -675,12 +807,17 @@ impl Session {
                 self.last = Some(last);
                 None
             }
-            Pending::Midword { last, key, lang } => {
+            Pending::Midword {
+                last,
+                key,
+                lang,
+                screen,
+            } => {
                 self.keys.push(key);
                 self.midword_from = Some(last.original_lang);
                 self.start_lang = Some(lang);
                 self.locked = true;
-                self.on_screen = 0;
+                self.screen = screen;
                 self.last = Some(last);
                 None
             }
@@ -693,7 +830,7 @@ impl Session {
                     self.end_word();
                 } else {
                     self.dirty = true;
-                    self.on_screen = 0;
+                    self.screen.clear();
                 }
                 Some(keys)
             }
@@ -703,11 +840,11 @@ impl Session {
 
 /// Chars left on screen after typing `text` in `lang` and then `key`. A romaji
 /// input method keeps text in its preedit until Enter commits it.
-fn shown_after(text: &str, lang: Lang, key: char) -> usize {
+fn shown_after(text: &str, lang: Lang, key: char) -> String {
     match lang {
-        Lang::Kana if key == '\n' => text.chars().count(),
-        Lang::Kana => 0,
-        _ => text.chars().count() + 1,
+        Lang::Kana if key == '\n' => text.to_string(),
+        Lang::Kana => String::new(),
+        _ => format!("{text}{key}"),
     }
 }
 
@@ -942,10 +1079,87 @@ mod flow_tests {
     }
 
     #[test]
+    fn actions_name_the_text_they_delete() {
+        let mut s = Session::new();
+        let settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut expects = Vec::new();
+        for ch in "rm tkfkadms ".chars() {
+            let a = s.key(ch, Lang::Latin, &settings, &learned);
+            if a.kind != ActionKind::None {
+                assert_eq!(a.delete, Some(a.expect.chars().count()));
+                expects.push(a.expect.clone());
+                s.applied();
+            }
+        }
+        assert_eq!(expects, ["rm tkfkadms"]);
+    }
+
+    #[test]
     fn enter_ends_the_context() {
         let mut f = super::tests::Field::new(Lang::Latin);
         f.settings.midword = false;
         f.type_latin("rm\ntkfkadms ");
         assert_eq!(f.text, "rm\n사람은 ");
+    }
+
+    fn type_keys(s: &mut Session, keys: &str, lang: Lang, settings: &Settings) -> Vec<Action> {
+        let learned = Learned::default();
+        let mut lang = lang;
+        let mut actions = Vec::new();
+        for ch in keys.chars() {
+            let a = s.key(ch, lang, settings, &learned);
+            if a.kind != ActionKind::None {
+                lang = a.lang;
+                actions.push(a);
+                s.applied();
+            }
+        }
+        actions
+    }
+
+    fn with_word(word: &str, lang: Lang) -> Settings {
+        let mut settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        settings.words.insert(word.into(), lang);
+        settings
+    }
+
+    #[test]
+    fn learned_words_win_without_context() {
+        let settings = with_word("go", Lang::Latin);
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "go ", Lang::Hangul, &settings);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(
+            (actions[0].text.as_str(), actions[0].lang),
+            ("go", Lang::Latin)
+        );
+    }
+
+    #[test]
+    fn previous_word_overrides_a_learned_word() {
+        let settings = with_word("go", Lang::Latin);
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "dkssud go ", Lang::Hangul, &settings);
+        assert!(actions.is_empty(), "{actions:?}");
+    }
+
+    #[test]
+    fn next_word_flips_a_learned_word() {
+        let settings = with_word("go", Lang::Latin);
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "go ", Lang::Hangul, &settings);
+        assert_eq!(actions[0].lang, Lang::Latin);
+        // The next word is clearly Korean, typed after switching back.
+        let actions = type_keys(&mut s, "tkfkdgo ", Lang::Hangul, &settings);
+        let last = actions.last().expect("fix");
+        assert_eq!(last.text, "해 사랑해");
+        assert_eq!(last.expect, "go ");
     }
 }

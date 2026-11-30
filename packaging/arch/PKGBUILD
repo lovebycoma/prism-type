@@ -1,7 +1,7 @@
 # Maintainer: Prism Type contributors
 # Builds from the repository this file lives in. Run `makepkg -si` here.
 pkgname=prism-type
-pkgver=0.1.0.r2.64a9f81
+pkgver=0.1.0.r3.e76decd
 pkgrel=1
 pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5"
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,7 @@ license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-IPAdic')
 depends=('fcitx5' 'gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon' 'wayland' 'fontconfig')
 makedepends=('cargo' 'cmake' 'git')
 optdepends=('fcitx5-hangul: Korean auto-conversion'
-            'fcitx5-mozc: Japanese auto-conversion (or fcitx5-anthy)'
+            'fcitx5-mozc: Japanese auto-conversion'
             'llama.cpp: run local Gemma 4 models (AUR; also llama.cpp-vulkan, -cuda, -hip)'
             'noto-fonts-cjk: Korean and Japanese glyphs in the settings window')
 install=prism-type.install

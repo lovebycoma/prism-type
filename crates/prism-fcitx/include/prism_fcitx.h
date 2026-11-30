@@ -27,6 +27,8 @@ typedef struct {
     /* UTF-8 text to commit, or keys to replay: physical keys for Hangul and
        typed characters for Kana. Valid until the next call. */
     const char *text;
+    /* The text the deletion removes, or "" when unknown. */
+    const char *expect;
 } PrismAction;
 
 PrismEngine *prism_engine_new(void);
@@ -35,11 +37,20 @@ void prism_engine_free(PrismEngine *engine);
 void prism_engine_reload_if_changed(PrismEngine *engine);
 /* Reports the active fcitx5 keyboard input method, e.g. "keyboard-us-dvorak". */
 void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
-/* Whether auto-conversion runs in `program`, after per-app rules. */
+/* Whether auto-conversion runs in `program`. Also selects that program's
+   profile for the session calls that follow. */
 bool prism_engine_active(PrismEngine *engine, const char *program);
-/* Whether the writing assistant runs in `program`, after per-app rules. */
+/* Whether `program`'s profile offers the writing preset. */
+bool prism_engine_preset_allowed(PrismEngine *engine, const char *program, const char *preset);
+/* Whether the writing assistant runs in `program`, by its profile. */
 bool prism_engine_assistant_active(PrismEngine *engine, const char *program);
 bool prism_engine_toggle_pause(PrismEngine *engine);
+/* The master, auto-conversion, and writing assistant switches. Setting them
+   saves Prism Type's own config file. */
+void prism_engine_switches(PrismEngine *engine, bool *enabled, bool *conversion, bool *assistant);
+void prism_engine_set_switches(PrismEngine *engine, bool enabled, bool conversion, bool assistant);
+/* Path of prism-type-gui next to the addon. Valid until the next call. */
+const char *prism_engine_gui_path(PrismEngine *engine);
 bool prism_engine_undo_enabled(PrismEngine *engine);
 /* Hotkeys. Actions are "toggle_conversion", "palette", or "preset:NAME";
    keys use fcitx5 key syntax. */

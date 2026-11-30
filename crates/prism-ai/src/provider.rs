@@ -14,6 +14,18 @@ pub struct ChatRequest {
     pub user: String,
     pub temperature: f32,
     pub max_tokens: u32,
+    /// Ask for `{"result": "..."}` through the provider's structured output.
+    pub structured: bool,
+}
+
+/// The only shape a structured reply may take.
+fn result_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": { "result": { "type": "string" } },
+        "required": ["result"],
+        "additionalProperties": false,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,32 +126,53 @@ impl Provider {
                     b["max_tokens"] = json!(req.max_tokens);
                     b["temperature"] = json!(req.temperature);
                 }
+                if req.structured {
+                    // llama.cpp turns the schema into a grammar, so the model can't stray.
+                    b["response_format"] = json!({
+                        "type": "json_schema",
+                        "json_schema": { "name": "result", "strict": true, "schema": result_schema() },
+                    });
+                }
                 (self.url("chat/completions"), b)
             }
-            Kind::Anthropic => (
-                self.url("messages"),
-                json!({
+            Kind::Anthropic => {
+                let mut b = json!({
                     "model": self.model,
                     "max_tokens": req.max_tokens,
                     "stream": true,
                     "system": req.system,
                     "messages": [{ "role": "user", "content": req.user }],
-                }),
-            ),
-            Kind::Gemini => (
-                self.url(&format!(
-                    "models/{}:streamGenerateContent?alt=sse",
-                    self.model
-                )),
-                json!({
+                });
+                if req.structured {
+                    b["tools"] = json!([{
+                        "name": "result",
+                        "description": "Return the finished text.",
+                        "input_schema": result_schema(),
+                    }]);
+                    b["tool_choice"] = json!({ "type": "tool", "name": "result" });
+                }
+                (self.url("messages"), b)
+            }
+            Kind::Gemini => {
+                let mut b = json!({
                     "systemInstruction": { "parts": [{ "text": req.system }] },
                     "contents": [{ "role": "user", "parts": [{ "text": req.user }] }],
                     "generationConfig": {
                         "temperature": req.temperature,
                         "maxOutputTokens": req.max_tokens,
                     },
-                }),
-            ),
+                });
+                if req.structured {
+                    b["generationConfig"]["responseMimeType"] = json!("application/json");
+                    b["generationConfig"]["responseSchema"] = json!({
+                        "type": "OBJECT",
+                        "properties": { "result": { "type": "STRING" } },
+                        "required": ["result"],
+                    });
+                }
+                let url = format!("models/{}:streamGenerateContent?alt=sse", self.model);
+                (self.url(&url), b)
+            }
         };
         merge(&mut body.1, &self.extra);
         body
@@ -155,6 +188,7 @@ impl Provider {
                 .then(|| {
                     event
                         .pointer("/delta/text")
+                        .or_else(|| event.pointer("/delta/partial_json"))
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 })

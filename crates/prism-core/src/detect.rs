@@ -320,6 +320,37 @@ impl<'a> Detector<'a> {
         }
     }
 
+    /// The keys read in `lang`, as that input method would show them.
+    pub fn reading(&self, keys: &str, lang: Lang) -> String {
+        match lang {
+            Lang::Latin => self.layouts.latin.text(keys),
+            Lang::Hangul => self.layouts.korean.compose(keys).text,
+            Lang::Kana => {
+                let r = self.kana(keys);
+                r.complete().unwrap_or(r.kana)
+            }
+        }
+    }
+
+    /// True when the keys read as a dictionary word in `lang`.
+    pub fn is_word(&self, keys: &str, lang: Lang) -> bool {
+        if !self.langs.has(lang) {
+            return false;
+        }
+        let r = self.readings(keys);
+        match lang {
+            Lang::Latin => self.en_rank(&r).is_some(),
+            Lang::Hangul => ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some(),
+            Lang::Kana => {
+                let reading = self.kana(keys);
+                reading.is_clean()
+                    && reading
+                        .complete()
+                        .is_some_and(|k| k.chars().count() >= 2 && self.lex.ja_rank(&k).is_some())
+            }
+        }
+    }
+
     /// True when keys kept in `lang` are a dictionary word there without
     /// another reading, so they can decide an earlier ambiguous word.
     pub fn is_confident(&self, keys: &str, lang: Lang) -> bool {
@@ -340,9 +371,8 @@ impl<'a> Detector<'a> {
     /// True when a key was shifted to type a different Korean letter, like ㄸ.
     fn korean_shift(&self, keys: &str) -> bool {
         let korean = self.layouts.korean;
-        keys.chars().any(|k| {
-            unshifted(k).is_some() && korean.is_jamo_key(k) && korean.shift_matters(k)
-        })
+        keys.chars()
+            .any(|k| unshifted(k).is_some() && korean.is_jamo_key(k) && korean.shift_matters(k))
     }
 
     fn ko_plausible(&self, r: &Readings) -> bool {
@@ -361,7 +391,13 @@ impl<'a> Detector<'a> {
     /// Japanese typed while a Latin keyboard or Hangul was active.
     fn to_kana(&self, keys: &str) -> Option<Judgement> {
         // Shift makes a romaji engine type Latin letters, so it can't be Japanese.
-        if self.layouts.latin.text(keys).chars().any(|c| c.is_ascii_uppercase()) {
+        if self
+            .layouts
+            .latin
+            .text(keys)
+            .chars()
+            .any(|c| c.is_ascii_uppercase())
+        {
             return None;
         }
         let reading = self.kana(keys);
@@ -882,5 +918,43 @@ mod tests {
         assert_eq!(alt("dkssud", Lang::Hangul), None);
         assert!(d.is_confident("the", Lang::Latin));
         assert!(!d.is_confident("to", Lang::Latin) || alt("to", Lang::Latin).is_none());
+    }
+
+    #[test]
+    fn unused_languages_stay_unloaded() {
+        let words = [
+            "dkssud", "hello", "arigatou", "to", "GitHubdp", "rkatk", "Ema",
+        ];
+        let lex = Lexicon::default();
+        let d = Detector::new(&lex, Layouts::default())
+            .with_langs(Langs::of(&[Lang::Latin, Lang::Hangul]));
+        for w in words {
+            for lang in [Lang::Latin, Lang::Hangul] {
+                d.judge_word(w, lang);
+                d.judge_prefix(w, lang);
+                d.alternative(w, lang);
+                d.is_confident(w, lang);
+            }
+        }
+        assert!(
+            !lex.loaded().2,
+            "Japanese loaded without a Japanese input method"
+        );
+
+        let lex = Lexicon::default();
+        let d = Detector::new(&lex, Layouts::default())
+            .with_langs(Langs::of(&[Lang::Latin, Lang::Kana]));
+        for w in words {
+            for lang in [Lang::Latin, Lang::Kana] {
+                d.judge_word(w, lang);
+                d.judge_prefix(w, lang);
+                d.alternative(w, lang);
+                d.is_confident(w, lang);
+            }
+        }
+        assert!(
+            !lex.loaded().1,
+            "Korean loaded without a Korean input method"
+        );
     }
 }
