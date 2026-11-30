@@ -258,12 +258,35 @@ impl Provider {
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter(|m| m["capabilities"]["completion_chat"].as_bool() != Some(false))
                 .filter_map(|m| m["id"].as_str().map(str::to_string))
+                .filter(|id| is_chat_model(id))
                 .collect(),
         };
         ids.sort();
         Ok(ids)
     }
+}
+
+/// Filters out models that cannot chat, such as embeddings and speech.
+fn is_chat_model(id: &str) -> bool {
+    const NOT_CHAT: [&str; 13] = [
+        "embed",
+        "whisper",
+        "tts",
+        "dall-e",
+        "image",
+        "moderation",
+        "transcribe",
+        "audio",
+        "realtime",
+        "davinci",
+        "babbage",
+        "sora",
+        "ocr",
+    ];
+    let id = id.to_ascii_lowercase();
+    !NOT_CHAT.iter().any(|n| id.contains(n))
 }
 
 #[cfg(test)]

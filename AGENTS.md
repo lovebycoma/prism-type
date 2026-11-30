@@ -4,18 +4,24 @@ Guidance for coding agents working on Prism Type.
 
 ## What this is
 
-Prism Type combines two tools for Linux desktops:
+Prism Type combines two tools for Linux desktops. Each one turns on and off
+on its own (`assistant.enabled`, `conversion.enabled`).
 
-1. **Korean/English auto-conversion** (like Catchtype). An fcitx5 addon watches
-   keystrokes and fixes words typed in the wrong input mode, e.g. `dkssud` →
-   `안녕`. Detection is dictionary and statistics based, never AI, so it is fast
-   and works offline.
-2. **AI writing tools** (like Refine): grammar, fluency, rewrite, translate,
-   explain, and custom prompts, on a local Gemma 4 model by default or on a
-   cloud provider chosen per task.
+1. **AI writing assistant** (like Refine). Everything is a **preset**: a prompt
+   template, a result type (diff, replace, answer), a hotkey, and a
+   `provider[:model]` route. Grammar, fluency, rewrite, translate, and explain
+   are only default presets, not code paths. Local Gemma 4 by default; cloud
+   providers have no default model and pick from the provider's model list.
+2. **Auto-conversion** (like Catchtype). An fcitx5 addon watches keystrokes and
+   fixes words typed in the wrong input mode, between English (keyboard
+   layout), Korean (fcitx5-hangul), and Japanese (mozc or anthy, romaji), e.g.
+   `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
+   statistics based, never AI, so it is fast and works offline.
 
-Targets: Arch, Artix, NixOS. Input method: fcitx5 (+ fcitx5-hangul).
-Languages: English and Korean. More may come, so keep these pluggable.
+Targets: Arch, Artix, NixOS. Input method: fcitx5. fcitx5-hangul and mozc are
+optional: conversion uses whichever input methods are in the fcitx5 group and
+stays off with fewer than two, while the writing assistant works for any
+language. Keep languages pluggable.
 
 ## Principles (do not break)
 
@@ -37,7 +43,7 @@ Languages: English and Korean. More may come, so keep these pluggable.
 ## Layout
 
 ```
-crates/prism-core    Hangul composition, layouts, detector, per-field session (no deps)
+crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
 crates/prism-config  Config schema (TOML), XDG paths
 crates/prism-ai      Prompts, providers (OpenAI, Anthropic, Mistral, Gemini, llama.cpp), model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
@@ -54,7 +60,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
 
 - The addon identifies keys by **physical position** (evdev keycode, named by
   the US QWERTY character), so any Latin layout combines with any Korean layout.
-  `prism_core::layout` maps physical keys to Latin text and Hangul.
+  `prism_core::layout` maps physical keys to Latin text and Hangul; Japanese
+  reads the Latin text as romaji (`prism_core::romaji`, mozc's table).
+- `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
+  group has (`prism_engine_set_langs`); the detector only proposes those.
+  Input method names map to languages in `prism_engine_lang_of_im`.
+- A romaji engine keeps the whole word in its preedit until Space converts or
+  Enter commits, so Kana words count nothing as on screen, and the addon
+  resets (discards) that preedit before switching away. Kana replays send
+  typed characters, not physical keys.
 - `Session` (prism-core) tracks the current word and returns `Action`s. The C++
   side only applies them: switch input method, delete, commit or replay keys.
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
@@ -64,8 +78,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
 
 ### How AI works
 
-- Hotkeys in the addon open `prism-type-gui popup` with the text on stdin; the
-  popup prints `{"action":"apply","text":...}` or `{"action":"cancel"}`.
+- Preset hotkeys in the addon open `prism-type-gui popup --preset NAME` with the
+  text on stdin; the popup prints `{"action":"apply","text":...}` or
+  `{"action":"cancel"}`.
+- `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{language}}`,
+  `{{your_language}}`, `{{target_language}}`, `{{original}}` for "Explain
+  changes"). Don't add task-specific code; add placeholders or preset fields.
 - The popup, settings window, and CLI talk to the daemon (`prism-type daemon`)
   over `$XDG_RUNTIME_DIR/prism-type/daemon.sock`. The daemon runs `llama-server`
   for local models (localhost only, killed with the daemon).
@@ -80,14 +98,17 @@ make test                                   # unit tests + fcitx5 integration te
 ```
 
 The integration test (`fcitx5/test/integration.cpp`) runs a **private** fcitx5
-instance with the test frontend and the real fcitx5-hangul engine. Never restart
-or reconfigure the user's running fcitx5 to test.
+instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
+romaji engine registered as `mozc`. Never restart or reconfigure the user's
+running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
-then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui`.
+then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
+`PRISM_GUI_TAB=presets` to pick a tab, and a scratch `XDG_CONFIG_HOME`).
 
 When you change conversion logic, run the eval example and the integration test
-and make sure no previously correct case regresses.
+and make sure no previously correct case regresses. Words typed in their own
+mode must never convert (the eval prints this count; keep it at 0).
 
 ## Conventions
 
@@ -98,7 +119,10 @@ and make sure no previously correct case regresses.
 - Errors: return `Result<_, String>` with a message a user can act on.
 - FFI: every exported function guards against panics (`catch_unwind`).
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.
+  `data/dict/ja.txt` comes from `scripts/gen-ja-dict.py` (see `data/README.md`).
 - Keep `TODO.md` current: check items off when done, add new ones as found.
-- Default model IDs live in `crates/prism-config/src/lib.rs` and
-  `crates/prism-ai/src/catalog.rs`; verify names against the provider before
+- Cloud providers get no default model. Local model IDs live in
+  `crates/prism-ai/src/catalog.rs`; verify names against the source before
   changing them.
+- User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
+  both.

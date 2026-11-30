@@ -1,34 +1,49 @@
 # Prism Type
 
-Korean/English auto-conversion and an offline AI writing assistant for fcitx5
-on Linux.
+An AI writing assistant and offline English/Korean/Japanese auto-conversion
+for fcitx5 on Linux. [한국어](README.ko.md)
 
-- **Type without the 한/영 key.** Words typed in the wrong mode are fixed as
-  you type: `dkssud` becomes `안녕`, and `ㅗ디ㅣㅐ` becomes `hello`. The input
-  method switches with them. Detection uses word lists and statistics on your
-  machine, so it is instant and private.
-- **Write better anywhere.** Select text in any app and press a hotkey to check
-  grammar, improve fluency, rewrite, translate, or explain. Accept or reject
-  each change with a click.
-- **Offline first.** Writing tools run on a local Gemma 4 model through
-  llama.cpp. You can also route a task to OpenAI, Claude, Mistral, or Gemini
-  with your own API key.
+- **Write better anywhere.** Select text in any app and press a hotkey. A
+  preset turns your text into a prompt, a model answers, and you apply the
+  result. Grammar, fluency, rewrite, translate, and explain come as presets;
+  add as many of your own as you like, each with its own hotkey and model.
+- **Type without switching input modes.** Words typed in the wrong mode are
+  fixed as you type: `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and
+  `arigatou` becomes `ありがとう` in mozc. The input method switches with them.
+  Detection uses word lists and statistics on your machine, so it is instant
+  and private.
+- **Offline first.** Presets run on a local Gemma 4 model through llama.cpp.
+  You can also use OpenAI, Claude, Mistral, or Gemini with your own API key;
+  pick from the models your account offers.
+- **Use only what you need.** The writing assistant and auto-conversion turn
+  on and off separately. If you write in one language, the writing assistant
+  works without any Korean or Japanese input method.
 - **Free software** under the MIT license. No telemetry, no account.
 
-Works with any Latin layout (QWERTY, Dvorak, Colemak, Colemak-DH, Workman) and
-any Korean layout (두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래).
+Auto-conversion works with any Latin layout (QWERTY, Dvorak, Colemak,
+Colemak-DH, Workman) and any Korean layout (두벌식, 세벌식 390, 세벌식 최종,
+세벌식 순아래). Japanese uses romaji input.
 
 ## Install
 
-You need fcitx5 with fcitx5-hangul, and both `keyboard-us` (or another
-keyboard layout) and `hangul` in your input method group.
+You need fcitx5. Auto-conversion works between the input methods in your
+fcitx5 group, so add the ones you use:
+
+| Language | Input method | Arch package |
+| --- | --- | --- |
+| English | a keyboard layout such as `keyboard-us` | `fcitx5` |
+| Korean | `hangul` | `fcitx5-hangul` |
+| Japanese | `mozc` or `anthy` (romaji input) | `fcitx5-mozc`, `fcitx5-anthy` |
+
+With a single input method, auto-conversion stays off and the writing
+assistant still works.
 
 ### Arch Linux and Artix
 
 Per-user install, nothing outside your home directory:
 
 ```sh
-sudo pacman -S --needed rust cmake fcitx5 fcitx5-hangul
+sudo pacman -S --needed rust cmake fcitx5
 ./install.sh
 ```
 
@@ -50,13 +65,17 @@ prism-type.url = "github:lovebycoma/prism-type";
 i18n.inputMethod = {
   enable = true;
   type = "fcitx5";
-  fcitx5.addons = [ pkgs.fcitx5-hangul inputs.prism-type.packages.${pkgs.system}.default ];
+  fcitx5.addons = [
+    inputs.prism-type.packages.${pkgs.system}.default
+    pkgs.fcitx5-hangul   # optional, for Korean
+    pkgs.fcitx5-mozc     # optional, for Japanese
+  ];
 };
 ```
 
-### Local model
+### Models
 
-Writing tools use a local model by default. Install llama.cpp (Arch: the
+Presets use a local model by default. Install llama.cpp (Arch: the
 `llama.cpp`, `llama.cpp-vulkan`, or `llama.cpp-cuda` AUR package; NixOS:
 `llama-cpp`) and download a model once:
 
@@ -65,41 +84,70 @@ prism-type model list
 prism-type model pull gemma-4-e4b-it-q4_0     # 4.6 GB, recommended
 ```
 
-Or download it from the AI tab in settings. After that, nothing goes online.
+Or download it in Settings → Models. After that, nothing goes online.
+
+To use a cloud provider, enter its API key in Settings → Models, press
+**Fetch models**, and pick one. Prism Type sets no default cloud model.
 
 ## Use
 
 | Hotkey | Action |
 | --- | --- |
+| Ctrl+Alt+G | Grammar preset |
+| Ctrl+Alt+F | Fluency preset |
+| Ctrl+Alt+R | Rewrite preset |
+| Ctrl+Alt+N | Translate preset |
+| Ctrl+Alt+E | Explain preset |
+| Ctrl+Alt+Space | Palette with every preset |
 | Ctrl+Alt+W | Pause or resume auto-conversion |
-| 한/영 right after a conversion | Undo it (3 undos teach Prism Type to leave the word alone) |
-| Ctrl+Alt+G | Grammar |
-| Ctrl+Alt+F | Fluency |
-| Ctrl+Alt+R | Rewrite |
-| Ctrl+Alt+N | Translate |
-| Ctrl+Alt+E | Explain |
-| Ctrl+Alt+Space | Task palette |
+| 한/영 or the language key right after a conversion | Undo it (3 undos teach Prism Type to leave the word alone) |
 
 Hotkeys act on the selection, or on the whole text field when nothing is
-selected. In the popup: Enter applies, Esc closes, Alt+1…6 switches tasks.
+selected. In the popup: Enter applies, Esc closes, Alt+1…9 switches presets.
 
 Settings and a floating editor: run `prism-type-gui` (also in your app menu).
 
-From a terminal:
+### Presets
+
+A preset is a prompt template, a result type, a hotkey, and a model. The
+template can use these placeholders:
+
+| Placeholder | Value |
+| --- | --- |
+| `{{text}}` | The selected text. Appended at the end when missing. |
+| `{{language}}` | The language of the text, guessed from its script |
+| `{{your_language}}` | Your language (Settings → Presets; `auto` follows the locale) |
+| `{{target_language}}` | Your language, or the "translate to" language when the text is already in yours |
+
+The result is shown as changes you accept one by one, as editable
+replacement text, or as a read-only answer. Presets live in
+`~/.config/prism-type/config.toml`:
+
+```toml
+[[presets]]
+name = "Pirate"
+prompt = "Rewrite the text like a pirate. Reply with the result only.\n\n{{text}}"
+output = "replace"          # diff, replace, or answer
+hotkey = "Control+Alt+p"
+route = "anthropic"         # provider[:model]; empty uses the default model
+```
+
+### Terminal
 
 ```sh
+prism-type presets
 echo "I has a apple" | prism-type grammar
 prism-type translate "오늘 회의는 3시에 시작합니다"
-prism-type rewrite -p Formal < draft.txt
+prism-type run formal < draft.txt
+prism-type run -p "List the action items in {{text}}" < notes.txt
 prism-type convert "dkssudgktpdy"          # 안녕하세요
 ```
 
 ## Privacy
 
-Conversion runs in the fcitx5 addon and never leaves your machine. Writing
-tools use the local model unless you route a task to a cloud provider. Then
-only that task's text is sent, directly to that provider. Prism Type collects
-nothing.
+Conversion runs in the fcitx5 addon and never leaves your machine. Presets use
+the local model unless you route them to a cloud provider. Then only that
+preset's text is sent, directly to that provider. Prism Type collects nothing.
 
 ## Uninstall
 
@@ -127,4 +175,5 @@ feature list.
 
 ## License
 
-MIT. The bundled word lists are CC BY-SA 4.0; see [data/LICENSE](data/LICENSE).
+MIT. The bundled word lists are CC BY-SA 4.0, and the Japanese readings carry
+the IPAdic notice; see [data/LICENSE](data/LICENSE).

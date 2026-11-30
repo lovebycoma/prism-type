@@ -8,22 +8,22 @@ use prism_config::{Config, paths};
 use prism_core::{KoreanLayout, LatinLayout, Layouts, hangul};
 
 const USAGE: &str = "\
-Prism Type: offline Korean/English auto-conversion and AI writing tools.
+Prism Type: AI writing presets and offline English/Korean/Japanese auto-conversion.
 
 Usage: prism-type <command> [options]
 
 Writing (reads stdin when TEXT is omitted):
-  grammar [TEXT]                 Fix spelling, grammar, and spacing
-  fluency [TEXT]                 Make the text read naturally
-  rewrite [-p PRESET] [TEXT]     Rewrite with a preset or -i INSTRUCTION
-  translate [-t LANG] [TEXT]     Translate (auto: Korean <-> English)
-  explain [TEXT]                 Explain the text
-  custom -p NAME|-i INSTRUCTION [TEXT]
-      Common options: -r PROVIDER[:MODEL] to override the task's provider
+  presets                        List your writing presets
+  run PRESET [TEXT]              Run a preset, e.g. `prism-type run grammar`
+  PRESET [TEXT]                  The same, when no command has that name
+  run -p PROMPT [TEXT]           Run a one-off prompt; {{text}} marks the text
+      Options: -r PROVIDER[:MODEL] overrides the preset's model
+               -o ORIGINAL explains the changes from ORIGINAL to TEXT
 
 Conversion:
   convert [--latin ID] [--korean ID] TEXT
-      Fix text typed in the wrong mode, e.g. `dkssud` -> `안녕`
+      Flip text typed in the wrong mode between English and Korean,
+      e.g. `dkssud` -> `안녕`
   layouts                        List keyboard layout ids
 
 Models:
@@ -60,9 +60,9 @@ fn read_text(rest: &[String]) -> String {
     text
 }
 
-fn writing(task: &str, args: &[String]) {
+fn writing(preset: Option<&str>, args: &[String]) {
     let mut req = TaskRequest {
-        task: task.into(),
+        preset: preset.unwrap_or_default().to_string(),
         ..Default::default()
     };
     let mut rest = Vec::new();
@@ -74,13 +74,24 @@ fn writing(task: &str, args: &[String]) {
                 .unwrap_or_else(|| fail(format!("{arg} needs a value")))
         };
         match arg.as_str() {
-            "-p" | "--preset" => req.preset = Some(value()),
-            "-i" | "--instruction" => req.instruction = Some(value()),
-            "-t" | "--target" => req.target = Some(value()),
+            "-p" | "--prompt" => req.prompt = Some(value()),
             "-r" | "--route" => req.route = Some(value()),
             "-o" | "--original" => req.original = Some(value()),
             _ => rest.push(arg.clone()),
         }
+    }
+    if req.preset.is_empty() && req.prompt.is_none() {
+        let Some((name, others)) = rest.split_first() else {
+            fail("run needs a preset name or -p PROMPT. See `prism-type presets`.");
+        };
+        req.preset = name.clone();
+        rest = others.to_vec();
+    }
+    if req.prompt.is_none() && Config::load_or_default().preset(&req.preset).is_none() {
+        fail(format!(
+            "no preset named \"{}\". See `prism-type presets`.",
+            req.preset
+        ));
     }
     req.text = read_text(&rest);
     let mut stdout = std::io::stdout();
@@ -113,7 +124,9 @@ fn detected_layouts() -> Layouts {
 
 fn convert(args: &[String]) {
     let config = Config::load_or_default();
-    let mut layouts = config.core_settings(detected_layouts()).layouts;
+    let mut layouts = config
+        .core_settings(detected_layouts(), Default::default())
+        .layouts;
     let mut rest = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -279,14 +292,19 @@ fn main() {
     };
     let yes = rest.iter().any(|a| a == "--yes" || a == "-y");
     match command {
-        "grammar" | "fluency" | "rewrite" | "translate" | "explain" | "custom" => {
-            writing(command, rest)
-        }
-        "run" => {
-            let (task, rest) = rest
-                .split_first()
-                .unwrap_or_else(|| fail("run needs a task"));
-            writing(task, rest);
+        "run" => writing(None, rest),
+        "presets" => {
+            let config = Config::load_or_default();
+            for p in &config.presets {
+                let route = config.route_for(Some(p));
+                println!(
+                    "{:16} {:14} {:22} {}",
+                    p.name,
+                    p.output.label(),
+                    if p.hotkey.is_empty() { "-" } else { &p.hotkey },
+                    route
+                );
+            }
         }
         "convert" => convert(rest),
         "layouts" => {
@@ -354,13 +372,14 @@ fn main() {
         "uninstall" => uninstall::run(rest.iter().any(|a| a == "--purge"), yes),
         "-h" | "--help" | "help" => print!("{USAGE}"),
         "-V" | "--version" => println!("prism-type {}", env!("CARGO_PKG_VERSION")),
+        other if Config::load_or_default().preset(other).is_some() => writing(Some(other), rest),
         other => fail(format!("unknown command {other}. See prism-type --help")),
     }
 }
 
 fn toml_string(config: &Config) -> String {
     let mut redacted = config.clone();
-    for name in ["openai", "anthropic", "mistral", "gemini"] {
+    for name in prism_config::CLOUD_PROVIDERS {
         if let Some(c) = redacted.providers.cloud_mut(name)
             && !c.api_key.is_empty()
         {

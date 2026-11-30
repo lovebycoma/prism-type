@@ -1,7 +1,9 @@
 //! Simulates typing sample text in the right and wrong mode and counts errors.
+//!
+//! Usage: eval [--quiet]   (--quiet hides the individual errors)
 
 use prism_core::{
-    Action, ActionKind, KoreanLayout, Lang, LatinLayout, Layouts, Learned, Session, Settings,
+    ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, romaji,
 };
 
 const ENGLISH: &str = "The quick brown fox jumps over the lazy dog. I pushed the commit to GitHub \
@@ -20,57 +22,76 @@ const KOREAN: &str = "안녕하세요 오늘 날씨가 정말 좋네요 내일 �
 그 사람은 항상 열심히 일하는 것 같아요 문제가 생기면 바로 연락 주세요 \
 우리 팀은 새로운 기능을 개발하고 있습니다 버그를 고치느라 밤을 새웠어요";
 
-fn simulate(
-    words: &[(&str, &str)],
-    lang: Lang,
-    settings: &Settings,
-) -> (usize, usize, Vec<String>) {
+// Units a Japanese typist would type before pressing Space.
+const JAPANESE: &str = "ありがとう こんにちは すみません おはよう ございます わたしは にほんごを \
+べんきょう しています きょうは いい てんきですね あしたは あめが ふるそうです でんしゃに のって \
+かいしゃへ いきました ともだちと えいがを みました ごはんを たべましょう これは なんですか \
+しごとが おわったら れんらく ください しんぶんを よむ のが すきです がっこうの せんせい ちょっと \
+まって ほんとうに たのしかった です かいぎは ごご さんじから はじまります このぷろぐらむを \
+いんすとーる して ねこが すき でも いぬも かわいい まいにち こーひーを のみます らいしゅう \
+とうきょうに いきます おなかが すいた しゅくだいを わすれました だいじょうぶ ですか よろしく \
+おねがいします";
+
+/// Renders keys typed in `lang` the way the input method would show them.
+fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
+    match lang {
+        Lang::Latin => layouts.latin.text(keys),
+        Lang::Hangul => layouts.korean.compose(keys).text,
+        Lang::Kana => {
+            let r = romaji::reading(&layouts.latin.text(keys));
+            r.complete().unwrap_or(r.kana + &r.pending)
+        }
+    }
+}
+
+fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Vec<String> {
     let learned = Learned::default();
+    let layouts = settings.layouts;
     let mut errors = Vec::new();
     for (keys, expected) in words {
         let mut session = Session::new();
         let mut mode = lang;
         let mut out = String::new();
-        let mut screen_keys = String::new();
+        let mut typed = String::new();
         for ch in keys.chars().chain(std::iter::once(' ')) {
-            let action: Action = session.key(ch, mode, settings, &learned);
+            let action = session.key(ch, mode, settings, &learned);
             match action.kind {
                 ActionKind::None => {}
                 ActionKind::Commit => {
                     out = action.text.clone();
-                    screen_keys.clear();
+                    typed.clear();
                     mode = action.lang;
                     session.applied();
                 }
                 ActionKind::Replay => {
                     out.clear();
-                    screen_keys = action.text.clone();
+                    typed = match action.lang {
+                        Lang::Kana => layouts.latin.keys_for(&action.text),
+                        _ => action.text.clone(),
+                    };
                     mode = action.lang;
                     session.applied();
                 }
             }
-            if ch != ' ' {
-                if mode == Lang::Hangul {
-                    screen_keys.push(ch);
-                } else {
-                    out.push(settings.layouts.latin.output(ch));
-                }
+            if ch != ' ' && action.pass_key {
+                typed.push(ch);
             }
         }
-        if !screen_keys.is_empty() {
-            out.push_str(&settings.layouts.korean.compose(&screen_keys).text);
-        }
+        out.push_str(&render(&typed, mode, &layouts));
         if out != *expected {
             errors.push(format!("{keys} -> {out} (want {expected})"));
         }
     }
-    (words.len(), errors.len(), errors)
+    errors
 }
 
 fn main() {
+    let quiet = std::env::args().any(|a| a == "--quiet");
     let clean = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     let en: Vec<String> = ENGLISH.split_whitespace().map(clean).collect();
     let ko: Vec<String> = KOREAN.split_whitespace().map(clean).collect();
+    let ja: Vec<String> = JAPANESE.split_whitespace().map(str::to_string).collect();
+    let mut failures = 0;
     for (latin, korean) in [
         (LatinLayout::Qwerty, KoreanLayout::Dubeolsik),
         (LatinLayout::Dvorak, KoreanLayout::Dubeolsik),
@@ -78,41 +99,76 @@ fn main() {
         (LatinLayout::Colemak, KoreanLayout::SebeolsikFinal),
     ] {
         let layouts = Layouts { latin, korean };
-        let en_keys: Vec<String> = en.iter().map(|w| latin.keys_for(w)).collect();
-        let ko_keys: Vec<String> = ko.iter().map(|w| korean.decompose(w)).collect();
-        let en_pairs: Vec<(&str, &str)> = en_keys
-            .iter()
-            .zip(&en)
-            .map(|(k, w)| (k.as_str(), w.as_str()))
-            .collect();
-        let ko_pairs: Vec<(&str, &str)> = ko_keys
-            .iter()
-            .zip(&ko)
-            .map(|(k, w)| (k.as_str(), w.as_str()))
-            .collect();
-        for midword in [false, true] {
-            let settings = Settings {
-                midword,
-                layouts,
-                ..Settings::default()
-            };
-            println!(
-                "== {} + {} (midword: {midword})",
-                latin.label(),
-                korean.label()
-            );
-            for (name, pairs, lang) in [
-                ("English in Latin mode", &en_pairs, Lang::Latin),
-                ("English in Hangul mode", &en_pairs, Lang::Hangul),
-                ("Korean in Hangul mode", &ko_pairs, Lang::Hangul),
-                ("Korean in Latin mode", &ko_pairs, Lang::Latin),
-            ] {
-                let (total, wrong, errors) = simulate(pairs, lang, &settings);
-                println!("  {name}: {}/{} correct", total - wrong, total);
-                for e in errors {
-                    println!("      {e}");
+        let pairs = |words: &[String], keys: &dyn Fn(&str) -> String| -> Vec<(String, String)> {
+            words.iter().map(|w| (keys(w), w.clone())).collect()
+        };
+        let en_pairs = pairs(&en, &|w| latin.keys_for(w));
+        let ko_pairs = pairs(&ko, &|w| korean.decompose(w));
+        let ja_pairs = pairs(&ja, &|w| latin.keys_for(&romaji::romaji(w)));
+        for (langs, label) in [
+            (Langs::of(&[Lang::Latin, Lang::Hangul]), "en+ko"),
+            (Langs::of(&Lang::ALL), "en+ko+ja"),
+            (Langs::of(&[Lang::Latin, Lang::Kana]), "en+ja"),
+        ] {
+            for midword in [false, true] {
+                let settings = Settings {
+                    midword,
+                    layouts,
+                    langs,
+                    ..Settings::default()
+                };
+                println!(
+                    "== {} + {}, {label} (midword: {midword})",
+                    latin.label(),
+                    korean.label()
+                );
+                for (name, words, word_lang, mode) in [
+                    ("English in Latin mode", &en_pairs, Lang::Latin, Lang::Latin),
+                    (
+                        "English in Hangul mode",
+                        &en_pairs,
+                        Lang::Latin,
+                        Lang::Hangul,
+                    ),
+                    ("English in Kana mode", &en_pairs, Lang::Latin, Lang::Kana),
+                    (
+                        "Korean in Hangul mode",
+                        &ko_pairs,
+                        Lang::Hangul,
+                        Lang::Hangul,
+                    ),
+                    ("Korean in Latin mode", &ko_pairs, Lang::Hangul, Lang::Latin),
+                    ("Korean in Kana mode", &ko_pairs, Lang::Hangul, Lang::Kana),
+                    ("Japanese in Kana mode", &ja_pairs, Lang::Kana, Lang::Kana),
+                    ("Japanese in Latin mode", &ja_pairs, Lang::Kana, Lang::Latin),
+                    (
+                        "Japanese in Hangul mode",
+                        &ja_pairs,
+                        Lang::Kana,
+                        Lang::Hangul,
+                    ),
+                ] {
+                    if !langs.has(word_lang) || !langs.has(mode) {
+                        continue;
+                    }
+                    let errors = simulate(words, mode, &settings);
+                    // Words typed in their own mode must never change.
+                    if word_lang == mode {
+                        failures += errors.len();
+                    }
+                    println!(
+                        "  {name}: {}/{} correct",
+                        words.len() - errors.len(),
+                        words.len()
+                    );
+                    if !quiet {
+                        for e in errors {
+                            println!("      {e}");
+                        }
+                    }
                 }
             }
         }
     }
+    println!("\nWords wrongly converted in their own mode: {failures}");
 }

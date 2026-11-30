@@ -1,4 +1,4 @@
-//! Adds a system font with Hangul glyphs, found through fontconfig.
+//! Adds system fonts with Hangul and Japanese glyphs, found through fontconfig.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -6,9 +6,13 @@ use std::sync::Arc;
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 
-fn find_korean_font() -> Option<(PathBuf, u32)> {
+fn find_font(lang: &str) -> Option<(PathBuf, u32)> {
     let out = Command::new("fc-match")
-        .args(["-f", "%{file}\n%{index}", "sans-serif:lang=ko"])
+        .args([
+            "-f",
+            "%{file}\n%{index}",
+            &format!("sans-serif:lang={lang}"),
+        ])
         .output()
         .ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
@@ -21,21 +25,32 @@ fn find_korean_font() -> Option<(PathBuf, u32)> {
     path.is_file().then_some((path, index))
 }
 
-pub fn install(ctx: &egui::Context) {
+/// `japanese_first` prefers Japanese glyph shapes for shared characters.
+pub fn install(ctx: &egui::Context, japanese_first: bool) {
     let mut fonts = FontDefinitions::default();
-    if let Some((path, index)) = find_korean_font()
-        && let Ok(bytes) = std::fs::read(&path)
-    {
-        let mut data = FontData::from_owned(bytes);
-        data.index = index;
-        fonts.font_data.insert("hangul".into(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .push("hangul".into());
+    let langs = if japanese_first {
+        ["ja", "ko"]
+    } else {
+        ["ko", "ja"]
+    };
+    let mut seen = Vec::new();
+    for lang in langs {
+        let Some(found) = find_font(lang) else {
+            continue;
+        };
+        if seen.contains(&found) {
+            continue;
         }
+        let Ok(bytes) = std::fs::read(&found.0) else {
+            continue;
+        };
+        let mut data = FontData::from_owned(bytes);
+        data.index = found.1;
+        fonts.font_data.insert(lang.into(), Arc::new(data));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(lang.into());
+        }
+        seen.push(found);
     }
     ctx.set_fonts(fonts);
 }

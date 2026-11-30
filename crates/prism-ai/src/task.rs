@@ -1,8 +1,9 @@
-//! Prompts for each writing task and the routing to a provider.
+//! Presets: a prompt template filled with the text, then sent to the
+//! provider the preset is routed to.
 
 use std::time::Instant;
 
-use prism_config::Config;
+use prism_config::{Config, Output, split_route};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -10,22 +11,17 @@ use crate::provider::{ChatRequest, Kind, Provider};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TaskRequest {
-    /// `grammar`, `fluency`, `rewrite`, `translate`, `explain`, or `custom`.
-    pub task: String,
+    /// Preset name. Not needed when `prompt` is set.
+    #[serde(default)]
+    pub preset: String,
     pub text: String,
-    /// Rewrite preset or custom prompt name.
+    /// A one-off prompt template used instead of the preset's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<String>,
-    /// A one-off instruction that overrides the preset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instruction: Option<String>,
-    /// Translation target language.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    /// For `explain`: the text before it was revised into `text`.
+    pub prompt: Option<String>,
+    /// Explains the changes from `original` to `text` instead of running the preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
-    /// Overrides the configured `provider[:model]` route.
+    /// Overrides the preset's `provider[:model]` route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
 }
@@ -38,157 +34,115 @@ pub struct RunResult {
     pub elapsed_ms: u64,
 }
 
-const OUTPUT_RULE: &str =
-    "Reply with the result only: no tags, quotes, preamble, notes, or explanations.";
-
-/// Rough language guess: Korean if a fair share of letters are Hangul.
-pub fn guess_language(text: &str) -> &'static str {
-    let mut hangul = 0usize;
-    let mut letters = 0usize;
-    for c in text.chars() {
-        if c.is_alphabetic() {
-            letters += 1;
-            if ('\u{AC00}'..='\u{D7A3}').contains(&c) || ('\u{3131}'..='\u{318E}').contains(&c) {
-                hangul += 1;
-            }
+/// Guesses the language of `text` from its script. Latin text counts as
+/// English only when common English words appear.
+pub fn detect_language(text: &str) -> Option<&'static str> {
+    let (mut hangul, mut kana, mut han, mut cyrillic, mut latin, mut letters) = (0, 0, 0, 0, 0, 0);
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        match c {
+            '\u{AC00}'..='\u{D7A3}' | '\u{3131}'..='\u{318E}' => hangul += 1,
+            '\u{3040}'..='\u{30FF}' => kana += 1,
+            '\u{4E00}'..='\u{9FFF}' => han += 1,
+            '\u{0400}'..='\u{04FF}' => cyrillic += 1,
+            c if c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&c) => latin += 1,
+            _ => {}
         }
     }
-    if letters > 0 && hangul * 10 >= letters * 3 {
-        "Korean"
+    if letters == 0 {
+        return None;
+    }
+    let share = |n: usize| n * 10 >= letters * 3;
+    if share(hangul) {
+        return Some("Korean");
+    }
+    if kana > 0 && share(kana + han) {
+        return Some("Japanese");
+    }
+    if share(han) {
+        return Some("Chinese");
+    }
+    if share(cyrillic) {
+        return Some("Russian");
+    }
+    if share(latin) {
+        const COMMON: [&str; 16] = [
+            "the", "and", "is", "are", "to", "of", "a", "in", "it", "you", "i", "that", "this",
+            "for", "with", "was",
+        ];
+        let english = text
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|w| COMMON.contains(&w.to_ascii_lowercase().as_str()));
+        return english.then_some("English");
+    }
+    None
+}
+
+/// Fills `{{name}}` placeholders. The text is appended when the template has no `{{text}}`.
+pub fn render(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = template.to_string();
+    for (name, value) in values {
+        out = out.replace(&format!("{{{{{name}}}}}"), value);
+    }
+    if !template.contains("{{text}}")
+        && let Some((_, text)) = values.iter().find(|(n, _)| *n == "text")
+    {
+        out = format!("{}\n\n<text>\n{text}\n</text>", out.trim_end());
+    }
+    out
+}
+
+/// Builds the request for a preset and tells how to show the result.
+pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, Output)> {
+    let a = &config.assistant;
+    let language = detect_language(&req.text);
+    let yours = a.your_language();
+    let target = a.target_language(language);
+    let language = language
+        .unwrap_or("the same language as the text")
+        .to_string();
+    let original = req.original.clone().unwrap_or_default();
+    let values = [
+        ("text", req.text.as_str()),
+        ("language", language.as_str()),
+        ("your_language", yours.as_str()),
+        ("target_language", target.as_str()),
+        ("original", original.as_str()),
+    ];
+    let (template, output) = if req.original.is_some() {
+        (a.explain_changes_prompt.clone(), Output::Answer)
+    } else if let Some(prompt) = req.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+        (prompt.to_string(), Output::Replace)
     } else {
-        "English"
-    }
-}
-
-fn language_name(code: &str) -> String {
-    match code.to_ascii_lowercase().as_str() {
-        "ko" | "kr" | "korean" | "한국어" => "Korean".into(),
-        "en" | "english" | "영어" => "English".into(),
-        "ja" | "japanese" => "Japanese".into(),
-        "zh" | "chinese" => "Simplified Chinese".into(),
-        _ => code.to_string(),
-    }
-}
-
-fn wrap(text: &str) -> String {
-    format!("<text>\n{text}\n</text>")
-}
-
-/// Builds the system and user prompts for a request.
-pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<ChatRequest> {
-    let text_language = guess_language(&req.text);
-    let explain_language = match config.ai.explanation_language.as_str() {
-        "" | "auto" => text_language.to_string(),
-        other => language_name(other),
+        let preset = config
+            .preset(&req.preset)
+            .ok_or_else(|| format!("no preset named \"{}\"", req.preset))?;
+        (preset.prompt.clone(), preset.output)
     };
-    let preset = |list: &[prism_config::Preset]| -> Option<String> {
-        let name = req.preset.as_deref()?;
-        list.iter()
-            .find(|p| p.name.eq_ignore_ascii_case(name))
-            .map(|p| p.instruction.clone())
-    };
-    let instruction = req.instruction.clone().filter(|s| !s.trim().is_empty());
-
-    let (mut system, user) = match req.task.as_str() {
-        "grammar" => (
-            format!(
-                "You are a meticulous proofreader. Correct spelling, grammar, punctuation, and \
-                 spacing errors in the text inside <text> tags. For Korean, also fix spacing \
-                 (띄어쓰기), particles, and spelling (맞춤법). Keep the original language, meaning, \
-                 tone, wording, formatting, and line breaks. Change only what is wrong. If nothing \
-                 is wrong, return the text unchanged. {OUTPUT_RULE}"
-            ),
-            wrap(&req.text),
-        ),
-        "fluency" => (
-            format!(
-                "You are a skilled editor. Make the text inside <text> tags read naturally, as a \
-                 fluent native speaker would write it. Fix errors, awkward phrasing, and unnatural \
-                 word choices. Keep the meaning, tone, language, and formatting. Do not add new \
-                 content. {OUTPUT_RULE}"
-            ),
-            wrap(&req.text),
-        ),
-        "rewrite" => {
-            let how = instruction
-                .or_else(|| preset(&config.rewrite_presets))
-                .unwrap_or_else(|| "Rewrite to be clearer.".into());
-            (
-                format!(
-                    "Rewrite the text inside <text> tags. {how} Keep the meaning and the original \
-                     language unless the instruction says otherwise. {OUTPUT_RULE}"
-                ),
-                wrap(&req.text),
-            )
-        }
-        "translate" => {
-            let target = match req.target.as_deref().unwrap_or(&config.ai.translate_target) {
-                "" | "auto" if text_language == "Korean" => "English".to_string(),
-                "" | "auto" => "Korean".to_string(),
-                other => language_name(other),
-            };
-            (
-                format!(
-                    "Translate the text inside <text> tags into {target}. Preserve meaning, tone, \
-                     formatting, and line breaks. Keep code, names, and URLs unchanged. Write \
-                     naturally, not word for word. {OUTPUT_RULE}"
-                ),
-                wrap(&req.text),
-            )
-        }
-        "explain" => match req.original.as_deref().filter(|o| *o != req.text) {
-            Some(original) => (
-                format!(
-                    "Compare the original and the revised text. For each meaningful change, write \
-                     one short bullet in {explain_language} that shows the change and explains why \
-                     the revision is better. Group trivial punctuation fixes into one bullet. Reply \
-                     with the bullets only."
-                ),
-                format!(
-                    "<original>\n{original}\n</original>\n<revised>\n{}\n</revised>",
-                    req.text
-                ),
-            ),
-            None => (
-                format!(
-                    "Explain the text inside <text> tags in {explain_language}: what it means, its \
-                     nuance and tone, and any notable grammar, idioms, or expressions. Be concise \
-                     and use short bullets."
-                ),
-                wrap(&req.text),
-            ),
-        },
-        "custom" => {
-            let how = instruction
-                .or_else(|| preset(&config.custom_prompts))
-                .ok_or("custom task needs an instruction or a prompt name")?;
-            (
-                format!("{how} The text is inside <text> tags. {OUTPUT_RULE}"),
-                wrap(&req.text),
-            )
-        }
-        other => return Err(format!("unknown task: {other}")),
-    };
-    let terms: Vec<&str> = config
-        .ai
+    let mut system = a.system_prompt.trim().to_string();
+    let terms: Vec<&str> = a
         .dictionary
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .collect();
-    if !terms.is_empty() && req.task != "translate" {
+    if !terms.is_empty() {
         system.push_str(&format!(" Never change these terms: {}.", terms.join(", ")));
     }
-    Ok(ChatRequest {
-        system,
-        user,
-        temperature: config.ai.temperature,
-        max_tokens: config.ai.max_output_tokens,
-    })
+    Ok((
+        ChatRequest {
+            system,
+            user: render(&template, &values),
+            temperature: a.temperature,
+            max_tokens: a.max_output_tokens,
+        },
+        output,
+    ))
 }
 
 /// Removes wrappers models sometimes add around the answer.
-pub fn clean_output(task: &str, input: &str, output: &str) -> String {
+pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
+    let answer = output_kind == Output::Answer;
     let mut s = output.trim();
     if let Some(end) = s.find("</think>") {
         s = s[end + "</think>".len()..].trim();
@@ -208,14 +162,14 @@ pub fn clean_output(task: &str, input: &str, output: &str) -> String {
                 .iter()
                 .any(|&(a, b)| t.starts_with(a) && t.ends_with(b))
     };
-    if task != "explain" && quoted(s) && !quoted(input.trim()) {
+    if !answer && quoted(s) && !quoted(input.trim()) {
         let mut chars = s.chars();
         chars.next();
         chars.next_back();
         s = chars.as_str();
     }
     let mut out = s.to_string();
-    if task != "explain" {
+    if !answer {
         let lead: String = input.chars().take_while(|c| c.is_whitespace()).collect();
         let trail: String = {
             let rev: String = input
@@ -230,22 +184,47 @@ pub fn clean_output(task: &str, input: &str, output: &str) -> String {
     out
 }
 
-/// Resolves the provider for a task. `local_url` starts or reuses the local
-/// server for a model id and returns its base URL.
+/// Builds a client for a cloud provider. The model may be empty, which is
+/// enough to list models.
+pub fn cloud_provider(config: &Config, name: &str) -> Result<Provider> {
+    let cloud = config
+        .providers
+        .cloud(name)
+        .ok_or_else(|| format!("unknown provider: {name}"))?;
+    let kind = match name {
+        "openai" => Kind::OpenAi,
+        "mistral" => Kind::Mistral,
+        "anthropic" => Kind::Anthropic,
+        _ => Kind::Gemini,
+    };
+    let api_key = cloud.key().ok_or_else(|| {
+        format!(
+            "{name}: set an API key in Settings → Models or in ${}",
+            cloud.api_key_env
+        )
+    })?;
+    Ok(Provider {
+        kind,
+        base_url: cloud.base_url.clone(),
+        api_key: Some(api_key),
+        model: cloud.model.clone(),
+        extra: cloud.extra.clone(),
+    })
+}
+
+/// Resolves a request's route. `local_url` starts or reuses the local server
+/// for a model id and returns its base URL.
 pub fn provider_for(
     config: &Config,
     req: &TaskRequest,
     local_url: &mut dyn FnMut(&str) -> Result<String>,
 ) -> Result<(String, Provider)> {
-    let route = match &req.route {
-        Some(r) => {
-            let mut tasks = config.tasks.clone();
-            *tasks.get_mut(&req.task) = r.clone();
-            tasks.route(&req.task)
-        }
-        None => config.tasks.route(&req.task),
-    };
-    let (name, model) = route;
+    let route = req
+        .route
+        .clone()
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| config.route_for(config.preset(&req.preset)));
+    let (name, model) = split_route(&route);
     if name == "local" {
         let model = model.unwrap_or_else(|| config.providers.local.model.clone());
         let base_url = local_url(&model)?;
@@ -260,32 +239,16 @@ pub fn provider_for(
             },
         ));
     }
-    let cloud = config
-        .providers
-        .cloud(&name)
-        .ok_or_else(|| format!("unknown provider: {name}"))?;
-    let kind = match name.as_str() {
-        "openai" => Kind::OpenAi,
-        "mistral" => Kind::Mistral,
-        "anthropic" => Kind::Anthropic,
-        _ => Kind::Gemini,
-    };
-    let api_key = cloud.key().ok_or_else(|| {
-        format!(
-            "{name}: set an API key in settings or in ${}",
-            cloud.api_key_env
-        )
-    })?;
-    Ok((
-        name,
-        Provider {
-            kind,
-            base_url: cloud.base_url.clone(),
-            api_key: Some(api_key),
-            model: model.unwrap_or_else(|| cloud.model.clone()),
-            extra: cloud.extra.clone(),
-        },
-    ))
+    let mut provider = cloud_provider(config, &name)?;
+    if let Some(model) = model {
+        provider.model = model;
+    }
+    if provider.model.trim().is_empty() {
+        return Err(format!(
+            "{name}: no model chosen. Pick one in Settings → Models."
+        ));
+    }
+    Ok((name, provider))
 }
 
 /// Runs a task end to end, streaming deltas to `on_delta`.
@@ -298,18 +261,18 @@ pub fn run(
     if req.text.trim().is_empty() {
         return Err("no text".into());
     }
-    if req.text.chars().count() > config.ai.max_input_chars {
+    if req.text.chars().count() > config.assistant.max_input_chars {
         return Err(format!(
             "text is longer than {} characters",
-            config.ai.max_input_chars
+            config.assistant.max_input_chars
         ));
     }
     let started = Instant::now();
-    let prompt = build_prompt(config, req)?;
+    let (prompt, output) = build_prompt(config, req)?;
     let (name, provider) = provider_for(config, req, local_url)?;
     let raw = provider.complete(&prompt, on_delta)?;
     Ok(RunResult {
-        text: clean_output(&req.task, &req.text, &raw),
+        text: clean_output(output, &req.text, &raw),
         provider: name,
         model: provider.model,
         elapsed_ms: started.elapsed().as_millis() as u64,
@@ -321,37 +284,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn guesses_language() {
-        assert_eq!(guess_language("안녕하세요 world"), "Korean");
-        assert_eq!(guess_language("Hello there"), "English");
+    fn detects_languages() {
+        assert_eq!(detect_language("안녕하세요 world"), Some("Korean"));
+        assert_eq!(detect_language("今日はいい天気ですね"), Some("Japanese"));
+        assert_eq!(detect_language("Hello, how are you?"), Some("English"));
+        assert_eq!(detect_language("Hola amigo, ¿qué tal?"), None);
     }
 
     #[test]
     fn cleans_model_output() {
+        let r = Output::Replace;
         assert_eq!(
-            clean_output("grammar", "teh cat", "<text>\nthe cat\n</text>"),
+            clean_output(r, "teh cat", "<text>\nthe cat\n</text>"),
             "the cat"
         );
-        assert_eq!(
-            clean_output("grammar", "teh cat\n", "\"the cat\""),
-            "the cat\n"
-        );
-        assert_eq!(clean_output("grammar", "x", "<think>hmm</think>y"), "y");
+        assert_eq!(clean_output(r, "teh cat\n", "\"the cat\""), "the cat\n");
+        assert_eq!(clean_output(r, "x", "<think>hmm</think>y"), "y");
     }
 
     #[test]
-    fn auto_translate_target() {
-        let config = Config::default();
+    fn renders_templates() {
+        assert_eq!(render("Fix: {{text}}", &[("text", "abc")]), "Fix: abc");
+        assert_eq!(
+            render("Summarize.", &[("text", "abc")]),
+            "Summarize.\n\n<text>\nabc\n</text>"
+        );
+    }
+
+    #[test]
+    fn translates_into_your_language() {
+        let mut config = Config::default();
+        config.assistant.language = "ko".into();
         let req = TaskRequest {
-            task: "translate".into(),
-            text: "안녕하세요".into(),
+            preset: "translate".into(),
+            text: "Hello, how are you?".into(),
             ..Default::default()
         };
-        assert!(
-            build_prompt(&config, &req)
-                .unwrap()
-                .system
-                .contains("into English")
-        );
+        let (chat, output) = build_prompt(&config, &req).unwrap();
+        assert!(chat.user.contains("into Korean"), "{}", chat.user);
+        assert!(chat.user.contains("Hello, how are you?"));
+        assert_eq!(output, Output::Replace);
+    }
+
+    #[test]
+    fn cloud_models_have_no_default() {
+        let mut config = Config::default();
+        config.providers.openai.api_key = "sk-test".into();
+        let req = TaskRequest {
+            preset: "grammar".into(),
+            text: "x".into(),
+            route: Some("openai".into()),
+            ..Default::default()
+        };
+        let mut no_local = |_: &str| -> Result<String> { Err("no".into()) };
+        let err = provider_for(&config, &req, &mut no_local).unwrap_err();
+        assert!(err.contains("no model chosen"), "{err}");
     }
 }

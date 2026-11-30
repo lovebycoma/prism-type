@@ -3,10 +3,12 @@
 Every feature of the two products Prism Type combines, plus the platform
 goals. Checked items work today; unchecked items are planned or open.
 
-## Korean/English auto-conversion (Catchtype)
+## Auto-conversion (Catchtype)
 
 ### Conversion
 - [x] Convert English typed in Korean mode, and Korean typed in English mode
+- [x] Japanese: convert between English, Korean, and romaji input (mozc, anthy)
+- [x] Work with any subset of input methods; stay off with only one
 - [x] Switch the fcitx5 input method along with the text
 - [x] Convert mid-word once the other language is clearly right
 - [x] Split an English stem from a Korean particle or ending (`GitHub에`)
@@ -31,6 +33,9 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)
 - [ ] 두벌식 옛글, 세벌식 옛글, Romaja, 안마태
 - [ ] Other Latin layouts (AZERTY-based setups, custom XKB maps)
+- [ ] Japanese kana input (JIS かな入力) and SKK-style engines
+- [ ] Detect mozc's own direct-input mode (now assumed to be hiragana)
+- [ ] Larger Japanese corpus with phrase-level text for the kana model
 
 ### Undo and learning
 - [x] Undo the last conversion with the 한/영 key, also right after the space
@@ -42,7 +47,7 @@ goals. Checked items work today; unchecked items are planned or open.
 
 ### Control
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
-- [x] Turn auto-conversion on or off in settings
+- [x] Turn auto-conversion on or off in settings, independently of the writing assistant
 - [x] Disable per program
 - [x] Never act in password or sensitive fields (also `sudo` prompts that set the flag)
 - [ ] Preset exclusions (games, remote desktop clients)
@@ -57,21 +62,27 @@ goals. Checked items work today; unchecked items are planned or open.
 
 ## Writing assistant (Refine)
 
+### Presets
+- [x] Everything is a preset: prompt template, result type, hotkey, model
+- [x] Any number of presets and hotkeys, editable and reorderable in settings
+- [x] Placeholders: text, its language, your language, translation target
+- [x] Turn the writing assistant on or off, independently of auto-conversion
+- [x] Works for any language, without Korean or Japanese input methods
+
 ### Checks
-- [x] Grammar, spelling, punctuation, and spacing, including Korean 띄어쓰기 and particles
-- [x] Fluency check
+- [x] Grammar, spelling, punctuation, and spacing, including Korean 띄어쓰기 and particles (default preset)
+- [x] Fluency check (default preset)
 - [x] Apply suggestions selectively: click each change to accept or reject it
 - [x] Explanations of each change, in a chosen language
 - [ ] Inline checks while typing with underlines (needs a fcitx5 preedit or overlay design)
 - [ ] Alternatives: several candidate rewrites to choose from
 
 ### Rewrite and prompts
-- [x] Rewrite presets (formal, casual, concise, friendly, professional, simple)
-- [x] Custom presets and custom prompts, editable in settings
-- [x] One-off instruction from the CLI (`prism-type rewrite -i "..."`)
+- [x] Rewrite presets (rewrite, formal, casual, concise, summarize)
+- [x] One-off prompt from the CLI (`prism-type run -p "..."`)
 
 ### Translation and explanation
-- [x] Translation, auto Korean ↔ English or any named target language
+- [x] Translation into your language, or into a chosen language when the text is already yours
 - [x] Explain a text: meaning, nuance, grammar points
 - [ ] Language and regional variant settings (e.g. US/UK English)
 
@@ -79,7 +90,7 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Any app through fcitx5 hotkeys: selection, whole field, or primary selection
 - [x] Popup result window that applies the result back into the app
 - [x] Floating editor (Write tab) for apps without surrounding text
-- [x] CLI for scripts and editors (`prism-type grammar < file`)
+- [x] CLI for scripts and editors (`prism-type grammar < file`, `prism-type run PRESET`)
 - [ ] Editor plugins (Neovim, Obsidian, Sublime Text)
 - [ ] Per-app and per-website filters for AI hotkeys
 
@@ -87,9 +98,9 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Local models by default: Gemma 4 E2B, E4B, 12B, 26B A4B, 31B in Q4_0/Q8_0 (BF16 for small ones)
 - [x] One-command model download with resume (`prism-type model pull`)
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
-- [x] Bring your own provider per task: OpenAI, Anthropic (Claude), Mistral, Gemini
-- [x] Per-task model override (`openai:gpt-5`)
-- [x] Fetch model lists from providers
+- [x] Bring your own provider per preset: OpenAI, Anthropic (Claude), Mistral, Gemini
+- [x] Per-preset model (`provider:model`) and a default model
+- [x] No default cloud model: models come from the provider's list (non-chat models filtered out)
 - [x] Streaming results
 - [x] Expert knobs: extra request JSON per provider, llama.cpp arguments, context, GPU layers
 
@@ -106,10 +117,12 @@ goals. Checked items work today; unchecked items are planned or open.
 - [x] Arch Linux and Artix (PKGBUILD, user-local `install.sh`)
 - [x] NixOS (flake package; needs testing on a NixOS machine)
 - [x] fcitx5 addon
-- [x] English and Korean
+- [x] English, Korean, and Japanese
+- [x] English and Korean READMEs
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)
 - [ ] IBus support
-- [ ] More languages (Japanese, Chinese)
+- [ ] More languages (Chinese)
+- [ ] Native-looking GUI option (GTK4/libadwaita) if the egui look is a problem
 - [ ] CI (GitHub Actions) once the repository is public

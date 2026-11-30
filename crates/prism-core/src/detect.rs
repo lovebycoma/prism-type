@@ -3,19 +3,53 @@
 use crate::hangul::{self, Composition};
 use crate::layout::{Layouts, unshifted};
 use crate::lexicon::Lexicon;
+use crate::romaji;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
+    /// A Latin keyboard, for English.
     Latin,
+    /// A Hangul input method, for Korean.
     Hangul,
+    /// A romaji input method such as mozc, for Japanese.
+    Kana,
 }
 
 impl Lang {
-    pub fn other(self) -> Lang {
-        match self {
-            Lang::Latin => Lang::Hangul,
-            Lang::Hangul => Lang::Latin,
-        }
+    pub const ALL: [Lang; 3] = [Lang::Latin, Lang::Hangul, Lang::Kana];
+
+    pub fn code(self) -> u32 {
+        self as u32
+    }
+
+    pub fn from_code(code: u32) -> Option<Lang> {
+        Lang::ALL.get(code as usize).copied()
+    }
+}
+
+/// The languages whose input methods are available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Langs(u8);
+
+impl Langs {
+    pub const NONE: Langs = Langs(0);
+
+    pub fn of(langs: &[Lang]) -> Langs {
+        Langs(langs.iter().fold(0, |bits, l| bits | 1 << l.code()))
+    }
+
+    pub fn has(self, lang: Lang) -> bool {
+        self.0 & 1 << lang.code() != 0
+    }
+
+    pub fn count(self) -> u32 {
+        self.0.count_ones()
+    }
+}
+
+impl Default for Langs {
+    fn default() -> Self {
+        Langs::of(&[Lang::Latin, Lang::Hangul])
     }
 }
 
@@ -35,6 +69,14 @@ const KO_UNSEEN_FLOOR: f32 = -2.6;
 const KO_MARGIN: f32 = 0.4;
 const EN_RARE_RANK: u32 = 20_000;
 const KO_COMMON_RANK: u32 = 1_000;
+// Thresholds on the morpheme split score (see `Lexicon::ja_segment_score`).
+const JA_STRONG: f32 = -1.7;
+const JA_WEAK: f32 = -2.4;
+const JA_MARGIN: f32 = -1.05;
+const JA_ENGLISH_OVERRIDE: f32 = -2.45;
+const JA_PREFIX: f32 = -1.8;
+const KA_ENGLISH_RANK: u32 = 5_000;
+const JA_COMMON_RANK: u32 = 2_000;
 
 /// Korean particles and endings that often follow an English word.
 const PARTICLES: &[&str] = &[
@@ -137,20 +179,28 @@ struct Readings {
 pub struct Detector<'a> {
     lex: &'a Lexicon,
     layouts: Layouts,
+    langs: Langs,
 }
 
 impl Default for Detector<'static> {
     fn default() -> Self {
-        Detector {
-            lex: Lexicon::global(),
-            layouts: Layouts::default(),
-        }
+        Detector::new(Lexicon::global(), Layouts::default())
     }
 }
 
 impl<'a> Detector<'a> {
     pub fn new(lex: &'a Lexicon, layouts: Layouts) -> Self {
-        Detector { lex, layouts }
+        Detector {
+            lex,
+            layouts,
+            langs: Langs::default(),
+        }
+    }
+
+    /// Limits conversions to languages with an input method.
+    pub fn with_langs(mut self, langs: Langs) -> Self {
+        self.langs = langs;
+        self
     }
 
     fn readings(&self, keys: &str) -> Readings {
@@ -211,10 +261,150 @@ impl<'a> Detector<'a> {
         if keys.chars().count() < 2 {
             return None;
         }
+        let has = |l| self.langs.has(l);
         match current {
-            Lang::Latin => self.latin_to_hangul(keys),
-            Lang::Hangul => self.hangul_to_latin(keys),
+            Lang::Latin => {
+                if has(Lang::Hangul)
+                    && let Some(j) = self.latin_to_hangul(keys)
+                {
+                    return Some(j);
+                }
+                if has(Lang::Kana) {
+                    return self.to_kana(keys);
+                }
+                None
+            }
+            Lang::Hangul => {
+                let r = self.readings(keys);
+                if ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some() {
+                    return None;
+                }
+                if has(Lang::Kana)
+                    && !self.ko_plausible(&r)
+                    && let Some(j) = self.to_kana(keys)
+                {
+                    return Some(j);
+                }
+                if has(Lang::Latin) {
+                    self.hangul_to_latin(keys)
+                } else {
+                    None
+                }
+            }
+            Lang::Kana => self.kana_to_other(keys),
         }
+    }
+
+    /// The kana a romaji input method would show for these keys.
+    fn kana(&self, keys: &str) -> romaji::Reading {
+        romaji::reading(&self.layouts.latin.text(keys))
+    }
+
+    fn ko_plausible(&self, r: &Readings) -> bool {
+        ko_clean(&r.ko)
+            && self.lex.ko_known_syllables(&r.ko.text)
+            && self.lex.ko_score(&r.ko.text, true) >= KO_IMPLAUSIBLE
+    }
+
+    /// True when the kana splits well into Japanese morphemes, compared with
+    /// how English the letters look.
+    fn ja_likely(&self, kana: &str, en_score: f32) -> bool {
+        let seg = self.lex.ja_segment_score(kana);
+        seg > JA_STRONG || (seg > JA_WEAK && seg - en_score > JA_MARGIN)
+    }
+
+    /// Japanese typed while a Latin keyboard or Hangul was active.
+    fn to_kana(&self, keys: &str) -> Option<Judgement> {
+        if self.has_english_case(keys) {
+            return None;
+        }
+        let reading = self.kana(keys);
+        if !reading.is_clean() {
+            return None;
+        }
+        let kana = reading.complete()?;
+        if kana.chars().count() < 2 {
+            return None;
+        }
+        let r = self.readings(keys);
+        let japanese = match self.en_rank(&r) {
+            Some(rank) => {
+                rank > EN_RARE_RANK
+                    && (self.lex.ja_segment_score(&kana) > JA_STRONG
+                        || self.lex.ja_rank(&kana).is_some_and(|j| j < JA_COMMON_RANK))
+            }
+            None => self.ja_likely(&kana, self.en_score(&r, true)),
+        };
+        japanese.then(|| Judgement {
+            text: self.layouts.latin.text(keys),
+            lang: Lang::Kana,
+        })
+    }
+
+    /// English or Korean typed while a romaji input method was active.
+    fn kana_to_other(&self, keys: &str) -> Option<Judgement> {
+        let has = |l| self.langs.has(l);
+        let r = self.readings(keys);
+        let latin = || {
+            has(Lang::Latin).then(|| Judgement {
+                text: r.latin.clone(),
+                lang: Lang::Latin,
+            })
+        };
+        if self.has_english_case(keys) {
+            return latin();
+        }
+        let en_rank = self.en_rank(&r);
+        let reading = self.kana(keys);
+        if reading.is_clean() {
+            // Clean romaji stays, unless it is common English that reads as poor Japanese.
+            let kana = reading.complete().unwrap_or_default();
+            let seg = self.lex.ja_segment_score(&kana);
+            let english = en_rank.is_some_and(|rank| rank < KA_ENGLISH_RANK)
+                && kana.chars().count() >= 2
+                && seg < JA_ENGLISH_OVERRIDE;
+            if english {
+                return latin();
+            }
+            let ko = &r.ko;
+            let korean = has(Lang::Hangul)
+                && seg < JA_STRONG
+                && ko_clean(ko)
+                && self.lex.ko_rank(&ko.text).is_some();
+            return korean.then(|| Judgement {
+                text: ko.text.clone(),
+                lang: Lang::Hangul,
+            });
+        }
+        if has(Lang::Hangul) {
+            let ko = &r.ko;
+            let ko_rank = ko_clean(ko).then(|| self.lex.ko_rank(&ko.text)).flatten();
+            let korean = match ko_rank {
+                Some(_) => en_rank.is_none_or(|rank| rank > 2_000),
+                None => {
+                    en_rank.is_none()
+                        && ko_clean(ko)
+                        && self.lex.ko_known_syllables(&ko.text)
+                        && self.lex.ko_score(&ko.text, true) > KO_PLAUSIBLE
+                }
+            };
+            if korean {
+                return Some(Judgement {
+                    text: ko.text.clone(),
+                    lang: Lang::Hangul,
+                });
+            }
+            if en_rank.is_none()
+                && let Some(split) = self.split_particle(keys)
+            {
+                return Some(split);
+            }
+        }
+        if en_rank.is_some() || (!r.latin_broken && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
+        {
+            return latin();
+        }
+        None
     }
 
     fn latin_to_hangul(&self, keys: &str) -> Option<Judgement> {
@@ -326,48 +516,120 @@ impl<'a> Detector<'a> {
 
     /// Judges an unfinished word. Returns the language to switch to now.
     pub fn judge_prefix(&self, keys: &str, current: Lang) -> Option<Lang> {
-        let r = self.readings(keys);
-        let ko = &r.ko;
+        let has = |l| self.langs.has(l);
         match current {
             Lang::Latin => {
-                if self.has_english_case(keys) {
-                    return None;
-                }
-                if !r.latin_broken && self.lex.en_prefix_count(&r.lower, 1) > 0 {
-                    return None;
-                }
-                if ko.lone_vowels > 0 || ko.lone_consonants > 1 {
-                    return None;
-                }
-                let complete: String = if ko.lone_consonants == 1 {
-                    let last = ko.text.chars().last()?;
-                    if hangul::is_syllable(last) {
+                let kana = has(Lang::Kana) && self.kana_prefix(keys, false);
+                if has(Lang::Hangul) {
+                    // When both readings are plausible, wait for the word to end.
+                    if self.hangul_prefix(keys, true) {
+                        return (!kana).then_some(Lang::Hangul);
+                    }
+                    if self.hangul_prefix(keys, false) {
                         return None;
                     }
-                    ko.text.chars().take(ko.text.chars().count() - 1).collect()
-                } else {
-                    ko.text.clone()
-                };
-                if complete.is_empty()
-                    || !complete.chars().all(hangul::is_syllable)
-                    || !self.lex.ko_known_syllables(&complete)
-                {
-                    return None;
                 }
-                // No English word starts with these keys, so a plausible
-                // Korean reading is enough.
-                (self.lex.ko_score(&complete, false) > KO_UNSEEN_FLOOR).then_some(Lang::Hangul)
+                (kana && self.kana_prefix(keys, true)).then_some(Lang::Kana)
             }
             Lang::Hangul => {
-                if ko.lone_vowels == 0 || is_jamo_slang(ko) || r.latin_broken {
+                let ko = self.layouts.korean.compose(keys);
+                // While the letters still read as romaji, English has to wait.
+                let reading = self.kana(keys);
+                if has(Lang::Kana)
+                    && ko.lone_vowels > 0
+                    && !is_jamo_slang(&ko)
+                    && reading.invalid == 0
+                    && reading.rare == 0
+                {
+                    return self.kana_prefix(keys, true).then_some(Lang::Kana);
+                }
+                (has(Lang::Latin) && self.latin_prefix(keys)).then_some(Lang::Latin)
+            }
+            Lang::Kana => {
+                let reading = self.kana(keys);
+                if reading.invalid == 0 && reading.rare == 0 {
                     return None;
                 }
-                if self.lex.en_prefix_count(&r.lower, 1) == 0 {
-                    return None;
+                if has(Lang::Hangul) && self.hangul_prefix(keys, reading.rare == 0) {
+                    return Some(Lang::Hangul);
                 }
-                (self.en_score(&r, false) > EN_PLAUSIBLE).then_some(Lang::Latin)
+                let r = self.readings(keys);
+                let english = !r.latin_broken
+                    && self.lex.en_prefix_count(&r.lower, 1) > 0
+                    && self.en_score(&r, false) > EN_PLAUSIBLE;
+                (has(Lang::Latin) && english).then_some(Lang::Latin)
             }
         }
+    }
+
+    /// True when the keys start a plausible Korean word. With `english_wins`,
+    /// any English word starting with the same letters keeps the word as is.
+    fn hangul_prefix(&self, keys: &str, english_wins: bool) -> bool {
+        let r = self.readings(keys);
+        let ko = &r.ko;
+        if self.has_english_case(keys) {
+            return false;
+        }
+        if english_wins && !r.latin_broken && self.lex.en_prefix_count(&r.lower, 1) > 0 {
+            return false;
+        }
+        if ko.lone_vowels > 0 || ko.lone_consonants > 1 {
+            return false;
+        }
+        let complete: String = if ko.lone_consonants == 1 {
+            let Some(last) = ko.text.chars().last() else {
+                return false;
+            };
+            if hangul::is_syllable(last) {
+                return false;
+            }
+            ko.text.chars().take(ko.text.chars().count() - 1).collect()
+        } else {
+            ko.text.clone()
+        };
+        if complete.is_empty()
+            || !complete.chars().all(hangul::is_syllable)
+            || !self.lex.ko_known_syllables(&complete)
+        {
+            return false;
+        }
+        // No English word starts with these keys, so a plausible
+        // Korean reading is enough.
+        self.lex.ko_score(&complete, false) > KO_UNSEEN_FLOOR
+    }
+
+    /// True when the keys, typed in Hangul mode, start a plausible English word.
+    fn latin_prefix(&self, keys: &str) -> bool {
+        let r = self.readings(keys);
+        let ko = &r.ko;
+        if ko.lone_vowels == 0 || is_jamo_slang(ko) || r.latin_broken {
+            return false;
+        }
+        if self.lex.en_prefix_count(&r.lower, 1) == 0 {
+            return false;
+        }
+        self.en_score(&r, false) > EN_PLAUSIBLE
+    }
+
+    /// True when the keys start plausible romaji. With `english_wins`, any
+    /// English word starting with the same letters makes it false.
+    fn kana_prefix(&self, keys: &str, english_wins: bool) -> bool {
+        if self.has_english_case(keys) {
+            return false;
+        }
+        let latin = self.layouts.latin.text(keys);
+        if !latin.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            return false;
+        }
+        let lower = latin.to_ascii_lowercase();
+        if english_wins && self.lex.en_prefix_count(&lower, 1) > 0 {
+            return false;
+        }
+        let reading = romaji::reading(&lower);
+        if reading.invalid > 0 || reading.rare > 0 || reading.kana.chars().count() < 2 {
+            return false;
+        }
+        self.lex.ja_segment_score(&reading.kana) > JA_PREFIX
     }
 }
 
@@ -516,5 +778,45 @@ mod tests {
         assert_eq!(d.judge_prefix("thr", Lang::Latin), None);
         assert_eq!(d.judge_prefix("hel", Lang::Hangul), Some(Lang::Latin));
         assert_eq!(d.judge_prefix("dks", Lang::Hangul), None);
+    }
+
+    #[test]
+    fn japanese_needs_a_japanese_input_method() {
+        let all = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        let judge = |keys: &str, lang: Lang| all.judge_word(keys, lang).map(|j| (j.text, j.lang));
+        assert_eq!(
+            judge("arigatou", Lang::Latin),
+            Some(("arigatou".into(), Lang::Kana))
+        );
+        assert_eq!(
+            judge("watashiha", Lang::Hangul),
+            Some(("watashiha".into(), Lang::Kana))
+        );
+        assert_eq!(judge("arigatou", Lang::Kana), None);
+        assert_eq!(judge("made", Lang::Kana), None);
+        assert_eq!(
+            judge("hello", Lang::Kana),
+            Some(("hello".into(), Lang::Latin))
+        );
+        assert_eq!(
+            judge("dkssud", Lang::Kana),
+            Some(("안녕".into(), Lang::Hangul))
+        );
+        for keys in ["hello", "sudo", "addon", "banana", "time"] {
+            assert_eq!(judge(keys, Lang::Latin), None, "{keys}");
+        }
+        assert_eq!(
+            Detector::default().judge_word("arigatou", Lang::Latin),
+            None
+        );
+    }
+
+    #[test]
+    fn japanese_mid_word() {
+        let d = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        assert_eq!(d.judge_prefix("hello", Lang::Kana), Some(Lang::Latin));
+        assert_eq!(d.judge_prefix("dks", Lang::Kana), Some(Lang::Hangul));
+        assert_eq!(d.judge_prefix("arigat", Lang::Kana), None);
+        assert_eq!(d.judge_prefix("hel", Lang::Hangul), None);
     }
 }

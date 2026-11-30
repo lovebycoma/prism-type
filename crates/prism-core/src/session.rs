@@ -3,14 +3,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::detect::{Detector, Lang};
+use crate::detect::{Detector, Lang, Langs};
 use crate::layout::Layouts;
 use crate::lexicon::Lexicon;
+use crate::romaji;
 
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub enabled: bool,
     pub layouts: Layouts,
+    /// Languages whose input methods are in the active fcitx5 group.
+    pub langs: Langs,
     pub midword: bool,
     pub midword_min_keys: usize,
     pub convert_on_enter: bool,
@@ -26,6 +29,7 @@ impl Default for Settings {
         Settings {
             enabled: true,
             layouts: Layouts::default(),
+            langs: Langs::default(),
             midword: true,
             midword_min_keys: 3,
             convert_on_enter: true,
@@ -85,7 +89,8 @@ pub enum ActionKind {
     None,
     /// Switch to `lang`, delete `delete` chars (or the whole word), commit `text`.
     Commit,
-    /// Switch to `lang`, delete the whole word, and feed `text` to the engine as keys.
+    /// Switch to `lang`, delete the whole word, and feed `text` to the engine
+    /// as keys: physical keys for Hangul, typed characters for Kana.
     Replay,
 }
 
@@ -122,7 +127,8 @@ struct LastConversion {
     keys: String,
     original_text: String,
     original_lang: Lang,
-    converted_chars: usize,
+    /// Chars to delete when undoing, trailing key included.
+    delete: usize,
     trailing: String,
     midword: bool,
 }
@@ -154,6 +160,8 @@ pub struct Session {
     snippet: bool,
     /// Mode the word started in, when it was converted mid-word.
     midword_from: Option<Lang>,
+    /// A romaji input method may still hold earlier text in its preedit.
+    kana_composing: bool,
     last: Option<LastConversion>,
     pending: Option<Pending>,
 }
@@ -173,6 +181,9 @@ fn classify(physical: char, lang: Lang, layouts: &Layouts) -> KeyClass {
         Lang::Latin => latin,
         Lang::Hangul if jamo => return KeyClass::Word,
         Lang::Hangul => layouts.korean.symbol(physical),
+        // The prolonged sound mark ー.
+        Lang::Kana if latin == '-' => return KeyClass::Word,
+        Lang::Kana => latin,
     };
     if physical == ' ' || physical == '\n' || physical == '\t' {
         KeyClass::Other(physical)
@@ -186,7 +197,15 @@ fn classify(physical: char, lang: Lang, layouts: &Layouts) -> KeyClass {
 }
 
 fn detector(settings: &Settings) -> Detector<'static> {
-    Detector::new(Lexicon::global(), settings.layouts)
+    Detector::new(Lexicon::global(), settings.layouts).with_langs(settings.langs)
+}
+
+/// What an action's `text` should be to produce `keys` in `lang`.
+fn replay_text(keys: &str, lang: Lang, layouts: &Layouts) -> String {
+    match lang {
+        Lang::Kana => layouts.latin.text(keys),
+        _ => keys.to_string(),
+    }
 }
 
 impl Session {
@@ -218,6 +237,7 @@ impl Session {
     pub fn reset(&mut self) {
         self.end_word();
         self.attached = false;
+        self.kana_composing = false;
         self.last = None;
         self.pending = None;
     }
@@ -228,7 +248,8 @@ impl Session {
 
     /// Reports text the input method committed for this field.
     pub fn committed(&mut self, text: &str) {
-        if self.start_lang.is_some() {
+        // A romaji input method commits earlier text, never the current word.
+        if self.start_lang.is_some_and(|l| l != Lang::Kana) {
             self.on_screen += text.chars().count();
         }
     }
@@ -251,6 +272,11 @@ impl Session {
         if lang == Lang::Hangul && preedit_empty {
             self.dirty = true;
             self.on_screen = self.on_screen.saturating_sub(1);
+            return;
+        }
+        // Backspace removes a whole kana, so the keys no longer match.
+        if lang == Lang::Kana {
+            self.dirty = true;
             return;
         }
         self.keys.pop();
@@ -304,7 +330,11 @@ impl Session {
     }
 
     fn letter(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
-        let counts_now = lang == Lang::Latin || !settings.layouts.korean.is_jamo_key(ch);
+        let counts_now = match lang {
+            Lang::Latin => true,
+            Lang::Hangul => !settings.layouts.korean.is_jamo_key(ch),
+            Lang::Kana => false,
+        };
         self.last = None;
         if self.keys.is_empty() && !self.snippet {
             if self.start_lang.is_none() {
@@ -313,6 +343,8 @@ impl Session {
             self.start_lang = Some(lang);
             self.code |= self.attached && settings.protect_code;
             self.attached = false;
+            // Converting would also discard what the preedit holds before this word.
+            self.dirty |= lang == Lang::Kana && self.kana_composing;
         }
         if self.start_lang != Some(lang) {
             self.dirty = true;
@@ -344,15 +376,15 @@ impl Session {
             keys: self.keys.clone(),
             original_text: layouts.text(&self.keys, lang),
             original_lang: lang,
-            converted_chars: 0,
+            delete: 0,
             trailing: String::new(),
             midword: true,
         };
         let action = match target {
-            Lang::Hangul => Action {
+            Lang::Hangul | Lang::Kana => Action {
                 kind: ActionKind::Replay,
                 lang: target,
-                text: keys,
+                text: replay_text(&keys, target, &layouts),
                 delete: None,
                 pass_key: false,
                 on_screen_after: None,
@@ -379,6 +411,8 @@ impl Session {
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         self.last = None;
+        // Space converts and Enter commits; other keys join the preedit.
+        let composing = lang == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
         let convertible = !self.keys.is_empty()
             && !self.dirty
             && !self.code
@@ -407,7 +441,7 @@ impl Session {
                     keys: self.keys.clone(),
                     original_text: settings.layouts.text(&self.keys, from),
                     original_lang: from,
-                    converted_chars: settings.layouts.text(&self.keys, lang).chars().count(),
+                    delete: shown_after(&settings.layouts.text(&self.keys, lang), lang, ch),
                     trailing: ch.to_string(),
                     midword: false,
                 }),
@@ -416,6 +450,7 @@ impl Session {
             self.end_word();
             self.last = undo;
             self.attached = attached;
+            self.kana_composing = composing;
             return Action::none();
         };
         let original_text = if self.snippet {
@@ -427,18 +462,27 @@ impl Session {
         } else {
             settings.layouts.text(&self.keys, lang)
         };
+        let shown = match target {
+            Lang::Kana => romaji::reading(&text).complete().unwrap_or_default(),
+            _ => text.clone(),
+        };
         let last = LastConversion {
             keys: self.keys.clone(),
             original_text,
             original_lang: lang,
-            converted_chars: text.chars().count(),
+            delete: shown_after(&shown, target, ch),
             trailing: ch.to_string(),
             midword: false,
         };
         self.pending = Some(Pending::Boundary { last });
         self.attached = attached;
+        self.kana_composing = target == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
         Action {
-            kind: ActionKind::Commit,
+            kind: if target == Lang::Kana {
+                ActionKind::Replay
+            } else {
+                ActionKind::Commit
+            },
             lang: target,
             text,
             delete: None,
@@ -454,21 +498,37 @@ impl Session {
         self.pending = Some(Pending::Undo {
             keys: last.keys.clone(),
         });
+        let layouts = &settings.layouts;
+        let to_kana = last.original_lang == Lang::Kana;
+        let kind = if to_kana {
+            ActionKind::Replay
+        } else {
+            ActionKind::Commit
+        };
         if last.midword {
             return Some(Action {
-                kind: ActionKind::Commit,
+                kind,
                 lang: last.original_lang,
-                text: settings.layouts.text(&self.keys, last.original_lang),
+                text: if to_kana {
+                    replay_text(&self.keys, Lang::Kana, layouts)
+                } else {
+                    layouts.text(&self.keys, last.original_lang)
+                },
                 delete: None,
                 pass_key: false,
                 on_screen_after: None,
             });
         }
+        let text = if to_kana {
+            format!("{}{}", layouts.latin.text(&last.keys), last.trailing)
+        } else {
+            format!("{}{}", last.original_text, last.trailing)
+        };
         Some(Action {
-            kind: ActionKind::Commit,
+            kind,
             lang: last.original_lang,
-            text: format!("{}{}", last.original_text, last.trailing),
-            delete: Some(last.converted_chars + last.trailing.chars().count()),
+            text,
+            delete: Some(last.delete),
             pass_key: false,
             on_screen_after: None,
         })
@@ -505,6 +565,16 @@ impl Session {
     }
 }
 
+/// Chars left on screen after typing `text` in `lang` and then `key`. A romaji
+/// input method keeps text in its preedit until Enter commits it.
+fn shown_after(text: &str, lang: Lang, key: char) -> usize {
+    match lang {
+        Lang::Kana if key == '\n' => text.chars().count(),
+        Lang::Kana => 0,
+        _ => text.chars().count() + 1,
+    }
+}
+
 fn is_excluded(keys: &str, settings: &Settings, learned: &Learned) -> bool {
     if learned.count(keys) >= settings.learn_after_reverts {
         return true;
@@ -517,6 +587,9 @@ fn is_excluded(keys: &str, settings: &Settings, learned: &Learned) -> bool {
         || settings
             .never_convert
             .contains(&l.korean.compose(keys).text)
+        || romaji::reading(&l.latin.text(keys))
+            .complete()
+            .is_some_and(|kana| settings.never_convert.contains(&kana))
 }
 
 #[cfg(test)]
@@ -677,5 +750,47 @@ mod flow_tests {
         assert_eq!(undo.text, "rkatk ");
         assert_eq!(undo.delete, Some(3));
         assert_eq!(undo.lang, Lang::Latin);
+    }
+
+    #[test]
+    fn replays_japanese_into_the_input_method() {
+        let mut s = Session::new();
+        let settings = Settings {
+            midword: false,
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut last = None;
+        for ch in "arigatou ".chars() {
+            let a = s.key(ch, Lang::Latin, &settings, &learned);
+            if a.kind != ActionKind::None {
+                last = Some(a);
+                s.applied();
+            }
+        }
+        let action = last.expect("conversion");
+        assert_eq!(action.kind, ActionKind::Replay);
+        assert_eq!(action.lang, Lang::Kana);
+        assert_eq!(action.text, "arigatou");
+        assert!(action.pass_key);
+        // Space started a conversion in the input method, so nothing is on screen.
+        let undo = s.undo(&settings).expect("undo");
+        assert_eq!(undo.kind, ActionKind::Commit);
+        assert_eq!(undo.text, "arigatou ");
+        assert_eq!(undo.delete, Some(0));
+    }
+
+    #[test]
+    fn kana_commits_do_not_count_as_the_word() {
+        let mut s = Session::new();
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        s.key('h', Lang::Kana, &settings, &learned);
+        s.committed("今日は");
+        assert_eq!(s.on_screen(), 0);
     }
 }
