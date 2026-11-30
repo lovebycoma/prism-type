@@ -39,6 +39,44 @@ pub fn tf(template: &str, arg: &str) -> String {
 }
 
 const KO: &[(&str, &str)] = &[
+    (r#"Add profile"#, r#"프로필 추가"#),
+    (r#"Default profile"#, r#"기본 프로필"#),
+    (r#"Features"#, r#"기능"#),
+    (r#"Delete profile"#, r#"프로필 삭제"#),
+    (
+        r#"Apps use profiles in Apps."#,
+        r#"앱별 프로필은 앱별 설정에서 정합니다."#,
+    ),
+    (
+        r#"The writing assistant is off in this profile."#,
+        r#"이 프로필에서는 글쓰기 도우미가 꺼져 있습니다."#,
+    ),
+    (
+        r#"Lists this profile's presets"#,
+        r#"이 프로필의 프리셋을 보여 줍니다"#,
+    ),
+    (
+        r#"A preset can pick its own model"#,
+        r#"프리셋마다 다른 모델을 고를 수도 있습니다"#,
+    ),
+    (r#"Shared by all profiles"#, r#"모든 프로필 공통"#),
+    (
+        r#"Downloaded models, API keys, and the background service."#,
+        r#"내려받은 모델, API 키, 백그라운드 서비스입니다."#,
+    ),
+    (r#"Background service"#, r#"백그라운드 서비스"#),
+    (
+        r#"Auto-conversion is off in this profile."#,
+        r#"이 프로필에서는 자동 변환이 꺼져 있습니다."#,
+    ),
+    (
+        r#"Type {}name then space"#,
+        r#"{}이름을 치고 스페이스를 누르세요"#,
+    ),
+    (
+        r#"Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\.gnome\..*, code|codium. Some Wayland apps report no name; for those, the default profile applies."#,
+        r#"프로그램은 fcitx5가 알려 주는 이름 전체를 대소문자 구분 없이 정규 표현식으로 비교합니다: firefox, org\.gnome\..*, code|codium. 이름을 알려 주지 않는 일부 Wayland 앱에는 기본 프로필이 적용됩니다."#,
+    ),
     (r#"English"#, r#"영어"#),
     (r#"Korean"#, r#"한국어"#),
     (r#"Japanese"#, r#"일본어"#),

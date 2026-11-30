@@ -31,16 +31,24 @@ pub struct PrismEngine {
     learned: Learned,
     paused: bool,
     /// (action, keys): `toggle_conversion`, `palette`, or `preset:NAME`.
-    hotkeys: Vec<(CString, CString)>,
+    hotkeys: Vec<Hotkey>,
     ai: Arc<AiQueue>,
     next_id: u64,
     reply_text: CString,
-    preset_names: Vec<CString>,
+    /// Preset names per profile, for the palette.
+    preset_names: Vec<Vec<CString>>,
     display: panel::Display,
     apps: prism_config::AppMatcher,
     /// The last program and its profile, since rules are regular expressions.
     last_program: Option<(String, Option<usize>)>,
     gui_path: CString,
+}
+
+/// A hotkey of one profile: `toggle_conversion`, `palette`, or `preset:NAME`.
+struct Hotkey {
+    profile: usize,
+    action: CString,
+    keys: CString,
 }
 
 pub struct PrismSession {
@@ -175,36 +183,33 @@ impl PrismEngine {
         self.apps = prism_config::AppMatcher::new(&self.config.apps);
         self.last_program = None;
         let c = &self.config;
+        let cstr = |s: &str| CString::new(s).unwrap_or_default();
         let mut hotkeys = Vec::new();
-        if c.conversion_anywhere() {
-            hotkeys.push((
-                "toggle_conversion".to_string(),
-                c.conversion.toggle_hotkey.clone(),
-            ));
-        }
-        if c.assistant_anywhere() {
-            hotkeys.push(("palette".to_string(), c.assistant.palette_hotkey.clone()));
-            for p in &c.presets {
-                hotkeys.push((format!("preset:{}", p.name), p.hotkey.clone()));
+        for (i, p) in c.profiles.iter().enumerate().filter(|_| c.enabled) {
+            let mut add = |action: String, keys: &str| {
+                if !keys.trim().is_empty() {
+                    hotkeys.push(Hotkey {
+                        profile: i,
+                        action: cstr(&action),
+                        keys: cstr(keys),
+                    });
+                }
+            };
+            if p.conversion.enabled {
+                add("toggle_conversion".into(), &p.conversion.toggle_hotkey);
+            }
+            if p.assistant.enabled {
+                add("palette".into(), &p.assistant.palette_hotkey);
+                for preset in &p.presets {
+                    add(format!("preset:{}", preset.name), &preset.hotkey);
+                }
             }
         }
-        self.preset_names = if c.assistant_anywhere() {
-            c.presets
-                .iter()
-                .map(|p| CString::new(p.name.as_str()).unwrap_or_default())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.hotkeys = hotkeys
-            .into_iter()
-            .filter(|(_, keys)| !keys.trim().is_empty())
-            .map(|(action, keys)| {
-                (
-                    CString::new(action).unwrap_or_default(),
-                    CString::new(keys).unwrap_or_default(),
-                )
-            })
+        self.hotkeys = hotkeys;
+        self.preset_names = c
+            .profiles
+            .iter()
+            .map(|p| p.presets.iter().map(|x| cstr(&x.name)).collect())
             .collect();
         self.rebuild_settings();
     }
@@ -219,7 +224,7 @@ impl PrismEngine {
             .profiles
             .iter()
             .map(|p| {
-                let mut s = self.config.core_settings(detected, self.langs, p);
+                let mut s = Config::core_settings(detected, self.langs, p);
                 s.enabled &= !self.paused;
                 s
             })
@@ -343,7 +348,7 @@ pub unsafe extern "C" fn prism_engine_preset_allowed(
     // SAFETY: valid pointers from the addon.
     let (e, program, preset) = unsafe { (&mut *engine, str_arg(program), str_arg(preset)) };
     guard(false, || {
-        profile_of(e, program).is_some_and(|p| p.offers(preset))
+        profile_of(e, program).is_some_and(|p| p.assistant.enabled && p.preset(preset).is_some())
     })
 }
 
@@ -355,7 +360,7 @@ pub unsafe extern "C" fn prism_engine_assistant_active(
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
     guard(false, || {
-        profile_of(e, program).is_some_and(|p| p.assistant)
+        profile_of(e, program).is_some_and(|p| p.assistant.enabled)
     })
 }
 
@@ -372,7 +377,7 @@ pub unsafe extern "C" fn prism_engine_switches(
     let on = c.enabled;
     let (conv, assist) = c
         .global_profile_mut()
-        .map(|p| (p.conversion, p.assistant))
+        .map(|p| (p.conversion.enabled, p.assistant.enabled))
         .unwrap_or((false, false));
     unsafe {
         enabled.write(on);
@@ -397,8 +402,8 @@ pub unsafe extern "C" fn prism_engine_set_switches(
         let before = config.clone();
         config.enabled = enabled;
         if let Some(p) = config.global_profile_mut() {
-            p.conversion = conversion;
-            p.assistant = assistant;
+            p.conversion.enabled = conversion;
+            p.assistant.enabled = assistant;
         }
         if config != before && config.save().is_ok() {
             e.reload();
@@ -438,13 +443,42 @@ pub unsafe extern "C" fn prism_engine_undo_enabled(engine: *mut PrismEngine) -> 
     e.config
         .profiles
         .get(e.current)
-        .is_some_and(|p| p.undo_with_language_key)
+        .is_some_and(|p| p.conversion.undo_with_language_key)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_hotkey_count(engine: *mut PrismEngine) -> u32 {
     // SAFETY: valid engine pointer.
     unsafe { &*engine }.hotkeys.len() as u32
+}
+
+/// The profile index a hotkey belongs to.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hotkey_profile(engine: *mut PrismEngine, index: u32) -> i32 {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    e.hotkeys
+        .get(index as usize)
+        .map(|h| h.profile as i32)
+        .unwrap_or(-1)
+}
+
+/// Selects `program`'s profile for the calls that follow and returns its
+/// index, or -1 when Prism Type is off there.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_select(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+) -> i32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(-1, || match e.profile_index(program) {
+        Some(i) if i < e.profiles.len() => {
+            e.current = i;
+            i as i32
+        }
+        _ => -1,
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -456,7 +490,7 @@ pub unsafe extern "C" fn prism_engine_hotkey_action(
     let e = unsafe { &*engine };
     e.hotkeys
         .get(index as usize)
-        .map(|(action, _)| action.as_ptr())
+        .map(|h| h.action.as_ptr())
         .unwrap_or(c"".as_ptr())
 }
 
@@ -469,7 +503,7 @@ pub unsafe extern "C" fn prism_engine_hotkey_keys(
     let e = unsafe { &*engine };
     e.hotkeys
         .get(index as usize)
-        .map(|(_, keys)| keys.as_ptr())
+        .map(|h| h.keys.as_ptr())
         .unwrap_or(c"".as_ptr())
 }
 
@@ -686,8 +720,22 @@ pub unsafe extern "C" fn prism_ai_start(
     guard(0, || {
         let id = e.next_id;
         e.next_id += 1;
+        let profile = e
+            .config
+            .profiles
+            .get(e.current)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         let mut command = Command::new(sibling_binary("prism-type-gui"));
-        command.args(["popup", "--preset", preset, "--source", source]);
+        command.args([
+            "popup",
+            "--profile",
+            &profile,
+            "--preset",
+            preset,
+            "--source",
+            source,
+        ]);
         if !result.is_empty() {
             command.args(["--result", result]);
         }

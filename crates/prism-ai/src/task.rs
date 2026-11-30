@@ -11,6 +11,9 @@ use crate::provider::{ChatRequest, Kind, Provider};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TaskRequest {
+    /// The profile whose presets and settings apply. `None` uses the global one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Preset name. Not needed when `prompt` is set.
     #[serde(default)]
     pub preset: String,
@@ -94,7 +97,8 @@ pub fn render(template: &str, values: &[(&str, &str)]) -> String {
 
 /// Builds the request for a preset and tells how to show the result.
 pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, Output)> {
-    let a = &config.assistant;
+    let profile = config.profile_named(req.profile.as_deref());
+    let a = &profile.assistant;
     let language = detect_language(&req.text);
     let yours = a.your_language();
     let target = a.target_language(language);
@@ -114,7 +118,7 @@ pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, 
     } else if let Some(prompt) = req.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
         (prompt.to_string(), Output::Replace)
     } else {
-        let preset = config
+        let preset = profile
             .preset(&req.preset)
             .ok_or_else(|| format!("no preset named \"{}\"", req.preset))?;
         (preset.prompt.clone(), preset.output)
@@ -296,7 +300,10 @@ pub fn provider_for(
         .route
         .clone()
         .filter(|r| !r.trim().is_empty())
-        .unwrap_or_else(|| config.route_for(config.preset(&req.preset)));
+        .unwrap_or_else(|| {
+            let profile = config.profile_named(req.profile.as_deref());
+            profile.route_for(profile.preset(&req.preset))
+        });
     let (name, model) = split_route(&route);
     if name == "local" {
         let model = model.unwrap_or_else(|| config.providers.local.model.clone());
@@ -334,11 +341,12 @@ pub fn run(
     if req.text.trim().is_empty() {
         return Err("no text".into());
     }
-    if req.text.chars().count() > config.assistant.max_input_chars {
-        return Err(format!(
-            "text is longer than {} characters",
-            config.assistant.max_input_chars
-        ));
+    let limit = config
+        .profile_named(req.profile.as_deref())
+        .assistant
+        .max_input_chars;
+    if req.text.chars().count() > limit {
+        return Err(format!("text is longer than {limit} characters"));
     }
     let started = Instant::now();
     let (prompt, output) = build_prompt(config, req)?;
@@ -419,7 +427,7 @@ mod tests {
     #[test]
     fn translates_into_your_language() {
         let mut config = Config::default();
-        config.assistant.language = "ko".into();
+        config.profiles[0].assistant.language = "ko".into();
         let req = TaskRequest {
             preset: "translate".into(),
             text: "Hello, how are you?".into(),

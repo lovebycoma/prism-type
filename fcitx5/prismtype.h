@@ -36,6 +36,9 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
+    // The start of the text after the cursor, from the client's last report.
+    std::string after;
+    bool afterKnown = false;
 };
 
 struct PendingAi {
@@ -89,7 +92,7 @@ private:
     static constexpr int kInactive = -1;
 
     void onKey(fcitx::KeyEvent &event);
-    bool handleHotkey(fcitx::KeyEvent &event);
+    bool handleHotkey(fcitx::KeyEvent &event, int profile);
     // The PRISM_* language of the active input method, or kInactive.
     int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
@@ -123,7 +126,12 @@ private:
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> handlers_;
     std::unique_ptr<fcitx::EventSourceIO> aiEvent_;
     std::unique_ptr<fcitx::EventSourceTime> applyTimer_;
-    std::vector<std::pair<std::string, fcitx::KeyList>> hotkeys_;
+    struct Hotkey {
+        std::string action;
+        fcitx::KeyList keys;
+        int profile;
+    };
+    std::vector<Hotkey> hotkeys_;
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;

@@ -105,12 +105,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   app id is `prism-type-popup`.
 - Hotkey strings are normalized like fcitx5 key events (`Control+g` →
   `Control+G`) before matching.
-- Behavior lives in **profiles** (`[[profiles]]`): conversion and its options,
-  the assistant, and which presets are offered. `profile` names the global
-  one; `[[apps]]` rules (regular expressions over the program name) pick a
-  profile or `off`. `prism_engine_active(program)` selects the profile for the
-  session calls that follow. Don't add global on/off switches; add profile
-  fields.
+- Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
+  `conversion`, `assistant`, and its own `presets`). Only the master switch, UI
+  language, default `profile`, `idle_exit_minutes`, `providers` (API keys,
+  local models), and `[[apps]]` are global. App rules (regular expressions over
+  the program name) pick a profile or `off`. `prism_engine_select(program)`
+  selects the profile for the calls that follow; hotkeys belong to profiles.
+  Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
+  behavior settings in the profile, not at the top level.
 - Replies use structured output (`ChatRequest::structured`): JSON schema on
   OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
   schema on Gemini. `task::partial_result` streams the decoded `result`.

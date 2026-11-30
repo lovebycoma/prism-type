@@ -139,6 +139,31 @@ PrismType::PrismType(Instance *instance)
     resetOn(EventType::InputContextFocusOut);
     resetOn(EventType::InputContextReset);
 
+    // Typing never changes the text right after the cursor. When it changes,
+    // the cursor moved or the text was edited, so the word state is stale.
+    handlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextSurroundingTextUpdated, EventWatcherPhase::PreInputMethod,
+        [this](Event &event) {
+            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            auto *state = ic->propertyFor(&factory_);
+            const auto &surrounding = ic->surroundingText();
+            if (!surrounding.isValid()) {
+                state->afterKnown = false;
+                return;
+            }
+            const auto &text = surrounding.text();
+            const auto length = utf8::length(text);
+            const auto cursor = std::min<size_t>(surrounding.cursor(), length);
+            const auto from = utf8::nextNChar(text.begin(), cursor);
+            const auto to = utf8::nextNChar(from, std::min<size_t>(32, length - cursor));
+            std::string after(from, to);
+            if (state->afterKnown && after != state->after && !switching_) {
+                prism_session_reset(state->session);
+            }
+            state->after = std::move(after);
+            state->afterKnown = true;
+        }));
+
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextFocusIn, EventWatcherPhase::PreInputMethod, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
@@ -229,7 +254,8 @@ void PrismType::loadHotkeys() {
         for (const auto &key : Key::keyListFromString(prism_engine_hotkey_keys(engine_, i))) {
             keys.push_back(key.normalize());
         }
-        hotkeys_.emplace_back(prism_engine_hotkey_action(engine_, i), std::move(keys));
+        hotkeys_.push_back(Hotkey{prism_engine_hotkey_action(engine_, i), std::move(keys),
+                                  prism_engine_hotkey_profile(engine_, i)});
     }
 }
 
@@ -307,15 +333,16 @@ int PrismType::modeOf(InputContext *ic) {
     return current;
 }
 
-bool PrismType::handleHotkey(KeyEvent &event) {
+bool PrismType::handleHotkey(KeyEvent &event, int profile) {
     const Key &key = event.key();
     auto *ic = event.inputContext();
     // Leave our own windows their keys, so shortcut fields can record them.
     if (ic->program() == "prism-type-gui") {
         return false;
     }
-    for (const auto &[action, keys] : hotkeys_) {
-        if (keys.empty() || !key.checkKeyList(keys)) {
+    for (const auto &[action, keys, owner] : hotkeys_) {
+        // Each profile has its own hotkeys; the program's profile decides.
+        if (owner != profile || keys.empty() || !key.checkKeyList(keys)) {
             continue;
         }
         if (ic->capabilityFlags().test(CapabilityFlag::Password)) {
@@ -368,7 +395,8 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     state->ignore.clear();
-    if (handleHotkey(event) || handleInlineKey(event)) {
+    const int profile = prism_engine_select(engine_, ic->program().c_str());
+    if (handleHotkey(event, profile) || handleInlineKey(event)) {
         return;
     }
     const Key &key = event.key();

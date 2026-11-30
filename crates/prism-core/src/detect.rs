@@ -67,6 +67,10 @@ const KO_PLAUSIBLE: f32 = -2.2;
 const KO_IMPLAUSIBLE: f32 = -2.3;
 const KO_UNSEEN_FLOOR: f32 = -2.6;
 const KO_MARGIN: f32 = 0.4;
+const KO_PREFIX_FLOOR: f32 = -3.2;
+const EN_COMMON_RANK: u32 = 2_000;
+const KO_RARE_RANK: u32 = 30_000;
+const EN_PREFIX_IMPLAUSIBLE: f32 = -2.2;
 const EN_RARE_RANK: u32 = 20_000;
 const KO_COMMON_RANK: u32 = 1_000;
 // Thresholds on the morpheme split score (see `Lexicon::ja_segment_score`).
@@ -79,6 +83,7 @@ const KA_ENGLISH_RANK: u32 = 5_000;
 const JA_COMMON_RANK: u32 = 2_000;
 const ALT_KO_RANK: u32 = 5_000;
 const ALT_EN_RANK: u32 = 10_000;
+const ALT_KO_UNKNOWN: f32 = -3.5;
 
 /// Korean particles and endings that often follow an English word.
 const PARTICLES: &[&str] = &[
@@ -278,8 +283,15 @@ impl<'a> Detector<'a> {
             }
             Lang::Hangul => {
                 let r = self.readings(keys);
-                if ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some() {
-                    return None;
+                if let Some(ko_rank) = ko_clean(&r.ko)
+                    .then(|| self.lex.ko_rank(&r.ko.text))
+                    .flatten()
+                {
+                    // A very common English word beats a rare Korean one (for, not 랙).
+                    let common_english = self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK);
+                    if !(common_english && ko_rank > KO_RARE_RANK) {
+                        return None;
+                    }
                 }
                 let rare_english = self.en_rank(&r).is_some_and(|rank| rank > EN_RARE_RANK);
                 if has(Lang::Kana)
@@ -307,10 +319,19 @@ impl<'a> Detector<'a> {
         let to = |text: String, lang| Some(Judgement { text, lang });
         match current {
             Lang::Latin if self.langs.has(Lang::Hangul) && !self.has_english_case(keys) => {
-                let rank = ko_clean(&r.ko)
-                    .then(|| self.lex.ko_rank(&r.ko.text))
-                    .flatten()?;
-                (rank < ALT_KO_RANK).then(|| to(r.ko.text.clone(), Lang::Hangul))?
+                if !ko_clean(&r.ko) {
+                    return None;
+                }
+                let known = match self.lex.ko_rank(&r.ko.text) {
+                    Some(rank) => rank < ALT_KO_RANK,
+                    // In no dictionary but made of real syllables, like 개빡침.
+                    None => {
+                        self.en_rank(&r).is_none()
+                            && self.lex.ko_known_syllables(&r.ko.text)
+                            && self.lex.ko_score(&r.ko.text, true) > ALT_KO_UNKNOWN
+                    }
+                };
+                known.then(|| to(r.ko.text.clone(), Lang::Hangul))?
             }
             Lang::Hangul | Lang::Kana if self.langs.has(Lang::Latin) => {
                 let rank = self.en_rank(&r)?;
@@ -527,8 +548,11 @@ impl<'a> Detector<'a> {
         }
         let ko_score = self.lex.ko_score(&ko.text, true);
         let en_score = self.en_score(&r, true);
+        // No English word even starts with these letters (입력시 from dlqfurtl).
+        let no_english_start = r.latin_broken || self.lex.en_prefix_count(&r.lower, 1) == 0;
         let clearly_korean = ko_score > KO_PLAUSIBLE
-            || (ko_score > KO_UNSEEN_FLOOR && ko_score - en_score > KO_MARGIN);
+            || (ko_score > KO_UNSEEN_FLOOR && ko_score - en_score > KO_MARGIN)
+            || (no_english_start && ko_score > KO_UNSEEN_FLOOR);
         if self.lex.ko_known_syllables(&ko.text) && en_score < EN_IMPLAUSIBLE && clearly_korean {
             return to_hangul();
         }
@@ -541,7 +565,9 @@ impl<'a> Detector<'a> {
         if is_jamo_slang(ko) || r.latin_broken && r.latin.trim().len() == r.latin.len() {
             return None;
         }
-        if ko_clean(ko) && self.lex.ko_rank(&ko.text).is_some() {
+        if let Some(ko_rank) = ko_clean(ko).then(|| self.lex.ko_rank(&ko.text)).flatten()
+            && !(self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK) && ko_rank > KO_RARE_RANK)
+        {
             return None;
         }
         let to_latin = || {
@@ -680,9 +706,14 @@ impl<'a> Detector<'a> {
         {
             return false;
         }
-        // No English word starts with these keys, so a plausible
-        // Korean reading is enough.
-        self.lex.ko_score(&complete, false) > KO_UNSEEN_FLOOR
+        // No English word starts with these keys, so a plausible Korean
+        // reading is enough; a weaker one will do when the letters look
+        // nothing like English (dlq → 입).
+        let ko = self.lex.ko_score(&complete, false);
+        ko > KO_UNSEEN_FLOOR
+            || (!english_wins || self.lex.en_prefix_count(&r.lower, 1) == 0)
+                && self.en_score(&r, false) < EN_PREFIX_IMPLAUSIBLE
+                && ko > KO_PREFIX_FLOOR
     }
 
     /// True when the keys, typed in Hangul mode, start a plausible English word.
@@ -741,6 +772,7 @@ mod tests {
             ("zzz", "ㅋㅋㅋ"),
             ("RJwnj", "꺼줘"),
             ("rk", "가"),
+            ("dlqfurtl", "입력시"),
         ] {
             assert_eq!(word(keys, Lang::Latin).as_deref(), Some(expected), "{keys}");
         }

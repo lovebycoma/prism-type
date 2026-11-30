@@ -145,22 +145,31 @@ settings (fcitx5-configtool → Addons → Prism Type).
 
 ### Profiles and apps
 
-A profile is a set of behavior settings: auto-conversion and how it works
-(mid-word, Enter, code, undo key, snippets), the writing assistant, and which
-presets it offers. One profile applies everywhere; Settings → Apps gives
-matching programs another profile or turns Prism Type off there. Program
-patterns are regular expressions over the name fcitx5 reports:
+Everything Prism Type does lives in a profile: whether auto-conversion and
+the writing assistant run, the profile's presets and models, and all
+auto-conversion settings (layouts, learned words, snippets). In the settings
+window, pick a profile in the sidebar; it opens into Features, Presets,
+Models, and Auto-conversion. The default profile (★) applies everywhere;
+Settings → Apps gives matching programs another profile or turns Prism Type
+off there. API keys and downloaded models are shared by all profiles.
+Program patterns are regular expressions over the name fcitx5 reports:
 
 ```toml
-profile = "Default"
+profile = "Default"            # the default profile
 
 [[profiles]]
 name = "Default"
 
 [[profiles]]
 name = "Code"
-conversion = false
-presets = ["Explain", "Translate"]
+[profiles.conversion]
+enabled = false
+[profiles.assistant]
+default_route = "anthropic"
+[[profiles.presets]]
+name = "Explain"
+prompt = "Explain this code briefly.\n\n{{text}}"
+output = "answer"
 
 [[apps]]
 program = "code|codium|.*terminal.*"
@@ -173,8 +182,8 @@ profile = "off"
 
 ### Learned words
 
-When a word reads well in two languages, add it under Settings →
-Auto-conversion → Learned words with the language it should end up in, such as
+When a word reads well in two languages, add it under the
+profile's Auto-conversion → Learned words with the language it should end up in, such as
 `뜸` → Korean or `github` → English. It wins over the dictionaries, but the
 words around it still count: after a clearly Korean word, Korean wins, and a
 clearly English next word flips it back.
@@ -188,15 +197,15 @@ template can use these placeholders:
 | --- | --- |
 | `{{text}}` | The selected text. Appended at the end when missing. |
 | `{{language}}` | The language of the text, guessed from its script |
-| `{{your_language}}` | Your language (Settings → Presets; `auto` follows the locale) |
+| `{{your_language}}` | Your language (the profile's Presets page; `auto` follows the locale) |
 | `{{target_language}}` | Your language, or the "translate to" language when the text is already in yours |
 
 The result is shown as changes you accept one by one, as editable
-replacement text, or as a read-only answer. Presets live in
-`~/.config/prism-type/config.toml`:
+replacement text, or as a read-only answer. Each profile has its own presets
+in `~/.config/prism-type/config.toml`:
 
 ```toml
-[[presets]]
+[[profiles.presets]]          # inside a [[profiles]] entry
 name = "Pirate"
 prompt = "Rewrite the text like a pirate. Reply with the result only.\n\n{{text}}"
 output = "replace"          # diff, replace, or answer
@@ -207,7 +216,7 @@ route = "anthropic"         # provider[:model]; empty uses the default model
 ### Terminal
 
 ```sh
-prism-type presets
+prism-type presets --profile Code
 echo "I has a apple" | prism-type grammar
 prism-type translate "오늘 회의는 3시에 시작합니다"
 prism-type run formal < draft.txt

@@ -180,7 +180,7 @@ pub fn run() -> Result<(), String> {
                 .unwrap()
                 .stop_if_idle(config.providers.local.unload_after_minutes);
             let idle = watchdog.last_activity.lock().unwrap().elapsed();
-            let minutes = config.assistant.idle_exit_minutes;
+            let minutes = config.idle_exit_minutes;
             if minutes > 0
                 && watchdog.active.load(Ordering::SeqCst) == 0
                 && idle > Duration::from_secs(minutes * 60)

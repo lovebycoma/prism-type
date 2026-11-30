@@ -13,11 +13,12 @@ Prism Type: AI writing presets and offline English/Korean/Japanese auto-conversi
 Usage: prism-type <command> [options]
 
 Writing (reads stdin when TEXT is omitted):
-  presets                        List your writing presets
+  presets [--profile NAME]       List a profile's presets (the global one by default)
   run PRESET [TEXT]              Run a preset, e.g. `prism-type run grammar`
   PRESET [TEXT]                  The same, when no command has that name
   run -p PROMPT [TEXT]           Run a one-off prompt; {{text}} marks the text
-      Options: -r PROVIDER[:MODEL] overrides the preset's model
+      Options: --profile NAME uses that profile's presets and settings
+               -r PROVIDER[:MODEL] overrides the preset's model
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
 
 Conversion:
@@ -77,6 +78,7 @@ fn writing(preset: Option<&str>, args: &[String]) {
         match arg.as_str() {
             "--events" => events = true,
             "-p" | "--prompt" => req.prompt = Some(value()),
+            "--profile" => req.profile = Some(value()),
             "-r" | "--route" => req.route = Some(value()),
             "-o" | "--original" => req.original = Some(value()),
             _ => rest.push(arg.clone()),
@@ -89,7 +91,8 @@ fn writing(preset: Option<&str>, args: &[String]) {
         req.preset = name.clone();
         rest = others.to_vec();
     }
-    if req.prompt.is_none() && Config::load_or_default().preset(&req.preset).is_none() {
+    let profile = Config::load_or_default().profile_named(req.profile.as_deref());
+    if req.prompt.is_none() && profile.preset(&req.preset).is_none() {
         fail(format!(
             "no preset named \"{}\". See `prism-type presets`.",
             req.preset
@@ -150,10 +153,9 @@ fn detected_layouts() -> Layouts {
 }
 
 fn convert(args: &[String]) {
-    let config = Config::load_or_default();
-    let mut layouts = config
-        .core_settings(detected_layouts(), Default::default(), &Default::default())
-        .layouts;
+    let profile = Config::load_or_default().global_profile();
+    let mut layouts =
+        Config::core_settings(detected_layouts(), Default::default(), &profile).layouts;
     let mut rest = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -322,8 +324,14 @@ fn main() {
         "run" => writing(None, rest),
         "presets" => {
             let config = Config::load_or_default();
-            for p in &config.presets {
-                let route = config.route_for(Some(p));
+            let name = rest
+                .iter()
+                .position(|a| a == "--profile")
+                .and_then(|i| rest.get(i + 1));
+            let profile = config.profile_named(name.map(String::as_str));
+            println!("Profile: {}\n", profile.name);
+            for p in &profile.presets {
+                let route = profile.route_for(Some(p));
                 println!(
                     "{:16} {:14} {:22} {}",
                     p.name,
@@ -399,7 +407,14 @@ fn main() {
         "uninstall" => uninstall::run(rest.iter().any(|a| a == "--purge"), yes),
         "-h" | "--help" | "help" => print!("{USAGE}"),
         "-V" | "--version" => println!("prism-type {}", env!("CARGO_PKG_VERSION")),
-        other if Config::load_or_default().preset(other).is_some() => writing(Some(other), rest),
+        other
+            if Config::load_or_default()
+                .global_profile()
+                .preset(other)
+                .is_some() =>
+        {
+            writing(Some(other), rest)
+        }
         other => fail(format!("unknown command {other}. See prism-type --help")),
     }
 }

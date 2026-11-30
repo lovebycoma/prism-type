@@ -418,6 +418,26 @@ void run(Instance *instance, const std::string &korean) {
     expect("Enter ends the context", f.text, "새\nthe ");
 
     f.reset("hangul");
+    f.type("dkssudgktpdy React ");
+    expect("English after a Korean word keeps the space", f.text, "안녕하세요 React ");
+
+    f.reset("keyboard-us");
+    f.type("roQkrcla dkssud ");
+    expect("next Korean word decides an unknown word", f.text, "개빡침 안녕 ");
+
+    // A cursor move between keys must not carry the word over.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("xx", 2, 2);
+    ic->updateSurroundingText();
+    f.type("dk");
+    ic->surroundingText().setText("ab|cd", 2, 2);
+    ic->updateSurroundingText();
+    f.type("ssud ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("a cursor move starts a new word", f.text, "dkssud ");
+
+    f.reset("hangul");
     f.type("Ema ");
     expect("Shift for a double consonant keeps Korean", f.text, "뜸 ");
 

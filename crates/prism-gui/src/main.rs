@@ -34,7 +34,7 @@ fn boxed<A: eframe::App + 'static>(app: A) -> Box<dyn eframe::App> {
 }
 
 fn japanese_first(config: &prism_config::Config) -> bool {
-    config.assistant.your_language() == "Japanese"
+    config.global_profile().assistant.your_language() == "Japanese"
 }
 
 fn options(app_id: &str, size: [f32; 2], always_on_top: bool) -> eframe::NativeOptions {
@@ -56,6 +56,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = if args.first().map(String::as_str) == Some("popup") {
         let preset = arg(&args, "--preset").unwrap_or_default();
+        let profile_name = arg(&args, "--profile");
         let finished = arg(&args, "--result");
         let source = arg(&args, "--source").unwrap_or_else(|| "none".into());
         let mut text = arg(&args, "--text").unwrap_or_default();
@@ -67,7 +68,7 @@ fn main() {
         i18n::init(&config.ui_language);
         let japanese = japanese_first(&config);
         let app = popup::Popup::new(
-            config,
+            config.profile_named(profile_name.as_deref()),
             &preset,
             &source,
             text,
@@ -92,7 +93,7 @@ fn main() {
     } else if matches!(args.first().map(String::as_str), Some("-h" | "--help")) {
         println!("Usage: prism-type-gui              Open the editor and settings");
         println!(
-            "       prism-type-gui popup [--preset NAME] [--source SOURCE] [--text TEXT] [--result TEXT]"
+            "       prism-type-gui popup [--profile NAME] [--preset NAME] [--source SOURCE] [--text TEXT] [--result TEXT]"
         );
         return;
     } else {

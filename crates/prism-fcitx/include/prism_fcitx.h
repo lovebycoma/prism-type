@@ -55,6 +55,11 @@ bool prism_engine_undo_enabled(PrismEngine *engine);
 /* Hotkeys. Actions are "toggle_conversion", "palette", or "preset:NAME";
    keys use fcitx5 key syntax. */
 uint32_t prism_engine_hotkey_count(PrismEngine *engine);
+/* The profile index a hotkey belongs to. */
+int32_t prism_engine_hotkey_profile(PrismEngine *engine, uint32_t index);
+/* Selects `program`'s profile for the calls that follow (presets, panel,
+   session). Returns its index, or -1 when Prism Type is off there. */
+int32_t prism_engine_select(PrismEngine *engine, const char *program);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */
@@ -92,6 +97,7 @@ enum { PRISM_OUTPUT_DIFF = 0, PRISM_OUTPUT_REPLACE = 1, PRISM_OUTPUT_ANSWER = 2 
 enum { PRISM_STYLE_PLAIN = 0, PRISM_STYLE_REMOVED = 1, PRISM_STYLE_ADDED = 2 };
 /* Whether results go to the candidate window instead of a separate window. */
 bool prism_engine_popup_in_panel(PrismEngine *engine);
+/* Presets of the selected profile. */
 uint32_t prism_engine_preset_count(PrismEngine *engine);
 const char *prism_engine_preset_name(PrismEngine *engine, uint32_t index);
 uint32_t prism_engine_preset_output(PrismEngine *engine, const char *preset);

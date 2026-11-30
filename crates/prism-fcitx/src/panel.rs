@@ -82,9 +82,13 @@ fn layout(update: &Update) -> Vec<Vec<(u32, CString)>> {
 }
 
 impl PrismEngine {
+    fn current_profile(&self) -> Option<&prism_config::Profile> {
+        self.config.profiles.get(self.current)
+    }
+
     fn output_of(&self, preset: &str) -> Output {
-        self.config
-            .preset(preset)
+        self.current_profile()
+            .and_then(|p| p.preset(preset))
             .map(|p| p.output)
             .unwrap_or_default()
     }
@@ -94,13 +98,15 @@ impl PrismEngine {
 pub unsafe extern "C" fn prism_engine_popup_in_panel(engine: *mut PrismEngine) -> bool {
     // SAFETY: valid engine pointer.
     let e = unsafe { &*engine };
-    e.config.assistant.popup == prism_config::Popup::Panel
+    e.current_profile()
+        .is_some_and(|p| p.assistant.popup == prism_config::Popup::Panel)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_preset_count(engine: *mut PrismEngine) -> u32 {
     // SAFETY: valid engine pointer.
-    unsafe { &*engine }.preset_names.len() as u32
+    let e = unsafe { &*engine };
+    e.preset_names.get(e.current).map_or(0, |n| n.len() as u32)
 }
 
 #[unsafe(no_mangle)]
@@ -111,7 +117,8 @@ pub unsafe extern "C" fn prism_engine_preset_name(
     // SAFETY: valid engine pointer.
     let e = unsafe { &*engine };
     e.preset_names
-        .get(index as usize)
+        .get(e.current)
+        .and_then(|names| names.get(index as usize))
         .map(|n| n.as_ptr())
         .unwrap_or(c"".as_ptr())
 }
@@ -141,8 +148,12 @@ pub unsafe extern "C" fn prism_inline_start(
     guard(0, || {
         let id = e.next_id;
         e.next_id += 1;
+        let profile = e
+            .current_profile()
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         let child = Command::new(sibling_binary("prism-type"))
-            .args(["run", preset, "--events"])
+            .args(["run", preset, "--profile", &profile, "--events"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
