@@ -122,6 +122,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 
 static EN_DICT: &str = include_str!("../../../data/dict/en.txt");
 static KO_DICT: &str = include_str!("../../../data/dict/ko.txt");
+static JA_DICT: &str = include_str!("../../../data/dict/ja.txt");
 
 fn dict_words(data: &str, n: usize) -> Vec<String> {
     data.lines()
@@ -133,7 +134,11 @@ fn dict_words(data: &str, n: usize) -> Vec<String> {
 
 fn dict_stress(n: usize, quiet: bool) {
     let layouts = Layouts::default();
-    let settings = Settings::default();
+    let en_ko = Settings::default();
+    let all = Settings {
+        langs: Langs::of(&Lang::ALL),
+        ..Settings::default()
+    };
     let en: Vec<_> = dict_words(EN_DICT, n)
         .into_iter()
         .filter(|w| w.len() >= 2)
@@ -144,13 +149,32 @@ fn dict_stress(n: usize, quiet: bool) {
         .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
         .map(|w| (layouts.korean.decompose(&w), w))
         .collect();
-    for (name, words, mode, own) in [
-        ("English in Latin mode", &en, Lang::Latin, true),
-        ("Korean in Hangul mode", &ko, Lang::Hangul, true),
-        ("English in Hangul mode", &en, Lang::Hangul, false),
-        ("Korean in Latin mode", &ko, Lang::Latin, false),
+    // Kana words whose romaji reads back as the same kana.
+    let ja: Vec<_> = dict_words(JA_DICT, n)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 2)
+        .filter_map(|w| {
+            let typed = romaji::romaji(&w);
+            (romaji::reading(&typed).complete().as_deref() == Some(w.as_str()))
+                .then(|| (layouts.latin.keys_for(&typed), w))
+        })
+        .collect();
+    for (name, words, mode, own, settings) in [
+        ("English in Latin mode", &en, Lang::Latin, true, &en_ko),
+        ("Korean in Hangul mode", &ko, Lang::Hangul, true, &en_ko),
+        ("English in Hangul mode", &en, Lang::Hangul, false, &en_ko),
+        ("Korean in Latin mode", &ko, Lang::Latin, false, &en_ko),
+        ("en+ko+ja: English in Latin mode", &en, Lang::Latin, true, &all),
+        ("en+ko+ja: Korean in Hangul mode", &ko, Lang::Hangul, true, &all),
+        ("en+ko+ja: Japanese in Kana mode", &ja, Lang::Kana, true, &all),
+        ("en+ko+ja: English in Hangul mode", &en, Lang::Hangul, false, &all),
+        ("en+ko+ja: Korean in Latin mode", &ko, Lang::Latin, false, &all),
+        ("en+ko+ja: Japanese in Latin mode", &ja, Lang::Latin, false, &all),
+        ("en+ko+ja: Japanese in Hangul mode", &ja, Lang::Hangul, false, &all),
+        ("en+ko+ja: English in Kana mode", &en, Lang::Kana, false, &all),
+        ("en+ko+ja: Korean in Kana mode", &ko, Lang::Kana, false, &all),
     ] {
-        let o = simulate(words, mode, &settings);
+        let o = simulate(words, mode, settings);
         let early = o.converted - o.late.len();
         if own {
             println!("{name}: {} changed of {}", o.errors.len(), words.len());

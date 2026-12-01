@@ -66,6 +66,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
   group has (`prism_engine_set_langs`); the detector only proposes those.
   Input method names map to languages in `prism_engine_lang_of_im`.
+- Japanese typed in Kana mode stays unless it can't be Japanese: loanword
+  spellings (thi, je, wi) count as romaji when the kana is a dictionary word,
+  a Korean reading must be far more common than the Japanese one, and only
+  common English leaves romaji mid-word. Outside Kana mode, `-` after
+  complete romaji is the long vowel mark (`ko-hi-`); such a word converts
+  only when it isn't English without the marks (`to-do`). In Hangul mode a
+  far more common Japanese word beats rare English (`kono`).
 - A romaji engine keeps the whole word in its preedit until Space converts or
   Enter commits, so Kana words count nothing as on screen, and the addon
   resets (discards) that preedit before switching away. Kana replays send
@@ -176,7 +183,10 @@ and make sure no previously correct case regresses. Words typed in their own
 mode must never convert (the eval prints this count; keep it at 0).
 `eval --dict 100000` types every dictionary word in each mode and Korean words
 the lexicon has never seen; mid-word rules must not raise the "changed"
-counts (a few rare entries predate this check) and keep the unseen count low. Rare words matter: a sample of common words alone hides
+counts (a few rare entries predate this check) and keep the unseen count low.
+Judge changes by its en+ko+ja rows, with all three languages on; the English
+list holds many romaji words from subtitles (kono, manga), so its en+ko+ja
+"changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
 
 ## Conventions

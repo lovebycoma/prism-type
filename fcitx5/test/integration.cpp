@@ -107,7 +107,7 @@ private:
         static const std::pair<const char *, const char *> table[] = {
             {"shi", "し"}, {"ri", "り"}, {"ga", "が"}, {"to", "と"}, {"wa", "わ"}, {"ta", "た"},
             {"ha", "は"},  {"he", "へ"}, {"a", "あ"},  {"i", "い"},  {"u", "う"},  {"e", "え"},
-            {"o", "お"},
+            {"o", "お"},   {"ko", "こ"}, {"hi", "ひ"}, {"ge", "げ"}, {"mu", "む"}, {"-", "ー"},
         };
         std::string out;
         size_t i = 0;
@@ -377,6 +377,17 @@ void run(Instance *instance, const std::string &korean) {
         f.reset("hangul");
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        // The long vowel mark belongs to the word, unless it's English.
+        f.reset("keyboard-us");
+        f.type("ko-hi- ");
+        expect("long vowel typed in Latin mode", f.text, "こーひー");
+        f.reset("hangul");
+        f.type("ge-mu ");
+        expect("long vowel typed in Hangul mode", f.text, "げーむ");
+        f.reset("keyboard-us");
+        f.type("to-do ");
+        expect("English with a hyphen stays", f.text, "to-do ");
 
         setGroup(instance, {"keyboard-us"});
         f.reset("keyboard-us");
