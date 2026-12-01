@@ -27,6 +27,7 @@ today; unchecked items are planned or open.
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
 - [ ] Context for Japanese words held in a romaji engine (needs the engine's committed text)
 - [x] Japanese: long vowel mark outside Kana mode (ko-hi-), loanword spellings in Kana mode, Japanese words that are also Korean (しゃ, not 놈)
+- [x] Context: several ambiguous words in a row wait for one clear word (so vhs ans → 내 폰 문)
 - [ ] Japanese in Latin mode: romaji that is also in the English list (kono, sore, kimi) needs the next word as context
 - [x] Snippets: a manual 한/영 switch before Space no longer cancels the expansion
 - [ ] Look further back than one word, e.g. a sentence started in the wrong mode

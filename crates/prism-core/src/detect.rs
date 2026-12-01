@@ -92,6 +92,7 @@ const JA_OVER_EN_RATIO: u32 = 30;
 // in Kana mode.
 const KO_OVER_JA: u32 = 8;
 const ALT_KO_RANK: u32 = 5_000;
+const ALT_KO_RARE_EN_RANK: u32 = 20_000;
 const ALT_EN_RANK: u32 = 10_000;
 const ALT_KO_UNKNOWN: f32 = -3.5;
 // English that is sure once no Korean word can start with the keys.
@@ -406,8 +407,12 @@ impl<'a> Detector<'a> {
                 }
                 let known = match self.ko_rank(&r.ko.text) {
                     // A rare syllable alone (옥, 즈) needs the words around it.
+                    // Rare English makes a less common Korean word likely too (vhs, 폰).
                     Some(rank) => {
-                        rank < ALT_KO_RANK || r.ko.syllables == 1 && self.en_rank(&r).is_none()
+                        let en = self.en_rank(&r);
+                        rank < ALT_KO_RANK
+                            || r.ko.syllables == 1 && en.is_none()
+                            || rank < ALT_KO_RARE_EN_RANK && en.is_none_or(|e| e > EN_RARE_RANK)
                     }
                     // In no dictionary but made of real syllables, like 개빡침.
                     None => {

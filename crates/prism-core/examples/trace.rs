@@ -20,6 +20,9 @@ fn main() {
     for input in args {
         for ch in input.chars() {
             let a = s.key(ch, lang, &settings, &learned);
+            if std::env::var_os("TRACE_STATE").is_some() {
+                eprintln!("  {ch:?} keys={:?} [{}]", s.keys(), s.debug_state());
+            }
             if a.kind != ActionKind::None {
                 println!(
                     "{ch:?}: {:?} {:?} -> {:?} delete={:?}",
