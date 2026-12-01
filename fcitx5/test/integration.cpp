@@ -563,6 +563,19 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("keyboard-us");
     f.type("dkssud ");
     expect("switching it back on converts again", f.text, "안녕 ");
+
+    // Snippets expand even with auto-conversion off, named in either mode.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = false\n"
+               "[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\n";
+    }
+    f.reset("keyboard-us");
+    f.type(";sig dkssud ");
+    expect("a snippet expands with conversion off", f.text, "Best regards dkssud ");
+    f.reset("hangul");
+    f.type(";tjaud ");
+    expect("a snippet named in Korean expands", f.text, "감사합니다 ");
 }
 
 } // namespace

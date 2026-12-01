@@ -81,10 +81,6 @@ const KO: &[(&str, &str)] = &[
         r#"이 프로필에서는 자동 변환이 꺼져 있습니다."#,
     ),
     (
-        r#"Type {}name then space"#,
-        r#"{}이름을 치고 스페이스를 누르세요"#,
-    ),
-    (
         r#"Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\.gnome\..*, code|codium. Some Wayland apps report no name; for those, the default profile applies."#,
         r#"프로그램은 fcitx5가 알려 주는 이름 전체를 대소문자 구분 없이 정규 표현식으로 비교합니다: firefox, org\.gnome\..*, code|codium. 이름을 알려 주지 않는 일부 Wayland 앱에는 기본 프로필이 적용됩니다."#,
     ),
@@ -175,6 +171,36 @@ const KO: &[(&str, &str)] = &[
         r#"변환 직후 한/영 키나 fcitx5 전환 키"#,
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
+    (
+        r#"Short names that expand to saved text"#,
+        r#"짧은 이름을 저장한 글로 펼치기"#,
+    ),
+    (
+        r#"Type {}name, then Space or Enter"#,
+        r#"{}이름을 치고 스페이스나 엔터"#,
+    ),
+    (
+        r#"One character typed before the name"#,
+        r#"이름 앞에 치는 글자 하나"#,
+    ),
+    (r#"Your snippets"#, r#"내 스니펫"#),
+    (r#"No snippets yet."#, r#"아직 스니펫이 없습니다."#),
+    (r#"Add a snippet"#, r#"스니펫 추가"#),
+    (r#"name, such as sig"#, r#"이름 (예: sig, 서명)"#),
+    (r#"Text to insert"#, r#"넣을 글"#),
+    (
+        r#"A snippet with this name exists."#,
+        r#"같은 이름의 스니펫이 있습니다."#,
+    ),
+    (r#"Date and time"#, r#"날짜와 시간"#),
+    (
+        r#"Put these in a snippet's text:"#,
+        r#"스니펫 글에 넣으면 바뀝니다:"#,
+    ),
+    (
+        r#"yyyy year · M or MM month · d or dd day · H or HH hour · h or hh 12-hour hour · m or mm minutes after an hour, otherwise the month · s or ss seconds · AM/PM · 오전/오후 · ddd or dddd weekday · aaa or aaaa 요일. Text in 'single quotes' stays as written."#,
+        r#"yyyy 연도 · M, MM 월 · d, dd 일 · H, HH 시(24시간) · h, hh 시(12시간) · m, mm 시 뒤에서는 분, 그 밖에는 월 · s, ss 초 · AM/PM · 오전/오후 · ddd, dddd 영어 요일 · aaa, aaaa 요일. '작은따옴표' 안의 글은 그대로 나옵니다."#,
+    ),
     (r#"Offer every preset"#, r#"모든 프리셋 사용"#),
     (r#"Presets"#, r#"프리셋"#),
     (
@@ -315,13 +341,7 @@ const KO: &[(&str, &str)] = &[
         r#"영문 모드에서 치듯이 입력하세요"#,
     ),
     (r#"Snippets"#, r#"스니펫"#),
-    (
-        r#"Type {}name then space. Profiles turn them on or off."#,
-        r#"{}이름을 치고 스페이스를 누르세요. 켜고 끄기는 프로필에서 합니다."#,
-    ),
     (r#"Prefix"#, r#"접두사"#),
-    (r#"name"#, r#"이름"#),
-    (r#"expansion"#, r#"펼칠 내용"#),
     (r#"Learned words"#, r#"학습한 단어"#),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,

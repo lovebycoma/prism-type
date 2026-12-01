@@ -1968,6 +1968,7 @@ dependencies = [
 name = "prism-config"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "prism-core",
  "regex-lite",
  "serde",
