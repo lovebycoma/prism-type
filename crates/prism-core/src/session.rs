@@ -23,6 +23,8 @@ pub struct Settings {
     pub never_convert: HashSet<String>,
     /// Words with the language they should end up in, written in that language.
     pub words: HashMap<String, Lang>,
+    /// Words learned from typing (see `TypedWords`), counted as dictionary words.
+    pub user_words: HashMap<String, Lang>,
     /// Starts a snippet name; `None` turns snippets off. Snippets work even
     /// when conversion is off.
     pub snippet_prefix: Option<char>,
@@ -45,6 +47,7 @@ impl Default for Settings {
             learn_after_reverts: 3,
             never_convert: HashSet::new(),
             words: HashMap::new(),
+            user_words: HashMap::new(),
             snippet_prefix: Some(';'),
             snippets: HashMap::new(),
             clock: LocalTime::utc_now,
@@ -90,6 +93,103 @@ impl Learned {
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, u32)> {
         self.counts.iter().map(|(k, &n)| (k.as_str(), n))
+    }
+}
+
+/// Words in no dictionary that were kept as typed, such as names and jargon,
+/// with their language and how often. Known ones count as dictionary words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TypedWords {
+    counts: HashMap<String, (Lang, u32)>,
+}
+
+impl TypedWords {
+    /// Uses before a word counts as known.
+    pub const KNOWN_AFTER: u32 = 2;
+    const MAX: usize = 2_000;
+
+    pub fn parse(text: &str) -> Self {
+        let counts = text
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\t');
+                let word = parts.next()?.trim();
+                let lang = match parts.next()?.trim() {
+                    "en" => Lang::Latin,
+                    "ko" => Lang::Hangul,
+                    _ => return None,
+                };
+                let n = parts.next()?.trim().parse().ok()?;
+                (!word.is_empty()).then(|| (word.to_string(), (lang, n)))
+            })
+            .collect();
+        TypedWords { counts }
+    }
+
+    pub fn serialize(&self) -> String {
+        let mut entries: Vec<_> = self.counts.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        entries
+            .iter()
+            .map(|(w, (lang, n))| {
+                let code = if *lang == Lang::Hangul { "ko" } else { "en" };
+                format!("{w}\t{code}\t{n}\n")
+            })
+            .collect()
+    }
+
+    /// Counts a use. Returns true when the word just became known.
+    pub fn record(&mut self, word: &str, lang: Lang) -> bool {
+        if !self.counts.contains_key(word) && self.counts.len() >= Self::MAX {
+            // Make room by dropping a word seen once.
+            if let Some(rare) = self
+                .counts
+                .iter()
+                .find(|(_, (_, n))| *n < Self::KNOWN_AFTER)
+                .map(|(w, _)| w.clone())
+            {
+                self.counts.remove(&rare);
+            } else {
+                return false;
+            }
+        }
+        let entry = self.counts.entry(word.to_string()).or_insert((lang, 0));
+        if entry.0 != lang {
+            *entry = (lang, 0);
+        }
+        entry.1 += 1;
+        entry.1 == Self::KNOWN_AFTER
+    }
+
+    pub fn known(&self) -> HashMap<String, Lang> {
+        self.counts
+            .iter()
+            .filter(|(_, (_, n))| *n >= Self::KNOWN_AFTER)
+            .map(|(w, (lang, _))| (w.clone(), *lang))
+            .collect()
+    }
+
+    pub fn remove(&mut self, word: &str) {
+        self.counts.remove(word);
+    }
+
+    pub fn clear(&mut self) {
+        self.counts.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.counts.is_empty()
+    }
+
+    /// Words with their language and count, most used first.
+    pub fn sorted(&self) -> Vec<(&str, Lang, u32)> {
+        let mut out: Vec<_> = self
+            .counts
+            .iter()
+            .map(|(w, (lang, n))| (w.as_str(), *lang, *n))
+            .collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(b.0)));
+        out
     }
 }
 
@@ -210,6 +310,10 @@ pub struct Session {
     pending_hint: Option<String>,
     /// `before → after` for the conversion just applied, until taken.
     hint: Option<String>,
+    /// A word in no dictionary kept as typed; it counts once the next word starts.
+    kept: Option<(String, Lang)>,
+    /// A kept word the user moved on from, until taken.
+    typed: Option<(String, Lang)>,
 }
 
 const CODE_PUNCTUATION: &str = "./_-:@#~\\=";
@@ -250,8 +354,10 @@ fn typed(physical: char, lang: Lang, layouts: &Layouts) -> char {
     }
 }
 
-fn detector(settings: &Settings) -> Detector<'static> {
-    Detector::new(Lexicon::global(), settings.layouts).with_langs(settings.langs)
+fn detector(settings: &Settings) -> Detector<'_> {
+    Detector::new(Lexicon::global(), settings.layouts)
+        .with_langs(settings.langs)
+        .with_user_words(&settings.user_words)
 }
 
 /// What an action's `text` should be to produce `keys` in `lang`.
@@ -302,6 +408,12 @@ impl Session {
         self.prev_lang = None;
         self.last = None;
         self.pending = None;
+        self.kept = None;
+    }
+
+    /// A word in no dictionary that was typed and kept, once.
+    pub fn take_typed_word(&mut self) -> Option<(String, Lang)> {
+        self.typed.take()
     }
 
     /// `before → after` for the conversion just applied, once.
@@ -355,6 +467,7 @@ impl Session {
         self.last = None;
         self.held = None;
         self.prev_lang = None;
+        self.kept = None;
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
@@ -363,6 +476,7 @@ impl Session {
         if self.keys.is_empty() {
             self.attached = false;
             self.held = None;
+            self.kept = None;
             return;
         }
         if lang == Lang::Hangul && preedit_empty {
@@ -442,6 +556,9 @@ impl Session {
         };
         self.last = None;
         if self.keys.is_empty() && !self.snippet {
+            if let Some(word) = self.kept.take() {
+                self.typed = Some(word);
+            }
             if self.start_lang.is_none() {
                 self.screen.clear();
             }
@@ -686,6 +803,14 @@ impl Session {
             }
             _ => None,
         };
+        let kept = (judgement.is_none()
+            && user.is_none()
+            && held.is_none()
+            && convertible
+            && !self.snippet
+            && matches!(ch, ' ' | '\n'))
+        .then(|| self.unknown_word(lang, settings))
+        .flatten();
         let Some((text, target)) = judgement else {
             // A word converted mid-word stays undoable until the next key.
             let undo = match self.midword_from {
@@ -701,6 +826,7 @@ impl Session {
             };
             self.end_word();
             self.last = undo;
+            self.kept = kept;
             self.held = held;
             self.prev_lang = prev_lang;
             self.attached = attached;
@@ -747,6 +873,22 @@ impl Session {
             on_screen_after: None,
             expect: self.screen.clone(),
         }
+    }
+
+    /// The current word in `lang` when it is in no dictionary and reads as
+    /// a clean word there, so it can be learned.
+    fn unknown_word(&self, lang: Lang, settings: &Settings) -> Option<(String, Lang)> {
+        let text = settings.layouts.text(&self.keys, lang);
+        let clean = match lang {
+            Lang::Latin => text.len() >= 2 && text.chars().all(|c| c.is_ascii_alphabetic()),
+            Lang::Hangul => text.chars().all(crate::hangul::is_syllable),
+            Lang::Kana => false,
+        };
+        let word = match lang {
+            Lang::Latin => text.to_ascii_lowercase(),
+            _ => text,
+        };
+        (clean && !detector(settings).is_word(&self.keys, lang)).then_some((word, lang))
     }
 
     /// The expansion of the snippet name typed so far, with its variables
@@ -1282,6 +1424,59 @@ mod flow_tests {
         assert!(undo.is_some());
         s.applied();
         assert_eq!(s.take_hint(), None);
+    }
+
+    #[test]
+    fn learns_words_once_the_next_word_starts() {
+        let settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut s = Session::new();
+        let mut typed = Vec::new();
+        for ch in "wm niri hello ".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+            typed.extend(s.take_typed_word());
+        }
+        // `hello` is in the dictionary; `niri` counts once a next word starts.
+        assert_eq!(
+            typed,
+            [
+                ("wm".to_string(), Lang::Latin),
+                ("niri".to_string(), Lang::Latin)
+            ]
+        );
+
+        // Going back into the word means it was not what the user wanted.
+        let mut s = Session::new();
+        for ch in "wm ".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        s.backspace(Lang::Latin, true);
+        s.key('x', Lang::Latin, &settings, &learned);
+        assert_eq!(s.take_typed_word(), None);
+    }
+
+    #[test]
+    fn known_typed_words_act_like_dictionary_words() {
+        let mut words = TypedWords::default();
+        assert!(!words.record("wm", Lang::Latin));
+        assert!(words.record("wm", Lang::Latin));
+        assert_eq!(TypedWords::parse(&words.serialize()), words);
+        let mut settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        settings.user_words = words.known();
+        // 즈 is a rare word alone, so a learned `wm` wins in Hangul mode.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "wm ", Lang::Hangul, &settings);
+        assert_eq!(
+            actions.first().map(|a| a.text.as_str()),
+            Some("wm"),
+            "{actions:?}"
+        );
     }
 
     #[test]

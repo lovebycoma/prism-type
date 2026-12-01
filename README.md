@@ -270,6 +270,12 @@ Conversion runs in the fcitx5 addon and never leaves your machine. Presets use
 the local model unless you route them to a cloud provider. Then only that
 preset's text is sent, directly to that provider. Prism Type collects nothing.
 
+To learn names and terms, Prism Type keeps words in no dictionary that you
+type and keep, with a count, in `~/.local/share/prism-type/typed.tsv`. Never
+from password fields or fields where conversion is off. The profile's
+Auto-conversion → Learned from typing lists them, removes them, or turns this
+off; `prism-type purge` deletes the file.
+
 ## Uninstall
 
 Remove the program, then your data:

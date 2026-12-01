@@ -140,6 +140,9 @@ pub struct Conversion {
     /// Shows `dkssud → 안녕 ↶ 한/영` at the cursor after a conversion.
     pub show_undo_hint: bool,
     pub learn_after_reverts: u32,
+    /// Learns words in no dictionary that you type and keep, such as names,
+    /// and treats them as known words. They stay on this computer.
+    pub learn_typed_words: bool,
     /// Keys or words that are never converted.
     pub never_convert: Vec<String>,
     /// Words with the language they should end up in: `en`, `ko`, or `ja`.
@@ -336,6 +339,7 @@ impl Default for Conversion {
             undo_with_language_key: true,
             show_undo_hint: true,
             learn_after_reverts: 3,
+            learn_typed_words: true,
             never_convert: Vec::new(),
             words: BTreeMap::new(),
             snippets: None,
@@ -753,6 +757,8 @@ impl Config {
                 .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
                 .filter(|(word, _)| !word.is_empty())
                 .collect(),
+            // The addon fills these from the typed words file.
+            user_words: Default::default(),
             snippet_prefix: if profile.snippets.enabled {
                 profile.snippets.prefix.chars().next()
             } else {

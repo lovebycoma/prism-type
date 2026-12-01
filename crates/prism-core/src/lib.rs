@@ -11,4 +11,4 @@ pub mod snippet;
 
 pub use detect::{Detector, Judgement, Lang, Langs};
 pub use layout::{KoreanLayout, LatinLayout, Layouts};
-pub use session::{Action, ActionKind, Learned, Session, Settings};
+pub use session::{Action, ActionKind, Learned, Session, Settings, TypedWords};

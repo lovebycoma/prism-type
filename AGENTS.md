@@ -82,6 +82,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Learned words (`conversion.words`) map a word to a language. They beat the
   dictionaries; a clear previous word in another language beats them, and
   they are held so a clear next word can flip them.
+- Words in no dictionary that the user types and keeps (confirmed when the
+  next word starts) are counted in `typed.tsv` (`TypedWords`); after two they
+  join `Settings::user_words`, which the detector treats as dictionary words.
 - Each language's word lists load on first use (`Lexicon`), and the detector
   only touches languages in `Langs`, so unused languages cost nothing. A test
   checks this.
@@ -161,7 +164,7 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
 `PRISM_GUI_TAB=presets` to pick a page, `PRISM_GUI_SIZE=420x900` to check a narrow
-layout, and a scratch `XDG_CONFIG_HOME`).
+layout, `PRISM_GUI_SCROLL=1200` to scroll down, and a scratch `XDG_CONFIG_HOME`).
 
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own

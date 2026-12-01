@@ -11,7 +11,8 @@ use prism_config::{
     lang_code, lang_from_code, paths, split_route,
 };
 use prism_core::{
-    Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, lexicon::Lexicon, romaji,
+    Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, TypedWords,
+    lexicon::Lexicon, romaji,
 };
 
 use crate::i18n::{t, tf};
@@ -63,6 +64,7 @@ pub struct Settings {
     saved: Config,
     status: String,
     learned: Learned,
+    typed: TypedWords,
     input_methods: Vec<String>,
     selected_preset: usize,
     extra_json: Vec<(String, String)>,
@@ -161,6 +163,9 @@ impl Settings {
         };
         let learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
+        let typed = TypedWords::parse(
+            &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
+        );
         let extra_json = CLOUD_PROVIDERS
             .iter()
             .map(|p| {
@@ -184,6 +189,7 @@ impl Settings {
             config,
             status,
             learned,
+            typed,
             input_methods: prism_config::fcitx_input_methods(),
             selected_preset: 0,
             try_keys: String::new(),
@@ -1421,6 +1427,67 @@ impl Settings {
             lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
         });
 
+        let typed = &mut self.typed;
+        card(ui, Some(t("Learned from typing")), |ui| {
+            row(
+                ui,
+                t("Learn words I type"),
+                Some(t(
+                    "Names and terms in no dictionary, once kept twice. Stored only on this computer.",
+                )),
+                |ui| toggle(ui, &mut c.learn_typed_words),
+            );
+            let words: Vec<(String, Lang, u32)> = typed
+                .sorted()
+                .into_iter()
+                .map(|(w, l, n)| (w.to_string(), l, n))
+                .collect();
+            let known = words
+                .iter()
+                .filter(|(_, _, n)| *n >= TypedWords::KNOWN_AFTER)
+                .count();
+            let mut forget = None;
+            let mut forget_all = false;
+            egui::CollapsingHeader::new(tf("Known words ({})", &known.to_string()))
+                .id_salt("typed-words")
+                .show(ui, |ui| {
+                    if words.is_empty() {
+                        ui.label(RichText::new(t("Nothing learned yet.")).weak());
+                    }
+                    for (word, lang, count) in &words {
+                        ui.horizontal_wrapped(|ui| {
+                            let text = RichText::new(word.as_str());
+                            ui.label(if *count >= TypedWords::KNOWN_AFTER {
+                                text.strong()
+                            } else {
+                                text.weak()
+                            });
+                            ui.label(
+                                RichText::new(format!("{} ×{count}", lang_label(*lang)))
+                                    .weak()
+                                    .small(),
+                            );
+                            if ui.small_button(t("Remove")).clicked() {
+                                forget = Some(word.clone());
+                            }
+                        });
+                    }
+                    if !words.is_empty() && ui.button(t("Forget all")).clicked() {
+                        forget_all = true;
+                    }
+                });
+            if forget.is_some() || forget_all {
+                match forget {
+                    Some(word) => typed.remove(&word),
+                    None => typed.clear(),
+                }
+                let _ = prism_config::write_private(
+                    &paths::typed_words_file(),
+                    typed.serialize().as_bytes(),
+                );
+            }
+        });
+
         let profile = self.config.profiles[self.profile].clone();
         card(ui, Some(t("Try it")), |ui| {
             ui.label(
@@ -1435,8 +1502,10 @@ impl Settings {
                     korean: prism_config::fcitx_hangul_layout(),
                 };
                 let layouts = Config::core_settings(detected, Langs::NONE, &profile).layouts;
-                let detector =
-                    Detector::new(Lexicon::global(), layouts).with_langs(Langs::of(&Lang::ALL));
+                let known = self.typed.known();
+                let detector = Detector::new(Lexicon::global(), layouts)
+                    .with_langs(Langs::of(&Lang::ALL))
+                    .with_user_words(&known);
                 let out: Vec<String> = self
                     .try_keys
                     .split_whitespace()
@@ -1598,6 +1667,7 @@ impl Settings {
                 self.config = Config::default();
                 self.saved = self.config.clone();
                 self.learned = Learned::default();
+                self.typed = TypedWords::default();
                 self.profile = 0;
                 self.purge_confirm = false;
             }
@@ -1849,26 +1919,33 @@ impl eframe::App for Settings {
                     .inner_margin(margin),
             )
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width().min(880.0));
-                        match self.page {
-                            Page::General => self.general_page(ui),
-                            Page::Profile(part) => {
-                                self.profile_header(ui, narrow);
-                                match part {
-                                    Part::Overview => self.overview_page(ui),
-                                    Part::Presets => self.presets_page(ui),
-                                    Part::Models => self.models_page(ui),
-                                    Part::Conversion => self.conversion_page(ui),
-                                    Part::Snippets => self.snippets_page(ui),
-                                }
+                let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                // Screenshots of the lower part of long pages.
+                if cfg!(feature = "screenshot")
+                    && let Some(offset) = std::env::var("PRISM_GUI_SCROLL")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                {
+                    scroll = scroll.vertical_scroll_offset(offset);
+                }
+                scroll.show(ui, |ui| {
+                    ui.set_max_width(ui.available_width().min(880.0));
+                    match self.page {
+                        Page::General => self.general_page(ui),
+                        Page::Profile(part) => {
+                            self.profile_header(ui, narrow);
+                            match part {
+                                Part::Overview => self.overview_page(ui),
+                                Part::Presets => self.presets_page(ui),
+                                Part::Models => self.models_page(ui),
+                                Part::Conversion => self.conversion_page(ui),
+                                Part::Snippets => self.snippets_page(ui),
                             }
-                            Page::Apps => self.apps_page(ui),
-                            Page::About => self.about_page(ui),
                         }
-                    });
+                        Page::Apps => self.apps_page(ui),
+                        Page::About => self.about_page(ui),
+                    }
+                });
             });
     }
 }

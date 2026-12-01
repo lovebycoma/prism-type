@@ -16,7 +16,7 @@ use std::time::SystemTime;
 
 use prism_config::{Config, paths};
 use prism_core::{
-    Action, ActionKind, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings,
+    Action, ActionKind, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, TypedWords,
 };
 
 pub struct PrismEngine {
@@ -31,6 +31,7 @@ pub struct PrismEngine {
     /// The profile of the program that sent the last key.
     current: usize,
     learned: Learned,
+    typed: TypedWords,
     paused: bool,
     /// (action, keys): `toggle_conversion`, `palette`, or `preset:NAME`.
     hotkeys: Vec<Hotkey>,
@@ -136,8 +137,13 @@ fn hangul_conf() -> PathBuf {
     base.join("fcitx5/conf/hangul.conf")
 }
 
-fn watched_files() -> [PathBuf; 3] {
-    [paths::config_file(), paths::learned_file(), hangul_conf()]
+fn watched_files() -> [PathBuf; 4] {
+    [
+        paths::config_file(),
+        paths::learned_file(),
+        paths::typed_words_file(),
+        hangul_conf(),
+    ]
 }
 
 fn stamps() -> Vec<Option<SystemTime>> {
@@ -160,6 +166,7 @@ impl PrismEngine {
             skip_masks: Vec::new(),
             current: 0,
             learned: Learned::default(),
+            typed: TypedWords::default(),
             paused: false,
             hotkeys: Vec::new(),
             ai: Arc::new(AiQueue {
@@ -184,6 +191,9 @@ impl PrismEngine {
         self.config = Config::load_or_default();
         self.learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
+        self.typed = TypedWords::parse(
+            &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
+        );
         self.apps = prism_config::AppMatcher::new(&self.config.apps);
         self.last_program = None;
         let c = &self.config;
@@ -223,6 +233,7 @@ impl PrismEngine {
             latin: self.latin,
             korean: prism_config::fcitx_hangul_layout(),
         };
+        let known = self.typed.known();
         self.profiles = self
             .config
             .profiles
@@ -230,6 +241,9 @@ impl PrismEngine {
             .map(|p| {
                 let mut s = Config::core_settings(detected, self.langs, p);
                 s.enabled &= !self.paused;
+                if p.conversion.learn_typed_words {
+                    s.user_words = known.clone();
+                }
                 s
             })
             .collect();
@@ -249,6 +263,32 @@ impl PrismEngine {
             self.profiles.push(Settings::default());
         }
         self.current = self.current.min(self.profiles.len() - 1);
+    }
+
+    /// Counts a word typed and kept; once it is known, every profile that
+    /// learns words treats it as a dictionary word.
+    fn record_typed(&mut self, word: &str, lang: Lang) {
+        let learns = |c: &Config, i: usize| {
+            c.profiles
+                .get(i)
+                .is_some_and(|p| p.conversion.learn_typed_words)
+        };
+        if !learns(&self.config, self.current) {
+            return;
+        }
+        if self.typed.record(word, lang) {
+            for (i, s) in self.profiles.iter_mut().enumerate() {
+                if learns(&self.config, i) {
+                    s.user_words.insert(word.to_string(), lang);
+                }
+            }
+        }
+        let _ = prism_config::write_private(
+            &paths::typed_words_file(),
+            self.typed.serialize().as_bytes(),
+        );
+        // Our own write is no reason to reload.
+        self.stamps = stamps();
     }
 
     fn save_learned(&self) {
@@ -736,7 +776,7 @@ pub unsafe extern "C" fn prism_session_key(
     out: *mut PrismAction,
 ) {
     // SAFETY: valid pointers from the addon.
-    let (e, s) = unsafe { (&*engine, &mut *session) };
+    let (e, s) = unsafe { (&mut *engine, &mut *session) };
     let action = guard(None, || {
         let ch = char::from_u32(physical)?;
         let action = s
@@ -754,6 +794,9 @@ pub unsafe extern "C" fn prism_session_key(
                 action.delete,
                 action.expect
             ));
+        }
+        if let Some((word, lang)) = s.session.take_typed_word() {
+            e.record_typed(&word, lang);
         }
         Some(action)
     });
