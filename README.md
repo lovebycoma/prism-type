@@ -190,6 +190,13 @@ profile's Auto-conversion → Learned words with the language it should end up i
 words around it still count: after a clearly Korean word, Korean wins, and a
 clearly English next word flips it back.
 
+### Fields
+
+Apps tell fcitx5 what a field is for. Auto-conversion stays off in email and
+number fields (phone numbers, dates, and times too) by default; the profile's
+Auto-conversion → Fields also covers web addresses, terminals, and names.
+Password fields are always left alone.
+
 ### Snippets
 
 Type the prefix and a name, then Space or Enter: `;sig` becomes your

@@ -438,6 +438,7 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     const auto lang = static_cast<uint32_t>(mode);
+    prism_session_set_field(engine_, state->session, ic->capabilityFlags().toInteger());
 
     if (isLanguageKey(key)) {
         PrismAction action{};

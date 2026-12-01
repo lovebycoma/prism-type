@@ -171,6 +171,19 @@ const KO: &[(&str, &str)] = &[
         r#"변환 직후 한/영 키나 fcitx5 전환 키"#,
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
+    (r#"Fields"#, r#"입력란"#),
+    (
+        r#"Turn conversion off in these fields. Apps say what a field is for; snippets still work."#,
+        r#"이런 입력란에서는 변환하지 않습니다. 입력란 종류는 앱이 알려 주며, 스니펫은 그대로 동작합니다."#,
+    ),
+    (r#"Email addresses"#, r#"이메일 주소"#),
+    (
+        r#"Numbers, phone numbers, dates, and times"#,
+        r#"숫자, 전화번호, 날짜, 시간"#,
+    ),
+    (r#"Web addresses"#, r#"웹 주소"#),
+    (r#"Terminals"#, r#"터미널"#),
+    (r#"Names"#, r#"이름"#),
     (
         r#"Short names that expand to saved text"#,
         r#"짧은 이름을 저장한 글로 펼치기"#,

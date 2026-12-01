@@ -75,6 +75,9 @@ bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);
+/* The focused field's fcitx5 capability flags; some field types turn
+   conversion off. Call after prism_engine_active. */
+void prism_session_set_field(PrismEngine *engine, PrismSession *session, uint64_t caps);
 void prism_session_mode_switched(PrismSession *session);
 void prism_session_committed(PrismSession *session, const char *text);
 void prism_session_backspace(PrismSession *session, uint32_t lang, bool preedit_empty);
