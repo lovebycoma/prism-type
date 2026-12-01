@@ -148,10 +148,10 @@ settings (fcitx5-configtool → Addons → Prism Type).
 ### Profiles and apps
 
 Everything Prism Type does lives in a profile: whether auto-conversion and
-the writing assistant run, the profile's presets and models, and all
-auto-conversion settings (layouts, learned words, snippets). In the settings
+the writing assistant run, the profile's presets, models, and snippets, and
+all auto-conversion settings (layouts, learned words). In the settings
 window, pick a profile in the sidebar; it opens into Features, Presets,
-Models, and Auto-conversion. The default profile (★) applies everywhere;
+Models, Auto-conversion, and Snippets. The default profile (★) applies everywhere;
 Settings → Apps gives matching programs another profile or turns Prism Type
 off there. API keys and downloaded models are shared by all profiles.
 Program patterns are regular expressions over the name fcitx5 reports:
@@ -189,6 +189,27 @@ profile's Auto-conversion → Learned words with the language it should end up i
 `뜸` → Korean or `github` → English. It wins over the dictionaries, but the
 words around it still count: after a clearly Korean word, Korean wins, and a
 clearly English next word flips it back.
+
+### Snippets
+
+Type the prefix and a name, then Space or Enter: `;sig` becomes your
+signature. Add snippets under the profile's Snippets page. Names work in
+either input mode (`;서명` too), text can span lines, and snippets work even
+with auto-conversion off. Right after a snippet, the language key undoes it.
+
+Snippet text can hold the date and time: `{date}` (2024-03-05), `{time}`
+(14:07), or a format such as `{date:yyyy mm dd}` or `{time:오전/오후 h:mm}`.
+Formats use spreadsheet letters: `yyyy`, `M`/`MM`, `d`/`dd`, `H`/`HH`,
+`h`/`hh`, `m`/`mm` (minutes after an hour, otherwise the month), `s`/`ss`,
+`AM/PM`, `ddd`/`dddd` (Tue, Tuesday), and `aaa`/`aaaa` (화, 화요일).
+
+```toml
+[profiles.snippets]
+prefix = ";"
+[profiles.snippets.items]
+sig = "Best regards,\nMingyu"
+today = "{date:yyyy.m.d (aaa)}"
+```
 
 ### Presets
 

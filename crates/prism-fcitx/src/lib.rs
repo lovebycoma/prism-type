@@ -314,7 +314,8 @@ pub unsafe extern "C" fn prism_engine_active(
     guard(false, || match e.profile_index(program) {
         Some(i) if i < e.profiles.len() => {
             e.current = i;
-            e.profiles[i].enabled
+            // Snippets work without conversion.
+            e.profiles[i].enabled || e.profiles[i].snippet_prefix.is_some()
         }
         _ => false,
     })

@@ -25,13 +25,15 @@ enum Part {
     Presets,
     Models,
     Conversion,
+    Snippets,
 }
 
-const PARTS: [(Part, &str); 4] = [
+const PARTS: [(Part, &str); 5] = [
     (Part::Overview, "Features"),
     (Part::Presets, "Presets"),
     (Part::Models, "Models"),
     (Part::Conversion, "Auto-conversion"),
+    (Part::Snippets, "Snippets"),
 ];
 
 #[derive(PartialEq, Clone, Copy)]
@@ -102,6 +104,7 @@ fn initial_page() -> Page {
         "presets" => Page::Profile(Part::Presets),
         "models" => Page::Profile(Part::Models),
         "conversion" | "auto" => Page::Profile(Part::Conversion),
+        "snippets" => Page::Profile(Part::Snippets),
         "apps" => Page::Apps,
         "about" => Page::About,
         _ => Page::General,
@@ -522,6 +525,13 @@ impl Settings {
                     t("Auto-conversion"),
                     Some(t("Fix words typed in the wrong input mode")),
                     |ui| toggle(ui, &mut p.conversion.enabled),
+                );
+                divider(ui);
+                row(
+                    ui,
+                    t("Snippets"),
+                    Some(t("Short names that expand to saved text")),
+                    |ui| toggle(ui, &mut p.snippets.enabled),
                 );
             });
             card(ui, None, |ui| {
@@ -1087,6 +1097,131 @@ impl Settings {
         });
     }
 
+    fn snippets_page(&mut self, ui: &mut egui::Ui) {
+        let now = prism_config::local_time();
+        let s = &mut self.config.profiles[self.profile].snippets;
+        card(ui, None, |ui| {
+            row(
+                ui,
+                t("Expand snippets"),
+                Some(&tf("Type {}name, then Space or Enter", &s.prefix)),
+                |ui| toggle(ui, &mut s.enabled),
+            );
+            divider(ui);
+            row(
+                ui,
+                t("Prefix"),
+                Some(t("One character typed before the name")),
+                |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(30.0));
+                },
+            );
+        });
+        let prefix = s
+            .prefix
+            .chars()
+            .next()
+            .map(String::from)
+            .unwrap_or_default();
+        let preview = |ui: &mut egui::Ui, text: &str| {
+            if text.contains('{') {
+                let filled = prism_core::snippet::render(text, &now);
+                ui.label(RichText::new(format!("→ {filled}")).weak().small());
+            }
+        };
+        card(ui, Some(t("Your snippets")), |ui| {
+            if s.items.is_empty() {
+                ui.label(RichText::new(t("No snippets yet.")).weak());
+            }
+            let mut remove = None;
+            for (i, (name, text)) in s.items.iter_mut().enumerate() {
+                if i > 0 {
+                    divider(ui);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{prefix}{name}"))
+                            .monospace()
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(t("Remove")).clicked() {
+                            remove = Some(name.clone());
+                        }
+                    });
+                });
+                ui.add(
+                    egui::TextEdit::multiline(text)
+                        .desired_rows(1)
+                        .desired_width(f32::INFINITY),
+                );
+                preview(ui, text);
+            }
+            if let Some(name) = remove {
+                s.items.remove(&name);
+            }
+        });
+        let (new_name, new_text) = &mut self.new_snippet;
+        card(ui, Some(t("Add a snippet")), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(new_name)
+                    .hint_text(t("name, such as sig"))
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add(
+                egui::TextEdit::multiline(new_text)
+                    .hint_text(t("Text to insert"))
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY),
+            );
+            preview(ui, new_text);
+            let name: String = new_name.chars().filter(|c| !c.is_whitespace()).collect();
+            let name = name.trim_start_matches(prefix.as_str()).to_string();
+            let taken = s.items.contains_key(&name);
+            if taken {
+                ui.label(
+                    RichText::new(t("A snippet with this name exists."))
+                        .color(theme::error(ui))
+                        .small(),
+                );
+            }
+            if ui
+                .add_enabled(!name.is_empty() && !taken, egui::Button::new(t("Add")))
+                .clicked()
+            {
+                s.items.insert(name, std::mem::take(new_text));
+                new_name.clear();
+            }
+        });
+        card(ui, Some(t("Date and time")), |ui| {
+            ui.label(RichText::new(t("Put these in a snippet's text:")).weak());
+            for example in [
+                "{date}",
+                "{time}",
+                "{date:yyyy mm dd}",
+                "{date:yyyy.m.d (aaa)}",
+                "{time:오전/오후 h:mm}",
+                "{date:dddd, MMMM d}",
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(example).monospace());
+                    ui.label(format!("→ {}", prism_core::snippet::render(example, &now)));
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(t(
+                    "yyyy year · M or MM month · d or dd day · H or HH hour · h or hh 12-hour \
+                     hour · m or mm minutes after an hour, otherwise the month · s or ss \
+                     seconds · AM/PM · 오전/오후 · ddd or dddd weekday · aaa or aaaa 요일. \
+                     Text in 'single quotes' stays as written.",
+                ))
+                .weak()
+                .small(),
+            );
+        });
+    }
+
     fn conversion_page(&mut self, ui: &mut egui::Ui) {
         let p = &mut self.config.profiles[self.profile];
         if !p.conversion.enabled {
@@ -1251,49 +1386,6 @@ impl Settings {
             ui.add_space(4.0);
             ui.label(t("Never convert these words"));
             lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
-        });
-
-        let s = &mut c.snippets;
-        card(ui, Some(t("Snippets")), |ui| {
-            row(
-                ui,
-                t("Expand snippets"),
-                Some(&tf("Type {}name then space", &s.prefix)),
-                |ui| toggle(ui, &mut s.enabled),
-            );
-            divider(ui);
-            row(ui, t("Prefix"), None, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(30.0));
-            });
-            divider(ui);
-            let mut remove = None;
-            let prefix = s.prefix.clone();
-            for (name, text) in s.items.iter_mut() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{prefix}{name}")).monospace());
-                    ui.text_edit_singleline(text);
-                    if ui.small_button(t("Remove")).clicked() {
-                        remove = Some(name.clone());
-                    }
-                });
-            }
-            if let Some(name) = remove {
-                s.items.remove(&name);
-            }
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_snippet.0)
-                        .hint_text(t("name"))
-                        .desired_width(90.0),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_snippet.1).hint_text(t("expansion")),
-                );
-                if ui.button(t("Add")).clicked() && !self.new_snippet.0.trim().is_empty() {
-                    let (name, text) = std::mem::take(&mut self.new_snippet);
-                    s.items.insert(name.trim().to_string(), text);
-                }
-            });
         });
 
         let profile = self.config.profiles[self.profile].clone();
@@ -1737,6 +1829,7 @@ impl eframe::App for Settings {
                                     Part::Presets => self.presets_page(ui),
                                     Part::Models => self.models_page(ui),
                                     Part::Conversion => self.conversion_page(ui),
+                                    Part::Snippets => self.snippets_page(ui),
                                 }
                             }
                             Page::Apps => self.apps_page(ui),

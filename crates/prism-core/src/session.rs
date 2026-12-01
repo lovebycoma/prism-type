@@ -7,6 +7,7 @@ use crate::detect::{Detector, Judgement, Lang, Langs};
 use crate::layout::Layouts;
 use crate::lexicon::Lexicon;
 use crate::romaji;
+use crate::snippet::{self, LocalTime};
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -22,8 +23,13 @@ pub struct Settings {
     pub never_convert: HashSet<String>,
     /// Words with the language they should end up in, written in that language.
     pub words: HashMap<String, Lang>,
+    /// Starts a snippet name; `None` turns snippets off. Snippets work even
+    /// when conversion is off.
     pub snippet_prefix: Option<char>,
+    /// Snippet names, typed in either mode, and their text with variables.
     pub snippets: HashMap<String, String>,
+    /// The time snippet variables use.
+    pub clock: fn() -> LocalTime,
 }
 
 impl Default for Settings {
@@ -41,6 +47,7 @@ impl Default for Settings {
             words: HashMap::new(),
             snippet_prefix: Some(';'),
             snippets: HashMap::new(),
+            clock: LocalTime::utc_now,
         }
     }
 }
@@ -193,6 +200,8 @@ pub struct Session {
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
     held: Option<Held>,
+    /// The field asks for no conversion, such as an email address field.
+    conversion_off: bool,
     /// Language of the previous word, when it was clear.
     prev_lang: Option<Lang>,
     last: Option<LastConversion>,
@@ -291,6 +300,18 @@ impl Session {
         self.pending = None;
     }
 
+    /// Turns conversion off for the focused field. Snippets still expand.
+    pub fn set_conversion_off(&mut self, off: bool) {
+        if off != self.conversion_off {
+            self.reset();
+            self.conversion_off = off;
+        }
+    }
+
+    fn converting(&self, settings: &Settings) -> bool {
+        settings.enabled && !self.conversion_off
+    }
+
     /// Keeps the first `chars` of the visible text, after the frontend
     /// committed text that stays part of the word.
     pub fn set_on_screen(&mut self, chars: usize) {
@@ -365,7 +386,7 @@ impl Session {
         learned: &Learned,
     ) -> Action {
         self.pending = None;
-        if !settings.enabled {
+        if !self.converting(settings) && settings.snippet_prefix.is_none() {
             self.reset();
             return Action::none();
         }
@@ -387,7 +408,12 @@ impl Session {
             }
             return Action::none();
         }
-        if self.keys.is_empty() && !self.code && settings.snippet_prefix == Some(ch) {
+        // A romaji engine would compose the prefix and name itself.
+        if self.keys.is_empty()
+            && !self.code
+            && lang != Lang::Kana
+            && settings.snippet_prefix == Some(ch)
+        {
             self.last = None;
             self.start_lang = Some(lang);
             self.snippet = true;
@@ -419,7 +445,8 @@ impl Session {
         }
         let mut candidate = self.keys.clone();
         candidate.push(ch);
-        let blocked = self.dirty || self.code || self.locked || self.snippet;
+        let blocked =
+            self.dirty || self.code || self.locked || self.snippet || !self.converting(settings);
         if settings.midword && !blocked && candidate.len() >= settings.midword_min_keys {
             let learned_here = settings
                 .words
@@ -435,6 +462,7 @@ impl Session {
         // A Korean particle after an English word switches as soon as it is
         // complete, even after the word already switched to English.
         if settings.midword
+            && self.converting(settings)
             && lang == Lang::Latin
             && self.stem == 0
             && !(self.dirty || self.code || self.snippet)
@@ -564,6 +592,7 @@ impl Session {
         // Space converts and Enter commits; other keys join the preedit.
         let composing = lang == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
         let convertible = !self.keys.is_empty()
+            && (self.snippet || self.converting(settings))
             && !self.dirty
             && !self.code
             && !self.locked
@@ -572,10 +601,7 @@ impl Session {
         let mut judgement = if !convertible {
             None
         } else if self.snippet {
-            settings
-                .snippets
-                .get(&settings.layouts.latin.text(&self.keys))
-                .map(|text| (text.clone(), lang))
+            self.snippet_text(settings).map(|text| (text, lang))
         } else if let Some(target) = self.user_word(settings) {
             user = Some(target);
             (target != lang).then(|| (self.text_in(target, settings), target))
@@ -603,7 +629,11 @@ impl Session {
         }
         let attached = CODE_PUNCTUATION.contains(ch);
         // A word converted mid-word is locked but can still decide the held word.
-        let fixable = !self.keys.is_empty() && !self.dirty && !self.code && !self.snippet;
+        let fixable = !self.keys.is_empty()
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && self.converting(settings);
         if fixable
             && (ch != '\n' || settings.convert_on_enter)
             && let Some(action) = self.fix_held(ch, lang, judgement.as_ref(), settings)
@@ -651,7 +681,7 @@ impl Session {
             format!(
                 "{}{}",
                 settings.snippet_prefix.unwrap_or_default(),
-                settings.layouts.latin.text(&self.keys)
+                settings.layouts.text(&self.keys, lang)
             )
         } else {
             settings.layouts.text(&self.keys, lang)
@@ -672,7 +702,7 @@ impl Session {
         self.attached = attached;
         self.kana_composing = target == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
         Action {
-            kind: if target == Lang::Kana {
+            kind: if target == Lang::Kana && !self.snippet {
                 ActionKind::Replay
             } else {
                 ActionKind::Commit
@@ -684,6 +714,17 @@ impl Session {
             on_screen_after: None,
             expect: self.screen.clone(),
         }
+    }
+
+    /// The expansion of the snippet name typed so far, with its variables
+    /// filled. Names match as typed in Latin or Hangul mode.
+    fn snippet_text(&self, settings: &Settings) -> Option<String> {
+        let l = settings.layouts;
+        let template = settings
+            .snippets
+            .get(&l.latin.text(&self.keys))
+            .or_else(|| settings.snippets.get(&l.korean.compose(&self.keys).text))?;
+        Some(snippet::render(template, &(settings.clock)()))
     }
 
     /// The language a learned word asks for, unless the previous word clearly
@@ -1044,6 +1085,54 @@ mod tests {
             .insert("sig".into(), "Best regards".into());
         f.type_latin(";sig ");
         assert_eq!(f.text, "Best regards ");
+    }
+
+    #[test]
+    fn snippets_fill_variables_and_work_without_conversion() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings.enabled = false;
+        f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
+        f.settings
+            .snippets
+            .insert("today".into(), "{date:yyyy mm dd}".into());
+        f.type_latin(";today dkssud ");
+        assert_eq!(f.text, "2024 03 05 dkssud ");
+    }
+
+    #[test]
+    fn snippet_names_can_be_korean() {
+        let mut s = Session::new();
+        let mut settings = Settings::default();
+        settings
+            .snippets
+            .insert("서명".into(), "Best regards".into());
+        let learned = Learned::default();
+        let mut last = None;
+        for ch in ";tjaud ".chars() {
+            let a = s.key(ch, Lang::Hangul, &settings, &learned);
+            if a.kind != ActionKind::None {
+                last = Some(a);
+                s.applied();
+            }
+        }
+        let a = last.expect("expansion");
+        assert_eq!(
+            (a.kind, a.text.as_str()),
+            (ActionKind::Commit, "Best regards")
+        );
+        let undo = s.undo(&settings).expect("undo");
+        assert_eq!(undo.text, ";서명 ");
+    }
+
+    #[test]
+    fn conversion_off_fields_still_expand_snippets() {
+        let mut f = Field::new(Lang::Latin);
+        f.session.set_conversion_off(true);
+        f.settings
+            .snippets
+            .insert("sig".into(), "Best regards".into());
+        f.type_latin("dkssud ;sig ");
+        assert_eq!(f.text, "dkssud Best regards ");
     }
 
     #[test]

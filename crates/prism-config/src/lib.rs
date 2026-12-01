@@ -41,6 +41,8 @@ pub struct Profile {
     pub assistant: Assistant,
     /// Writing presets: a prompt template, how to show the result, and a hotkey.
     pub presets: Vec<Preset>,
+    /// Short names that expand to text, with or without auto-conversion.
+    pub snippets: Snippets,
 }
 
 impl Default for Profile {
@@ -50,6 +52,7 @@ impl Default for Profile {
             conversion: Conversion::default(),
             assistant: Assistant::default(),
             presets: default_presets(),
+            snippets: Snippets::default(),
         }
     }
 }
@@ -134,14 +137,19 @@ pub struct Conversion {
     /// Words with the language they should end up in: `en`, `ko`, or `ja`.
     /// They win over the dictionaries, but not over clear context.
     pub words: BTreeMap<String, String>,
-    pub snippets: Snippets,
+    /// Where snippets lived before they moved to the profile; read only.
+    #[serde(skip_serializing)]
+    pub snippets: Option<Snippets>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Snippets {
     pub enabled: bool,
+    /// Typed before a name, such as `;` in `;sig`.
     pub prefix: String,
+    /// Names and their text. Text can hold `{date}`, `{time}`, and
+    /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`).
     pub items: BTreeMap<String, String>,
 }
 
@@ -320,7 +328,7 @@ impl Default for Conversion {
             learn_after_reverts: 3,
             never_convert: Vec::new(),
             words: BTreeMap::new(),
-            snippets: Snippets::default(),
+            snippets: None,
         }
     }
 }
@@ -677,10 +685,23 @@ impl Config {
 
     pub fn load_from(path: &Path) -> Result<Config, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+
+    /// Parses config text, moving settings from older layouts.
+    pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
+        let mut config: Config = toml::from_str(text)?;
+        for p in &mut config.profiles {
+            if let Some(old) = p.conversion.snippets.take()
+                && p.snippets == Snippets::default()
+            {
+                p.snippets = old;
+            }
+        }
+        Ok(config)
     }
 
     /// Loads the config, falling back to defaults on errors.
@@ -722,16 +743,40 @@ impl Config {
                 .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
                 .filter(|(word, _)| !word.is_empty())
                 .collect(),
-            snippet_prefix: if c.snippets.enabled {
-                c.snippets.prefix.chars().next()
+            snippet_prefix: if profile.snippets.enabled {
+                profile.snippets.prefix.chars().next()
             } else {
                 None
             },
-            snippets: if c.snippets.enabled {
-                c.snippets.items.clone().into_iter().collect()
-            } else {
-                Default::default()
-            },
+            snippets: profile
+                .snippets
+                .items
+                .iter()
+                .map(|(name, text)| (name.trim().to_string(), text.clone()))
+                .collect(),
+            clock: local_time,
+        }
+    }
+}
+
+/// The current time in the user's time zone, for snippet variables.
+pub fn local_time() -> prism_core::snippet::LocalTime {
+    use prism_core::snippet::LocalTime;
+    // SAFETY: time(NULL) and localtime_r with valid pointers to locals.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return LocalTime::utc_now();
+        }
+        LocalTime {
+            year: tm.tm_year + 1900,
+            month: (tm.tm_mon + 1) as u32,
+            day: tm.tm_mday as u32,
+            hour: tm.tm_hour as u32,
+            minute: tm.tm_min as u32,
+            second: tm.tm_sec as u32,
+            weekday: tm.tm_wday as u32,
         }
     }
 }
@@ -828,6 +873,23 @@ mod tests {
         let text = toml::to_string_pretty(&config).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(config, back);
+    }
+
+    #[test]
+    fn moves_snippets_out_of_conversion() {
+        let config = Config::parse(
+            "[[profiles]]\nname = \"A\"\n[profiles.conversion.snippets]\nprefix = \"/\"\n\
+             [profiles.conversion.snippets.items]\nsig = \"Best\"\n",
+        )
+        .unwrap();
+        let p = &config.profiles[0];
+        assert_eq!(p.snippets.prefix, "/");
+        assert_eq!(
+            p.snippets.items.get("sig").map(String::as_str),
+            Some("Best")
+        );
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("conversion.snippets"), "{text}");
     }
 
     #[test]

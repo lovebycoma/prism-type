@@ -126,7 +126,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Hotkey strings are normalized like fcitx5 key events (`Control+g` →
   `Control+G`) before matching.
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
-  `conversion`, `assistant`, and its own `presets`). Only the master switch, UI
+  `conversion`, `assistant`, `snippets`, and its own `presets`). Only the master switch, UI
   language, default `profile`, `idle_exit_minutes`, `providers` (API keys,
   local models), and `[[apps]]` are global. App rules (regular expressions over
   the program name) pick a profile or `off`. `prism_engine_select(program)`

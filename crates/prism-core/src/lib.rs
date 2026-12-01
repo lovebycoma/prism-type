@@ -7,6 +7,7 @@ mod layout_tables;
 pub mod lexicon;
 pub mod romaji;
 pub mod session;
+pub mod snippet;
 
 pub use detect::{Detector, Judgement, Lang, Langs};
 pub use layout::{KoreanLayout, LatinLayout, Layouts};

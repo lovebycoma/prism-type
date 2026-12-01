@@ -76,7 +76,9 @@ today; unchecked items are planned or open.
 ### Tools
 - [x] Text converter for text typed in the wrong mode (`prism-type convert`)
 - [x] Try-it box in settings
-- [x] Snippets (`;name` + space expands)
+- [x] Snippets (`;name` + space expands), on their own page, independent of auto-conversion
+- [x] Snippet names in either mode (`;서명`) and multi-line text
+- [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [ ] Hanja and symbol input: provided by fcitx5-hangul, nothing to add
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 
