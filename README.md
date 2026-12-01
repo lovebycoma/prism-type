@@ -115,6 +115,9 @@ format** off under Settings → Models for a model that rejects it.
 | Ctrl+Alt+W | Pause or resume auto-conversion |
 | 한/영 or the language key right after a conversion | Undo it (3 undos teach Prism Type to leave the word alone) |
 
+After each conversion, a brief note at the cursor shows what changed, such
+as `dkssud → 안녕 ↶ 한/영`, until the next key.
+
 Hotkeys act on the selection, or on the current line when nothing is
 selected. The palette, progress, and result appear in the input method's
 candidate window next to the cursor, the same box that shows Hanja or kanji

@@ -137,6 +137,8 @@ pub struct Conversion {
     /// `email`, `number` (also phone, date, time), `url`, `terminal`, `name`.
     pub skip_fields: Vec<String>,
     pub undo_with_language_key: bool,
+    /// Shows `dkssud → 안녕 ↶ 한/영` at the cursor after a conversion.
+    pub show_undo_hint: bool,
     pub learn_after_reverts: u32,
     /// Keys or words that are never converted.
     pub never_convert: Vec<String>,
@@ -332,6 +334,7 @@ impl Default for Conversion {
             protect_code: true,
             skip_fields: vec!["email".into(), "number".into()],
             undo_with_language_key: true,
+            show_undo_hint: true,
             learn_after_reverts: 3,
             never_convert: Vec::new(),
             words: BTreeMap::new(),

@@ -172,6 +172,11 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
     (r#"Fields"#, r#"입력란"#),
+    (r#"Show what changed"#, r#"바뀐 내용 보여 주기"#),
+    (
+        r#"A brief note at the cursor after each conversion"#,
+        r#"변환할 때마다 커서 옆에 잠깐 표시"#,
+    ),
     (
         r#"Turn conversion off in these fields. Apps say what a field is for; snippets still work."#,
         r#"이런 입력란에서는 변환하지 않습니다. 입력란 종류는 앱이 알려 주며, 스니펫은 그대로 동작합니다."#,
