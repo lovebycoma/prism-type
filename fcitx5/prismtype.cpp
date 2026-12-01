@@ -4,6 +4,7 @@
 #include "prismtype.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <optional>
 
 #include <clipboard_public.h>
@@ -149,21 +150,23 @@ PrismType::PrismType(Instance *instance)
             prism_session_committed(state->session, commit.text().c_str());
         }));
 
-    auto resetOn = [this](EventType type) {
+    auto resetOn = [this](EventType type, std::string name) {
         handlers_.emplace_back(instance_->watchEvent(
-            type, EventWatcherPhase::PreInputMethod, [this](Event &event) {
+            type, EventWatcherPhase::PreInputMethod, [this, name](Event &event) {
                 if (switching_) {
+                    debugLog("ignored " + name + " during our switch");
                     return;
                 }
                 auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+                debugLog("reset: " + name);
                 prism_session_reset(ic->propertyFor(&factory_)->session);
                 if (inline_.stage != InlineRun::Stage::Hidden && inline_.ic.get() == ic) {
                     closeInline();
                 }
             }));
     };
-    resetOn(EventType::InputContextFocusOut);
-    resetOn(EventType::InputContextReset);
+    resetOn(EventType::InputContextFocusOut, "focus out");
+    resetOn(EventType::InputContextReset, "client reset");
 
     // A report with the same text but another cursor position means the user
     // moved the cursor; typing and our own edits change the text. This holds
@@ -185,8 +188,13 @@ PrismType::PrismType(Instance *instance)
                 debugLog("reset: the cursor moved");
             }
             if (prism_engine_debug(engine_)) {
+                const auto &text = surrounding.text();
+                const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+                const auto end = utf8::nextNChar(text.begin(), cursor);
+                const auto start = utf8::nextNChar(text.begin(), cursor - std::min<size_t>(cursor, 16));
                 debugLog("surrounding cursor=" + std::to_string(surrounding.cursor()) +
-                         " length=" + std::to_string(utf8::length(surrounding.text())));
+                         " length=" + std::to_string(utf8::length(text)) + " before=\"" +
+                         std::string(start, end) + "\"");
             }
             state->lastText = surrounding.text();
             state->lastCursor = surrounding.cursor();
@@ -196,6 +204,7 @@ PrismType::PrismType(Instance *instance)
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextFocusIn, EventWatcherPhase::PreInputMethod, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            debugLog("reset: focus in, program=\"" + ic->program() + "\"");
             prism_session_reset(ic->propertyFor(&factory_)->session);
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
@@ -227,6 +236,7 @@ PrismType::PrismType(Instance *instance)
                 return;
             }
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            debugLog("manual input method switch");
             prism_session_mode_switched(ic->propertyFor(&factory_)->session);
         }));
 
@@ -434,23 +444,36 @@ void PrismType::onKey(KeyEvent &event) {
     }
     const int mode = modeOf(ic);
     if (mode == kInactive) {
+        debugLog("inactive: program=\"" + ic->program() + "\" im=" +
+                 instance_->currentInputMethod());
         prism_session_reset(state->session);
         return;
     }
     const auto lang = static_cast<uint32_t>(mode);
-    prism_session_set_field(engine_, state->session, ic->capabilityFlags().toInteger());
+    const uint64_t caps = ic->capabilityFlags().toInteger();
+    if (caps != state->loggedCaps) {
+        state->loggedCaps = caps;
+        char hex[32];
+        snprintf(hex, sizeof hex, "%llx", static_cast<unsigned long long>(caps));
+        debugLog(std::string("field flags=") + hex + " program=\"" + ic->program() + "\"");
+    }
+    prism_session_set_field(engine_, state->session, caps);
 
     if (isLanguageKey(key)) {
         PrismAction action{};
         if (prism_engine_undo_enabled(engine_) &&
             prism_session_undo(engine_, state->session, &action)) {
+            debugLog("language key: undo");
             apply(ic, state, action);
             event.filterAndAccept();
+        } else {
+            debugLog("language key: nothing to undo");
         }
         return;
     }
     if (key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super,
                                        KeyState::Hyper})) {
+        debugLog("reset: shortcut " + key.toString());
         prism_session_reset(state->session);
         return;
     }
@@ -460,6 +483,7 @@ void PrismType::onKey(KeyEvent &event) {
     }
     const uint32_t physical = physicalChar(event.rawKey(), key);
     if (physical == 0) {
+        debugLog("reset: key " + key.toString() + " code=" + std::to_string(event.rawKey().code()));
         prism_session_reset(state->session);
         return;
     }
@@ -493,6 +517,8 @@ void PrismType::switchTo(InputContext *ic, uint32_t lang) {
     switching_ = true;
     instance_->setCurrentInputMethod(ic, name, false);
     switching_ = false;
+    const auto *entry = instance_->inputMethodEntry(ic);
+    debugLog("switch to " + name + ", now " + (entry ? entry->uniqueName() : "none"));
 }
 
 void PrismType::debugLog(const std::string &message) {
