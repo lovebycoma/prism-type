@@ -75,6 +75,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
   never from commit-callback timing, because fcitx5 frontends may defer events.
   The addon ignores its own commits through a per-field queue.
+- Mid-word, Hangul mode switches to English once the keys spell English and
+  no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
+  so `the` waits for 소다 but `ther` switches). A complete particle after an
+  English word switches only the particle's keys, even in a locked word.
 - Learned words (`conversion.words`) map a word to a language. They beat the
   dictionaries; a clear previous word in another language beats them, and
   they are held so a clear next word can flip them.
@@ -162,6 +166,9 @@ layout, and a scratch `XDG_CONFIG_HOME`).
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
 mode must never convert (the eval prints this count; keep it at 0).
+`eval --dict 20000` types dictionary words in each mode and Korean words the
+lexicon has never seen; mid-word rules must keep "changed" at 0 and the unseen
+count low.
 
 ## Conventions
 

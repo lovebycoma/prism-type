@@ -10,8 +10,10 @@ for fcitx5 on Linux. [한국어](README.ko.md)
 - **Type without switching input modes.** Words typed in the wrong mode are
   fixed as you type: `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and
   `arigatou` becomes `ありがとう` in mozc. The input method switches with them.
-  The next word can fix the one before: typing `to the` in Korean mode first
-  shows `새`, then both become `to the`.
+  A word switches as soon as only one language fits, without waiting for
+  Space, and a Korean particle after an English word switches too
+  (`keyboardrk` → `keyboard가`). The next word can fix the one before: typing
+  `to the` in Korean mode first shows `새`, then both become `to the`.
   Detection uses word lists and statistics on your machine, so it is instant
   and private.
 - **Offline first.** Presets run on a local Gemma 4 model through llama.cpp.

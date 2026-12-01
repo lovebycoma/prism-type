@@ -1,6 +1,11 @@
 //! Simulates typing sample text in the right and wrong mode and counts errors.
 //!
-//! Usage: eval [--quiet]   (--quiet hides the individual errors)
+//! Usage: eval [--quiet] [--late]
+//! --quiet hides the individual errors; --late lists wrong-mode words that
+//! only switched at Space.
+//!
+//! eval --dict N [--quiet] types the N most frequent dictionary words in each
+//! mode instead, as a stress test for mid-word switching.
 
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, romaji,
@@ -44,17 +49,30 @@ fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
     }
 }
 
-fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Vec<String> {
+struct Outcome {
+    errors: Vec<String>,
+    /// Correct conversions that waited for the word to end.
+    late: Vec<String>,
+    converted: usize,
+}
+
+fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outcome {
     let learned = Learned::default();
     let layouts = settings.layouts;
     let mut errors = Vec::new();
+    let mut late = Vec::new();
+    let mut converted = 0;
     for (keys, expected) in words {
+        let mut first_action = None;
         let mut session = Session::new();
         let mut mode = lang;
         let mut out = String::new();
         let mut typed = String::new();
-        for ch in keys.chars().chain(std::iter::once(' ')) {
+        for (i, ch) in keys.chars().chain(std::iter::once(' ')).enumerate() {
             let action = session.key(ch, mode, settings, &learned);
+            if action.kind != ActionKind::None && first_action.is_none() {
+                first_action = Some(i);
+            }
             match action.kind {
                 ActionKind::None => {}
                 ActionKind::Commit => {
@@ -64,7 +82,15 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Vec<
                     session.applied();
                 }
                 ActionKind::Replay => {
-                    out.clear();
+                    // A particle replay keeps the English stem on screen.
+                    let mut shown = out.clone() + &render(&typed, mode, &layouts);
+                    match action.delete {
+                        Some(n) => (0..n).for_each(|_| {
+                            shown.pop();
+                        }),
+                        None => shown.clear(),
+                    }
+                    out = shown;
                     typed = match action.lang {
                         Lang::Kana => layouts.latin.keys_for(&action.text),
                         _ => action.text.clone(),
@@ -80,13 +106,121 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Vec<
         out.push_str(&render(&typed, mode, &layouts));
         if out != *expected {
             errors.push(format!("{keys} -> {out} (want {expected})"));
+        } else if let Some(i) = first_action {
+            converted += 1;
+            if i == keys.chars().count() {
+                late.push(format!("{keys} -> {out}"));
+            }
         }
     }
-    errors
+    Outcome {
+        errors,
+        late,
+        converted,
+    }
+}
+
+static EN_DICT: &str = include_str!("../../../data/dict/en.txt");
+static KO_DICT: &str = include_str!("../../../data/dict/ko.txt");
+
+fn dict_words(data: &str, n: usize) -> Vec<String> {
+    data.lines()
+        .filter_map(|l| l.split(' ').next())
+        .take(n)
+        .map(str::to_string)
+        .collect()
+}
+
+fn dict_stress(n: usize, quiet: bool) {
+    let layouts = Layouts::default();
+    let settings = Settings::default();
+    let en: Vec<_> = dict_words(EN_DICT, n)
+        .into_iter()
+        .filter(|w| w.len() >= 2)
+        .map(|w| (layouts.latin.keys_for(&w), w))
+        .collect();
+    let ko: Vec<_> = dict_words(KO_DICT, n)
+        .into_iter()
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|w| (layouts.korean.decompose(&w), w))
+        .collect();
+    for (name, words, mode, own) in [
+        ("English in Latin mode", &en, Lang::Latin, true),
+        ("Korean in Hangul mode", &ko, Lang::Hangul, true),
+        ("English in Hangul mode", &en, Lang::Hangul, false),
+        ("Korean in Latin mode", &ko, Lang::Latin, false),
+    ] {
+        let o = simulate(words, mode, &settings);
+        let early = o.converted - o.late.len();
+        if own {
+            println!("{name}: {} changed of {}", o.errors.len(), words.len());
+            if !quiet {
+                for e in &o.errors {
+                    println!("      {e}");
+                }
+            }
+        } else {
+            println!(
+                "{name}: {} correct of {}, {early}/{} before Space",
+                words.len() - o.errors.len(),
+                words.len(),
+                o.converted
+            );
+        }
+    }
+}
+
+/// Types Korean words the lexicon has never seen in Hangul mode and counts
+/// those that would switch to English mid-word.
+fn held_out_korean(quiet: bool) {
+    const KEEP: usize = 70_000;
+    let lex = prism_core::lexicon::Lexicon::with_korean_limit(KEEP);
+    let layouts = Layouts::default();
+    let d = prism_core::Detector::new(&lex, layouts);
+    let words: Vec<String> = KO_DICT
+        .lines()
+        .skip(KEEP)
+        .filter_map(|l| l.split(' ').next())
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(str::to_string)
+        .collect();
+    let mut switched = Vec::new();
+    for w in &words {
+        let keys = layouts.korean.decompose(w);
+        let chars: Vec<char> = keys.chars().collect();
+        if let Some(n) = (3..=chars.len()).find(|&n| {
+            d.judge_prefix(&chars[..n].iter().collect::<String>(), Lang::Hangul)
+                .is_some()
+        }) {
+            switched.push(format!("{w} at {}", chars[..n].iter().collect::<String>()));
+        }
+    }
+    println!(
+        "Unseen Korean in Hangul mode: {} of {} would switch mid-word",
+        switched.len(),
+        words.len()
+    );
+    if !quiet {
+        for s in switched {
+            println!("      {s}");
+        }
+    }
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--dict") {
+        let n = args
+            .get(i + 1)
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(10_000);
+        dict_stress(n, args.iter().any(|a| a == "--quiet"));
+        held_out_korean(args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     let quiet = std::env::args().any(|a| a == "--quiet");
+    let show_late = std::env::args().any(|a| a == "--late");
+    let (mut early_total, mut converted_total) = (0, 0);
     let clean = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     let en: Vec<String> = ENGLISH.split_whitespace().map(clean).collect();
     let ko: Vec<String> = KOREAN.split_whitespace().map(clean).collect();
@@ -151,13 +285,24 @@ fn main() {
                     if !langs.has(word_lang) || !langs.has(mode) {
                         continue;
                     }
-                    let errors = simulate(words, mode, &settings);
+                    let Outcome {
+                        errors,
+                        late,
+                        converted,
+                    } = simulate(words, mode, &settings);
                     // Words typed in their own mode must never change.
                     if word_lang == mode {
                         failures += errors.len();
                     }
+                    let early = if midword && word_lang != mode {
+                        early_total += converted - late.len();
+                        converted_total += converted;
+                        format!(", {}/{converted} before Space", converted - late.len())
+                    } else {
+                        String::new()
+                    };
                     println!(
-                        "  {name}: {}/{} correct",
+                        "  {name}: {}/{} correct{early}",
                         words.len() - errors.len(),
                         words.len()
                     );
@@ -166,9 +311,15 @@ fn main() {
                             println!("      {e}");
                         }
                     }
+                    if show_late && midword {
+                        for l in late {
+                            println!("      late: {l}");
+                        }
+                    }
                 }
             }
         }
     }
-    println!("\nWords wrongly converted in their own mode: {failures}");
+    println!("\nConversions made before Space (midword on): {early_total}/{converted_total}");
+    println!("Words wrongly converted in their own mode: {failures}");
 }
