@@ -74,6 +74,7 @@ const EN_COMMON_RANK: u32 = 2_000;
 const KO_RARE_RANK: u32 = 30_000;
 const EN_PREFIX_IMPLAUSIBLE: f32 = -2.2;
 const EN_RARE_RANK: u32 = 20_000;
+const EN_RAREST_RANK: u32 = 25_000;
 const KO_COMMON_RANK: u32 = 1_000;
 // Thresholds on the morpheme split score (see `Lexicon::ja_segment_score`).
 const JA_STRONG: f32 = -1.7;
@@ -83,6 +84,13 @@ const JA_ENGLISH_OVERRIDE: f32 = -2.45;
 const JA_PREFIX: f32 = -1.8;
 const KA_ENGLISH_RANK: u32 = 5_000;
 const JA_COMMON_RANK: u32 = 2_000;
+// In Hangul mode, a Japanese word this common beats English this many times
+// rarer.
+const JA_OVER_EN_RANK: u32 = 1_000;
+const JA_OVER_EN_RATIO: u32 = 30;
+// How much more common a Korean word must be to replace a Japanese word typed
+// in Kana mode.
+const KO_OVER_JA: u32 = 8;
 const ALT_KO_RANK: u32 = 5_000;
 const ALT_EN_RANK: u32 = 10_000;
 const ALT_KO_UNKNOWN: f32 = -3.5;
@@ -172,6 +180,15 @@ const JAMO_WORDS: &[&str] = &[
     "ㅇㅇ", "ㄴㄴ", "ㄱㄱ", "ㅂㅂ", "ㅃㅃ", "ㄷㄷ", "ㅇㅋ", "ㄱㅅ", "ㄳ", "ㅈㅅ", "ㅊㅋ", "ㅎㅇ",
     "ㄹㅇ", "ㅇㅈ", "ㅅㄱ",
 ];
+
+/// Romaji Japanese typists don't use even for loanwords: `c` outside `ch`,
+/// or `q` (cafe, aqua).
+fn odd_spelling(lower: &str) -> bool {
+    let b = lower.as_bytes();
+    b.iter()
+        .enumerate()
+        .any(|(i, &c)| c == b'q' || c == b'c' && b.get(i + 1) != Some(&b'h'))
+}
 
 /// Jamo-only slang such as ㅋㅋ, ㅠㅠ, or ㅇㅇ.
 fn is_jamo_slang(c: &Composition) -> bool {
@@ -355,6 +372,14 @@ impl<'a> Detector<'a> {
                 {
                     return Some(j);
                 }
+                // Neither reading was typed in its own mode, so a far more
+                // common Japanese word beats rare English (kono, not kono).
+                if has(Lang::Kana)
+                    && !self.ko_plausible(&r)
+                    && let Some(j) = self.common_kana(keys, &r)
+                {
+                    return Some(j);
+                }
                 if has(Lang::Latin) {
                     self.hangul_to_latin(keys)
                 } else {
@@ -504,12 +529,38 @@ impl<'a> Detector<'a> {
         if kana.chars().count() < 2 {
             return None;
         }
+        // A hyphen may be English (to-do), so the long vowel mark needs a
+        // known word that isn't English without the hyphens.
+        if kana.contains('ー') {
+            let latin = self.layouts.latin.text(keys);
+            let joined = latin.replace('-', "").to_ascii_lowercase();
+            if self.lex.en_rank(&joined).is_some() {
+                return None;
+            }
+            // A known word, or one that reads as Japanese without the marks.
+            let bare: String = keys
+                .chars()
+                .filter(|&k| self.layouts.latin.output(k) != '-')
+                .collect();
+            let japanese = self.lex.ja_rank(&kana).is_some()
+                || bare.chars().count() >= 4 && self.to_kana(&bare).is_some();
+            return japanese.then_some(Judgement {
+                text: latin,
+                lang: Lang::Kana,
+            });
+        }
         let r = self.readings(keys);
         let japanese = match self.en_rank(&r) {
+            // Rare English needs a Japanese word, not just Japanese-looking
+            // kana (manga, but not insure as いんすれ); the rarest English
+            // gives way to verb forms too (matte).
             Some(rank) => {
+                let seg = self.lex.ja_segment_score(&kana);
                 rank > EN_RARE_RANK
-                    && (self.lex.ja_segment_score(&kana) > JA_STRONG
-                        || self.lex.ja_rank(&kana).is_some_and(|j| j < JA_COMMON_RANK))
+                    && match self.lex.ja_rank(&kana) {
+                        Some(j) => j < JA_COMMON_RANK || seg > JA_STRONG,
+                        None => rank > EN_RAREST_RANK && seg > JA_STRONG,
+                    }
             }
             // Two kana is too little to tell an unknown word (niri → にり) apart.
             None => {
@@ -518,6 +569,20 @@ impl<'a> Detector<'a> {
             }
         };
         japanese.then(|| Judgement {
+            text: self.layouts.latin.text(keys),
+            lang: Lang::Kana,
+        })
+    }
+
+    /// A common Japanese word whose letters are only rare English.
+    fn common_kana(&self, keys: &str, r: &Readings) -> Option<Judgement> {
+        let reading = self.kana(keys);
+        let kana = reading.complete().filter(|_| reading.is_clean())?;
+        let ja = self.lex.ja_rank(&kana).filter(|_| kana.chars().count() >= 2)?;
+        let en = self.en_rank(r).unwrap_or(u32::MAX);
+        // A single final n reads as English more often (bun, inn).
+        let english_end = r.lower.ends_with('n') && !r.lower.ends_with("nn");
+        (ja < JA_OVER_EN_RANK && en / ja >= JA_OVER_EN_RATIO && !english_end).then(|| Judgement {
             text: self.layouts.latin.text(keys),
             lang: Lang::Kana,
         })
@@ -536,23 +601,43 @@ impl<'a> Detector<'a> {
         if self.has_english_case(keys) {
             return latin();
         }
-        let en_rank = self.en_rank(&r);
+        // A trailing `-` is the long vowel mark here, not punctuation (なー).
+        let en_rank = if r.latin.ends_with('-') {
+            None
+        } else {
+            self.en_rank(&r)
+        };
         let reading = self.kana(keys);
-        if reading.is_clean() {
+        let ja_rank = reading
+            .complete()
+            .filter(|k| k.chars().count() >= 2)
+            .and_then(|k| self.lex.ja_rank(&k));
+        // Loanwords use rare spellings (ぱーてぃー, じぇっと) but are still
+        // words, unless the letters are common English (the, not てぇ).
+        let loanword = ja_rank.is_some()
+            && en_rank.is_none_or(|rank| rank >= KA_ENGLISH_RANK)
+            && !odd_spelling(&r.lower);
+        if reading.is_clean() || loanword {
             // Clean romaji stays, unless it is common English that reads as poor Japanese.
             let kana = reading.complete().unwrap_or_default();
             let seg = self.lex.ja_segment_score(&kana);
+            // Common English that reads as poor Japanese, or as no Japanese
+            // word at all (kitchen, not きっちぇん).
             let english = en_rank.is_some_and(|rank| rank < KA_ENGLISH_RANK)
                 && kana.chars().count() >= 2
-                && seg < JA_ENGLISH_OVERRIDE;
+                && (seg < JA_ENGLISH_OVERRIDE || ja_rank.is_none() && kana.chars().count() >= 3);
             if english {
                 return latin();
             }
             let ko = &r.ko;
+            // A Japanese word stays unless the Korean one is far more common
+            // (so is 내, but sha stays しゃ rather than 놈).
             let korean = has(Lang::Hangul)
                 && seg < JA_STRONG
                 && ko_clean(ko)
-                && self.ko_rank(&ko.text).is_some();
+                && self.ko_rank(&ko.text).is_some_and(|ko_rank| {
+                    ja_rank.is_none_or(|ja| ja > ko_rank.saturating_mul(KO_OVER_JA))
+                });
             return korean.then(|| Judgement {
                 text: ko.text.clone(),
                 lang: Lang::Hangul,
@@ -769,13 +854,19 @@ impl<'a> Detector<'a> {
             }
             Lang::Kana => {
                 let reading = self.kana(keys);
-                if reading.invalid == 0 && reading.rare == 0 {
+                // Loanword spellings (je, wi, thi) are typed on purpose; only
+                // common English (the) leaves romaji before the word ends.
+                let r = self.readings(keys);
+                let common_english = self.en_rank(&r).is_some_and(|rank| rank < KA_ENGLISH_RANK);
+                if reading.invalid == 0 && (reading.rare == 0 || !common_english) {
                     return None;
                 }
-                if has(Lang::Hangul) && self.hangul_prefix(keys, reading.rare == 0) {
+                if reading.invalid == 0 {
+                    return has(Lang::Latin).then_some(Lang::Latin);
+                }
+                if has(Lang::Hangul) && self.hangul_prefix(keys, true) {
                     return Some(Lang::Hangul);
                 }
-                let r = self.readings(keys);
                 let english = !r.latin_broken
                     && self.en_prefix(&r.lower)
                     && self.en_score(&r, false) > EN_PLAUSIBLE;
@@ -863,6 +954,10 @@ impl<'a> Detector<'a> {
         }
         let lower = latin.to_ascii_lowercase();
         if english_wins && self.en_prefix(&lower) {
+            return false;
+        }
+        // A hyphen may be English (to-do); wait for the whole word.
+        if lower.contains('-') {
             return false;
         }
         let reading = romaji::reading(&lower);
@@ -1056,6 +1151,50 @@ mod tests {
         let alt = d.alternative("wm", Lang::Hangul).map(|j| (j.text, j.lang));
         assert_eq!(alt, Some(("wm".into(), Lang::Latin)));
         assert_eq!(d.alternative("rk", Lang::Hangul), None);
+    }
+
+    #[test]
+    fn keeps_japanese_typed_in_kana_mode() {
+        let all = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        // Long vowels, loanword spellings, and words that are also Korean.
+        for keys in ["na-", "mo-", "pa-thi-", "jeikobu", "sha", "ao", "sofu", "matchi"] {
+            assert_eq!(all.judge_word(keys, Lang::Kana).map(|j| j.text), None, "{keys}");
+            for end in 3..keys.len() {
+                assert_eq!(all.judge_prefix(&keys[..end], Lang::Kana), None, "{keys}");
+            }
+        }
+        // Common English still leaves, even when it reads as kana.
+        for keys in ["the", "kitchen", "coffee"] {
+            assert_eq!(
+                all.judge_word(keys, Lang::Kana).map(|j| j.lang),
+                Some(Lang::Latin),
+                "{keys}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_vowels_and_common_japanese_outside_kana_mode() {
+        let all = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        let lang = |keys: &str, mode| all.judge_word(keys, mode).map(|j| j.lang);
+        for keys in ["ko-hi-", "ge-mu", "me-ru", "nyu-su"] {
+            assert_eq!(lang(keys, Lang::Latin), Some(Lang::Kana), "{keys}");
+            assert_eq!(lang(keys, Lang::Hangul), Some(Lang::Kana), "{keys}");
+        }
+        for keys in ["to-do", "re-do", "e-mail", "co-op", "so-so", "go-to"] {
+            assert_eq!(lang(keys, Lang::Latin), None, "{keys}");
+        }
+        // In Hangul mode neither reading was typed on purpose, so the far
+        // more common one wins.
+        for keys in ["kono", "sore", "kimi"] {
+            assert_eq!(lang(keys, Lang::Hangul), Some(Lang::Kana), "{keys}");
+            assert_eq!(lang(keys, Lang::Latin), None, "{keys}");
+        }
+        for keys in ["tune", "bun", "hen"] {
+            assert_eq!(lang(keys, Lang::Hangul), Some(Lang::Latin), "{keys}");
+        }
+        // Rare English needs a real Japanese word.
+        assert_eq!(lang("insure", Lang::Latin), None);
     }
 
     #[test]

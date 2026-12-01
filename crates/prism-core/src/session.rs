@@ -491,7 +491,8 @@ impl Session {
 
     /// Reports a manual input method switch.
     pub fn mode_switched(&mut self) {
-        if !self.keys.is_empty() {
+        // A snippet name reads the same in any mode, so it still expands.
+        if !self.keys.is_empty() && !self.snippet {
             self.dirty = true;
         }
         self.last = None;
@@ -549,6 +550,9 @@ impl Session {
         let ch = match class {
             KeyClass::Word => return self.letter(physical, lang, settings, learned),
             KeyClass::Digit => physical,
+            KeyClass::Other(typed) if self.long_vowel_mark(typed, lang, settings) => {
+                return self.letter(physical, lang, settings, learned);
+            }
             KeyClass::Other(typed) => typed,
         };
         if matches!(class, KeyClass::Digit) {
@@ -576,6 +580,24 @@ impl Session {
             return Action::none();
         }
         self.boundary(ch, lang, settings, learned)
+    }
+
+    /// True when `-` typed outside Kana mode is the long vowel mark of
+    /// romaji (ko-hi- for コーヒー), so it stays part of the word.
+    fn long_vowel_mark(&self, typed: char, lang: Lang, settings: &Settings) -> bool {
+        if typed != '-'
+            || lang == Lang::Kana
+            || !settings.langs.has(Lang::Kana)
+            || !self.converting(settings)
+            || self.keys.is_empty()
+            || self.dirty
+            || self.code
+            || self.snippet
+        {
+            return false;
+        }
+        let r = romaji::reading(&settings.layouts.latin.text(&self.keys));
+        r.invalid == 0 && r.pending.is_empty() && !r.kana.is_empty()
     }
 
     fn letter(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
@@ -1347,6 +1369,57 @@ mod tests {
         );
         let undo = s.undo(&settings).expect("undo");
         assert_eq!(undo.text, ";서명 ");
+    }
+
+    #[test]
+    fn korean_snippet_names_expand_in_any_mode() {
+        let learned = Learned::default();
+        for langs in [Langs::default(), Langs::of(&Lang::ALL)] {
+            for (keys, lang) in [("!dlapdlf ", Lang::Latin), ("!dlapdlf ", Lang::Hangul)] {
+                let mut s = Session::new();
+                let mut settings = Settings {
+                    langs,
+                    snippet_prefix: Some('!'),
+                    ..Settings::default()
+                };
+                settings
+                    .snippets
+                    .insert("이메일".into(), "me@example.com".into());
+                let mut mode = lang;
+                let mut last = None;
+                for ch in keys.chars() {
+                    let a = s.key(ch, mode, &settings, &learned);
+                    if a.kind != ActionKind::None {
+                        mode = a.lang;
+                        last = Some((a.kind, a.text.clone()));
+                        s.applied();
+                    }
+                }
+                assert_eq!(
+                    last,
+                    Some((ActionKind::Commit, "me@example.com".to_string())),
+                    "{keys} in {lang:?}"
+                );
+            }
+        }
+        // Switching to Korean with 한/영 before Space still expands it.
+        let mut s = Session::new();
+        let mut settings = Settings {
+            snippet_prefix: Some('!'),
+            ..Settings::default()
+        };
+        settings
+            .snippets
+            .insert("이메일".into(), "me@example.com".into());
+        for ch in "!dlapdlf".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        s.mode_switched();
+        let a = s.key(' ', Lang::Hangul, &settings, &learned);
+        assert_eq!(
+            (a.kind, a.text.as_str(), a.expect.as_str()),
+            (ActionKind::Commit, "me@example.com", "!dlapdlf")
+        );
     }
 
     #[test]

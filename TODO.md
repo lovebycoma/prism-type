@@ -26,6 +26,9 @@ today; unchecked items are planned or open.
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
 - [ ] Context for Japanese words held in a romaji engine (needs the engine's committed text)
+- [x] Japanese: long vowel mark outside Kana mode (ko-hi-), loanword spellings in Kana mode, Japanese words that are also Korean (しゃ, not 놈)
+- [ ] Japanese in Latin mode: romaji that is also in the English list (kono, sore, kimi) needs the next word as context
+- [x] Snippets: a manual 한/영 switch before Space no longer cancels the expansion
 - [ ] Look further back than one word, e.g. a sentence started in the wrong mode
 - [ ] Use the previous word's language to decide an ambiguous current word
 
