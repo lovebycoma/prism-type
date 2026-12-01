@@ -13,7 +13,11 @@ today; unchecked items are planned or open.
 - [x] Work with any subset of input methods; stay off with only one
 - [x] Switch the fcitx5 input method along with the text
 - [x] Convert mid-word once the other language is clearly right
+- [x] Switch to English mid-word once no Korean word starts with the keys (key-sequence index per layout)
 - [x] Split an English stem from a Korean particle or ending (`GitHub에`)
+- [x] Switch a particle as soon as it is complete, also after a mid-word switch (`keyboardrk` → `keyboard가`)
+- [x] Leave short words with a rare one-syllable reading to context (`wm` stays, not 즈)
+- [ ] Zen (Firefox): a character to delete sometimes stays; needs a debug log (suspect: stale surrounding reports read as cursor moves)
 - [x] Handle Korean attached directly to an English word
 - [x] Leave code alone: `v2`, `build.sh`, URLs, ALL-CAPS acronyms
 - [x] Convert on Enter (configurable)
@@ -27,7 +31,7 @@ today; unchecked items are planned or open.
 - [x] Read each keystroke both as English and as Korean, pick the reading that makes sense
 - [x] Built-in word lists with frequency statistics, fully on-device
 - [x] Character models for words missing from the lists
-- [x] Accuracy evaluation tool (`cargo run -p prism-core --example eval`)
+- [x] Accuracy evaluation tool (`cargo run -p prism-core --example eval`), with a dictionary stress test and unseen Korean words (`--dict N`)
 - [ ] Larger evaluation corpus and published accuracy numbers
 
 ### Keyboard layouts

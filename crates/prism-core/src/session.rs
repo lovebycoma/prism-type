@@ -165,6 +165,7 @@ enum Pending {
         lang: Lang,
         /// Visible text of the word after the conversion.
         screen: String,
+        stem: usize,
     },
     Undo {
         keys: String,
@@ -186,6 +187,9 @@ pub struct Session {
     snippet: bool,
     /// Mode the word started in, when it was converted mid-word.
     midword_from: Option<Lang>,
+    /// Keys at the start of the word that stay English before a Korean
+    /// particle (`keyboard` in keyboard가).
+    stem: usize,
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
     held: Option<Held>,
@@ -273,6 +277,7 @@ impl Session {
         self.locked = false;
         self.snippet = false;
         self.midword_from = None;
+        self.stem = 0;
     }
 
     /// Forgets everything, e.g. after a click, focus change, or cursor key.
@@ -412,10 +417,10 @@ impl Session {
         if self.start_lang != Some(lang) {
             self.dirty = true;
         }
+        let mut candidate = self.keys.clone();
+        candidate.push(ch);
         let blocked = self.dirty || self.code || self.locked || self.snippet;
-        if settings.midword && !blocked && self.keys.len() + 1 >= settings.midword_min_keys {
-            let mut candidate = self.keys.clone();
-            candidate.push(ch);
+        if settings.midword && !blocked && candidate.len() >= settings.midword_min_keys {
             let learned_here = settings
                 .words
                 .get(&detector(settings).reading(&candidate, lang))
@@ -426,6 +431,17 @@ impl Session {
             {
                 return self.midword(ch, lang, target, settings);
             }
+        }
+        // A Korean particle after an English word switches as soon as it is
+        // complete, even after the word already switched to English.
+        if settings.midword
+            && lang == Lang::Latin
+            && self.stem == 0
+            && !(self.dirty || self.code || self.snippet)
+            && !is_excluded(&candidate, settings, learned)
+            && let Some(stem) = detector(settings).particle_prefix(&candidate)
+        {
+            return self.particle(ch, stem, settings);
         }
         self.keys.push(ch);
         if counts_now {
@@ -494,8 +510,53 @@ impl Session {
             key: ch,
             lang: target,
             screen,
+            stem: 0,
         });
         action
+    }
+
+    /// Switches to Hangul for the particle that ends the word so far plus
+    /// `ch`, replaying only the particle's keys.
+    fn particle(&mut self, ch: char, stem: usize, settings: &Settings) -> Action {
+        let layouts = settings.layouts;
+        let typed_tail = self.keys.len() - stem;
+        let mut tail = self.keys[stem..].to_string();
+        tail.push(ch);
+        let expect: String = self
+            .screen
+            .chars()
+            .skip(self.on_screen().saturating_sub(typed_tail))
+            .collect();
+        let last = LastConversion {
+            keys: self.keys.clone(),
+            original_text: layouts.latin.text(&self.keys),
+            original_lang: Lang::Latin,
+            screen: String::new(),
+            trailing: String::new(),
+            midword: true,
+        };
+        self.pending = Some(Pending::Midword {
+            last,
+            key: ch,
+            lang: Lang::Hangul,
+            screen: layouts.latin.text(&self.keys[..stem]),
+            stem,
+        });
+        Action {
+            kind: ActionKind::Replay,
+            lang: Lang::Hangul,
+            text: tail,
+            delete: Some(expect.chars().count()),
+            pass_key: false,
+            on_screen_after: None,
+            expect,
+        }
+    }
+
+    /// The current word as shown in `lang`, with an English stem kept.
+    fn shown(&self, lang: Lang, layouts: &Layouts) -> String {
+        let (stem, rest) = self.keys.split_at(self.stem);
+        format!("{}{}", layouts.latin.text(stem), layouts.text(rest, lang))
     }
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
@@ -570,7 +631,7 @@ impl Session {
                     keys: self.keys.clone(),
                     original_text: settings.layouts.text(&self.keys, from),
                     original_lang: from,
-                    screen: shown_after(&settings.layouts.text(&self.keys, lang), lang, ch),
+                    screen: shown_after(&self.shown(lang, &settings.layouts), lang, ch),
                     trailing: ch.to_string(),
                     midword: false,
                 }),
@@ -732,7 +793,7 @@ impl Session {
             None if self.midword_from.is_some()
                 || detector(settings).is_confident(&self.keys, lang) =>
             {
-                (layouts.text(&self.keys, lang), lang)
+                (self.shown(lang, layouts), lang)
             }
             None => return None,
         };
@@ -833,8 +894,10 @@ impl Session {
                 key,
                 lang,
                 screen,
+                stem,
             } => {
                 self.keys.push(key);
+                self.stem = stem;
                 self.midword_from = Some(last.original_lang);
                 self.start_lang = Some(lang);
                 self.locked = true;
@@ -1016,15 +1079,57 @@ mod flow_tests {
         let settings = Settings::default();
         let learned = Learned::default();
         let mut last = None;
-        for ch in "GitHubdp ".chars() {
+        for ch in "GitHubdp".chars() {
             let a = s.key(ch, Lang::Latin, &settings, &learned);
             if a.kind != ActionKind::None {
                 last = Some(a.clone());
                 s.applied();
             }
         }
-        assert_eq!(last.map(|a| a.text), Some("GitHub에".to_string()));
-        assert!(s.undo(&settings).is_some());
+        // The particle switches as soon as it is complete, keeping the stem.
+        let a = last.expect("switch");
+        assert_eq!(
+            (a.kind, a.text.as_str(), a.delete),
+            (ActionKind::Replay, "dp", Some(1))
+        );
+        assert_eq!(a.expect, "d");
+        assert_eq!(s.screen(), "GitHub");
+        let undo = s.undo(&settings).expect("undo");
+        assert_eq!((undo.text.as_str(), undo.lang), ("GitHubdp", Lang::Latin));
+    }
+
+    #[test]
+    fn particle_after_a_midword_switch() {
+        // `key` switches Hangul mode to English; `rk` then switches back for 가.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "keyboardrk", Lang::Hangul, &Settings::default());
+        let texts: Vec<_> = actions.iter().map(|a| (a.text.as_str(), a.lang)).collect();
+        assert_eq!(texts, [("key", Lang::Latin), ("rk", Lang::Hangul)]);
+        // Undo after Space removes the stem, the particle, and the Space.
+        type_keys(&mut s, " ", Lang::Hangul, &Settings::default());
+        let undo = s.undo(&Settings::default()).expect("undo");
+        assert_eq!(undo.expect, "keyboard가 ");
+        assert_eq!(undo.text, "keyboardrk ");
+    }
+
+    #[test]
+    fn korean_words_are_not_split_as_particles() {
+        // 내일 starts with `so` + 이, but the whole word reads as Korean.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "sodlf ", Lang::Latin, &Settings::default());
+        assert_eq!(actions[0].text, "sodl", "{actions:?}");
+    }
+
+    #[test]
+    fn next_english_word_fixes_a_rare_syllable() {
+        // `wm` typed in Hangul mode shows 즈, which is rarely a word alone.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "wm keyboard ", Lang::Hangul, &Settings::default());
+        let fix = actions.first().expect("fix");
+        assert_eq!((fix.text.as_str(), fix.expect.as_str()), ("wm key", "즈 "));
+        // In Latin mode, `wm` stays as typed.
+        let mut s = Session::new();
+        assert!(type_keys(&mut s, "wm ", Lang::Latin, &Settings::default()).is_empty());
     }
 
     #[test]

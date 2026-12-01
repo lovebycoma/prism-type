@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use crate::hangul;
+use crate::layout::KoreanLayout;
 
 static EN_DATA: &str = include_str!("../../../data/dict/en.txt");
 static KO_DATA: &str = include_str!("../../../data/dict/ko.txt");
@@ -86,6 +87,50 @@ pub struct Lexicon {
     en: OnceLock<English>,
     ko: OnceLock<Korean>,
     ja: OnceLock<Japanese>,
+    /// Korean words as the keys that type them, one index per layout.
+    ko_keys: [OnceLock<KeyIndex>; KoreanLayout::ALL.len()],
+    /// Use only this many Korean words, to test with words the lists lack.
+    ko_limit: Option<usize>,
+}
+
+/// Sorted key sequences packed into one string.
+struct KeyIndex {
+    text: String,
+    starts: Vec<u32>,
+}
+
+impl KeyIndex {
+    fn build(words: impl Iterator<Item = &'static str>, layout: KoreanLayout) -> Self {
+        let mut keys: Vec<String> = words.map(|w| layout.decompose(w)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let mut text = String::with_capacity(keys.iter().map(String::len).sum());
+        let mut starts = Vec::with_capacity(keys.len() + 1);
+        for k in &keys {
+            starts.push(text.len() as u32);
+            text.push_str(k);
+        }
+        starts.push(text.len() as u32);
+        KeyIndex { text, starts }
+    }
+
+    fn get(&self, i: usize) -> &str {
+        &self.text[self.starts[i] as usize..self.starts[i + 1] as usize]
+    }
+
+    fn has_prefix(&self, prefix: &str) -> bool {
+        let n = self.starts.len() - 1;
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.get(mid) < prefix {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo < n && self.get(lo).starts_with(prefix)
+    }
 }
 
 struct English {
@@ -97,6 +142,7 @@ struct English {
 
 struct Korean {
     ranks: HashMap<&'static str, u32>,
+    words: Vec<&'static str>,
     model: CharModel,
 }
 
@@ -139,14 +185,20 @@ impl English {
 }
 
 impl Korean {
-    fn build() -> Self {
-        let mut ranks = HashMap::with_capacity(50_000);
+    fn build(limit: Option<usize>) -> Self {
+        let mut ranks = HashMap::with_capacity(100_000);
+        let mut words = Vec::with_capacity(100_000);
         let mut model = CharModel::new(0.1, 11172.0, 0.6);
-        for (rank, (word, count)) in parse(KO_DATA).enumerate() {
+        for (rank, (word, count)) in parse(KO_DATA).take(limit.unwrap_or(usize::MAX)).enumerate() {
             ranks.insert(word, rank as u32 + 1);
+            words.push(word);
             model.add(word, weight(count));
         }
-        Korean { ranks, model }
+        Korean {
+            ranks,
+            words,
+            model,
+        }
     }
 }
 
@@ -212,7 +264,17 @@ impl Lexicon {
     }
 
     fn ko(&self) -> &Korean {
-        self.ko.get_or_init(Korean::build)
+        self.ko.get_or_init(|| Korean::build(self.ko_limit))
+    }
+
+    /// A lexicon with only the `n` most frequent Korean words, so tests can
+    /// type the rest as words it has never seen.
+    #[doc(hidden)]
+    pub fn with_korean_limit(n: usize) -> Lexicon {
+        Lexicon {
+            ko_limit: Some(n),
+            ..Lexicon::default()
+        }
     }
 
     fn ja(&self) -> &Japanese {
@@ -280,6 +342,20 @@ impl Lexicon {
     }
 
     /// True when every syllable appears somewhere in the Korean word list.
+    /// True when some Korean word starts with these physical keys, so they
+    /// may still become Korean. A final consonant may still move to the next
+    /// syllable: `the` (솓) can become 소다.
+    pub fn ko_keys_alive(&self, layout: KoreanLayout, keys: &str) -> bool {
+        let slot = KoreanLayout::ALL
+            .iter()
+            .position(|&l| l == layout)
+            .unwrap_or(0);
+        let index = self.ko_keys[slot]
+            .get_or_init(|| KeyIndex::build(self.ko().words.iter().copied(), layout));
+        // Normalize alternative keys and a late Shift release.
+        index.has_prefix(&layout.decompose(&layout.compose(keys).text))
+    }
+
     pub fn ko_known_syllables(&self, text: &str) -> bool {
         let ko = self.ko();
         text.chars()
