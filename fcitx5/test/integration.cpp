@@ -2,6 +2,7 @@
 // fcitx5-hangul, a stand-in romaji engine, and the Prism Type addon, then
 // types into a simulated text field. It never talks to the user's running fcitx5.
 
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -444,7 +445,8 @@ void run(Instance *instance, const std::string &korean) {
     f.type("dkssud ");
     ic->surroundingText().setText("hello 안녕 ", 9, 9);
     ic->updateSurroundingText();
-    // A click: the same text, another cursor position.
+    // A click: the same text, another cursor position, a moment after typing.
+    usleep(150000);
     ic->surroundingText().setText("hello 안녕 ", 2, 2);
     ic->updateSurroundingText();
     f.press(Key(FcitxKey_Hangul));
@@ -466,6 +468,24 @@ void run(Instance *instance, const std::string &korean) {
     }
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("noisy surrounding reports don't stop conversion", f.text, "안녕 ");
+
+    // VSCodium rewrites its text after every key, moving the cursor back and
+    // forth with the text unchanged. That is no cursor move by the user.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    for (char c : std::string("ther rjator ")) {
+        f.type(std::string(1, c));
+        // Placeholder text, so deletions use BackSpace, which the test models.
+        const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+        ic->surroundingText().setText(std::string(cursor, '.'), cursor, cursor);
+        ic->updateSurroundingText();
+        ic->surroundingText().setText(std::string(cursor + 1, '.'), cursor - 1, cursor - 1);
+        ic->updateSurroundingText();
+        ic->surroundingText().setText(std::string(cursor + 1, '.'), cursor, cursor);
+        ic->updateSurroundingText();
+    }
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
 
     f.reset("hangul");
     f.type("Ema ");
