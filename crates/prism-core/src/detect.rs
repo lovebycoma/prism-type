@@ -1,5 +1,7 @@
 //! Decides whether a key sequence was typed in the wrong input mode.
 
+use std::collections::HashMap;
+
 use crate::hangul::{self, Composition};
 use crate::layout::{Layouts, unshifted};
 use crate::lexicon::Lexicon;
@@ -86,6 +88,8 @@ const ALT_EN_RANK: u32 = 10_000;
 const ALT_KO_UNKNOWN: f32 = -3.5;
 // English that is sure once no Korean word can start with the keys.
 const EN_SURE_RANK: u32 = 20_000;
+// Where words learned from typing rank among dictionary words.
+const USER_RANK: u32 = 1_500;
 const EN_SURE_PREFIX: f32 = -2.0;
 
 /// Korean particles and endings that often follow an English word.
@@ -198,6 +202,9 @@ pub struct Detector<'a> {
     lex: &'a Lexicon,
     layouts: Layouts,
     langs: Langs,
+    /// Words learned from typing, written in their language; they count as
+    /// dictionary words.
+    user: Option<&'a HashMap<String, Lang>>,
 }
 
 impl Default for Detector<'static> {
@@ -212,7 +219,44 @@ impl<'a> Detector<'a> {
             lex,
             layouts,
             langs: Langs::default(),
+            user: None,
         }
+    }
+
+    /// Adds words learned from typing.
+    pub fn with_user_words(mut self, words: &'a HashMap<String, Lang>) -> Self {
+        self.user = (!words.is_empty()).then_some(words);
+        self
+    }
+
+    fn user_word(&self, text: &str, lang: Lang) -> bool {
+        self.user.is_some_and(|u| u.get(text) == Some(&lang))
+    }
+
+    fn ko_rank(&self, text: &str) -> Option<u32> {
+        self.lex
+            .ko_rank(text)
+            .or_else(|| self.user_word(text, Lang::Hangul).then_some(USER_RANK))
+    }
+
+    /// True when some English word starts with these lowercase letters.
+    fn en_prefix(&self, lower: &str) -> bool {
+        self.lex.en_prefix_count(lower, 1) > 0
+            || self.user.is_some_and(|u| {
+                u.iter()
+                    .any(|(w, &l)| l == Lang::Latin && w.starts_with(lower))
+            })
+    }
+
+    /// True when some Korean word, learned ones included, starts with these keys.
+    fn ko_keys_alive(&self, keys: &str) -> bool {
+        let korean = self.layouts.korean;
+        self.lex.ko_keys_alive(korean, keys)
+            || self.user.is_some_and(|u| {
+                let typed = korean.decompose(&korean.compose(keys).text);
+                u.iter()
+                    .any(|(w, &l)| l == Lang::Hangul && korean.decompose(w).starts_with(&typed))
+            })
     }
 
     /// Limits conversions to languages with an input method.
@@ -237,7 +281,9 @@ impl<'a> Detector<'a> {
         if r.latin_broken {
             None
         } else {
-            self.lex.en_rank(&r.lower)
+            self.lex
+                .en_rank(&r.lower)
+                .or_else(|| self.user_word(&r.lower, Lang::Latin).then_some(USER_RANK))
         }
     }
 
@@ -294,10 +340,7 @@ impl<'a> Detector<'a> {
             }
             Lang::Hangul => {
                 let r = self.readings(keys);
-                if let Some(ko_rank) = ko_clean(&r.ko)
-                    .then(|| self.lex.ko_rank(&r.ko.text))
-                    .flatten()
-                {
+                if let Some(ko_rank) = ko_clean(&r.ko).then(|| self.ko_rank(&r.ko.text)).flatten() {
                     // A very common English word beats a rare Korean one (for, not 랙).
                     let common_english = self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK);
                     if !(common_english && ko_rank > KO_RARE_RANK) {
@@ -336,7 +379,7 @@ impl<'a> Detector<'a> {
                 if !ko_clean(&r.ko) {
                     return None;
                 }
-                let known = match self.lex.ko_rank(&r.ko.text) {
+                let known = match self.ko_rank(&r.ko.text) {
                     Some(rank) => rank < ALT_KO_RANK,
                     // In no dictionary but made of real syllables, like 개빡침.
                     None => {
@@ -390,7 +433,7 @@ impl<'a> Detector<'a> {
         let r = self.readings(keys);
         match lang {
             Lang::Latin => self.en_rank(&r).is_some(),
-            Lang::Hangul => ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some(),
+            Lang::Hangul => ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some(),
             Lang::Kana => {
                 let reading = self.kana(keys);
                 reading.is_clean()
@@ -407,7 +450,7 @@ impl<'a> Detector<'a> {
         let r = self.readings(keys);
         let known = match lang {
             Lang::Latin => self.en_rank(&r).is_some(),
-            Lang::Hangul => ko_clean(&r.ko) && self.lex.ko_rank(&r.ko.text).is_some(),
+            Lang::Hangul => ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some(),
             Lang::Kana => false,
         };
         known && self.alternative(keys, lang).is_none()
@@ -506,7 +549,7 @@ impl<'a> Detector<'a> {
             let korean = has(Lang::Hangul)
                 && seg < JA_STRONG
                 && ko_clean(ko)
-                && self.lex.ko_rank(&ko.text).is_some();
+                && self.ko_rank(&ko.text).is_some();
             return korean.then(|| Judgement {
                 text: ko.text.clone(),
                 lang: Lang::Hangul,
@@ -514,7 +557,7 @@ impl<'a> Detector<'a> {
         }
         if has(Lang::Hangul) {
             let ko = &r.ko;
-            let ko_rank = ko_clean(ko).then(|| self.lex.ko_rank(&ko.text)).flatten();
+            let ko_rank = ko_clean(ko).then(|| self.ko_rank(&ko.text)).flatten();
             let korean = match ko_rank {
                 Some(_) => en_rank.is_none_or(|rank| rank > 2_000),
                 None => {
@@ -556,7 +599,7 @@ impl<'a> Detector<'a> {
             })
         };
         let ko_rank = if ko_clean(ko) {
-            self.lex.ko_rank(&ko.text)
+            self.ko_rank(&ko.text)
         } else {
             None
         };
@@ -585,7 +628,7 @@ impl<'a> Detector<'a> {
         let ko_score = self.lex.ko_score(&ko.text, true);
         let en_score = self.en_score(&r, true);
         // No English word even starts with these letters (입력시 from dlqfurtl).
-        let no_english_start = r.latin_broken || self.lex.en_prefix_count(&r.lower, 1) == 0;
+        let no_english_start = r.latin_broken || !self.en_prefix(&r.lower);
         let clearly_korean = ko_score > KO_PLAUSIBLE
             || (ko_score > KO_UNSEEN_FLOOR && ko_score - en_score > KO_MARGIN)
             || (no_english_start && ko_score > KO_UNSEEN_FLOOR);
@@ -601,7 +644,7 @@ impl<'a> Detector<'a> {
         if is_jamo_slang(ko) || r.latin_broken && r.latin.trim().len() == r.latin.len() {
             return None;
         }
-        if let Some(ko_rank) = ko_clean(ko).then(|| self.lex.ko_rank(&ko.text)).flatten()
+        if let Some(ko_rank) = ko_clean(ko).then(|| self.ko_rank(&ko.text)).flatten()
             && !(self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK) && ko_rank > KO_RARE_RANK)
         {
             return None;
@@ -678,9 +721,7 @@ impl<'a> Detector<'a> {
             return None;
         }
         let r = self.readings(keys);
-        if !r.latin_broken && self.lex.en_prefix_count(&r.lower, 1) > 0
-            || self.hangul_prefix(keys, false)
-        {
+        if !r.latin_broken && self.en_prefix(&r.lower) || self.hangul_prefix(keys, false) {
             return None;
         }
         self.particle_stem(keys)
@@ -730,7 +771,7 @@ impl<'a> Detector<'a> {
                 }
                 let r = self.readings(keys);
                 let english = !r.latin_broken
-                    && self.lex.en_prefix_count(&r.lower, 1) > 0
+                    && self.en_prefix(&r.lower)
                     && self.en_score(&r, false) > EN_PLAUSIBLE;
                 (has(Lang::Latin) && english).then_some(Lang::Latin)
             }
@@ -745,7 +786,7 @@ impl<'a> Detector<'a> {
         if self.has_english_case(keys) {
             return false;
         }
-        if english_wins && !r.latin_broken && self.lex.en_prefix_count(&r.lower, 1) > 0 {
+        if english_wins && !r.latin_broken && self.en_prefix(&r.lower) {
             return false;
         }
         if ko.lone_vowels > 0 || ko.lone_consonants > 1 {
@@ -773,7 +814,7 @@ impl<'a> Detector<'a> {
         // nothing like English (dlq → 입).
         let ko = self.lex.ko_score(&complete, false);
         ko > KO_UNSEEN_FLOOR
-            || (!english_wins || self.lex.en_prefix_count(&r.lower, 1) == 0)
+            || (!english_wins || !self.en_prefix(&r.lower))
                 && self.en_score(&r, false) < EN_PREFIX_IMPLAUSIBLE
                 && ko > KO_PREFIX_FLOOR
     }
@@ -785,7 +826,7 @@ impl<'a> Detector<'a> {
         if ko.lone_vowels == 0 || is_jamo_slang(ko) || r.latin_broken {
             return false;
         }
-        if self.lex.en_prefix_count(&r.lower, 1) == 0 {
+        if !self.en_prefix(&r.lower) {
             return false;
         }
         self.en_score(&r, false) > EN_PLAUSIBLE
@@ -800,9 +841,8 @@ impl<'a> Detector<'a> {
             return false;
         }
         let english = self.en_rank(&r).is_some_and(|rank| rank < EN_SURE_RANK)
-            || (self.lex.en_prefix_count(&r.lower, 1) > 0
-                && self.en_score(&r, false) > EN_SURE_PREFIX);
-        english && !self.lex.ko_keys_alive(self.layouts.korean, keys)
+            || (self.en_prefix(&r.lower) && self.en_score(&r, false) > EN_SURE_PREFIX);
+        english && !self.ko_keys_alive(keys)
     }
 
     /// True when the keys start plausible romaji. With `english_wins`, any
@@ -816,7 +856,7 @@ impl<'a> Detector<'a> {
             return false;
         }
         let lower = latin.to_ascii_lowercase();
-        if english_wins && self.lex.en_prefix_count(&lower, 1) > 0 {
+        if english_wins && self.en_prefix(&lower) {
             return false;
         }
         let reading = romaji::reading(&lower);

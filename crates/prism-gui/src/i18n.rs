@@ -172,6 +172,15 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
     (r#"Fields"#, r#"입력란"#),
+    (r#"Learned from typing"#, r#"입력에서 배운 단어"#),
+    (r#"Learn words I type"#, r#"입력한 단어 배우기"#),
+    (
+        r#"Names and terms in no dictionary, once kept twice. Stored only on this computer."#,
+        r#"사전에 없는 이름이나 용어를 두 번 그대로 쓰면 배웁니다. 이 컴퓨터에만 저장됩니다."#,
+    ),
+    (r#"Known words ({})"#, r#"아는 단어 ({})"#),
+    (r#"Nothing learned yet."#, r#"아직 배운 단어가 없습니다."#),
+    (r#"Forget all"#, r#"모두 잊기"#),
     (r#"Show what changed"#, r#"바뀐 내용 보여 주기"#),
     (
         r#"A brief note at the cursor after each conversion"#,

@@ -547,6 +547,16 @@ void run(Instance *instance, const std::string &korean) {
     instance->inputMethodManager().setGroup(group);
     f.latin = nullptr;
 
+    // A word in no dictionary, kept twice, becomes a known word.
+    f.reset("hangul");
+    f.type("wm ");
+    expect("a rare syllable stays before it is learned", f.text, "즈 ");
+    f.reset("keyboard-us");
+    f.type("wm a wm a ");
+    f.reset("hangul");
+    f.type("wm ");
+    expect("a learned word wins in the other mode", f.text, "wm ");
+
     // Email fields skip conversion by default.
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Email);
     f.reset("keyboard-us");

@@ -47,6 +47,11 @@ pub fn learned_file() -> PathBuf {
     data_dir().join("learned.tsv")
 }
 
+/// Words in no dictionary that were typed and kept, with counts.
+pub fn typed_words_file() -> PathBuf {
+    data_dir().join("typed.tsv")
+}
+
 pub fn models_dir() -> PathBuf {
     data_dir().join("models")
 }
