@@ -166,6 +166,11 @@ fn dict_stress(n: usize, quiet: bool) {
                 words.len(),
                 o.converted
             );
+            if !quiet {
+                for e in &o.errors {
+                    println!("      {e}");
+                }
+            }
         }
     }
 }

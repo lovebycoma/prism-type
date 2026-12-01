@@ -246,6 +246,13 @@ struct LastConversion {
     midword: bool,
 }
 
+#[derive(Debug, Clone)]
+struct Kept {
+    word: String,
+    lang: Lang,
+    held: bool,
+}
+
 /// A word left as typed although another language reads it as a common
 /// word too. The next word decides which one was meant.
 #[derive(Debug, Clone)]
@@ -310,8 +317,10 @@ pub struct Session {
     pending_hint: Option<String>,
     /// `before → after` for the conversion just applied, until taken.
     hint: Option<String>,
-    /// A word in no dictionary kept as typed; it counts once the next word starts.
-    kept: Option<(String, Lang)>,
+    /// A word in no dictionary kept as typed; it counts once the next word
+    /// starts, or, when it is held for context, once the next word ends
+    /// without flipping it.
+    kept: Option<Kept>,
     /// A kept word the user moved on from, until taken.
     typed: Option<(String, Lang)>,
 }
@@ -556,8 +565,8 @@ impl Session {
         };
         self.last = None;
         if self.keys.is_empty() && !self.snippet {
-            if let Some(word) = self.kept.take() {
-                self.typed = Some(word);
+            if let Some(k) = self.kept.take_if(|k| !k.held) {
+                self.typed = Some((k.word, k.lang));
             }
             if self.start_lang.is_none() {
                 self.screen.clear();
@@ -637,7 +646,12 @@ impl Session {
             Lang::Latin => {
                 let text = layouts.latin.text(&keys);
                 let on_screen_after = Some(text.chars().count());
-                match self.take_held(Lang::Latin) {
+                let held = self.take_held(Lang::Latin);
+                if held.is_some() {
+                    // The held word was flipped, so it was not meant as typed.
+                    self.kept = None;
+                }
+                match held {
                     Some(h) => (
                         Action {
                             kind: ActionKind::Commit,
@@ -783,12 +797,17 @@ impl Session {
             && !self.code
             && !self.snippet
             && self.converting(settings);
+        let prior = self.kept.take();
         if fixable
             && (ch != '\n' || settings.convert_on_enter)
             && let Some(action) = self.fix_held(ch, lang, judgement.as_ref(), settings)
         {
             self.attached = attached;
             return action;
+        }
+        // A held word that the word after it left alone was meant as typed.
+        if let Some(k) = prior.filter(|k| k.held) {
+            self.typed = Some((k.word, k.lang));
         }
         let final_lang = judgement.as_ref().map_or(lang, |(_, target)| *target);
         let confident = user.is_some()
@@ -805,12 +824,16 @@ impl Session {
         };
         let kept = (judgement.is_none()
             && user.is_none()
-            && held.is_none()
             && convertible
             && !self.snippet
             && matches!(ch, ' ' | '\n'))
         .then(|| self.unknown_word(lang, settings))
-        .flatten();
+        .flatten()
+        .map(|(word, lang)| Kept {
+            word,
+            lang,
+            held: held.is_some(),
+        });
         let Some((text, target)) = judgement else {
             // A word converted mid-word stays undoable until the next key.
             let undo = match self.midword_from {
@@ -1439,7 +1462,8 @@ mod flow_tests {
             s.key(ch, Lang::Latin, &settings, &learned);
             typed.extend(s.take_typed_word());
         }
-        // `hello` is in the dictionary; `niri` counts once a next word starts.
+        // `hello` is in the dictionary; `niri` counts once a next word starts,
+        // and `wm`, which 즈 could flip, once the next word leaves it alone.
         assert_eq!(
             typed,
             [
@@ -1447,6 +1471,16 @@ mod flow_tests {
                 ("niri".to_string(), Lang::Latin)
             ]
         );
+        // A held word that the next word flips is not learned.
+        let mut s = Session::new();
+        let mut typed = Vec::new();
+        for ch in "wm dkssud ".chars() {
+            if s.key(ch, Lang::Latin, &settings, &learned).kind != ActionKind::None {
+                s.applied();
+            }
+            typed.extend(s.take_typed_word());
+        }
+        assert_eq!(typed, []);
 
         // Going back into the word means it was not what the user wanted.
         let mut s = Session::new();

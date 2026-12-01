@@ -33,6 +33,7 @@ today; unchecked items are planned or open.
 - [x] Character models for words missing from the lists
 - [x] Accuracy evaluation tool (`cargo run -p prism-core --example eval`), with a dictionary stress test and unseen Korean words (`--dict N`)
 - [ ] Larger evaluation corpus and published accuracy numbers
+- [x] Tried: likelihood-ratio gates from word use shares for mid-word switching. On every dictionary word they lost to the current rules (they overrate `the` over 소다 and starve rare English words), so they were dropped
 
 ### Keyboard layouts
 - [x] Physical-key based, so Latin and Korean layouts combine freely
