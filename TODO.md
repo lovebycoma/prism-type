@@ -48,6 +48,7 @@ today; unchecked items are planned or open.
 
 ### Undo and learning
 - [x] Undo the last conversion with the 한/영 key, also right after the space
+- [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] View and edit learned words in settings
 - [x] User list of words never to convert

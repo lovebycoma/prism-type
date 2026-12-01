@@ -206,6 +206,10 @@ pub struct Session {
     prev_lang: Option<Lang>,
     last: Option<LastConversion>,
     pending: Option<Pending>,
+    /// `before → after` for the pending conversion.
+    pending_hint: Option<String>,
+    /// `before → after` for the conversion just applied, until taken.
+    hint: Option<String>,
 }
 
 const CODE_PUNCTUATION: &str = "./_-:@#~\\=";
@@ -300,6 +304,11 @@ impl Session {
         self.pending = None;
     }
 
+    /// `before → after` for the conversion just applied, once.
+    pub fn take_hint(&mut self) -> Option<String> {
+        self.hint.take()
+    }
+
     /// Turns conversion off for the focused field. Snippets still expand.
     pub fn set_conversion_off(&mut self, off: bool) {
         if off != self.conversion_off {
@@ -386,6 +395,8 @@ impl Session {
         learned: &Learned,
     ) -> Action {
         self.pending = None;
+        self.pending_hint = None;
+        self.hint = None;
         if !self.converting(settings) && settings.snippet_prefix.is_none() {
             self.reset();
             return Action::none();
@@ -492,41 +503,55 @@ impl Session {
             trailing: String::new(),
             midword: true,
         };
-        let action = match target {
-            Lang::Hangul | Lang::Kana => Action {
-                kind: ActionKind::Replay,
-                lang: target,
-                text: replay_text(&keys, target, &layouts),
-                delete: None,
-                pass_key: false,
-                on_screen_after: None,
-                expect: self.screen.clone(),
-            },
+        let before = layouts.text(&keys, lang);
+        let (action, hint) = match target {
+            Lang::Hangul | Lang::Kana => (
+                Action {
+                    kind: ActionKind::Replay,
+                    lang: target,
+                    text: replay_text(&keys, target, &layouts),
+                    delete: None,
+                    pass_key: false,
+                    on_screen_after: None,
+                    expect: self.screen.clone(),
+                },
+                format!("{before} → {}", layouts.text(&keys, target)),
+            ),
             Lang::Latin => {
                 let text = layouts.latin.text(&keys);
                 let on_screen_after = Some(text.chars().count());
                 match self.take_held(Lang::Latin) {
-                    Some(h) => Action {
-                        kind: ActionKind::Commit,
-                        lang: target,
-                        text: format!("{}{}{text}", h.alt.text, h.trailing),
-                        delete: Some(h.screen.chars().count() + self.on_screen()),
-                        pass_key: false,
-                        on_screen_after,
-                        expect: format!("{}{}", h.screen, self.screen),
-                    },
-                    None => Action {
-                        kind: ActionKind::Commit,
-                        lang: target,
-                        text,
-                        delete: None,
-                        pass_key: false,
-                        on_screen_after,
-                        expect: self.screen.clone(),
-                    },
+                    Some(h) => (
+                        Action {
+                            kind: ActionKind::Commit,
+                            lang: target,
+                            text: format!("{}{}{text}", h.alt.text, h.trailing),
+                            delete: Some(h.screen.chars().count() + self.on_screen()),
+                            pass_key: false,
+                            on_screen_after,
+                            expect: format!("{}{}", h.screen, self.screen),
+                        },
+                        format!(
+                            "{}{}{before} → {}{}{text}",
+                            h.shown_text, h.trailing, h.alt.text, h.trailing
+                        ),
+                    ),
+                    None => (
+                        Action {
+                            kind: ActionKind::Commit,
+                            lang: target,
+                            text: text.clone(),
+                            delete: None,
+                            pass_key: false,
+                            on_screen_after,
+                            expect: self.screen.clone(),
+                        },
+                        format!("{before} → {text}"),
+                    ),
                 }
             }
         };
+        self.pending_hint = Some(hint);
         // A Latin commit stays on screen as part of the word; engines commit their own.
         let screen = if action.kind == ActionKind::Commit {
             layouts.latin.text(&keys)
@@ -563,6 +588,13 @@ impl Session {
             trailing: String::new(),
             midword: true,
         };
+        self.pending_hint = Some(format!(
+            "{}{} → {}{}",
+            layouts.latin.text(&self.keys),
+            layouts.latin.output(ch),
+            layouts.latin.text(&self.keys[..stem]),
+            layouts.korean.compose(&tail).text
+        ));
         self.pending = Some(Pending::Midword {
             last,
             key: ch,
@@ -690,6 +722,7 @@ impl Session {
             Lang::Kana => romaji::reading(&text).complete().unwrap_or_default(),
             _ => text.clone(),
         };
+        self.pending_hint = (!self.snippet).then(|| format!("{original_text} → {shown}"));
         let last = LastConversion {
             keys: self.keys.clone(),
             original_text,
@@ -858,6 +891,9 @@ impl Session {
             trailing: ch.to_string(),
             midword: false,
         });
+        self.pending_hint = last
+            .as_ref()
+            .map(|last| format!("{} → {text}", last.original_text));
         self.pending = Some(match last {
             Some(last) => Pending::Boundary { last },
             None => Pending::Retro,
@@ -924,8 +960,10 @@ impl Session {
     /// Confirms that the frontend applied the last action. Returns keys that
     /// were reverted, so the caller can update and persist `Learned`.
     pub fn applied(&mut self) -> Option<String> {
+        let hint = self.pending_hint.take();
         match self.pending.take()? {
             Pending::Boundary { last } => {
+                self.hint = hint;
                 self.end_word();
                 self.last = Some(last);
                 None
@@ -937,6 +975,7 @@ impl Session {
                 screen,
                 stem,
             } => {
+                self.hint = hint;
                 self.keys.push(key);
                 self.stem = stem;
                 self.midword_from = Some(last.original_lang);
@@ -1199,6 +1238,50 @@ mod flow_tests {
         let undo = s.undo(&Settings::default()).expect("undo");
         assert_eq!(undo.expect, "keyboard가 ");
         assert_eq!(undo.text, "keyboardrk ");
+    }
+
+    #[test]
+    fn hints_say_what_changed() {
+        let settings = Settings::default();
+        let hint_after = |keys: &str, lang| {
+            let mut s = Session::new();
+            let learned = Learned::default();
+            let mut lang = lang;
+            let mut hints = Vec::new();
+            for ch in keys.chars() {
+                let a = s.key(ch, lang, &settings, &learned);
+                if a.kind != ActionKind::None {
+                    lang = a.lang;
+                    s.applied();
+                    hints.extend(s.take_hint());
+                }
+            }
+            hints
+        };
+        assert_eq!(hint_after("dks", Lang::Latin), ["dks → 안"]);
+        assert_eq!(hint_after("ther", Lang::Hangul), ["솓ㄱ → ther"]);
+        assert_eq!(
+            hint_after("keyboardrk", Lang::Latin),
+            ["keyboardrk → keyboard가"]
+        );
+        assert_eq!(hint_after("wm key", Lang::Hangul), ["즈 ㅏ됴 → wm key"]);
+        // Snippets and undos show nothing.
+        let mut s = Session::new();
+        let mut with_snippet = Settings::default();
+        with_snippet.snippets.insert("sig".into(), "Best".into());
+        for ch in ";sig ".chars() {
+            if s.key(ch, Lang::Latin, &with_snippet, &Learned::default())
+                .kind
+                != ActionKind::None
+            {
+                s.applied();
+            }
+        }
+        assert_eq!(s.take_hint(), None);
+        let undo = s.undo(&with_snippet);
+        assert!(undo.is_some());
+        s.applied();
+        assert_eq!(s.take_hint(), None);
     }
 
     #[test]

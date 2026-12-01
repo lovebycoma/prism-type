@@ -57,6 +57,7 @@ pub struct PrismSession {
     session: Session,
     text: CString,
     expect: CString,
+    hint: CString,
 }
 
 #[repr(C)]
@@ -545,6 +546,27 @@ pub unsafe extern "C" fn prism_engine_undo_enabled(engine: *mut PrismEngine) -> 
         .is_some_and(|p| p.conversion.undo_with_language_key)
 }
 
+/// What the conversion just applied changed, with the undo key, for a brief
+/// note at the cursor. NULL when there is nothing to show.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_hint(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+) -> *const c_char {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    let hint = guard(None, || {
+        let hint = s.session.take_hint()?;
+        let c = &e.config.profiles.get(e.current)?.conversion;
+        if !(c.show_undo_hint && c.undo_with_language_key) {
+            return None;
+        }
+        s.hint = CString::new(format!("{hint}   ↶ 한/영")).ok()?;
+        Some(s.hint.as_ptr())
+    });
+    hint.unwrap_or(std::ptr::null())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_hotkey_count(engine: *mut PrismEngine) -> u32 {
     // SAFETY: valid engine pointer.
@@ -648,6 +670,7 @@ pub extern "C" fn prism_session_new() -> *mut PrismSession {
         session: Session::new(),
         text: CString::default(),
         expect: CString::default(),
+        hint: CString::default(),
     }))
 }
 

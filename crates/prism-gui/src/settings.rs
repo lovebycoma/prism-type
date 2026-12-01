@@ -1264,6 +1264,14 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.undo_with_language_key),
             );
+            if c.undo_with_language_key {
+                row(
+                    ui,
+                    t("Show what changed"),
+                    Some(t("A brief note at the cursor after each conversion")),
+                    |ui| toggle(ui, &mut c.show_undo_hint),
+                );
+            }
             divider(ui);
             row(ui, t("Undos before a word is left alone"), None, |ui| {
                 ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));

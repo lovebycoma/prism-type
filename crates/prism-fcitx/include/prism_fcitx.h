@@ -88,6 +88,8 @@ void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t phys
                        uint32_t lang, PrismAction *out);
 bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction *out);
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
+/* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
+const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
 
 /* Readable when AI replies are waiting. */
 int prism_engine_event_fd(PrismEngine *engine);

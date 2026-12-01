@@ -469,6 +469,14 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     apply(ic, state, action);
+    if (const char *hint = prism_session_hint(engine_, state->session)) {
+        // After the key reaches the engine, which redraws the panel.
+        instance_->eventDispatcher().schedule([this, ref = ic->watch(), text = std::string(hint)]() {
+            if (auto *target = ref.get()) {
+                showInfo(target, text);
+            }
+        });
+    }
     if (!action.pass_key) {
         event.filterAndAccept();
     }
