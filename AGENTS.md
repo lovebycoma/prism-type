@@ -79,6 +79,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
   so `the` waits for 소다 but `ther` switches). A complete particle after an
   English word switches only the particle's keys, even in a locked word.
+  Odds from word use shares across the two languages were tried and lost on
+  the full lists: they overrate common English starts (`the` over 소다) and
+  rare English words have too little share to switch early.
 - Learned words (`conversion.words`) map a word to a language. They beat the
   dictionaries; a clear previous word in another language beats them, and
   they are held so a clear next word can flip them.
@@ -169,9 +172,10 @@ layout, `PRISM_GUI_SCROLL=1200` to scroll down, and a scratch `XDG_CONFIG_HOME`)
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
 mode must never convert (the eval prints this count; keep it at 0).
-`eval --dict 20000` types dictionary words in each mode and Korean words the
-lexicon has never seen; mid-word rules must keep "changed" at 0 and the unseen
-count low.
+`eval --dict 100000` types every dictionary word in each mode and Korean words
+the lexicon has never seen; mid-word rules must not raise the "changed"
+counts (a few rare entries predate this check) and keep the unseen count low. Rare words matter: a sample of common words alone hides
+regressions such as 소다 typed as `the`.
 
 ## Conventions
 

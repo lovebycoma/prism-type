@@ -380,7 +380,10 @@ impl<'a> Detector<'a> {
                     return None;
                 }
                 let known = match self.ko_rank(&r.ko.text) {
-                    Some(rank) => rank < ALT_KO_RANK,
+                    // A rare syllable alone (옥, 즈) needs the words around it.
+                    Some(rank) => {
+                        rank < ALT_KO_RANK || r.ko.syllables == 1 && self.en_rank(&r).is_none()
+                    }
                     // In no dictionary but made of real syllables, like 개빡침.
                     None => {
                         self.en_rank(&r).is_none()
@@ -724,7 +727,10 @@ impl<'a> Detector<'a> {
         if !r.latin_broken && self.en_prefix(&r.lower) || self.hangul_prefix(keys, false) {
             return None;
         }
-        self.particle_stem(keys)
+        // Shift for ㄸ in `Emsms` (뜨는) means a Korean word, not `Em` + 는.
+        self.particle_stem(keys).filter(|&stem| {
+            !self.korean_shift(&keys[..stem]) || self.has_english_case(&keys[..stem])
+        })
     }
 
     /// Judges an unfinished word. Returns the language to switch to now.
