@@ -18,6 +18,8 @@ today; unchecked items are planned or open.
 - [x] Switch a particle as soon as it is complete, also after a mid-word switch (`keyboardrk` → `keyboard가`)
 - [x] Leave short words with a rare one-syllable reading to context (`wm` stays, not 즈)
 - [ ] Zen (Firefox): a character to delete sometimes stays; needs a debug log (suspect: stale surrounding reports read as cursor moves)
+- [x] VSCodium: its cursor echoes after every key read as cursor moves, so English words never converted to Korean
+- [ ] VSCodium: confirm deleting ASCII through surrounding text works with EditContext
 - [x] Handle Korean attached directly to an English word
 - [x] Leave code alone: `v2`, `build.sh`, URLs, ALL-CAPS acronyms
 - [x] Convert on Enter (configurable)

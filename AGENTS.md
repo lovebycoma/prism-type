@@ -102,7 +102,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A surrounding report with the same text and another cursor position means
   the user moved the cursor, and resets the context between words. Typing and
   our own edits change the text, so they never count; this works even for
-  clients that report the cursor in the wrong unit.
+  clients that report the cursor in the wrong unit. Moves within 100 ms of a
+  key don't count either: VSCodium (EditContext) rewrites its text and then
+  moves the cursor back and forth after every key.
 - Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
   byte counts into a different count for multibyte text and deletes too much.
 - Without a selection, presets work on the current line. The addon checks the

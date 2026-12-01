@@ -49,6 +49,9 @@ constexpr PhysicalKey kKeys[] = {
 
 constexpr int kXkbOffset = 8;
 
+// How long after a key the client's reports still count as its echo.
+constexpr uint64_t kKeyEchoUsec = 100000;
+
 // `key()` is normalized and drops Shift from printable keys, so read
 // modifiers from the raw key.
 uint32_t physicalChar(const Key &raw, const Key &key) {
@@ -170,7 +173,9 @@ PrismType::PrismType(Instance *instance)
 
     // A report with the same text but another cursor position means the user
     // moved the cursor; typing and our own edits change the text. This holds
-    // even for clients that report the cursor in the wrong unit.
+    // even for clients that report the cursor in the wrong unit. VSCodium
+    // rewrites its text and then moves the cursor after every key, so moves
+    // right after a key don't count; nobody clicks that fast.
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextSurroundingTextUpdated, EventWatcherPhase::PreInputMethod,
         [this](Event &event) {
@@ -183,9 +188,12 @@ PrismType::PrismType(Instance *instance)
             }
             const bool moved = state->reported && surrounding.text() == state->lastText &&
                                surrounding.cursor() != state->lastCursor;
-            if (moved && !switching_) {
+            const bool afterKey = now(CLOCK_MONOTONIC) - state->lastKey < kKeyEchoUsec;
+            if (moved && !switching_ && !afterKey) {
                 prism_session_reset(state->session);
                 debugLog("reset: the cursor moved");
+            } else if (moved) {
+                debugLog("cursor moved right after a key; kept");
             }
             if (prism_engine_debug(engine_)) {
                 const auto &text = surrounding.text();
@@ -433,6 +441,7 @@ void PrismType::onKey(KeyEvent &event) {
     if (state->replaying) {
         return;
     }
+    state->lastKey = now(CLOCK_MONOTONIC);
     state->ignore.clear();
     const int profile = prism_engine_select(engine_, ic->program().c_str());
     if (handleHotkey(event, profile) || handleInlineKey(event)) {
