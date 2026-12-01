@@ -12,8 +12,9 @@ for fcitx5 on Linux. [한국어](README.ko.md)
   `arigatou` becomes `ありがとう` in mozc. The input method switches with them.
   A word switches as soon as only one language fits, without waiting for
   Space, and a Korean particle after an English word switches too
-  (`keyboardrk` → `keyboard가`). The next word can fix the one before: typing
-  `to the` in Korean mode first shows `새`, then both become `to the`.
+  (`keyboardrk` → `keyboard가`). A clear word can fix the ambiguous words
+  before it: typing `to the` in Korean mode first shows `새`, then both become
+  `to the`, and `so vhs ans` in English mode becomes `내 폰 문`.
   Detection uses word lists and statistics on your machine, so it is instant
   and private.
 - **Offline first.** Presets run on a local Gemma 4 model through llama.cpp.

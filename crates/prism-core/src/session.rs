@@ -266,6 +266,37 @@ struct Held {
     screen: String,
     /// The word still sits in a romaji engine; `screen` is known once it commits.
     kana_pending: bool,
+    /// Ambiguous words in a row held together (so vhs, 내 폰).
+    words: usize,
+}
+
+/// At most this many ambiguous words in a row wait for a clear word.
+const MAX_HELD_WORDS: usize = 6;
+
+impl Held {
+    /// The held words followed by `next`, when both wait for the same language.
+    fn then(self, next: Held) -> Held {
+        let joinable = self.lang == next.lang
+            && self.alt.lang == next.alt.lang
+            && !self.kana_pending
+            && !next.kana_pending
+            && self.words < MAX_HELD_WORDS;
+        if !joinable {
+            return next;
+        }
+        Held {
+            lang: next.lang,
+            shown_text: format!("{}{}{}", self.shown_text, self.trailing, next.shown_text),
+            alt: Judgement {
+                text: format!("{}{}{}", self.alt.text, self.trailing, next.alt.text),
+                lang: next.alt.lang,
+            },
+            trailing: next.trailing,
+            screen: format!("{}{}", self.screen, next.screen),
+            kana_pending: false,
+            words: self.words + 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -404,6 +435,7 @@ impl Session {
             (self.locked, "locked"),
             (self.snippet, "snippet"),
             (self.conversion_off, "off"),
+            (self.held.as_ref().is_some_and(|h| h.words > 1), "held-chain"),
             (self.held.is_some(), "held"),
             (self.last.is_some(), "undoable"),
         ];
@@ -893,7 +925,11 @@ impl Session {
             self.end_word();
             self.last = undo;
             self.kept = kept;
-            self.held = held;
+            // Ambiguous words in a row wait together for a clear word.
+            self.held = match (self.held.take(), held) {
+                (Some(prior), Some(next)) => Some(prior.then(next)),
+                (_, next) => next,
+            };
             self.prev_lang = prev_lang;
             self.attached = attached;
             self.kana_composing = composing;
@@ -1028,6 +1064,7 @@ impl Session {
             },
             trailing: ' ',
             kana_pending: false,
+            words: 1,
         })
     }
 
@@ -1057,6 +1094,7 @@ impl Session {
             alt,
             trailing: ' ',
             kana_pending: kana,
+            words: 1,
         })
     }
 
@@ -1292,6 +1330,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Types `input` from `lang` with all languages on and returns the
+    /// actions taken.
+    fn actions(input: &str, lang: Lang) -> Vec<(ActionKind, String, Option<usize>)> {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut s = Session::new();
+        let mut mode = lang;
+        let mut out = Vec::new();
+        for ch in input.chars() {
+            let a = s.key(ch, mode, &settings, &learned);
+            if a.kind != ActionKind::None {
+                mode = a.lang;
+                out.push((a.kind, a.text.clone(), a.delete));
+                s.applied();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_clear_word_fixes_ambiguous_words_before_it() {
+        assert_eq!(
+            actions("so vhs ans ", Lang::Latin),
+            [(ActionKind::Commit, "내 폰 문".into(), Some(10))]
+        );
+        assert_eq!(
+            actions("rm dork sms ", Lang::Latin),
+            [(ActionKind::Commit, "그 애가 는".into(), Some(11))]
+        );
+        assert_eq!(
+            actions("so I did go to the end ", Lang::Hangul),
+            [(ActionKind::Commit, "so I did go to the".into(), Some(10))]
+        );
+        // Typed in their own mode, they stay.
+        assert!(actions("so I did go to the end ", Lang::Latin).is_empty());
+        assert!(actions("so vhs ans dufdj ", Lang::Hangul).is_empty());
     }
 
     #[test]

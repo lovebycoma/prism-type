@@ -99,8 +99,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   only touches languages in `Langs`, so unused languages cost nothing. A test
   checks this.
 - Context: a word left as typed whose other reading is also a common word is
-  held (`Session::held`). If the next word clearly belongs to that other
-  language, one action fixes both. Enter, clicks, and manual switches end it.
+  held (`Session::held`). Up to six such words in a row are held together
+  (`Held::then`). If the next word clearly belongs to that other language, one
+  action fixes them all (`so vhs ans` → `내 폰 문`). Enter, clicks, and manual
+  switches end it.
 - Actions carry `expect`, the exact text a deletion removes. The addon deletes
   through surrounding text only when the client's report shows `expect` right
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
