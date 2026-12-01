@@ -69,6 +69,7 @@ today; unchecked items are planned or open.
 - [ ] Autocomplete settings in profiles, once autocomplete exists
 - [ ] Per-website overrides (fcitx5 gets no URL; needs browser support)
 - [x] Never act in password or sensitive fields (also `sudo` prompts that set the flag)
+- [x] Turn conversion off by field type the app reports: email, number/phone/date, URL, terminal, name
 - [ ] Preset exclusions (games, remote desktop clients)
 - [ ] Per-program disable on compositors that report no program name (e.g. some Wayland clients)
 - [ ] Status indicator for the paused state in the tray

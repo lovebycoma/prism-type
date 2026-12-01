@@ -26,6 +26,8 @@ pub struct PrismEngine {
     langs: Langs,
     /// Engine settings per profile, in config order.
     profiles: Vec<Settings>,
+    /// Capability bits of fields where each profile skips conversion.
+    skip_masks: Vec<u64>,
     /// The profile of the program that sent the last key.
     current: usize,
     learned: Learned,
@@ -154,6 +156,7 @@ impl PrismEngine {
             latin: LatinLayout::Qwerty,
             langs: Langs::default(),
             profiles: vec![Settings::default()],
+            skip_masks: Vec::new(),
             current: 0,
             learned: Learned::default(),
             paused: false,
@@ -229,6 +232,18 @@ impl PrismEngine {
                 s
             })
             .collect();
+        self.skip_masks = self
+            .config
+            .profiles
+            .iter()
+            .map(|p| {
+                p.conversion
+                    .skip_fields
+                    .iter()
+                    .map(|k| field_bits(k))
+                    .fold(0, |a, b| a | b)
+            })
+            .collect();
         if self.profiles.is_empty() {
             self.profiles.push(Settings::default());
         }
@@ -240,6 +255,27 @@ impl PrismEngine {
             &paths::learned_file(),
             self.learned.serialize().as_bytes(),
         );
+    }
+}
+
+/// fcitx5 capability bits for a field type in `skip_fields`.
+fn field_bits(kind: &str) -> u64 {
+    const EMAIL: u64 = 1 << 7;
+    const DIGIT: u64 = 1 << 8;
+    const URL: u64 = 1 << 12;
+    const DIALABLE: u64 = 1 << 13;
+    const NUMBER: u64 = 1 << 14;
+    const NAME: u64 = 1 << 22;
+    const TERMINAL: u64 = 1 << 32;
+    const DATE: u64 = 1 << 33;
+    const TIME: u64 = 1 << 34;
+    match kind.trim() {
+        "email" => EMAIL,
+        "number" => DIGIT | DIALABLE | NUMBER | DATE | TIME,
+        "url" => URL,
+        "terminal" => TERMINAL,
+        "name" => NAME,
+        _ => 0,
     }
 }
 
@@ -402,6 +438,22 @@ pub unsafe extern "C" fn prism_engine_log(engine: *mut PrismEngine, message: *co
 pub unsafe extern "C" fn prism_engine_debug(engine: *mut PrismEngine) -> bool {
     // SAFETY: valid engine pointer.
     unsafe { &*engine }.config.debug_log
+}
+
+/// Tells the session what the focused field is for, from its fcitx5
+/// capability flags, so conversion stays off where the profile says.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_set_field(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    caps: u64,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    guard((), || {
+        let mask = e.skip_masks.get(e.current).copied().unwrap_or(0);
+        s.session.set_conversion_off(caps & mask != 0);
+    })
 }
 
 /// True while a word is being typed.

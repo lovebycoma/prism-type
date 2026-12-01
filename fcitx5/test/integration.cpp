@@ -543,10 +543,21 @@ void run(Instance *instance, const std::string &korean) {
     f.type("jdpps ");
     expect("Dvorak: English typed in Hangul mode", f.text, "hello ");
 
-    // fcitx5's addon settings turn Prism Type off and on.
     group.inputMethodList()[0] = InputMethodGroupItem("keyboard-us");
     instance->inputMethodManager().setGroup(group);
     f.latin = nullptr;
+
+    // Email fields skip conversion by default.
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Email);
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("an email field keeps what was typed", f.text, "dkssud ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Email));
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("a plain field converts again", f.text, "안녕 ");
+
+    // fcitx5's addon settings turn Prism Type off and on.
     auto *addon = instance->addonManager().addon("prismtype");
     RawConfig off;
     addon->getConfig()->save(off);

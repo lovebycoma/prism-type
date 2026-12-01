@@ -74,6 +74,9 @@ impl Profile {
     }
 }
 
+/// Field types `Conversion::skip_fields` can name.
+pub const FIELD_KINDS: [&str; 5] = ["email", "number", "url", "terminal", "name"];
+
 /// The profile name app rules use to turn Prism Type off.
 pub const PROFILE_OFF: &str = "off";
 
@@ -130,6 +133,9 @@ pub struct Conversion {
     pub midword_min_keys: usize,
     pub convert_on_enter: bool,
     pub protect_code: bool,
+    /// Field types where conversion stays off, as the app reports them:
+    /// `email`, `number` (also phone, date, time), `url`, `terminal`, `name`.
+    pub skip_fields: Vec<String>,
     pub undo_with_language_key: bool,
     pub learn_after_reverts: u32,
     /// Keys or words that are never converted.
@@ -324,6 +330,7 @@ impl Default for Conversion {
             midword_min_keys: 3,
             convert_on_enter: true,
             protect_code: true,
+            skip_fields: vec!["email".into(), "number".into()],
             undo_with_language_key: true,
             learn_after_reverts: 3,
             never_convert: Vec::new(),

@@ -1269,6 +1269,31 @@ impl Settings {
                 ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
             });
         });
+        card(ui, Some(t("Fields")), |ui| {
+            ui.label(
+                RichText::new(t(
+                    "Turn conversion off in these fields. Apps say what a field is for; \
+                     snippets still work.",
+                ))
+                .weak()
+                .small(),
+            );
+            for (kind, label) in prism_config::FIELD_KINDS.iter().zip([
+                t("Email addresses"),
+                t("Numbers, phone numbers, dates, and times"),
+                t("Web addresses"),
+                t("Terminals"),
+                t("Names"),
+            ]) {
+                let mut on = c.skip_fields.iter().any(|k| k == kind);
+                if ui.checkbox(&mut on, label).changed() {
+                    c.skip_fields.retain(|k| k != kind);
+                    if on {
+                        c.skip_fields.push(kind.to_string());
+                    }
+                }
+            }
+        });
         card(ui, Some(t("Keyboard layouts")), |ui| {
             row(ui, t("English layout"), None, |ui| {
                 layout_combo(
