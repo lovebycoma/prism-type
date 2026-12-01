@@ -784,10 +784,11 @@ pub unsafe extern "C" fn prism_session_key(
             .key(ch, lang_of(lang), &e.profiles[e.current], &e.learned);
         if e.config.debug_log {
             e.log(&format!(
-                "key {ch:?} {:?} keys={:?} screen={:?} -> {:?} {:?} {:?} delete={:?} expect={:?}",
+                "key {ch:?} {:?} keys={:?} screen={:?} [{}] -> {:?} {:?} {:?} delete={:?} expect={:?}",
                 lang_of(lang),
                 s.session.keys(),
                 s.session.screen(),
+                s.session.debug_state(),
                 action.kind,
                 action.lang,
                 action.text,

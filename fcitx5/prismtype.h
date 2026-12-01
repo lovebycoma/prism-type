@@ -40,6 +40,8 @@ public:
     std::string lastText;
     unsigned int lastCursor = 0;
     bool reported = false;
+    // Capability flags last written to the debug log.
+    uint64_t loggedCaps = 0;
 };
 
 struct PendingAi {

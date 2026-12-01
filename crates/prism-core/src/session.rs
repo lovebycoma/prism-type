@@ -396,6 +396,27 @@ impl Session {
         &self.screen
     }
 
+    /// State that blocks or guides conversion, for the debug log.
+    pub fn debug_state(&self) -> String {
+        let flags = [
+            (self.dirty, "dirty"),
+            (self.code, "code"),
+            (self.locked, "locked"),
+            (self.snippet, "snippet"),
+            (self.conversion_off, "off"),
+            (self.held.is_some(), "held"),
+            (self.last.is_some(), "undoable"),
+        ];
+        let mut out = format!("start={:?} prev={:?}", self.start_lang, self.prev_lang);
+        for (on, name) in flags {
+            if on {
+                out.push(' ');
+                out.push_str(name);
+            }
+        }
+        out
+    }
+
     fn end_word(&mut self) {
         self.keys.clear();
         self.start_lang = None;
