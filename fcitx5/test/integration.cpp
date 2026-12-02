@@ -204,6 +204,10 @@ struct Field {
     std::string (*latin)(char) = nullptr;
     // Like Wayland text-input-v3, a key's deletions apply before its commits.
     bool batching = false;
+    // Like GTK, which queues forwarded keys but applies commits at once: a
+    // key's BackSpaces apply after its commits, and the field then reports
+    // its text.
+    bool gtk = false;
     int pendingBackspaces = 0;
     std::string pendingCommits;
 
@@ -224,15 +228,36 @@ struct Field {
     }
 
     bool send(const Key &key) {
+        if (gtk) {
+            // A key's press and release reach GTK clients as separate events.
+            const bool handled = sendBatch(key, false);
+            sendBatch(key, true);
+            return handled;
+        }
         batching = true;
         const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
-        frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, true);
+        return sendBatch(key, true) || handled;
+    }
+
+    bool sendBatch(const Key &key, bool release) {
+        batching = true;
+        const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, release);
         batching = false;
+        if (gtk) {
+            text += pendingCommits;
+        }
         for (; pendingBackspaces > 0; pendingBackspaces--) {
             popChar(text);
         }
-        text += pendingCommits;
+        if (!gtk) {
+            text += pendingCommits;
+        }
         pendingCommits.clear();
+        if (gtk) {
+            const auto cursor = static_cast<unsigned>(utf8::length(text));
+            ic->surroundingText().setText(text, cursor, cursor);
+            ic->updateSurroundingText();
+        }
         return handled;
     }
 
@@ -497,6 +522,15 @@ void run(Instance *instance, const std::string &korean) {
     }
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
+
+    // Zen: BackSpaces for Korean text must land before the English commit.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.gtk = true;
+    f.type("sensitive data");
+    expect("a GTK client gets BackSpaces before the commit", f.text, "sensitive data");
+    f.gtk = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     f.reset("hangul");
     f.type("Ema ");

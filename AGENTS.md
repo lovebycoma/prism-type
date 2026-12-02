@@ -86,6 +86,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
   so `the` waits for 소다 but `ther` switches). A complete particle after an
   English word switches only the particle's keys, even in a locked word.
+  In Latin mode, romaji waits while an English word is followed by the start
+  of a particle (`dataf` on the way to data를), unless the stem is also a
+  Japanese word (`you` in yougo).
   Odds from word use shares across the two languages were tried and lost on
   the full lists: they overrate common English starts (`the` over 소다) and
   rare English words have too little share to switch early.
@@ -116,6 +119,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   moves the cursor back and forth after every key.
 - Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
   byte counts into a different count for multibyte text and deletes too much.
+- GTK (Firefox, Zen) queues forwarded keys but applies commits at once, so a
+  commit sent right after BackSpaces lands first. After a BackSpace deletion
+  the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
+  surrounding report shows the deletion, a key is pressed or released, or
+  100 ms pass. The integration test's `gtk` field models this order.
 - Without a selection, presets work on the current line. The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
   text for ASCII), then commits.

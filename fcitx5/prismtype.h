@@ -2,6 +2,7 @@
 #define PRISMTYPE_H
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,21 @@
 
 namespace prismtype {
 
+// Work that waits until the client has applied keys we forwarded. Toolkits
+// such as GTK queue forwarded keys but apply commits at once, so a commit sent
+// with them lands before the BackSpaces that should precede it.
+struct AfterKeys {
+    std::function<void()> run;
+    std::unique_ptr<fcitx::EventSourceTime> timer;
+    // A surrounding report shows the keys applied once its cursor is at most
+    // `cursor` (or, when only text after the cursor goes, its length at most
+    // `length`).
+    bool known = false;
+    bool byCursor = true;
+    size_t cursor = 0;
+    size_t length = 0;
+};
+
 class State : public fcitx::InputContextProperty {
 public:
     State() : session(prism_session_new()) {}
@@ -44,6 +60,7 @@ public:
     uint64_t lastKey = 0;
     // Capability flags last written to the debug log.
     uint64_t loggedCaps = 0;
+    AfterKeys after;
 };
 
 struct PendingAi {
@@ -108,10 +125,22 @@ private:
     // The PRISM_* language of the active input method, or kInactive.
     int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
-    void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
+    // Returns true when it holds back `passed`, the key that caused the
+    // action, to send it after the action's text.
+    bool apply(fcitx::InputContext *ic, State *state, const PrismAction &action,
+               const fcitx::Key *passed = nullptr);
+    // Sends a key through the input method again, or to the client if no
+    // input method takes it.
+    void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
-    void deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
-    void deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
+    // Both return true when they forwarded keys.
+    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
+    bool deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
+    // Runs `work` once the client has applied the keys just forwarded to
+    // delete `before` chars before the cursor and `after` chars after it.
+    void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
+                   std::function<void()> work);
+    void flushAfterKeys(State *state, const char *why);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;

@@ -17,7 +17,8 @@ today; unchecked items are planned or open.
 - [x] Split an English stem from a Korean particle or ending (`GitHub에`)
 - [x] Switch a particle as soon as it is complete, also after a mid-word switch (`keyboardrk` → `keyboard가`)
 - [x] Leave short words with a rare one-syllable reading to context (`wm` stays, not 즈)
-- [ ] Zen (Firefox): a character to delete sometimes stays; needs a debug log (suspect: stale surrounding reports read as cursor moves)
+- [x] Zen (Firefox): a character to delete sometimes stays. GTK applies forwarded BackSpaces after commits, so the commit now waits until the client applied them
+- [x] Don't switch to romaji while an English word is followed by the start of a particle (`dataf` on the way to `data를`)
 - [x] VSCodium: its cursor echoes after every key read as cursor moves, so English words never converted to Korean
 - [ ] VSCodium: confirm deleting ASCII through surrounding text works with EditContext
 - [x] Handle Korean attached directly to an English word

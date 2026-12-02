@@ -793,16 +793,40 @@ impl<'a> Detector<'a> {
         (2..=len.saturating_sub(2)).rev().find(|&i| {
             let (stem, tail) = keys.split_at(i);
             let particle = self.layouts.korean.compose(tail);
-            if !ko_clean(&particle) || !PARTICLES.contains(&particle.text.as_str()) {
-                return false;
-            }
-            let r = self.readings(stem);
-            if !r.latin.chars().all(|c| c.is_ascii_alphabetic()) {
-                return false;
-            }
-            let max_rank = if r.latin.len() <= 3 { 3_000 } else { 30_000 };
-            self.en_rank(&r).is_some_and(|rank| rank < max_rank)
-                || (self.has_english_case(stem) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
+            ko_clean(&particle)
+                && PARTICLES.contains(&particle.text.as_str())
+                && self.particle_stem_word(stem)
+        })
+    }
+
+    /// True when the keys read as an English word that a Korean particle may follow.
+    fn particle_stem_word(&self, stem: &str) -> bool {
+        let r = self.readings(stem);
+        if !r.latin.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        let max_rank = if r.latin.len() <= 3 { 3_000 } else { 30_000 };
+        self.en_rank(&r).is_some_and(|rank| rank < max_rank)
+            || (self.has_english_case(stem) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
+    }
+
+    /// True when the keys are an English word followed by the start of a
+    /// Korean particle (`dataf` on the way to data를), so romaji must wait.
+    /// A stem that is also Japanese (`you` in yougo) keeps romaji going.
+    fn particle_ahead(&self, keys: &str) -> bool {
+        if !self.langs.has(Lang::Hangul) || !keys.is_ascii() {
+            return false;
+        }
+        (2..keys.len()).any(|i| {
+            let (stem, tail) = keys.split_at(i);
+            PARTICLES
+                .iter()
+                .any(|p| self.layouts.korean.decompose(p).starts_with(tail))
+                && self.particle_stem_word(stem)
+                && self
+                    .kana(stem)
+                    .complete()
+                    .is_none_or(|kana| self.lex.ja_rank(&kana).is_none())
         })
     }
 
@@ -838,7 +862,8 @@ impl<'a> Detector<'a> {
                         return None;
                     }
                 }
-                (kana && self.kana_prefix(keys, true)).then_some(Lang::Kana)
+                (kana && self.kana_prefix(keys, true) && !self.particle_ahead(keys))
+                    .then_some(Lang::Kana)
             }
             Lang::Hangul => {
                 let ko = self.layouts.korean.compose(keys);
