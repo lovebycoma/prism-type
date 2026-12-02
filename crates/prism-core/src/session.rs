@@ -1565,6 +1565,30 @@ mod flow_tests {
     }
 
     #[test]
+    fn particle_start_keeps_romaji_waiting() {
+        // `dataf` reads as romaji, but `f` starts 를 after the English `data`.
+        let mut s = Session::new();
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut actions = Vec::new();
+        for ch in "datafmf".chars() {
+            let a = s.key(ch, Lang::Latin, &settings, &learned);
+            if a.kind != ActionKind::None {
+                actions.push((ch, a.kind, a.lang, a.text.clone()));
+                s.applied();
+            }
+        }
+        assert_eq!(
+            actions,
+            [('f', ActionKind::Replay, Lang::Hangul, "fmf".to_string())]
+        );
+        assert_eq!(s.screen(), "data");
+    }
+
+    #[test]
     fn particle_after_a_midword_switch() {
         // `key` switches Hangul mode to English; `rk` then switches back for 가.
         let mut s = Session::new();

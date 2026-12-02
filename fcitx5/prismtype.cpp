@@ -106,6 +106,9 @@ Key keyForTyped(char c) {
     }
 }
 
+// How long to wait for a client to report that it applied forwarded keys.
+constexpr uint64_t kAfterKeysUsec = 100000;
+
 bool isAscii(const std::string &text) {
     return std::all_of(text.begin(), text.end(),
                        [](char c) { return static_cast<unsigned char>(c) < 0x80; });
@@ -168,6 +171,11 @@ PrismType::PrismType(Instance *instance)
                 }
             }));
     };
+    handlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextFocusOut, EventWatcherPhase::PreInputMethod, [this](Event &event) {
+            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            flushAfterKeys(ic->propertyFor(&factory_), "focus out");
+        }));
     resetOn(EventType::InputContextFocusOut, "focus out");
     resetOn(EventType::InputContextReset, "client reset");
 
@@ -207,6 +215,12 @@ PrismType::PrismType(Instance *instance)
             state->lastText = surrounding.text();
             state->lastCursor = surrounding.cursor();
             state->reported = true;
+            const auto &after = state->after;
+            if (after.run && after.known &&
+                (after.byCursor ? surrounding.cursor() <= after.cursor
+                                : utf8::length(surrounding.text()) <= after.length)) {
+                flushAfterKeys(state, "the client deleted");
+            }
         }));
 
     handlers_.emplace_back(instance_->watchEvent(
@@ -433,16 +447,19 @@ std::string PrismType::preeditText(InputContext *ic) const {
 }
 
 void PrismType::onKey(KeyEvent &event) {
-    if (event.isRelease()) {
-        return;
-    }
     auto *ic = event.inputContext();
     auto *state = ic->propertyFor(&factory_);
     if (state->replaying) {
         return;
     }
+    // A key is released well after the client handled keys forwarded at its press.
+    if (event.isRelease()) {
+        flushAfterKeys(state, "key release");
+        return;
+    }
     state->lastKey = now(CLOCK_MONOTONIC);
     state->ignore.clear();
+    flushAfterKeys(state, "next key");
     const int profile = prism_engine_select(engine_, ic->program().c_str());
     if (handleHotkey(event, profile) || handleInlineKey(event)) {
         return;
@@ -501,7 +518,8 @@ void PrismType::onKey(KeyEvent &event) {
     if (action.kind == PRISM_NONE) {
         return;
     }
-    apply(ic, state, action);
+    const Key raw = event.rawKey();
+    const bool held = apply(ic, state, action, &raw);
     if (const char *hint = prism_session_hint(engine_, state->session)) {
         // After the key reaches the engine, which redraws the panel.
         instance_->eventDispatcher().schedule([this, ref = ic->watch(), text = std::string(hint)]() {
@@ -510,7 +528,7 @@ void PrismType::onKey(KeyEvent &event) {
             }
         });
     }
-    if (!action.pass_key) {
+    if (!action.pass_key || held) {
         event.filterAndAccept();
     }
 }
@@ -536,7 +554,7 @@ void PrismType::debugLog(const std::string &message) {
     }
 }
 
-void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
+bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
     // Delete through surrounding text only when the client's report shows the
     // text being deleted right before the cursor. Reports lag behind fast
     // typing, and editors such as VS Code report a hidden buffer instead of
@@ -553,7 +571,7 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
             before.compare(before.size() - expect.size(), expect.size(), expect) == 0) {
             ic->deleteSurroundingText(-chars, chars);
             debugLog("delete " + std::to_string(chars) + " through surrounding text");
-            return;
+            return false;
         }
     }
     debugLog("delete " + std::to_string(chars) + " with BackSpace");
@@ -561,12 +579,13 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
     }
+    return chars > 0;
 }
 
-void PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii) {
+bool PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii) {
     if (ascii) {
         ic->deleteSurroundingText(-before, before + after);
-        return;
+        return false;
     }
     for (int i = 0; i < after; i++) {
         ic->forwardKey(Key(FcitxKey_Delete), false);
@@ -576,6 +595,43 @@ void PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
     }
+    return before + after > 0;
+}
+
+void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
+                          std::function<void()> work) {
+    flushAfterKeys(state, "more keys");
+    auto &pending = state->after;
+    pending.run = std::move(work);
+    const auto &surrounding = ic->surroundingText();
+    pending.known =
+        ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid();
+    pending.byCursor = before > 0;
+    if (pending.known) {
+        const size_t cursor = surrounding.cursor();
+        const size_t length = utf8::length(surrounding.text());
+        pending.known = pending.byCursor ? cursor >= static_cast<size_t>(before)
+                                         : length >= static_cast<size_t>(after);
+        pending.cursor = cursor - std::min<size_t>(cursor, before);
+        pending.length = length - std::min<size_t>(length, after);
+    }
+    // Clients that don't report, or report something else, get a moment.
+    pending.timer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kAfterKeysUsec, 0,
+        [this, state](EventSourceTime *, uint64_t) {
+            flushAfterKeys(state, "timeout");
+            return true;
+        });
+}
+
+void PrismType::flushAfterKeys(State *state, const char *why) {
+    if (!state->after.run) {
+        return;
+    }
+    auto run = std::move(state->after.run);
+    state->after.run = nullptr;
+    debugLog(std::string("after forwarded keys: ") + why);
+    run();
 }
 
 void PrismType::commit(InputContext *ic, State *state, const std::string &text) {
@@ -597,7 +653,26 @@ void PrismType::replay(InputContext *ic, State *state, const std::string &keys, 
     state->replaying = false;
 }
 
-void PrismType::apply(InputContext *ic, State *state, const PrismAction &action) {
+void PrismType::resend(InputContext *ic, State *state, const Key &key) {
+    state->replaying = true;
+    KeyEvent press(ic, key);
+    if (!ic->keyEvent(press)) {
+        const auto ch = Key::keySymToUnicode(key.sym());
+        if (ch >= 0x20 && ch != 0x7f) {
+            ic->commitString(utf8::UCS4ToUTF8(ch));
+        } else {
+            ic->forwardKey(key, false);
+            ic->forwardKey(key, true);
+        }
+    }
+    KeyEvent release(ic, key, true);
+    ic->keyEvent(release);
+    state->replaying = false;
+}
+
+bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
+                      const Key *passed) {
+    flushAfterKeys(state, "next action");
     const std::string text = action.text ? action.text : "";
     const int mode = modeOf(ic);
     const uint32_t current = mode == kInactive ? PRISM_LATIN : static_cast<uint32_t>(mode);
@@ -617,20 +692,35 @@ void PrismType::apply(InputContext *ic, State *state, const PrismAction &action)
     if (remove < 0) {
         remove = static_cast<int>(prism_session_on_screen(state->session));
     }
-    if (remove > 0) {
-        deleteBefore(ic, remove, action.expect ? action.expect : "");
-    }
-    if (action.kind == PRISM_COMMIT && !text.empty()) {
-        commit(ic, state, text);
-    }
+    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "");
     prism_session_applied(engine_, state->session);
     switching_ = false;
-    if (action.kind == PRISM_REPLAY) {
-        replay(ic, state, text, action.lang);
+    auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,
+                 onScreen = action.on_screen_after]() {
+        if (kind == PRISM_COMMIT && !text.empty()) {
+            commit(ic, state, text);
+        }
+        if (kind == PRISM_REPLAY) {
+            replay(ic, state, text, lang);
+        }
+        if (onScreen >= 0) {
+            prism_session_set_on_screen(state->session, onScreen);
+        }
+    };
+    if (!keys) {
+        rest();
+        return false;
     }
-    if (action.on_screen_after >= 0) {
-        prism_session_set_on_screen(state->session, action.on_screen_after);
+    // The key would reach the client before the held text, so it waits too.
+    if (action.pass_key && passed) {
+        afterKeys(ic, state, remove, 0, [this, ic, state, rest, key = *passed]() {
+            rest();
+            resend(ic, state, key);
+        });
+        return true;
     }
+    afterKeys(ic, state, remove, 0, std::move(rest));
+    return false;
 }
 
 PendingAi PrismType::capture(InputContext *ic) {
@@ -717,8 +807,13 @@ void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
         auto line = currentLine(ic);
         if (known && line && line->text == pending.original &&
             surrounding.cursor() == surrounding.anchor()) {
-            deleteAround(ic, line->before, line->after, isAscii(line->text));
-            ic->commitString(pending.result);
+            const std::string result = pending.result;
+            if (deleteAround(ic, line->before, line->after, isAscii(line->text))) {
+                afterKeys(ic, state, line->before, line->after,
+                          [ic, result]() { ic->commitString(result); });
+            } else {
+                ic->commitString(result);
+            }
             done = true;
         }
     } else {
