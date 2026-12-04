@@ -119,7 +119,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the context; a manual switch ends it only in the middle of a word. A fresh
   session (after a click or focus change) takes the previous word's language
   from the text before the cursor (`Session::seed_context`), so `so` typed
-  after `회의 끝나고 ` becomes `내`.
+  after `회의 끝나고 ` becomes `내`. An acronym (CLI, API) sets no previous
+  language; the word after one follows the language most of the last words
+  before the cursor are in, lines above included (`text_majority`, CLI 모드).
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
