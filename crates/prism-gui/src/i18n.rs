@@ -198,7 +198,6 @@ const KO: &[(&str, &str)] = &[
         r#"로그인해 둔 AI 도구를 API 키 없이 씁니다(예: 구독으로 쓰는 Vibe, Claude Code). {prompt} 자리에 프롬프트가 들어가고, 없으면 도구의 입력으로 보냅니다."#,
     ),
     (r#"Command"#, r#"명령"#),
-    (r#"Start from"#, r#"예시로 채우기"#),
     (r#"Word"#, r#"단어"#),
     (r#"AI"#, r#"AI"#),
     (r#"Word suggestions"#, r#"단어 추천"#),
