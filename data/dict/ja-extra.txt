@@ -1,0 +1,4 @@
+# Japanese words to add by hand, as hiragana readings: brand names, technical
+# terms, and slang that the word lists lack. One reading per line; they rank
+# as fairly common words. Run the eval with --dict 100000 after changing this
+# file.

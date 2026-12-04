@@ -1,0 +1,62 @@
+Name:           prism-type
+Version:        0.2.0
+Release:        1%{?dist}
+Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
+License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
+URL:            https://github.com/lovebycoma/prism-type
+Source0:        %{name}-%{version}.tar.gz
+ExclusiveArch:  x86_64 aarch64
+
+# Cargo fetches crates during the build, so build locally (build.sh), not in mock.
+BuildRequires:  cargo >= 1.88
+BuildRequires:  rust >= 1.88
+BuildRequires:  cmake
+BuildRequires:  gcc-c++
+BuildRequires:  make
+BuildRequires:  fcitx5-devel >= 5.1
+Requires:       fcitx5 >= 5.1
+Recommends:     fontconfig
+Suggests:       fcitx5-hangul
+Suggests:       fcitx5-mozc
+Suggests:       llama-cpp
+
+# The addon links a Rust static library; its debug info is not split.
+%global debug_package %{nil}
+
+%description
+Prism Type adds two things to fcitx5: writing presets (grammar, rewrite,
+translate, and your own) that run on a local model or a cloud provider, and
+offline auto-conversion of words typed in the wrong input mode between
+English, Korean, and Japanese.
+
+%prep
+%autosetup
+
+%build
+make build PREFIX=%{_prefix}
+
+%check
+cargo test --release -p prism-core -p prism-config -p prism-ai
+
+%install
+make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
+
+%files
+%{_bindir}/prism-type
+%{_bindir}/prism-type-gui
+%{_libdir}/fcitx5/libprismtype.so
+%{_datadir}/fcitx5/addon/prismtype.conf
+%{_datadir}/applications/prism-type.desktop
+%{_datadir}/licenses/%{name}/
+
+%changelog
+* Fri Dec 04 2026 Prism Type contributors - 0.2.0-1
+- Context across English nouns and from the text before the cursor, Korean
+  words with particles, hand-kept phrases, convert on pause, local models by
+  GGUF link only, translation presets per language, and a cleaner settings
+  window
+* Fri Dec 04 2026 Prism Type contributors - 0.1.1-1
+- Word suggestions, language pair switches, wordfreq word lists, and
+  packages for Fedora and Debian
+* Fri Dec 04 2026 Prism Type contributors - 0.1.0-1
+- First package

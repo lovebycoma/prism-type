@@ -12,6 +12,7 @@ model = "mock-chat"
 [[profiles]]
 name = "Default"
 [profiles.assistant]
+enabled = true
 default_route = "openai"
 TOML
 python3 -I "$(dirname "$0")/mock_provider.py" "$port" &

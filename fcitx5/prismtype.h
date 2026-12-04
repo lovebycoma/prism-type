@@ -61,6 +61,23 @@ public:
     // Capability flags last written to the debug log.
     uint64_t loggedCaps = 0;
     AfterKeys after;
+    // A space was typed; learn the word pair before it once the client reports it.
+    bool learnPending = false;
+    // Text before the cursor when a pair was last learned, so a late report
+    // of the same text doesn't count it twice.
+    std::string lastLearned;
+    // Converts the current word when typing pauses.
+    std::unique_ptr<fcitx::EventSourceTime> pauseTimer;
+};
+
+// Next-word suggestions shown after a space and a pause.
+struct Suggestions {
+    fcitx::TrackableObjectReference<fcitx::InputContext> ic;
+    std::vector<std::string> words;
+    // The text before the cursor they follow.
+    std::string before;
+    fcitx::KeyList accept;
+    std::string acceptName;
 };
 
 struct PendingAi {
@@ -88,8 +105,8 @@ public:
     const char *typeName() const override { return "PrismTypeConfig"; }
 
     fcitx::Option<bool> enabled{this, "Enabled", "Enable Prism Type", true};
-    fcitx::Option<bool> conversion{this, "Conversion", "Auto-conversion", true};
-    fcitx::Option<bool> assistant{this, "Assistant", "Writing assistant", true};
+    fcitx::Option<bool> conversion{this, "Conversion", "Auto-conversion", false};
+    fcitx::Option<bool> assistant{this, "Assistant", "Writing assistant", false};
     fcitx::ExternalOption settings;
 };
 
@@ -160,6 +177,13 @@ private:
     void debugLog(const std::string &message);
     void copyToClipboard(const std::string &text);
     void loadHotkeys();
+    void scheduleSuggestions(fcitx::InputContext *ic, State *state);
+    void showSuggestions(fcitx::InputContext *ic, const std::string &before);
+    void hideSuggestions();
+    bool handleSuggestionKey(fcitx::KeyEvent &event);
+    void insertSuggestion(fcitx::InputContext *ic, size_t index);
+    void learnPair(fcitx::InputContext *ic, State *state);
+    void schedulePause(fcitx::InputContext *ic, State *state);
 
     fcitx::AddonInstance *clipboard();
 
@@ -178,6 +202,8 @@ private:
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;
+    Suggestions suggest_;
+    std::unique_ptr<fcitx::EventSourceTime> suggestTimer_;
     mutable std::unique_ptr<PrismTypeConfig> config_;
     // Input method names by PRISM_* language.
     std::string ims_[3];

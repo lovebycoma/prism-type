@@ -10,7 +10,7 @@ on its own (`assistant.enabled`, `conversion.enabled`).
 1. **AI writing assistant.** Everything is a **preset**: a prompt
    template, a result type (diff, replace, answer), a hotkey, and a
    `provider[:model]` route. Grammar, fluency, rewrite, translate, and explain
-   are only default presets, not code paths. Local Gemma 4 by default; cloud
+   are only default presets, not code paths. A local GGUF model the user downloads by link; cloud
    providers have no default model and pick from the provider's model list.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
@@ -18,7 +18,8 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
    statistics based, never AI, so it is fast and works offline.
 
-Targets: Arch, Artix, NixOS. Input method: fcitx5. fcitx5-hangul and mozc are
+Targets: Arch, Artix, NixOS, Fedora, Debian 13+/Ubuntu 24.04+ (packaging in
+`packaging/`; Rust 1.88+, fcitx5 5.1+). Input method: fcitx5. fcitx5-hangul and mozc are
 optional: conversion uses whichever input methods are in the fcitx5 group and
 stays off with fewer than two, while the writing assistant works for any
 language. Keep languages pluggable.
@@ -35,6 +36,8 @@ language. Keep languages pluggable.
   `crates/prism-config/src/paths.rs` (`owned_dirs()`). If you add a new file
   location, add it there so `prism-type purge` removes it. Installed files must
   be listed in the install manifest (`install.sh`) or the package.
+  `install.sh` also runs from a pipe (`curl … | sh`): it then fetches the
+  source with git into `~/.cache/prism-type/src` (`paths::cache_dir`).
 - **Light and fast.** Rust everywhere except the thin C++ fcitx5 shim. Avoid
   heavy dependencies (no async runtime, no web views). The GUI uses egui/glow.
 - **Simple UI.** Expert settings are allowed, but keep screens clear and avoid
@@ -46,7 +49,7 @@ language. Keep languages pluggable.
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
 crates/prism-config  Config schema (TOML), XDG paths, per-app rules
 crates/prism-diff    Word diff of a preset result and line layout for the panel
-crates/prism-ai      Prompts, providers (OpenAI, Anthropic, Mistral, Gemini, llama.cpp), model catalog
+crates/prism-ai      Prompts, providers by API (OpenAI-, Claude-, Gemini-compatible, llama.cpp), model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (egui)
@@ -72,7 +75,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   common English leaves romaji mid-word. Outside Kana mode, `-` after
   complete romaji is the long vowel mark (`ko-hi-`); such a word converts
   only when it isn't English without the marks (`to-do`). In Hangul mode a
-  far more common Japanese word beats rare English (`kono`).
+  far more common Japanese word beats rare English (`kono`). Mid-word, a
+  weak romaji split switches to Kana only while some Japanese word starts
+  with the kana (`kakaota` waits, so `kakaotalk` stays English).
 - A romaji engine keeps the whole word in its preedit until Space converts or
   Enter commits, so Kana words count nothing as on screen, and the addon
   resets (discards) that preedit before switching away. Kana replays send
@@ -104,8 +109,20 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). Up to six such words in a row are held together
   (`Held::then`). If the next word clearly belongs to that other language, one
-  action fixes them all (`so vhs ans` → `내 폰 문`). Enter, clicks, and manual
-  switches end it.
+  action fixes them all (`rm dork` → `그 애가`). One English word may sit
+  between held English and the Korean word that flips it (`Held::bridge`,
+  `so github 에서` → `내 github 에서`); it flips too only when its Korean
+  reading is a word and it is not common English (`vhs` → `폰`). A mid-word
+  switch to English doesn't decide held words; the word's end does, since a
+  Korean particle may follow (`github에서`), and a word switched mid-word
+  still splits off a particle at its end (`mac에서는`). Enter and clicks end
+  the context; a manual switch ends it only in the middle of a word. A fresh
+  session (after a click or focus change) takes the previous word's language
+  from the text before the cursor (`Session::seed_context`), so `so` typed
+  after `회의 끝나고 ` becomes `내`.
+- With `convert_on_pause`, the addon calls `prism_session_pause` after
+  `pause_ms` without a key; `Session::pause` judges the word as Space would
+  and converts it like a mid-word switch, so typing goes on in the new mode.
 - Actions carry `expect`, the exact text a deletion removes. The addon deletes
   through surrounding text only when the client's report shows `expect` right
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
@@ -137,6 +154,44 @@ packaging/           PKGBUILD, Nix package, desktop entry
   applies deletions before commits, so deleting a same-batch commit fails. The
   integration test models that order; keep it.
 - `fcitx5/prismtype.cpp` must stay a thin translation layer. Put logic in Rust.
+
+- `Pairs` (detector) limits conversion to the language pairs the profile
+  allows (`english_korean`, `english_japanese`, `korean_japanese`). Use
+  `Detector::can(from, to)`, not `langs.has`, for anything that converts.
+- A particle stem that is in no list but joins two common English words
+  (`readme`, `username`) counts as English (`en_compound`), but only for
+  splitting off a complete particle, not for making romaji wait.
+- `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
+  eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
+  adds wordfreq's Korean words that it lacks, ranked last. Each language
+  then loads the hand-kept `-extra.txt` (ranked at 5000). Rank thresholds in
+  `detect.rs` were tuned on these lists; recheck them when a list changes.
+- The Korean list holds whole words (밥을), so a known word followed by a
+  particle that fits it (`particle_fits`: 이/가, 을/를, ...) counts as Korean
+  too (`Detector::ko_particle_rank`, 밈이 for a hand-kept 밈), and mid-word a
+  known word plus the start of a particle keeps Korean alive
+  (`particle_alive`). One-syllable stems must rank ≤ 5000.
+- Hand-kept Korean entries with letters or jamo (T야, L을가져가, ㄹㅇㅋㅋ) are
+  phrases: `Detector::phrase` matches them whole by the keys that type them,
+  in any mode, at a word's end. Entries with digits or punctuation (몰?루,
+  10UBD) can't match yet, since those keys end a word.
+- Typing right after a letter in a fresh session (a click into 단만) takes
+  that letter's language from the first key (`Session::seed_context`).
+- Kana is never chosen for letters typed with Shift: a romaji engine keeps
+  them as Latin text, and a Space after them stays in its preedit.
+
+### Word suggestions
+
+- After a plain Space, the addon waits `prediction.delay_ms` and, if no key
+  came, reads the text before the cursor (surrounding text) and shows
+  `prism_core::predict` suggestions in the candidate window. Tab (the
+  profile's `accept_key`), Alt+1…9, or a click commits `word `; any other key
+  hides them. Kana mode is skipped (Space converts there).
+- Pairs are learned from surrounding reports that end in a space after a
+  Space key, deduplicated by the reported text, and kept in `pairs.tsv`
+  (saved every 100 changes or 3 minutes, and on exit). Words are space-separated,
+  so Korean pairs are eojeol. A word in no dictionary needs two uses before
+  it is suggested.
 
 ### How AI works
 
@@ -185,8 +240,13 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=presets` to pick a page, `PRISM_GUI_SIZE=420x900` to check a narrow
+`PRISM_GUI_TAB=ai` to pick a page, `PRISM_GUI_SIZE=420x900` to check a narrow
 layout, `PRISM_GUI_SCROLL=1200` to scroll down, and a scratch `XDG_CONFIG_HOME`).
+
+The eval also types mixed sentences straight through one session without
+watching the mode (`SENTENCES`; `--sentence "..." [hangul]` with
+`EVAL_TRACE=1` traces one), which is where context shows; keep them all
+passing and add a sentence for every context bug.
 
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
@@ -195,11 +255,21 @@ mode must never convert (the eval prints this count; keep it at 0).
 the lexicon has never seen; mid-word rules must not raise the "changed"
 counts (a few rare entries predate this check) and keep the unseen count low.
 Judge changes by its en+ko+ja rows, with all three languages on; the English
-list holds many romaji words from subtitles (kono, manga), so its en+ko+ja
+list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
 "changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
 
 ## Conventions
+
+- Run `make tidy` (scripts/tidy-extra.py) before every commit: it sorts the
+  hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
+  drops words the main lists already have.
+- Commit messages start with a type prefix: `feat:`, `fix:`, `add:`,
+  `chore:`, `docs:`, `refactor:`, `test:` (for example `fix: keep AI typed
+  with Shift out of mozc`).
+- The version lives in `Cargo.toml` (workspace), `fcitx5/CMakeLists.txt`, and
+  `packaging/` (PKGBUILD, Fedora spec, Debian changelog, Nix). When a change
+  adds features or fixes worth a release, suggest bumping it.
 
 - Comments: natural American English, short and clear. Write a comment only
   when the code can't say it; no comments that restate the code.
@@ -208,15 +278,22 @@ regressions such as 소다 typed as `the`.
 - Errors: return `Result<_, String>` with a message a user can act on.
 - FFI: every exported function guards against panics (`catch_unwind`).
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.
-  `data/dict/ja.txt` comes from `scripts/gen-ja-dict.py` (see `data/README.md`).
+  The word lists come from `scripts/gen-wordfreq.py` and
+  `scripts/gen-ja-dict.py` (see `data/README.md`).
+- Every feature (`assistant`, `conversion`, `snippets`, `prediction`) defaults
+  to off; tests turn on what they need.
 - Keep `TODO.md` current: check items off when done, add new ones as found.
-- Cloud providers get no default model. Local model IDs live in
-  `crates/prism-ai/src/catalog.rs`; verify repo, file name, and byte size
-  against Hugging Face before changing them. Uncensored entries set
-  `uncensored: true` and stay hidden unless the user asks for them.
+- Cloud providers get no default model, and neither do local ones: local
+  models are GGUF files downloaded by link (`download::Link`, https only)
+  into the models folder; `catalog` lists them and resolves the configured
+  model (a path, a file name, or an old catalog id).
 - User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
-  both.
+  both. Write each paragraph on one line, without hard wraps, so it is easy
+  to edit.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
+- Settings: a profile's page turns features on and off; each feature that is
+  on gets a page under it (AI = presets and models, Auto-conversion,
+  Snippets), and pages of features that are off are hidden.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
   from about 360 px wide: rows stack and split views use `theme::split_layout`.

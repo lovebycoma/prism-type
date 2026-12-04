@@ -22,8 +22,19 @@ today; unchecked items are planned or open.
 - [x] VSCodium: its cursor echoes after every key read as cursor moves, so English words never converted to Korean
 - [ ] VSCodium: confirm deleting ASCII through surrounding text works with EditContext
 - [x] Handle Korean attached directly to an English word
+- [x] Particles after English words missing from the list: compounds (`readme의`) and wordfreq words (`github에`)
 - [x] Leave code alone: `v2`, `build.sh`, URLs, ALL-CAPS acronyms
 - [x] Convert on Enter (configurable)
+- [x] Convert when typing pauses, like Space (optional)
+- [x] Keep an ambiguous word held across an English noun: `so github 에서` → `내 github 에서`, also with a manual 한/영 between words
+- [x] A mid-word switch to English waits for the word's end before deciding held words (`내 github에서` typed in Hangul mode)
+- [x] Sentence-level eval: mixed sentences typed straight through one session, and after existing text (100/100)
+- [x] Seed the context from the text before the cursor (after a click, in an existing sentence)
+- [x] A known word with a particle is Korean (밈이 for a hand-kept 밈), also mid-word
+- [x] Typing into a word already on screen (어 into 단만) takes the letters' language
+- [x] Hand-kept phrases with letters or jamo (T야, L을가져가, ㄹㅇㅋㅋ), matched whole
+- [ ] Phrases with digits or punctuation (몰?루, 10UBD, P-스팟): track the whole token across the keys that now end a word
+- [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
 - [ ] Context for Japanese words held in a romaji engine (needs the engine's committed text)
@@ -40,6 +51,9 @@ today; unchecked items are planned or open.
 - [x] Character models for words missing from the lists
 - [x] Accuracy evaluation tool (`cargo run -p prism-core --example eval`), with a dictionary stress test and unseen Korean words (`--dict N`)
 - [ ] Larger evaluation corpus and published accuracy numbers
+- [x] English and Japanese lists from wordfreq (web, social media, subtitles), Korean words wordfreq adds (`ko-more.txt`), and hand-kept lists (`-extra.txt`) for terms and slang (밈)
+- [ ] Korean eojeol list from a newer, broader corpus than 2018 subtitles
+- [x] `AI` typed with Shift in Hangul mode became Japanese, and the next Korean word dropped it from mozc's preedit
 - [x] Tried: likelihood-ratio gates from word use shares for mid-word switching. On every dictionary word they lost to the current rules (they overrate `the` over 소다 and starve rare English words), so they were dropped
 
 ### Keyboard layouts
@@ -58,6 +72,7 @@ today; unchecked items are planned or open.
 - [x] Undo the last conversion with the 한/영 key, also right after the space
 - [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
 - [x] Learn words reverted N times (default 3) and stop converting them
+- [x] Learned-from-typing words: turn learning off, set how many uses it takes, add words by hand
 - [x] Learn names and terms in no dictionary from typing (kept twice, confirmed by the next word), shown and removable in settings
 - [x] View and edit learned words in settings
 - [x] User list of words never to convert
@@ -69,14 +84,15 @@ today; unchecked items are planned or open.
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
 - [x] Turn auto-conversion on or off in settings, independently of the writing assistant
 - [x] Profiles hold everything: conversion settings, learned words, snippets, assistant, presets, default model
-- [x] Context from the next word also decides words in no dictionary (`roQkrcla dkssud` → `개빡침 안녕`)
+- [x] Context from the next word also decides words in no dictionary (`roQkrcls dkssud` → `개빡친 안녕`)
 - [x] Context from the previous word decides ambiguous words (`so` after Korean → 내)
 - [x] Reset the word when the cursor moves (text after the cursor changes)
 - [ ] Korean auto-correct: fix common spelling mistakes as you type (됬다 → 됐다, 할께요 → 할게요), with undo
 - [ ] English auto-correct: proper noun capitals (korean → Korean), contractions (ive → I've, dont → don't), `i` → `I`, and common typos (teh → the), with undo
 - [x] Per-app rules with regular expressions: a profile or Off for matching programs
 - [x] Turn Prism Type off and on from fcitx5's addon settings
-- [ ] Autocomplete settings in profiles, once autocomplete exists
+- [x] Turn each language pair on or off (English ↔ Korean, English ↔ Japanese, Korean ↔ Japanese)
+- [x] Every feature starts off; the user turns on what they want
 - [ ] Per-website overrides (fcitx5 gets no URL; needs browser support)
 - [x] Never act in password or sensitive fields (also `sudo` prompts that set the flag)
 - [x] Turn conversion off by field type the app reports: email, number/phone/date, URL, terminal, name
@@ -92,6 +108,12 @@ today; unchecked items are planned or open.
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [ ] Hanja and symbol input: provided by fcitx5-hangul, nothing to add
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
+- [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
+- [x] Learned word pairs listed in settings, each removable
+- [x] Translation as one preset per language (To English, To Korean) instead of a separate target setting
+- [ ] Built-in word pairs from an open corpus, so suggestions work before anything is learned
+- [ ] Suggestions in apps without surrounding text
+- [ ] Suggestions for Japanese (mozc has its own)
 
 ## Writing assistant
 
@@ -131,9 +153,10 @@ today; unchecked items are planned or open.
 - [x] Local models by default: Gemma 4 E2B, E4B, 12B, 26B A4B, 31B in Q4_0/Q8_0 (BF16 for small ones)
 - [x] One-command model download with resume (`prism-type model pull`)
 - [x] Model manager in settings: download, resume, cancel, delete, pick
-- [x] Uncensored (abliterated) Gemma 4 models, shown only when asked for
+- [x] Uncensored (abliterated) Gemma 4 models, listed with the rest
+- [x] Local models by GGUF link only (any https site), in settings and `prism-type model pull`; no built-in model list
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
-- [x] Bring your own provider per preset: OpenAI, Anthropic (Claude), Mistral, Gemini
+- [x] Bring your own provider per preset, by API: OpenAI-, Claude-, or Gemini-compatible, at any base URL
 - [x] Per-preset model (`provider:model`) and a default model
 - [x] No default cloud model: models come from the provider's list (non-chat models filtered out)
 - [x] Streaming results
@@ -150,11 +173,15 @@ today; unchecked items are planned or open.
 
 - [x] Arch Linux and Artix (PKGBUILD, user-local `install.sh`)
 - [x] NixOS (flake package; needs testing on a NixOS machine)
+- [x] Fedora (RPM spec and `packaging/fedora/build.sh`; built with rpmbuild on Arch, needs testing on Fedora)
+- [x] Debian 13+ and Ubuntu 24.04+ (`packaging/debian`, Rust from rustup; needs testing)
 - [x] fcitx5 addon
 - [x] English, Korean, and Japanese
 - [x] English and Korean READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
+- [x] Sidebar and pages styled after shadcn/ui: one page title, sections of title and card, rows with lines between them, one type scale
+- [x] Settings menu: the profile name opens its page, one AI page for presets and models, pages of features that are off hidden
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)

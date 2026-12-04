@@ -12,9 +12,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use prism_config::{Config, paths};
+use prism_core::predict::{Context, WordPairs};
 use prism_core::{
     Action, ActionKind, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, TypedWords,
 };
@@ -45,6 +46,11 @@ pub struct PrismEngine {
     /// The last program and its profile, since rules are regular expressions.
     last_program: Option<(String, Option<usize>)>,
     gui_path: CString,
+    /// Word pairs for next-word suggestions.
+    pairs: WordPairs,
+    pairs_saved: Instant,
+    suggestions: Vec<CString>,
+    accept_key: CString,
 }
 
 /// A hotkey of one profile: `toggle_conversion`, `palette`, or `preset:NAME`.
@@ -137,14 +143,23 @@ fn hangul_conf() -> PathBuf {
     base.join("fcitx5/conf/hangul.conf")
 }
 
-fn watched_files() -> [PathBuf; 4] {
+fn watched_files() -> [PathBuf; 5] {
     [
         paths::config_file(),
         paths::learned_file(),
         paths::typed_words_file(),
         hangul_conf(),
+        paths::word_pairs_file(),
     ]
 }
+
+/// Position of the word pairs file in `watched_files`.
+const PAIRS_STAMP: usize = 4;
+
+/// Unsaved word pairs are written after this many changes or this long, and
+/// on exit; each save rewrites the whole file on fcitx5's main thread.
+const PAIRS_SAVE_CHANGES: usize = 100;
+const PAIRS_SAVE_AFTER: Duration = Duration::from_secs(180);
 
 fn stamps() -> Vec<Option<SystemTime>> {
     watched_files()
@@ -181,13 +196,24 @@ impl PrismEngine {
             apps: prism_config::AppMatcher::new(&[]),
             last_program: None,
             gui_path: CString::default(),
+            pairs: WordPairs::default(),
+            pairs_saved: Instant::now(),
+            suggestions: Vec::new(),
+            accept_key: CString::default(),
         };
         engine.reload();
         engine
     }
 
     fn reload(&mut self) {
-        self.stamps = stamps();
+        let old = std::mem::replace(&mut self.stamps, stamps());
+        // Unsaved pairs stay unless the file changed elsewhere, e.g. the
+        // settings window cleared it.
+        if old.get(PAIRS_STAMP) != self.stamps.get(PAIRS_STAMP) || old.is_empty() {
+            self.pairs = WordPairs::parse(
+                &std::fs::read_to_string(paths::word_pairs_file()).unwrap_or_default(),
+            );
+        }
         self.config = Config::load_or_default();
         self.learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
@@ -233,7 +259,7 @@ impl PrismEngine {
             latin: self.latin,
             korean: prism_config::fcitx_hangul_layout(),
         };
-        let known = self.typed.known();
+        let typed = &self.typed;
         self.profiles = self
             .config
             .profiles
@@ -242,7 +268,7 @@ impl PrismEngine {
                 let mut s = Config::core_settings(detected, self.langs, p);
                 s.enabled &= !self.paused;
                 if p.conversion.learn_typed_words {
-                    s.user_words = known.clone();
+                    s.user_words = typed.known(p.conversion.learn_typed_after);
                 }
                 s
             })
@@ -276,11 +302,20 @@ impl PrismEngine {
         if !learns(&self.config, self.current) {
             return;
         }
-        if self.typed.record(word, lang) {
-            for (i, s) in self.profiles.iter_mut().enumerate() {
-                if learns(&self.config, i) {
-                    s.user_words.insert(word.to_string(), lang);
-                }
+        let after = self
+            .config
+            .profiles
+            .get(self.current)
+            .map_or(TypedWords::KNOWN_AFTER, |p| p.conversion.learn_typed_after);
+        self.typed.record(word, lang, after);
+        // Each profile has its own count before a word is known.
+        let count = self.typed.count(word);
+        for (i, s) in self.profiles.iter_mut().enumerate() {
+            let known = self.config.profiles.get(i).is_some_and(|p| {
+                p.conversion.learn_typed_words && count >= p.conversion.learn_typed_after.max(1)
+            });
+            if known {
+                s.user_words.insert(word.to_string(), lang);
             }
         }
         let _ = prism_config::write_private(
@@ -288,6 +323,19 @@ impl PrismEngine {
             self.typed.serialize().as_bytes(),
         );
         // Our own write is no reason to reload.
+        self.stamps = stamps();
+    }
+
+    fn save_pairs(&mut self) {
+        self.pairs_saved = Instant::now();
+        if self.pairs.changes() == 0 {
+            return;
+        }
+        let _ = prism_config::write_private(
+            &paths::word_pairs_file(),
+            self.pairs.serialize().as_bytes(),
+        );
+        self.pairs.saved();
         self.stamps = stamps();
     }
 
@@ -339,6 +387,12 @@ fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismActi
     if !out.is_null() {
         // SAFETY: the caller passes a valid pointer to a PrismAction.
         unsafe { out.write(value) };
+    }
+}
+
+impl Drop for PrismEngine {
+    fn drop(&mut self) {
+        self.save_pairs();
     }
 }
 
@@ -973,4 +1027,159 @@ pub unsafe extern "C" fn prism_ai_poll(
         text.write(e.reply_text.as_ptr());
     }
     true
+}
+
+/// Whether `program`'s profile suggests next words, with its delay and the
+/// key that inserts the first suggestion.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_predict_settings(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    delay_ms: *mut u32,
+    accept_key: *mut *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(false, || {
+        let Some(p) = profile_of(e, program).filter(|p| p.prediction.enabled) else {
+            return false;
+        };
+        let delay = p.prediction.delay_ms.min(10_000) as u32;
+        let key = CString::new(p.prediction.accept_key.trim()).unwrap_or_default();
+        e.accept_key = key;
+        // SAFETY: the caller passes valid out pointers.
+        unsafe {
+            delay_ms.write(delay);
+            accept_key.write(e.accept_key.as_ptr());
+        }
+        true
+    })
+}
+
+/// Learns the word pair that ends at `before`, the text before the cursor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_predict_learn(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    before: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, program, before) = unsafe { (&mut *engine, str_arg(program), str_arg(before)) };
+    guard((), || {
+        if !profile_of(e, program).is_some_and(|p| p.prediction.enabled) {
+            return;
+        }
+        let Some(context) = Context::parse(before) else {
+            return;
+        };
+        e.pairs.learn(&context);
+        if e.pairs.changes() >= PAIRS_SAVE_CHANGES || e.pairs_saved.elapsed() >= PAIRS_SAVE_AFTER {
+            e.save_pairs();
+        }
+    })
+}
+
+/// Suggestions for the word after `before`. Returns how many.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_predict(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    before: *const c_char,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, program, before) = unsafe { (&mut *engine, str_arg(program), str_arg(before)) };
+    guard(0, || {
+        e.suggestions.clear();
+        let Some(count) = profile_of(e, program)
+            .filter(|p| p.prediction.enabled)
+            .map(|p| p.prediction.count.clamp(1, 9))
+        else {
+            return 0;
+        };
+        let Some(context) = Context::parse(before) else {
+            return 0;
+        };
+        e.suggestions = e
+            .pairs
+            .suggest(&context, count, prism_core::lexicon::Lexicon::global())
+            .iter()
+            .filter_map(|w| CString::new(w.as_str()).ok())
+            .collect();
+        e.suggestions.len() as u32
+    })
+}
+
+/// A suggestion from the last `prism_predict`. Valid until the next call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_predict_word(engine: *mut PrismEngine, index: u32) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    e.suggestions
+        .get(index as usize)
+        .map_or(c"".as_ptr(), |w| w.as_ptr())
+}
+
+/// How long a pause converts the current word after, in milliseconds, for
+/// the selected profile; 0 when it doesn't.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_pause_ms(engine: *mut PrismEngine) -> u32 {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    guard(0, || {
+        let on = e.profiles.get(e.current).is_some_and(|s| s.enabled);
+        match e.config.profiles.get(e.current) {
+            Some(p) if on && p.conversion.convert_on_pause => {
+                p.conversion.pause_ms.clamp(200, 5_000) as u32
+            }
+            _ => 0,
+        }
+    })
+}
+
+/// Typing paused: converts the current word as if Space ended it. Returns
+/// true with an action to apply.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_pause(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    lang: u32,
+    out: *mut PrismAction,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&mut *engine, &mut *session) };
+    let action = guard(None, || {
+        let settings = e.profiles.get(e.current)?;
+        let action = s.session.pause(lang_of(lang), settings, &e.learned)?;
+        if e.config.debug_log {
+            e.log(&format!(
+                "pause keys={:?} -> {:?} {:?} {:?} expect={:?}",
+                s.session.keys(),
+                action.kind,
+                action.lang,
+                action.text,
+                action.expect
+            ));
+        }
+        Some(action)
+    });
+    match action {
+        Some(action) => {
+            write_action(s, &action, out);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Gives the session the text before the cursor when a word starts, so a
+/// fresh session (after a click or focus change) knows the previous word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_context(
+    session: *mut PrismSession,
+    before: *const c_char,
+    after: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (s, before, after) = unsafe { (&mut *session, str_arg(before), str_arg(after)) };
+    guard((), || s.session.seed_context(before, after));
 }

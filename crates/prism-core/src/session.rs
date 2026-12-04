@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::detect::{Detector, Judgement, Lang, Langs};
+use crate::detect::{Detector, Judgement, Lang, Langs, Pairs};
 use crate::layout::Layouts;
 use crate::lexicon::Lexicon;
 use crate::romaji;
@@ -15,6 +15,8 @@ pub struct Settings {
     pub layouts: Layouts,
     /// Languages whose input methods are in the active fcitx5 group.
     pub langs: Langs,
+    /// Language pairs conversion may switch between.
+    pub pairs: Pairs,
     pub midword: bool,
     pub midword_min_keys: usize,
     pub convert_on_enter: bool,
@@ -40,6 +42,7 @@ impl Default for Settings {
             enabled: true,
             layouts: Layouts::default(),
             langs: Langs::default(),
+            pairs: Pairs::ALL,
             midword: true,
             midword_min_keys: 3,
             convert_on_enter: true,
@@ -104,8 +107,10 @@ pub struct TypedWords {
 }
 
 impl TypedWords {
-    /// Uses before a word counts as known.
+    /// Uses before a word counts as known, unless the settings say otherwise.
     pub const KNOWN_AFTER: u32 = 2;
+    /// The count a word added by hand gets: known whatever the setting.
+    pub const ADDED: u32 = 1_000_000;
     const MAX: usize = 2_000;
 
     pub fn parse(text: &str) -> Self {
@@ -138,14 +143,15 @@ impl TypedWords {
             .collect()
     }
 
-    /// Counts a use. Returns true when the word just became known.
-    pub fn record(&mut self, word: &str, lang: Lang) -> bool {
+    /// Counts a use. Returns true when the word just became known, after
+    /// `after` uses.
+    pub fn record(&mut self, word: &str, lang: Lang, after: u32) -> bool {
         if !self.counts.contains_key(word) && self.counts.len() >= Self::MAX {
             // Make room by dropping a word seen once.
             if let Some(rare) = self
                 .counts
                 .iter()
-                .find(|(_, (_, n))| *n < Self::KNOWN_AFTER)
+                .find(|(_, (_, n))| *n < after)
                 .map(|(w, _)| w.clone())
             {
                 self.counts.remove(&rare);
@@ -157,14 +163,28 @@ impl TypedWords {
         if entry.0 != lang {
             *entry = (lang, 0);
         }
-        entry.1 += 1;
-        entry.1 == Self::KNOWN_AFTER
+        entry.1 = entry.1.saturating_add(1);
+        entry.1 == after.max(1)
     }
 
-    pub fn known(&self) -> HashMap<String, Lang> {
+    /// How many times `word` was typed and kept.
+    pub fn count(&self, word: &str) -> u32 {
+        self.counts.get(word).map_or(0, |(_, n)| *n)
+    }
+
+    /// Adds a word by hand; it is known at once.
+    pub fn add(&mut self, word: &str, lang: Lang) {
+        let word = word.trim();
+        if !word.is_empty() {
+            self.counts.insert(word.to_string(), (lang, Self::ADDED));
+        }
+    }
+
+    /// Words used at least `after` times, or added by hand.
+    pub fn known(&self, after: u32) -> HashMap<String, Lang> {
         self.counts
             .iter()
-            .filter(|(_, (_, n))| *n >= Self::KNOWN_AFTER)
+            .filter(|(_, (_, n))| *n >= after.max(1))
             .map(|(w, (lang, _))| (w.clone(), *lang))
             .collect()
     }
@@ -268,12 +288,33 @@ struct Held {
     kana_pending: bool,
     /// Ambiguous words in a row held together (so vhs, 내 폰).
     words: usize,
+    /// An English word after the held words stays as typed while they wait
+    /// (so github, then 에서: 내 github 에서).
+    bridged: bool,
 }
 
 /// At most this many ambiguous words in a row wait for a clear word.
 const MAX_HELD_WORDS: usize = 6;
 
 impl Held {
+    /// Keeps waiting past `word`, an English word typed after held English
+    /// that may be Korean. When the held words flip, it flips to `korean` if
+    /// that is a Korean word too (vhs, 폰), or stays as typed (github).
+    fn bridge(self, word: &str, korean: Option<String>, trailing: char) -> Held {
+        let alt_word = korean.unwrap_or_else(|| word.to_string());
+        Held {
+            shown_text: format!("{}{}{word}", self.shown_text, self.trailing),
+            alt: Judgement {
+                text: format!("{}{}{alt_word}", self.alt.text, self.trailing),
+                lang: self.alt.lang,
+            },
+            screen: format!("{}{word}{trailing}", self.screen),
+            trailing,
+            bridged: true,
+            ..self
+        }
+    }
+
     /// The held words followed by `next`, when both wait for the same language.
     fn then(self, next: Held) -> Held {
         let joinable = self.lang == next.lang
@@ -295,6 +336,7 @@ impl Held {
             screen: format!("{}{}", self.screen, next.screen),
             kana_pending: false,
             words: self.words + 1,
+            bridged: self.bridged || next.bridged,
         }
     }
 }
@@ -306,7 +348,8 @@ enum Pending {
     },
     Midword {
         last: LastConversion,
-        key: char,
+        /// The key that triggered the conversion, if any (none after a pause).
+        key: Option<char>,
         lang: Lang,
         /// Visible text of the word after the conversion.
         screen: String,
@@ -321,6 +364,12 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct Session {
+    /// True once a word ended since the last reset, so the session knows its
+    /// own context; until then the text before the cursor stands in.
+    context_known: bool,
+    /// The next word starts inside a word already on screen (typing into
+    /// 단만), with the language of the letters next to the cursor.
+    inside_word: Option<Option<Lang>>,
     keys: String,
     start_lang: Option<Lang>,
     /// Text of the current word that is visible in the application.
@@ -397,7 +446,26 @@ fn typed(physical: char, lang: Lang, layouts: &Layouts) -> char {
 fn detector(settings: &Settings) -> Detector<'_> {
     Detector::new(Lexicon::global(), settings.layouts)
         .with_langs(settings.langs)
+        .with_pairs(settings.pairs)
         .with_user_words(&settings.user_words)
+}
+
+/// The language a word on screen is written in, when its script says so.
+fn text_lang(word: &str) -> Option<Lang> {
+    if word.is_empty() {
+        None
+    } else if word.chars().any(crate::hangul::is_syllable) {
+        Some(Lang::Hangul)
+    } else if word
+        .chars()
+        .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
+    {
+        Some(Lang::Kana)
+    } else if word.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some(Lang::Latin)
+    } else {
+        None
+    }
 }
 
 /// What an action's `text` should be to produce `keys` in `lang`.
@@ -435,7 +503,10 @@ impl Session {
             (self.locked, "locked"),
             (self.snippet, "snippet"),
             (self.conversion_off, "off"),
-            (self.held.as_ref().is_some_and(|h| h.words > 1), "held-chain"),
+            (
+                self.held.as_ref().is_some_and(|h| h.words > 1),
+                "held-chain",
+            ),
             (self.held.is_some(), "held"),
             (self.last.is_some(), "undoable"),
         ];
@@ -468,9 +539,35 @@ impl Session {
         self.kana_composing = false;
         self.held = None;
         self.prev_lang = None;
+        self.context_known = false;
         self.last = None;
         self.pending = None;
         self.kept = None;
+    }
+
+    /// Takes the language of the word before the cursor as the previous
+    /// word's, when the session has no context of its own, e.g. after a click
+    /// into an existing sentence. `before` and `after` are the text around
+    /// the cursor; only `before` is used, since text after the cursor is
+    /// more often stale or a hidden buffer's (VS Code). Typing right after a
+    /// letter edits that word, so it takes the letter's language.
+    pub fn seed_context(&mut self, before: &str, _after: &str) {
+        if self.context_known || !self.keys.is_empty() || self.held.is_some() {
+            self.inside_word = None;
+            return;
+        }
+        let neighbor = before.chars().next_back().filter(|c| c.is_alphanumeric());
+        self.inside_word = neighbor.map(|c| text_lang(&c.to_string()));
+        // Only between words; a word under the cursor is not known here.
+        if !before.ends_with(char::is_whitespace) {
+            return;
+        }
+        let word = before
+            .split_whitespace()
+            .next_back()
+            .unwrap_or("")
+            .trim_matches(|c: char| !c.is_alphanumeric());
+        self.prev_lang = text_lang(word);
     }
 
     /// A word in no dictionary that was typed and kept, once.
@@ -528,7 +625,11 @@ impl Session {
             self.dirty = true;
         }
         self.last = None;
-        self.held = None;
+        // Between words, held words still wait: 한/영 then a clear word may
+        // decide them (so github, 한/영, 에서).
+        if !self.keys.is_empty() {
+            self.held = None;
+        }
         self.prev_lang = None;
         self.kept = None;
     }
@@ -620,6 +721,7 @@ impl Session {
         if typed != '-'
             || lang == Lang::Kana
             || !settings.langs.has(Lang::Kana)
+            || !settings.pairs.allows(lang, Lang::Kana)
             || !self.converting(settings)
             || self.keys.is_empty()
             || self.dirty
@@ -647,6 +749,18 @@ impl Session {
                 self.screen.clear();
             }
             self.start_lang = Some(lang);
+            // Typing into a word already on screen: its letters say the
+            // language (어 into 단만 from Latin mode is Korean).
+            if let Some(Some(target)) = self.inside_word.take()
+                && target != lang
+                && target != Lang::Kana
+                && lang != Lang::Kana
+                && self.converting(settings)
+                && settings.langs.has(target)
+                && settings.pairs.allows(lang, target)
+            {
+                return self.midword(Some(ch), lang, target, settings);
+            }
             self.code |= self.attached && settings.protect_code;
             self.attached = false;
             // Converting would also discard what the preedit holds before this word.
@@ -668,7 +782,7 @@ impl Session {
                 && !is_excluded(&candidate, settings, learned)
                 && let Some(target) = detector(settings).judge_prefix(&candidate, lang)
             {
-                return self.midword(ch, lang, target, settings);
+                return self.midword(Some(ch), lang, target, settings);
             }
         }
         // A Korean particle after an English word switches as soon as it is
@@ -692,10 +806,16 @@ impl Session {
 
     /// Converts the word so far plus `ch`. The key itself is swallowed and
     /// included in the action, because its keysym belongs to the old layout.
-    fn midword(&mut self, ch: char, lang: Lang, target: Lang, settings: &Settings) -> Action {
+    fn midword(
+        &mut self,
+        ch: Option<char>,
+        lang: Lang,
+        target: Lang,
+        settings: &Settings,
+    ) -> Action {
         let layouts = settings.layouts;
         let mut keys = self.keys.clone();
-        keys.push(ch);
+        keys.extend(ch);
         let last = LastConversion {
             keys: self.keys.clone(),
             original_text: layouts.text(&self.keys, lang),
@@ -721,40 +841,20 @@ impl Session {
             Lang::Latin => {
                 let text = layouts.latin.text(&keys);
                 let on_screen_after = Some(text.chars().count());
-                let held = self.take_held(Lang::Latin);
-                if held.is_some() {
-                    // The held word was flipped, so it was not meant as typed.
-                    self.kept = None;
-                }
-                match held {
-                    Some(h) => (
-                        Action {
-                            kind: ActionKind::Commit,
-                            lang: target,
-                            text: format!("{}{}{text}", h.alt.text, h.trailing),
-                            delete: Some(h.screen.chars().count() + self.on_screen()),
-                            pass_key: false,
-                            on_screen_after,
-                            expect: format!("{}{}", h.screen, self.screen),
-                        },
-                        format!(
-                            "{}{}{before} → {}{}{text}",
-                            h.shown_text, h.trailing, h.alt.text, h.trailing
-                        ),
-                    ),
-                    None => (
-                        Action {
-                            kind: ActionKind::Commit,
-                            lang: target,
-                            text: text.clone(),
-                            delete: None,
-                            pass_key: false,
-                            on_screen_after,
-                            expect: self.screen.clone(),
-                        },
-                        format!("{before} → {text}"),
-                    ),
-                }
+                // Held words wait for the word to end: a Korean particle
+                // (github에서) would show they were meant in Korean.
+                (
+                    Action {
+                        kind: ActionKind::Commit,
+                        lang: target,
+                        text: text.clone(),
+                        delete: None,
+                        pass_key: false,
+                        on_screen_after,
+                        expect: self.screen.clone(),
+                    },
+                    format!("{before} → {text}"),
+                )
             }
         };
         self.pending_hint = Some(hint);
@@ -772,6 +872,41 @@ impl Session {
             stem: 0,
         });
         action
+    }
+
+    /// Typing paused in the middle of a word: judges the word as if Space
+    /// ended it and converts it the way a mid-word switch does, so typing can
+    /// go on in the new mode.
+    pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        if self.keys.chars().count() < 2
+            || self.pending.is_some()
+            || self.dirty
+            || self.code
+            || self.locked
+            || self.snippet
+            || self.start_lang != Some(lang)
+            || !self.converting(settings)
+            || is_excluded(&self.keys, settings, learned)
+        {
+            return None;
+        }
+        let target = match self
+            .user_word(settings)
+            .filter(|&t| settings.pairs.allows(lang, t))
+        {
+            Some(target) => target,
+            None => {
+                let j = detector(settings).judge_word(&self.keys, lang)?;
+                // An English stem with a Korean particle (github에) waits for Space.
+                let whole = j.lang != Lang::Hangul
+                    || j.text == settings.layouts.korean.compose(&self.keys).text;
+                if !whole || settings.never_convert.contains(&j.text) {
+                    return None;
+                }
+                j.lang
+            }
+        };
+        (target != lang).then(|| self.midword(None, lang, target, settings))
     }
 
     /// Switches to Hangul for the particle that ends the word so far plus
@@ -803,7 +938,7 @@ impl Session {
         ));
         self.pending = Some(Pending::Midword {
             last,
-            key: ch,
+            key: Some(ch),
             lang: Lang::Hangul,
             screen: layouts.latin.text(&self.keys[..stem]),
             stem,
@@ -827,6 +962,9 @@ impl Session {
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         self.last = None;
+        if !self.keys.is_empty() {
+            self.context_known = true;
+        }
         // Space converts and Enter commits; other keys join the preedit.
         let composing = lang == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
         let convertible = !self.keys.is_empty()
@@ -836,11 +974,41 @@ impl Session {
             && !self.locked
             && (ch != '\n' || settings.convert_on_enter);
         let mut user = None;
-        let mut judgement = if !convertible {
-            None
+        // A hand-kept phrase with letters or jamo (T야) wins as a whole, even
+        // after a mid-word switch.
+        let phrase = (!self.keys.is_empty()
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && self.converting(settings)
+            && (ch != '\n' || settings.convert_on_enter))
+            .then(|| detector(settings).phrase(&self.keys))
+            .flatten();
+        let mut judgement = if let Some(p) = phrase {
+            // Already shown as the phrase (ㅗㅜㅑ typed in Hangul mode): keep it.
+            (p != self.shown(lang, &settings.layouts)).then(|| (p.to_string(), Lang::Hangul))
+        } else if !convertible {
+            // A word that switched to English mid-word may still end in a
+            // Korean particle (mac에서는).
+            let switched = self.locked
+                && self.midword_from.is_some()
+                && lang == Lang::Latin
+                && self.stem == 0
+                && !self.dirty
+                && !self.code
+                && !self.snippet
+                && self.converting(settings)
+                && (ch != '\n' || settings.convert_on_enter);
+            switched
+                .then(|| detector(settings).particle_split(&self.keys))
+                .flatten()
+                .map(|j| (j.text, j.lang))
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
-        } else if let Some(target) = self.user_word(settings) {
+        } else if let Some(target) = self
+            .user_word(settings)
+            .filter(|&t| settings.pairs.allows(lang, t))
+        {
             user = Some(target);
             (target != lang).then(|| (self.text_in(target, settings), target))
         } else if is_excluded(&self.keys, settings, learned) {
@@ -853,6 +1021,7 @@ impl Session {
         };
         // A word that reads well in two languages follows the previous word.
         if judgement.is_none()
+            && phrase.is_none()
             && user.is_none()
             && convertible
             && !self.snippet
@@ -922,12 +1091,33 @@ impl Session {
                 }),
                 _ => None,
             };
+            // One English word may sit between held words and the clear
+            // Korean word that flips them (내 github 에서).
+            let bridge = (ch == ' '
+                && lang == Lang::Latin
+                && convertible
+                && !self.snippet
+                && !self.code
+                && self.keys.chars().all(|c| c.is_ascii_alphabetic()))
+            .then(|| {
+                let typed = settings.layouts.latin.text(&self.keys);
+                let korean = detector(settings).bridge_reading(&self.keys);
+                (typed, korean)
+            });
             self.end_word();
             self.last = undo;
             self.kept = kept;
             // Ambiguous words in a row wait together for a clear word.
             self.held = match (self.held.take(), held) {
                 (Some(prior), Some(next)) => Some(prior.then(next)),
+                (Some(prior), None)
+                    if prior.lang == Lang::Latin
+                        && prior.alt.lang == Lang::Hangul
+                        && !prior.bridged
+                        && !prior.kana_pending =>
+                {
+                    bridge.map(|(word, korean)| prior.bridge(&word, korean, ch))
+                }
                 (_, next) => next,
             };
             self.prev_lang = prev_lang;
@@ -1047,9 +1237,9 @@ impl Session {
             return None;
         }
         let d = detector(settings);
-        let alt_lang = [Lang::Latin, Lang::Hangul]
-            .into_iter()
-            .find(|&l| l != shown_lang && d.is_word(&self.keys, l))?;
+        let alt_lang = [Lang::Latin, Lang::Hangul].into_iter().find(|&l| {
+            l != shown_lang && settings.pairs.allows(shown_lang, l) && d.is_word(&self.keys, l)
+        })?;
         let shown_text = match judgement {
             Some((text, _)) => text.clone(),
             None => settings.layouts.text(&self.keys, shown_lang),
@@ -1065,6 +1255,7 @@ impl Session {
             trailing: ' ',
             kana_pending: false,
             words: 1,
+            bridged: false,
         })
     }
 
@@ -1095,6 +1286,7 @@ impl Session {
             trailing: ' ',
             kana_pending: kana,
             words: 1,
+            bridged: false,
         })
     }
 
@@ -1222,7 +1414,7 @@ impl Session {
                 stem,
             } => {
                 self.hint = hint;
-                self.keys.push(key);
+                self.keys.extend(key);
                 self.stem = stem;
                 self.midword_from = Some(last.original_lang);
                 self.start_lang = Some(lang);
@@ -1357,12 +1549,13 @@ mod tests {
     #[test]
     fn a_clear_word_fixes_ambiguous_words_before_it() {
         assert_eq!(
-            actions("so vhs ans ", Lang::Latin),
-            [(ActionKind::Commit, "내 폰 문".into(), Some(10))]
+            actions("rm so ehs ", Lang::Latin),
+            [(ActionKind::Commit, "그 내 돈".into(), Some(9))]
         );
         assert_eq!(
-            actions("rm dork sms ", Lang::Latin),
-            [(ActionKind::Commit, "그 애가 는".into(), Some(11))]
+            actions("rm dork ehs ", Lang::Latin),
+            // Rare English, dork decides 그 itself, and 돈 is typed in Hangul.
+            [(ActionKind::Commit, "그 애가".into(), Some(7))]
         );
         assert_eq!(
             actions("so I did go to the end ", Lang::Hangul),
@@ -1370,7 +1563,60 @@ mod tests {
         );
         // Typed in their own mode, they stay.
         assert!(actions("so I did go to the end ", Lang::Latin).is_empty());
-        assert!(actions("so vhs ans dufdj ", Lang::Hangul).is_empty());
+        assert!(actions("rm so ehs dufdj ", Lang::Hangul).is_empty());
+    }
+
+    #[test]
+    fn a_pause_ends_the_word_like_space() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        for ch in "rk".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        let a = s.pause(Lang::Latin, &settings, &learned).expect("converts");
+        assert_eq!(
+            (a.kind, a.lang, a.text.as_str()),
+            (ActionKind::Replay, Lang::Hangul, "rk")
+        );
+        s.applied();
+        assert_eq!(s.keys(), "rk");
+        // The word goes on in the new mode, and undo still restores it.
+        assert!(s.pause(Lang::Hangul, &settings, &learned).is_none());
+        assert_eq!(s.undo(&settings).map(|u| u.lang), Some(Lang::Latin));
+        // A word typed in its own mode stays.
+        let mut s = Session::new();
+        for ch in "hello".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert!(s.pause(Lang::Latin, &settings, &learned).is_none());
+    }
+
+    #[test]
+    fn typing_inside_a_word_leaves_it_alone() {
+        // 어 typed between 단 and 만 from Latin mode switches to Hangul at once.
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        s.seed_context("단", "만");
+        let a = s.key('d', Lang::Latin, &settings, &learned);
+        assert_eq!(
+            (a.kind, a.lang, a.text.as_str()),
+            (ActionKind::Replay, Lang::Hangul, "d")
+        );
+        s.applied();
+        // Next to English letters, Hangul mode switches to Latin.
+        let mut s = Session::new();
+        s.seed_context("git", "");
+        let a = s.key('h', Lang::Hangul, &settings, &learned);
+        assert_eq!((a.kind, a.lang), (ActionKind::Commit, Lang::Latin));
+        // Between words, nothing changes.
+        let mut s = Session::new();
+        s.seed_context("단 ", "만");
+        assert_eq!(
+            s.key('d', Lang::Latin, &settings, &learned).kind,
+            ActionKind::None
+        );
     }
 
     #[test]
@@ -1626,7 +1872,10 @@ mod flow_tests {
             hint_after("keyboardrk", Lang::Latin),
             ["keyboardrk → keyboard가"]
         );
-        assert_eq!(hint_after("wm key", Lang::Hangul), ["즈 ㅏ됴 → wm key"]);
+        assert_eq!(
+            hint_after("wm key ", Lang::Hangul),
+            ["ㅏ됴 → key", "즈 ㅏ됴 → wm key"]
+        );
         // Snippets and undos show nothing.
         let mut s = Session::new();
         let mut with_snippet = Settings::default();
@@ -1655,23 +1904,23 @@ mod flow_tests {
         let learned = Learned::default();
         let mut s = Session::new();
         let mut typed = Vec::new();
-        for ch in "wm niri hello ".chars() {
+        for ch in "qj niri hello ".chars() {
             s.key(ch, Lang::Latin, &settings, &learned);
             typed.extend(s.take_typed_word());
         }
         // `hello` is in the dictionary; `niri` counts once a next word starts,
-        // and `wm`, which 즈 could flip, once the next word leaves it alone.
+        // and `qj`, which 버 could flip, once the next word leaves it alone.
         assert_eq!(
             typed,
             [
-                ("wm".to_string(), Lang::Latin),
+                ("qj".to_string(), Lang::Latin),
                 ("niri".to_string(), Lang::Latin)
             ]
         );
         // A held word that the next word flips is not learned.
         let mut s = Session::new();
         let mut typed = Vec::new();
-        for ch in "wm dkssud ".chars() {
+        for ch in "qj dkssud ".chars() {
             if s.key(ch, Lang::Latin, &settings, &learned).kind != ActionKind::None {
                 s.applied();
             }
@@ -1681,7 +1930,7 @@ mod flow_tests {
 
         // Going back into the word means it was not what the user wanted.
         let mut s = Session::new();
-        for ch in "wm ".chars() {
+        for ch in "qj ".chars() {
             s.key(ch, Lang::Latin, &settings, &learned);
         }
         s.backspace(Lang::Latin, true);
@@ -1692,20 +1941,20 @@ mod flow_tests {
     #[test]
     fn known_typed_words_act_like_dictionary_words() {
         let mut words = TypedWords::default();
-        assert!(!words.record("wm", Lang::Latin));
-        assert!(words.record("wm", Lang::Latin));
+        assert!(!words.record("qj", Lang::Latin, 2));
+        assert!(words.record("qj", Lang::Latin, 2));
         assert_eq!(TypedWords::parse(&words.serialize()), words);
         let mut settings = Settings {
             midword: false,
             ..Settings::default()
         };
-        settings.user_words = words.known();
-        // 즈 is a rare word alone, so a learned `wm` wins in Hangul mode.
+        settings.user_words = words.known(2);
+        // 버 is a rare word alone, so a learned `qj` wins in Hangul mode.
         let mut s = Session::new();
-        let actions = type_keys(&mut s, "wm ", Lang::Hangul, &settings);
+        let actions = type_keys(&mut s, "qj ", Lang::Hangul, &settings);
         assert_eq!(
             actions.first().map(|a| a.text.as_str()),
-            Some("wm"),
+            Some("qj"),
             "{actions:?}"
         );
     }
@@ -1720,14 +1969,25 @@ mod flow_tests {
 
     #[test]
     fn next_english_word_fixes_a_rare_syllable() {
-        // `wm` typed in Hangul mode shows 즈, which is rarely a word alone.
+        // `qj` typed in Hangul mode shows 버, which is rarely a word alone.
         let mut s = Session::new();
-        let actions = type_keys(&mut s, "wm keyboard ", Lang::Hangul, &Settings::default());
-        let fix = actions.first().expect("fix");
-        assert_eq!((fix.text.as_str(), fix.expect.as_str()), ("wm key", "즈 "));
-        // In Latin mode, `wm` stays as typed.
+        // `key` switches to English mid-word; the held word waits until the
+        // word ends, since a Korean particle could still follow.
+        let actions = type_keys(&mut s, "qj keyboard ", Lang::Hangul, &Settings::default());
+        let fix = actions.last().expect("fix");
+        assert_eq!(
+            (fix.text.as_str(), fix.expect.as_str()),
+            ("qj keyboard", "버 keyboard")
+        );
         let mut s = Session::new();
-        assert!(type_keys(&mut s, "wm ", Lang::Latin, &Settings::default()).is_empty());
+        let actions = type_keys(&mut s, "qj keyboardrk ", Lang::Hangul, &Settings::default());
+        assert!(
+            actions.iter().all(|a| !a.text.contains("qj")),
+            "{actions:?}"
+        );
+        // In Latin mode, `qj` stays as typed.
+        let mut s = Session::new();
+        assert!(type_keys(&mut s, "qj ", Lang::Latin, &Settings::default()).is_empty());
     }
 
     #[test]
@@ -1908,9 +2168,10 @@ mod flow_tests {
     fn next_word_decides_an_unknown_word() {
         let mut s = Session::new();
         let settings = Settings::default();
-        let actions = type_keys(&mut s, "roQkrcla dkssud ", Lang::Latin, &settings);
+        // 개빡친 is in no list (개빡침 is now a hand-kept word).
+        let actions = type_keys(&mut s, "roQkrcls dkssud ", Lang::Latin, &settings);
         let last = actions.last().expect("fix");
-        assert_eq!(last.text, "개빡침 안녕", "{actions:?}");
+        assert_eq!(last.text, "개빡친 안녕", "{actions:?}");
     }
 
     #[test]

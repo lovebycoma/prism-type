@@ -1,7 +1,9 @@
 # Maintainer: Prism Type contributors
 # Builds from the repository this file lives in. Run `makepkg -si` here.
+# `PRISM_WORKTREE=1 makepkg -si` builds the working tree as it is, uncommitted
+# changes included.
 pkgname=prism-type
-pkgver=0.1.0.r3.e76decd
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5"
 arch=('x86_64' 'aarch64')
@@ -20,11 +22,17 @@ options=('!lto')
 
 pkgver() {
     cd "$pkgname"
-    printf "0.1.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    printf "0.2.0.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    # A later build of the same commit still counts as an upgrade.
+    [ -z "${PRISM_WORKTREE:-}" ] || printf ".w%s" "$(date +%Y%m%d%H%M)"
 }
 
 prepare() {
     cd "$pkgname"
+    if [ -n "${PRISM_WORKTREE:-}" ]; then
+        find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+        sh "$startdir/../source-tree.sh" "$PWD"
+    fi
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }

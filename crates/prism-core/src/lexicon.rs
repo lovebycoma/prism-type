@@ -7,6 +7,14 @@ use crate::hangul;
 use crate::layout::KoreanLayout;
 
 static EN_DATA: &str = include_str!("../../../data/dict/en.txt");
+// Korean words from wordfreq that ko.txt lacks (`scripts/gen-wordfreq.py`).
+static KO_MORE: &str = include_str!("../../../data/dict/ko-more.txt");
+// Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
+static EN_EXTRA: &str = include_str!("../../../data/dict/en-extra.txt");
+static KO_EXTRA: &str = include_str!("../../../data/dict/ko-extra.txt");
+static JA_EXTRA: &str = include_str!("../../../data/dict/ja-extra.txt");
+/// Where hand-kept words rank, unless a list ranks them higher.
+const EXTRA_RANK: u32 = 5_000;
 static KO_DATA: &str = include_str!("../../../data/dict/ko.txt");
 static JA_DATA: &str = include_str!("../../../data/dict/ja.txt");
 
@@ -174,6 +182,7 @@ impl English {
                 b = x;
             }
         }
+        add_more(&mut ranks, &mut sorted, "", EN_EXTRA, |_, _| {});
         sorted.sort_unstable();
         English {
             ranks,
@@ -193,6 +202,10 @@ impl Korean {
             ranks.insert(word, rank as u32 + 1);
             words.push(word);
             model.add(word, weight(count));
+        }
+        // A limited list stands for a lexicon that has never seen the rest.
+        if limit.is_none() {
+            add_more(&mut ranks, &mut words, KO_MORE, ko_extra_words(), |_, _| {});
         }
         Korean {
             ranks,
@@ -216,6 +229,14 @@ impl Japanese {
             model.add(word, weight(count));
             logp.insert(word, (count as f32 / total).log10());
         }
+        // Added words score like main-list words of the same rank.
+        let logp_at = |rank: u32| {
+            let i = (rank as usize).clamp(1, entries.len()) - 1;
+            (entries[i].1.max(1) as f32 / total).log10()
+        };
+        add_more(&mut ranks, &mut sorted, "", JA_EXTRA, |word, rank| {
+            logp.insert(word, logp_at(rank));
+        });
         sorted.sort_unstable();
         Japanese {
             ranks,
@@ -223,6 +244,65 @@ impl Japanese {
             sorted,
             model,
         }
+    }
+}
+
+/// Adds words from a `-more` list (`word rank`) and a hand-kept `-extra` list
+/// (one word per line) that `ranks` lacks. Hand-kept words also rank at least
+/// `EXTRA_RANK`. `added` sees each new or changed word with its rank.
+/// Hand-kept Korean entries made of Hangul syllables only; the others are
+/// phrases (see `Lexicon::ko_phrases`).
+fn ko_extra_words() -> &'static str {
+    static WORDS: OnceLock<String> = OnceLock::new();
+    WORDS.get_or_init(|| {
+        extra_lines(KO_EXTRA)
+            .filter(|w| w.chars().all(crate::hangul::is_syllable))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+/// Hand-kept Korean entries with letters or jamo (T야, ㄹㅇㅋㅋ), matched
+/// whole by the keys that type them.
+pub fn ko_phrases() -> &'static [&'static str] {
+    static PHRASES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    PHRASES.get_or_init(|| {
+        extra_lines(KO_EXTRA)
+            .filter(|w| !w.chars().all(crate::hangul::is_syllable))
+            .collect()
+    })
+}
+
+fn extra_lines(extra: &'static str) -> impl Iterator<Item = &'static str> {
+    extra
+        .lines()
+        .map(str::trim)
+        .filter(|w| !w.is_empty() && !w.starts_with('#'))
+}
+
+fn add_more(
+    ranks: &mut HashMap<&'static str, u32>,
+    words: &mut Vec<&'static str>,
+    more: &'static str,
+    extra: &'static str,
+    mut added: impl FnMut(&'static str, u32),
+) {
+    for (word, rank) in parse(more) {
+        if !ranks.contains_key(word) {
+            ranks.insert(word, rank.max(1));
+            words.push(word);
+            added(word, rank.max(1));
+        }
+    }
+    for word in extra_lines(extra) {
+        let rank = ranks.entry(word).or_insert_with(|| {
+            words.push(word);
+            EXTRA_RANK
+        });
+        if *rank > EXTRA_RANK {
+            *rank = EXTRA_RANK;
+        }
+        added(word, *rank);
     }
 }
 
