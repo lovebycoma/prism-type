@@ -13,7 +13,12 @@ A writing assistant for fcitx5
 
 </div>
 
-Prism Type is an AI writing assistant for fcitx5 that works offline. It switches between English, Korean, and Japanese on its own while you write.
+Prism Type is a writing assistant for fcitx5 that works offline.
+
+- Auto Korean/English/Japanese: switches between Korean, English, and Japanese on its own.
+- AI assistant: rewrite sentences quickly with prompt presets.
+- Snippets: keep words and sentences you type often, and write them fast with snippets.
+- Word suggestions: learns how you usually write, then predicts and suggests what comes next.
 
 Everything runs offline for privacy, and you can use an external AI if you want.
 
