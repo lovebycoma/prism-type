@@ -32,6 +32,7 @@ today; unchecked items are planned or open.
 - [x] Seed the context from the text before the cursor (after a click, in an existing sentence)
 - [x] A known word with a particle is Korean (밈이 for a hand-kept 밈), also mid-word
 - [x] Typing into a word already on screen (어 into 단만) takes the letters' language
+- [x] An English word before a particle is not romaji (main에, main에도 not マイン), with Japanese on in the sentence eval
 - [x] Hand-kept phrases with letters or jamo (T야, L을가져가, ㄹㅇㅋㅋ), matched whole
 - [ ] Phrases with digits or punctuation (몰?루, 10UBD, P-스팟): track the whole token across the keys that now end a word
 - [x] `make tidy` sorts and dedupes the hand-kept lists

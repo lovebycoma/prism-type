@@ -7,9 +7,9 @@
 //! eval --dict N [--quiet] types the N most frequent dictionary words in each
 //! mode instead, as a stress test for mid-word switching.
 //!
-//! eval --sentence "내 github에서" [hangul] types one sentence straight through
-//! from Latin (or Hangul) mode and prints the result; EVAL_TRACE=1 shows each
-//! action.
+//! eval --sentence "내 github에서" [hangul] [ja] types one sentence straight
+//! through from Latin (or Hangul) mode, with Japanese on too given `ja`, and
+//! prints the result; EVAL_TRACE=1 shows each action.
 
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, romaji,
@@ -176,6 +176,9 @@ const SENTENCES: &[&str] = &[
     "요즘 밈은 너무 빨라",
     "너 T야",
     "ㄹㅇㅋㅋ 진짜",
+    "main에 합치자",
+    "이거 game에서 봤어",
+    "README는 꾸준히 반영하고 방금도 main에도",
 ];
 
 // Text already before the cursor, then what is typed after it: the last word
@@ -310,6 +313,22 @@ fn sentences(quiet: bool) -> usize {
     };
     let mut right = 0;
     let mut total = 0;
+    // Also with Japanese on, where romaji competes (main에 is not まいん).
+    let all = Settings {
+        langs: Langs::of(&Lang::ALL),
+        ..settings.clone()
+    };
+    for start in [Lang::Latin, Lang::Hangul] {
+        for sentence in SENTENCES {
+            total += 1;
+            let got = type_sentence(&sentence_keys(sentence, &layouts), start, &all);
+            if got.trim_end() == *sentence {
+                right += 1;
+            } else if !quiet {
+                println!("      {start:?}, en+ko+ja: {got} (want {sentence})");
+            }
+        }
+    }
     for start in [Lang::Latin, Lang::Hangul] {
         for sentence in SENTENCES {
             total += 1;
@@ -472,9 +491,15 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--sentence") {
         let layouts = Layouts::default();
+        // Japanese too when `ja` follows.
+        let langs = if args.iter().any(|a| a == "ja") {
+            Langs::of(&Lang::ALL)
+        } else {
+            Langs::of(&[Lang::Latin, Lang::Hangul])
+        };
         let settings = Settings {
             layouts,
-            langs: Langs::of(&[Lang::Latin, Lang::Hangul]),
+            langs,
             ..Settings::default()
         };
         let start = if args.get(i + 2).map(String::as_str) == Some("hangul") {

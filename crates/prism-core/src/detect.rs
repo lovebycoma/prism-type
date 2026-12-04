@@ -140,6 +140,9 @@ const SHORT_STEM_ENDED_RANK: u32 = 6_000;
 // Parts of an English compound (read + me) must be this common.
 const EN_COMPOUND_RANK: u32 = 3_000;
 
+// A stem before a particle also counts as Japanese only when its reading is
+// at most this many times rarer in Japanese than the stem is in English.
+const STEM_JA_RATIO: u32 = 5;
 // How much rarer a word with a particle counts than the word alone.
 const PARTICLE_RANK_PENALTY: u32 = 2_000;
 // A one-syllable word takes a particle only when this common (hand-kept
@@ -1072,21 +1075,24 @@ impl<'a> Detector<'a> {
 
     /// True when the keys are an English word followed by the start of a
     /// Korean particle (`dataf` on the way to data를), so romaji must wait.
-    /// A stem that is also Japanese (`you` in yougo) keeps romaji going.
+    /// A stem that is about as common in Japanese (`you` in yougo) keeps
+    /// romaji going; a loanword reading (main as まいん) doesn't.
     fn particle_ahead(&self, keys: &str) -> bool {
         if !self.can(Lang::Latin, Lang::Hangul) || !keys.is_ascii() {
             return false;
         }
         (2..keys.len()).any(|i| {
             let (stem, tail) = keys.split_at(i);
-            PARTICLES
+            let en = self.en_rank(&self.readings(stem)).unwrap_or(u32::MAX);
+            particle_keys(self.layouts.korean)
                 .iter()
-                .any(|p| self.layouts.korean.decompose(p).starts_with(tail))
+                .any(|(_, k)| k.starts_with(tail))
                 && self.particle_stem_word(stem, false)
-                && self
-                    .kana(stem)
-                    .complete()
-                    .is_none_or(|kana| self.lex.ja_rank(&kana).is_none())
+                && self.kana(stem).complete().is_none_or(|kana| {
+                    self.lex
+                        .ja_rank(&kana)
+                        .is_none_or(|ja| ja > en.saturating_mul(STEM_JA_RATIO))
+                })
         })
     }
 
@@ -1135,7 +1141,8 @@ impl<'a> Detector<'a> {
                     && reading.invalid == 0
                     && reading.rare == 0
                 {
-                    return self.kana_prefix(keys, true).then_some(Lang::Kana);
+                    return (self.kana_prefix(keys, true) && !self.particle_ahead(keys))
+                        .then_some(Lang::Kana);
                 }
                 let romaji = has(Lang::Kana) && reading.invalid == 0 && reading.rare == 0;
                 (has(Lang::Latin)
