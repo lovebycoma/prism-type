@@ -377,6 +377,11 @@ pub struct Session {
     /// True once a word ended since the last reset, so the session knows its
     /// own context; until then the text before the cursor stands in.
     context_known: bool,
+    /// The language most recent words before the cursor are in (lines above
+    /// included), for words the previous word can't decide (CLI 모드).
+    doc_lang: Option<Lang>,
+    /// The previous word was an acronym, which says nothing about language.
+    after_acronym: bool,
     /// The next word starts inside a word already on screen (typing into
     /// 단만), with the language of the letters next to the cursor.
     inside_word: Option<Option<Lang>>,
@@ -478,6 +483,39 @@ fn token_text(token: &str, lang: Lang, layouts: &Layouts) -> String {
     out
 }
 
+/// True for an acronym such as CLI or API: two or more capitals.
+fn is_acronym(word: &str) -> bool {
+    word.chars().count() >= 2 && word.chars().all(|c| c.is_ascii_uppercase())
+}
+
+/// The language most of the last words of `text` are in, when one clearly
+/// leads. Acronyms and code don't count.
+fn text_majority(text: &str) -> Option<Lang> {
+    const WORDS: usize = 40;
+    let (mut ko, mut en) = (0u32, 0u32);
+    for word in text.split_whitespace().rev().take(WORDS) {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        if is_acronym(word) {
+            continue;
+        }
+        match text_lang(word) {
+            Some(Lang::Hangul) => ko += 1,
+            Some(Lang::Latin) => en += 1,
+            _ => {}
+        }
+    }
+    // Two to one, from at least two words.
+    if ko + en < 2 {
+        None
+    } else if ko >= 2 * en {
+        Some(Lang::Hangul)
+    } else if en >= 2 * ko {
+        Some(Lang::Latin)
+    } else {
+        None
+    }
+}
+
 /// The language a word on screen is written in, when its script says so.
 fn text_lang(word: &str) -> Option<Lang> {
     if word.is_empty() {
@@ -568,6 +606,7 @@ impl Session {
         self.held = None;
         self.prev_lang = None;
         self.token.clear();
+        self.after_acronym = false;
         self.context_known = false;
         self.last = None;
         self.pending = None;
@@ -581,6 +620,9 @@ impl Session {
     /// more often stale or a hidden buffer's (VS Code). Typing right after a
     /// letter edits that word, so it takes the letter's language.
     pub fn seed_context(&mut self, before: &str, _after: &str) {
+        if self.keys.is_empty() {
+            self.doc_lang = text_majority(before);
+        }
         if self.context_known || !self.keys.is_empty() || self.held.is_some() {
             self.inside_word = None;
             return;
@@ -1108,7 +1150,9 @@ impl Session {
             && convertible
             && !self.snippet
             && !is_excluded(&self.keys, settings, learned)
-            && let Some(prev) = self.prev_lang
+            && let Some(prev) = self
+                .prev_lang
+                .or(self.doc_lang.filter(|_| self.after_acronym))
             && prev != lang
             && prev != Lang::Kana
             && let Some(alt) = detector(settings).alternative(&self.keys, lang)
@@ -1139,7 +1183,12 @@ impl Session {
         let confident = user.is_some()
             || judgement.is_some()
             || (convertible && detector(settings).is_confident(&self.keys, lang));
-        let prev_lang = (ch == ' ' && confident).then_some(final_lang);
+        // An acronym (CLI, API) is as common in Korean text as in English,
+        // so it says nothing about the next word.
+        let acronym =
+            final_lang == Lang::Latin && is_acronym(&settings.layouts.latin.text(&self.keys));
+        let prev_lang = (ch == ' ' && confident && !acronym).then_some(final_lang);
+        let after_acronym = ch == ' ' && acronym;
         let held = match user {
             // A learned word can still be flipped by the next word.
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
@@ -1203,12 +1252,14 @@ impl Session {
                 (_, next) => next,
             };
             self.prev_lang = prev_lang;
+            self.after_acronym = after_acronym;
             self.attached = attached;
             self.kana_composing = composing;
             return Action::none();
         };
         self.held = held;
         self.prev_lang = prev_lang;
+        self.after_acronym = after_acronym;
         let original_text = if self.snippet {
             format!(
                 "{}{}",

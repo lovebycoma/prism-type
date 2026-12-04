@@ -30,6 +30,8 @@ today; unchecked items are planned or open.
 - [x] A mid-word switch to English waits for the word's end before deciding held words (`내 github에서` typed in Hangul mode)
 - [x] Sentence-level eval: mixed sentences typed straight through one session, and after existing text (100/100)
 - [x] Seed the context from the text before the cursor (after a click, in an existing sentence)
+- [x] Acronyms are neutral; the word after one follows the paragraph's language (CLI 모드)
+- [ ] A held word at the end of a line, decided by the next line (needs deleting across the line break)
 - [x] A known word with a particle is Korean (밈이 for a hand-kept 밈), also mid-word
 - [x] Typing into a word already on screen (어 into 단만) takes the letters' language
 - [x] An English word before a particle is not romaji (main에, main에도 not マイン), with Japanese on in the sentence eval

@@ -198,6 +198,8 @@ const AFTER_TEXT: &[(&str, &str)] = &[
     ("I think ", "so"),
     ("you are ", "to"),
     ("it is ", "so"),
+    ("설정을 바꾸려면\n", "CLI 모드"),
+    ("Please open the ", "CLI so"),
 ];
 
 /// Keys someone types for `sentence` without looking at the input mode.
