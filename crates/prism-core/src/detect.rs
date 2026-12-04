@@ -177,10 +177,9 @@ fn particle_fits(last: char, particle: &str) -> bool {
     let has_final = !(last as u32 - 0xAC00).is_multiple_of(28);
     let final_l = (last as u32 - 0xAC00) % 28 == 8;
     match particle {
-        "이" | "을" | "은" | "과" | "이랑" | "이나" | "이다" | "이야" | "이고" => {
-            has_final
-        }
-        "가" | "를" | "는" | "와" | "랑" | "나" | "야" => !has_final,
+        "이" | "을" | "은" | "과" | "이랑" | "이나" | "이다" | "이야" | "이고" | "이네"
+        | "이죠" => has_final,
+        "가" | "를" | "는" | "와" | "랑" | "나" | "야" | "네" | "죠" => !has_final,
         "으로" | "으로는" | "으로도" => has_final && !final_l,
         "로" | "로는" | "로도" => !has_final || final_l,
         _ => true,
@@ -258,6 +257,11 @@ const PARTICLES: &[&str] = &[
     "했는데",
     "같은",
     "같아요",
+    "네",
+    "이네",
+    "죠",
+    "이죠",
+    "임",
     "쓰는",
     "써서",
 ];
@@ -512,6 +516,81 @@ impl<'a> Detector<'a> {
             .iter()
             .copied()
             .find(|p| self.phrase_keys(p).is_some_and(|k| k == keys))
+    }
+
+    /// A hand-kept phrase with digits or punctuation (G-스팟, 몰?루, 10UBD)
+    /// that `token`, every key since the last space, types.
+    pub fn token_phrase(&self, token: &str) -> Option<&'static str> {
+        self.token_phrases()
+            .find(|(_, keys)| keys == token)
+            .map(|(p, _)| p)
+    }
+
+    /// True when `token` is how such a phrase starts, so nothing in it
+    /// converts until the space shows whether it is the phrase.
+    pub fn token_phrase_prefix(&self, token: &str) -> bool {
+        !token.is_empty()
+            && self
+                .token_phrases()
+                .any(|(_, keys)| keys.starts_with(token))
+    }
+
+    /// True when keys typed in Hangul mode are English words joined by
+    /// hyphens (en-extra) and the Hangul reading is not Korean.
+    pub fn hyphenated_english(&self, token: &str) -> bool {
+        if !token.contains('-') || !self.can(Lang::Hangul, Lang::Latin) {
+            return false;
+        }
+        let parts: Vec<&str> = token.split('-').collect();
+        if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) {
+            return false;
+        }
+        // In romaji `-` is the long vowel mark (ko-hi-wo, こーひーを).
+        if self.can(Lang::Hangul, Lang::Kana) {
+            let r = self.kana(token);
+            if r.is_clean() && r.complete().is_some() {
+                return false;
+            }
+        }
+        let english = parts.iter().all(|p| {
+            let r = self.readings(p);
+            !r.latin_broken
+                && (self.en_rank(&r).is_some() || self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
+        });
+        let korean = parts.iter().all(|p| {
+            let ko = self.layouts.korean.compose(p);
+            ko_clean(&ko) && self.ko_rank(&ko.text).is_some()
+        });
+        english && !korean
+    }
+
+    fn token_phrases(&self) -> impl Iterator<Item = (&'static str, String)> + '_ {
+        let has = self.langs.has(Lang::Hangul);
+        crate::lexicon::ko_phrases()
+            .iter()
+            .filter(move |p| {
+                has && p
+                    .chars()
+                    .any(|c| !c.is_alphabetic() && !hangul::is_hangul(c))
+            })
+            .filter_map(|&p| Some((p, self.token_keys(p)?)))
+    }
+
+    /// The keys for a phrase with digits or punctuation: those come from the
+    /// Latin layout, which types them in either mode.
+    fn token_keys(&self, text: &str) -> Option<String> {
+        let mut keys = String::new();
+        for c in text.chars() {
+            let one = c.to_string();
+            if hangul::is_hangul(c) {
+                keys.push_str(&self.layouts.korean.decompose(&one));
+            } else if c.is_ascii_graphic() {
+                keys.push_str(&self.layouts.latin.keys_for(&one));
+            } else {
+                return None;
+            }
+        }
+        Some(keys)
     }
 
     /// The physical keys that type `text`, Hangul through the Korean layout
@@ -1276,6 +1355,7 @@ impl<'a> Detector<'a> {
         {
             return false;
         }
+
         // A weak split counts only while a Japanese word starts with the
         // kana; かかお + た may still become kakaotalk.
         let seg = self.lex.ja_segment_score(&reading.kana);
