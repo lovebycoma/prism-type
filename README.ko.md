@@ -13,7 +13,7 @@ fcitx5 작성 도우미
 
 </div>
 
-Prism Type은 fcitx5 환경에서 오프라인으로 동작하는 AI 작성 도우미입니다. 영어·한국어·일본어를 자동으로 오가며 작성을 돕습니다.
+Prism Type은 fcitx5 환경에서 오프라인으로 동작하는 작성 도우미입니다. 영어·한국어·일본어를 자동으로 오가며 피로도를 낮추고, AI를 이용하여 문장을 다듬을 수 있습니다.
 
 모든 행동은 개인정보 보호를 위해 오프라인으로 동작하며 원하는 경우 외부 AI를 사용할 수 있습니다.
 
@@ -64,13 +64,15 @@ i18n.inputMethod = {
 
 ### 모델
 
-모델은 프리셋처럼 설정 → AI의 목록에서 관리합니다. 추가 버튼으로 로컬 모델, CLI 도구, API 중 하나를 골라 넣고, 프리셋마다 원하는 모델을 고르면 됩니다. 로컬 모델은 llama.cpp를 설치하고, 쓰고 싶은 모델의 GGUF 파일 링크로 받으면 됩니다.
+AI 기능을 쓰려면 모델을 하나 이상 추가해야 합니다. 설정 → AI의 모델 목록에서 추가를 누르고 로컬, CLI 도구, API 중에 고르면 됩니다. 프리셋처럼 이름을 붙여 두고 프리셋마다 다른 모델을 쓸 수도 있습니다.
+
+로컬 모델은 llama.cpp를 설치하고 원하는 모델의 GGUF 파일을 받으면 됩니다.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
 ```
 
-설정 → AI에 링크를 넣어도 됩니다. CLI 도구나 API를 쓰는 방법은 아래 AI 항목에 있습니다.
+설정 → AI의 모델 파일에 링크를 넣어도 되고, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
 
 ## 사용법
 
@@ -85,10 +87,10 @@ prism-type model pull https://example.com/model.gguf
 결과는 커서 옆 후보 창에 뜨고 Enter로 적용, Esc로 취소합니다. 선택한 글이 없으면 지금 줄에 적용됩니다. 프리셋은 설정 → AI에서 만들 수 있고, 프롬프트의 `{{text}}` 자리에 글이 들어갑니다.
 
 **로컬 AI 사용 시:**
-원하는 gguf 모델을 다운받아 사용할 수 있습니다. 링크로 받거나, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
+인터넷 없이 컴퓨터 안에서 돌아갑니다. 모델을 추가할 때 로컬을 고르고 받아둔 gguf 파일을 선택하면 됩니다.
 
 **CLI 사용 시:**
-Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI에서 CLI 도구 모델을 추가하고 명령을 넣으면 됩니다(기본값 `vibe -p {prompt}`). API 키 없이 개인 구독으로 쓸 수 있습니다.
+Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 모델을 추가할 때 CLI 도구를 고르고 명령을 넣으면 됩니다(기본값 `vibe -p {prompt}`). API 키 없이 개인 구독으로 쓸 수 있습니다.
 
 **API 사용 시:**
 OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다. 모델마다 키와 주소를 따로 두니 여러 서비스를 함께 넣어도 됩니다.
@@ -122,6 +124,7 @@ AI 없이 사전과 통계로만 판단해서 빠릅니다. 키를 누를 때마
 ```sh
 echo "I has a apple" | prism-type grammar
 prism-type run "To English" "오늘 회의는 3시에 시작합니다"
+prism-type grammar -r Vibe "I has a apple"   # 다른 모델로
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 
