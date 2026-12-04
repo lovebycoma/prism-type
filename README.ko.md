@@ -72,6 +72,8 @@ prism-type model pull https://example.com/model.gguf
 
 설정 → AI에 링크를 넣어도 됩니다. 외부 AI는 OpenAI, Claude, Gemini 호환 API를 지원하고, Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.
 
+API 키가 없다면 로그인해 둔 CLI 도구로도 쓸 수 있습니다. 설정 → AI의 "CLI 도구"에 명령을 넣고 모델을 "CLI 도구"로 고르면 됩니다. 기본값은 Claude Code(`claude -p {prompt}`)이고, Codex나 Gemini CLI처럼 답을 출력하는 도구라면 무엇이든 됩니다. Claude, ChatGPT, Google 개인 구독을 그대로 쓰는 방법입니다.
+
 ## 사용법
 
 설정은 `prism-type-gui`로 엽니다. 프로필에서 쓸 기능을 켜면 그 기능의 메뉴가 생깁니다.

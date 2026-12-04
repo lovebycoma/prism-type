@@ -214,6 +214,25 @@ pub struct Providers {
     pub anthropic: Cloud,
     /// Any service with a Gemini-compatible API.
     pub gemini: Cloud,
+    /// A command-line AI tool the user is signed in to, such as Claude Code.
+    pub command: CommandTool,
+}
+
+/// A command-line AI tool, run without a shell. `{prompt}` (system and user
+/// text), `{system}`, and `{user}` are replaced in its arguments; without one,
+/// the prompt goes to standard input. It prints the reply.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CommandTool {
+    pub template: String,
+}
+
+impl Default for CommandTool {
+    fn default() -> Self {
+        CommandTool {
+            template: "claude -p {prompt}".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -420,6 +439,7 @@ impl Default for Providers {
                 "GEMINI_API_KEY",
                 "https://generativelanguage.googleapis.com/v1beta",
             ),
+            command: CommandTool::default(),
         }
     }
 }
@@ -572,13 +592,14 @@ impl Default for Config {
 
 /// Providers by the API they speak. Each one's base URL can point at any
 /// service with that API.
-pub const PROVIDERS: [&str; 4] = ["local", "openai", "anthropic", "gemini"];
+pub const PROVIDERS: [&str; 5] = ["local", "command", "openai", "anthropic", "gemini"];
 pub const CLOUD_PROVIDERS: [&str; 3] = ["openai", "anthropic", "gemini"];
 
 /// How settings and messages name a provider.
 pub fn provider_label(name: &str) -> &str {
     match name {
         "local" => "Local",
+        "command" => "CLI tool",
         "openai" => "OpenAI-compatible API",
         "anthropic" => "Claude-compatible API",
         "gemini" => "Gemini-compatible API",

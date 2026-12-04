@@ -190,6 +190,15 @@ const KO: &[(&str, &str)] = &[
         r#"Downloaded models, API keys, and the background service, shared by all profiles."#,
         r#"내려받은 모델, API 키, 백그라운드 서비스입니다. 모든 프로필이 함께 씁니다."#,
     ),
+    (r#"Learning ({})"#, r#"배우는 중 ({})"#),
+    (r#"None yet."#, r#"아직 없습니다."#),
+    (r#"CLI tool"#, r#"CLI 도구"#),
+    (
+        r#"Use an AI tool you're signed in to, such as Claude Code with a Claude subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input."#,
+        r#"로그인해 둔 AI 도구를 API 키 없이 씁니다(예: Claude 구독으로 쓰는 Claude Code). {prompt} 자리에 프롬프트가 들어가고, 없으면 도구의 입력으로 보냅니다."#,
+    ),
+    (r#"Command"#, r#"명령"#),
+    (r#"Start from"#, r#"예시로 채우기"#),
     (r#"AI"#, r#"AI"#),
     (r#"Word suggestions"#, r#"단어 추천"#),
     (
@@ -309,15 +318,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"In a window"#, r#"창으로"#),
     (r#"Next to the cursor"#, r#"커서 옆에"#),
-    (r#"Your language"#, r#"내 언어"#),
-    (
-        r#"For explanations and translations. Now {}"#,
-        r#"설명과 번역에 쓰입니다. 현재 {}"#,
-    ),
-    (
-        r#"A name or code such as ko, ja, en, or auto"#,
-        r#"ko, ja, en 같은 코드나 이름, 또는 auto"#,
-    ),
     (r#"Now {}"#, r#"현재 {}"#),
     (r#"Your presets"#, r#"내 프리셋"#),
     (r#"Preset {}"#, r#"프리셋 {}"#),
