@@ -85,10 +85,10 @@ prism-type model pull https://example.com/model.gguf
 결과는 커서 옆 후보 창에 뜨고 Enter로 적용, Esc로 취소합니다. 선택한 글이 없으면 지금 줄에 적용됩니다. 프리셋은 설정 → AI에서 만들 수 있고, 프롬프트의 `{{text}}` 자리에 글이 들어갑니다.
 
 **로컬 AI 사용 시:**
-원하는 gguf 모델을 다운받아 사용할 수 있습니다.
+원하는 gguf 모델을 다운받아 사용할 수 있습니다. 링크로 받거나, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
 
 **CLI 사용 시:**
-Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI의 CLI 도구에 명령을 넣고(기본값 `claude -p {prompt}`), 모델을 CLI 도구로 고르면 됩니다. API 키 없이 개인 구독으로 쓸 수 있습니다.
+Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI의 CLI 도구에 명령을 넣고(기본값 `vibe -p {prompt}`), 모델을 CLI 도구로 고르면 됩니다. API 키 없이 개인 구독으로 쓸 수 있습니다.
 
 **API 사용 시:**
 OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.

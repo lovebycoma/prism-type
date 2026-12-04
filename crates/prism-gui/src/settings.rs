@@ -902,7 +902,10 @@ impl Settings {
         card(ui, Some(t("Local models")), |ui| {
             theme::note(
                 ui,
-                &tf("Kept in {}", &paths::models_dir().display().to_string()),
+                &tf(
+                    ".gguf files in {} show up here, downloaded or copied in.",
+                    &paths::models_dir().display().to_string(),
+                ),
             );
             self.local_models(ui);
             let local = &mut self.config.providers.local;
@@ -949,7 +952,7 @@ impl Settings {
             theme::note(
                 ui,
                 t(
-                    "Use an AI tool you're signed in to, such as Claude Code with a Claude subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
+                    "Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
                 ),
             );
             row(ui, t("Command"), None, |ui| {
@@ -1472,7 +1475,7 @@ impl Settings {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_word.0)
-                        .hint_text(t("word, e.g. 뜸 or github"))
+                        .hint_text(t("Word"))
                         .desired_width(180.0),
                 );
                 egui::ComboBox::from_id_salt("new-word-lang")

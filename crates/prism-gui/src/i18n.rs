@@ -194,11 +194,12 @@ const KO: &[(&str, &str)] = &[
     (r#"None yet."#, r#"아직 없습니다."#),
     (r#"CLI tool"#, r#"CLI 도구"#),
     (
-        r#"Use an AI tool you're signed in to, such as Claude Code with a Claude subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input."#,
-        r#"로그인해 둔 AI 도구를 API 키 없이 씁니다(예: Claude 구독으로 쓰는 Claude Code). {prompt} 자리에 프롬프트가 들어가고, 없으면 도구의 입력으로 보냅니다."#,
+        r#"Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input."#,
+        r#"로그인해 둔 AI 도구를 API 키 없이 씁니다(예: 구독으로 쓰는 Vibe, Claude Code). {prompt} 자리에 프롬프트가 들어가고, 없으면 도구의 입력으로 보냅니다."#,
     ),
     (r#"Command"#, r#"명령"#),
     (r#"Start from"#, r#"예시로 채우기"#),
+    (r#"Word"#, r#"단어"#),
     (r#"AI"#, r#"AI"#),
     (r#"Word suggestions"#, r#"단어 추천"#),
     (
@@ -356,7 +357,10 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Default model for presets"#, r#"프리셋 기본 모델"#),
     (r#"Local models"#, r#"로컬 모델"#),
-    (r#"Kept in {}"#, r#"{}에 저장합니다"#),
+    (
+        r#".gguf files in {} show up here, downloaded or copied in."#,
+        r#"{}에 있는 .gguf 파일이 여기 나옵니다. 내려받거나 직접 넣어도 됩니다."#,
+    ),
     (r#"llama.cpp server"#, r#"llama.cpp 서버"#),
     (r#"Server program"#, r#"서버 프로그램"#),
     (r#"Context size"#, r#"컨텍스트 크기"#),
@@ -430,7 +434,6 @@ const KO: &[(&str, &str)] = &[
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
         r#"두 언어로 모두 읽히는 단어는 여기 추가한 언어를 우선합니다. 다만 앞뒤 단어가 분명히 다른 언어라면 그쪽을 따릅니다."#,
     ),
-    (r#"word, e.g. 뜸 or github"#, r#"단어, 예: 뜸, github"#),
     (
         r#"Write the word the way it should end up: 뜸, github, ありがとう."#,
         r#"최종적으로 보일 모습대로 쓰세요: 뜸, github, ありがとう."#,

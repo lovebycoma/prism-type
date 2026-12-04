@@ -1,5 +1,5 @@
 //! Replies from a command-line AI tool the user is signed in to, such as
-//! Claude Code, Codex, or Gemini CLI in their headless modes. This lets a
+//! Vibe, Claude Code, Codex, or Gemini CLI in their headless modes. This lets a
 //! personal subscription answer presets without an API key, and works with
 //! any tool that prints its reply.
 //!
@@ -18,6 +18,7 @@ use crate::provider::ChatRequest;
 
 /// Templates for tools people commonly have, by label.
 pub const TEMPLATES: &[(&str, &str)] = &[
+    ("Vibe", "vibe -p {prompt}"),
     ("Claude Code", "claude -p {prompt}"),
     ("Codex", "codex exec --skip-git-repo-check {prompt}"),
     ("Gemini CLI", "gemini -p {prompt}"),
@@ -60,7 +61,7 @@ pub fn split(template: &str) -> Result<Vec<String>> {
         args.push(current);
     }
     if args.is_empty() {
-        return Err("Set a command in Settings → AI, such as claude -p {prompt}".into());
+        return Err("Set a command in Settings → AI, such as vibe -p {prompt}".into());
     }
     Ok(args)
 }

@@ -216,7 +216,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
 - The `command` provider runs a signed-in CLI tool (`command::complete`,
-  default `claude -p {prompt}`) without a shell, in the runtime folder, with
+  default `vibe -p {prompt}`) without a shell, in the runtime folder, with
   structured output off; it is how personal subscriptions work without API
   keys. It never becomes the default route: the default stays local.
 - Replies use structured output (`ChatRequest::structured`): JSON schema on

@@ -214,7 +214,7 @@ pub struct Providers {
     pub anthropic: Cloud,
     /// Any service with a Gemini-compatible API.
     pub gemini: Cloud,
-    /// A command-line AI tool the user is signed in to, such as Claude Code.
+    /// A command-line AI tool the user is signed in to, such as Vibe or Claude Code.
     pub command: CommandTool,
 }
 
@@ -230,7 +230,7 @@ pub struct CommandTool {
 impl Default for CommandTool {
     fn default() -> Self {
         CommandTool {
-            template: "claude -p {prompt}".into(),
+            template: "vibe -p {prompt}".into(),
         }
     }
 }
