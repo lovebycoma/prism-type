@@ -179,6 +179,14 @@ const SENTENCES: &[&str] = &[
     "main에 합치자",
     "이거 game에서 봤어",
     "README는 꾸준히 반영하고 방금도 main에도",
+    "대부분 Claude Code 나 Chat GPT 등을 쓸 거야",
+    "so I think it is fine",
+    "그 G-스팟 말고",
+    "10UBD 몰라",
+    "몰?루 진짜",
+    "en-extra 파일에 넣었어",
+    "nodejs 설치했어",
+    "진짜 GOAT네",
 ];
 
 // Text already before the cursor, then what is typed after it: the last word
