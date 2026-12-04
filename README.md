@@ -1,5 +1,5 @@
 > [!WARNING]
-> Prism Type is a personal vibe-coded project. Releases get some human review, but updates may stop at any time, so try not to depend on it too much. As with any code you download from the internet, this one included, look through it before running it.
+> Prism Type is a personal vibe-coded project. Updates may stop at any time.
 
 <div align="center">
 
