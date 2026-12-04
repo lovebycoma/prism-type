@@ -28,9 +28,9 @@ Conversion:
   layouts                        List keyboard layout ids
 
 Models:
-  model list                     Show local models and download state
-  model pull ID                  Download a local model
-  model rm ID                    Delete a local model
+  model list                     Show downloaded local models
+  model pull LINK                Download a GGUF file by https:// link
+  model rm FILE                  Delete a local model
   models PROVIDER                List models a cloud provider offers
 
 Service:
@@ -218,55 +218,58 @@ fn model(args: &[String]) {
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let config = Config::load_or_default();
-            for m in catalog::MODELS {
-                let state = if m.is_installed() { "installed" } else { "" };
-                let active = if m.id == config.providers.local.model {
+            let active = catalog::resolve(&config.providers.local.model);
+            for (path, bytes) in catalog::files() {
+                let mark = if active.as_ref() == Some(&path) {
                     "*"
                 } else {
                     " "
                 };
-                println!(
-                    "{active} {:26} {:>8}  {:10} {}",
-                    m.id,
-                    catalog::human_size(m.bytes),
-                    state,
-                    m.label
-                );
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                println!("{mark} {name}  {}", catalog::human_size(bytes));
             }
             println!("\nModels are stored in {}", paths::models_dir().display());
         }
         Some("pull") => {
-            let id = args
+            let link = args
                 .get(1)
-                .unwrap_or_else(|| fail("model pull needs an id"));
-            let m = catalog::find(id).unwrap_or_else(|| fail(format!("unknown model {id}")));
-            eprintln!(
-                "Downloading {} ({}) from {}",
-                m.label,
-                catalog::human_size(m.bytes),
-                m.url()
-            );
-            let mut last = 0u64;
-            download::download(m, |done, total| {
-                let pct = done * 100 / total.max(1);
-                if pct != last {
-                    last = pct;
-                    eprint!(
-                        "\r{pct:3}%  {} / {}",
-                        catalog::human_size(done),
-                        catalog::human_size(total)
-                    );
+                .unwrap_or_else(|| fail("model pull needs a link to a .gguf file"));
+            let link = download::Link::parse(link).unwrap_or_else(|e| fail(e));
+            eprintln!("Downloading {} from {}", link.file, link.url);
+            let mut last = u64::MAX;
+            download::download_link(&link, |done, total| {
+                // Percent, or every 64 MB when the size is unknown.
+                let shown = (done * 100).checked_div(total).unwrap_or(done >> 26);
+                if shown != last {
+                    last = shown;
+                    match total {
+                        0 => eprint!("\r{}", catalog::human_size(done)),
+                        _ => eprint!(
+                            "\r{shown:3}%  {} / {}",
+                            catalog::human_size(done),
+                            catalog::human_size(total)
+                        ),
+                    }
                 }
                 true
             })
             .unwrap_or_else(|e| fail(e));
-            eprintln!("\nSaved to {}", m.path().display());
+            eprintln!(
+                "\nSaved to {}\nUse it by picking it in Settings → AI, or set providers.local.model to {}.",
+                link.path().display(),
+                link.file
+            );
         }
         Some("rm") => {
-            let id = args.get(1).unwrap_or_else(|| fail("model rm needs an id"));
-            let m = catalog::find(id).unwrap_or_else(|| fail(format!("unknown model {id}")));
-            download::remove(m).unwrap_or_else(|e| fail(e));
-            println!("Removed {}", m.id);
+            let name = args
+                .get(1)
+                .unwrap_or_else(|| fail("model rm needs a file name"));
+            let (path, _) = catalog::files()
+                .into_iter()
+                .find(|(p, _)| p.file_name().is_some_and(|n| n == name.as_str()))
+                .unwrap_or_else(|| fail(format!("no model file named {name}")));
+            download::remove_file(&path).unwrap_or_else(|e| fail(e));
+            println!("Removed {}", path.display());
         }
         Some(other) => fail(format!("unknown model command {other}")),
     }

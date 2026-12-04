@@ -270,13 +270,12 @@ pub fn cloud_provider(config: &Config, name: &str) -> Result<Provider> {
         .ok_or_else(|| format!("unknown provider: {name}"))?;
     let kind = match name {
         "openai" => Kind::OpenAi,
-        "mistral" => Kind::Mistral,
         "anthropic" => Kind::Anthropic,
         _ => Kind::Gemini,
     };
     let api_key = cloud.key().ok_or_else(|| {
         format!(
-            "{name}: set an API key in Settings → Models or in ${}",
+            "{name}: set an API key in Settings → AI or in ${}",
             cloud.api_key_env
         )
     })?;
@@ -325,7 +324,7 @@ pub fn provider_for(
     }
     if provider.model.trim().is_empty() {
         return Err(format!(
-            "{name}: no model chosen. Pick one in Settings → Models."
+            "{name}: no model chosen. Pick one in Settings → AI."
         ));
     }
     Ok((name, provider))
@@ -429,7 +428,7 @@ mod tests {
         let mut config = Config::default();
         config.profiles[0].assistant.language = "ko".into();
         let req = TaskRequest {
-            preset: "translate".into(),
+            preset: "to korean".into(),
             text: "Hello, how are you?".into(),
             ..Default::default()
         };
@@ -437,6 +436,14 @@ mod tests {
         assert!(chat.user.contains("into Korean"), "{}", chat.user);
         assert!(chat.user.contains("Hello, how are you?"));
         assert_eq!(output, Output::Replace);
+        // Presets written for {{target_language}} still work.
+        let req = TaskRequest {
+            prompt: Some("Translate into {{target_language}}: {{text}}".into()),
+            text: "Hello, how are you?".into(),
+            ..Default::default()
+        };
+        let (chat, _) = build_prompt(&config, &req).unwrap();
+        assert!(chat.user.contains("into Korean"), "{}", chat.user);
     }
 
     #[test]

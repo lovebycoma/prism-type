@@ -4,6 +4,7 @@
 #include "prismtype.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <optional>
 
 #include <clipboard_public.h>
@@ -47,6 +48,9 @@ constexpr PhysicalKey kKeys[] = {
 };
 
 constexpr int kXkbOffset = 8;
+
+// How long after a key the client's reports still count as its echo.
+constexpr uint64_t kKeyEchoUsec = 100000;
 
 // `key()` is normalized and drops Shift from printable keys, so read
 // modifiers from the raw key.
@@ -102,6 +106,9 @@ Key keyForTyped(char c) {
     }
 }
 
+// How long to wait for a client to report that it applied forwarded keys.
+constexpr uint64_t kAfterKeysUsec = 100000;
+
 bool isAscii(const std::string &text) {
     return std::all_of(text.begin(), text.end(),
                        [](char c) { return static_cast<unsigned char>(c) < 0x80; });
@@ -124,6 +131,53 @@ std::optional<LineSpan> currentLine(InputContext *ic) {
     span.after = static_cast<int>(utf8::length(text.begin() + cursor, text.begin() + end));
     return span;
 }
+
+// The text before the cursor, up to 200 chars, when the client reports it
+// and nothing is selected.
+std::optional<std::string> textBeforeCursor(InputContext *ic) {
+    const auto &surrounding = ic->surroundingText();
+    if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid() ||
+        surrounding.cursor() != surrounding.anchor()) {
+        return std::nullopt;
+    }
+    const auto &text = surrounding.text();
+    const size_t cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+    const auto start = utf8::nextNChar(text.begin(), cursor - std::min<size_t>(cursor, 200));
+    const auto end = utf8::nextNChar(text.begin(), cursor);
+    return std::string(start, end);
+}
+
+// The first char after the cursor, when the client reports it.
+std::string charAfterCursor(InputContext *ic) {
+    const auto &surrounding = ic->surroundingText();
+    if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid()) {
+        return {};
+    }
+    const auto &text = surrounding.text();
+    const size_t length = utf8::length(text);
+    const size_t cursor = std::min<size_t>(surrounding.cursor(), length);
+    if (cursor >= length) {
+        return {};
+    }
+    const auto start = utf8::nextNChar(text.begin(), cursor);
+    return std::string(start, utf8::nextNChar(start, 1));
+}
+
+bool isPrivateField(InputContext *ic) {
+    const auto caps = ic->capabilityFlags();
+    return caps.test(CapabilityFlag::Password) || caps.test(CapabilityFlag::Sensitive);
+}
+
+// A suggestion that can also be clicked.
+class SuggestionWord : public CandidateWord {
+public:
+    SuggestionWord(Text text, std::function<void(InputContext *)> pick)
+        : CandidateWord(std::move(text)), pick_(std::move(pick)) {}
+    void select(InputContext *ic) const override { pick_(ic); }
+
+private:
+    std::function<void(InputContext *)> pick_;
+};
 
 } // namespace
 
@@ -149,25 +203,39 @@ PrismType::PrismType(Instance *instance)
             prism_session_committed(state->session, commit.text().c_str());
         }));
 
-    auto resetOn = [this](EventType type) {
+    auto resetOn = [this](EventType type, std::string name) {
         handlers_.emplace_back(instance_->watchEvent(
-            type, EventWatcherPhase::PreInputMethod, [this](Event &event) {
+            type, EventWatcherPhase::PreInputMethod, [this, name](Event &event) {
                 if (switching_) {
+                    debugLog("ignored " + name + " during our switch");
                     return;
                 }
                 auto *ic = static_cast<InputContextEvent &>(event).inputContext();
-                prism_session_reset(ic->propertyFor(&factory_)->session);
+                debugLog("reset: " + name);
+                auto *state = ic->propertyFor(&factory_);
+                prism_session_reset(state->session);
+                state->learnPending = false;
                 if (inline_.stage != InlineRun::Stage::Hidden && inline_.ic.get() == ic) {
                     closeInline();
                 }
+                if (suggest_.ic.get() == ic) {
+                    hideSuggestions();
+                }
             }));
     };
-    resetOn(EventType::InputContextFocusOut);
-    resetOn(EventType::InputContextReset);
+    handlers_.emplace_back(instance_->watchEvent(
+        EventType::InputContextFocusOut, EventWatcherPhase::PreInputMethod, [this](Event &event) {
+            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            flushAfterKeys(ic->propertyFor(&factory_), "focus out");
+        }));
+    resetOn(EventType::InputContextFocusOut, "focus out");
+    resetOn(EventType::InputContextReset, "client reset");
 
     // A report with the same text but another cursor position means the user
     // moved the cursor; typing and our own edits change the text. This holds
-    // even for clients that report the cursor in the wrong unit.
+    // even for clients that report the cursor in the wrong unit. VSCodium
+    // rewrites its text and then moves the cursor after every key, so moves
+    // right after a key don't count; nobody clicks that fast.
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextSurroundingTextUpdated, EventWatcherPhase::PreInputMethod,
         [this](Event &event) {
@@ -180,22 +248,42 @@ PrismType::PrismType(Instance *instance)
             }
             const bool moved = state->reported && surrounding.text() == state->lastText &&
                                surrounding.cursor() != state->lastCursor;
-            if (moved && !switching_) {
+            const bool afterKey = now(CLOCK_MONOTONIC) - state->lastKey < kKeyEchoUsec;
+            if (moved && !switching_ && !afterKey) {
                 prism_session_reset(state->session);
+                state->learnPending = false;
+                if (suggest_.ic.get() == ic) {
+                    hideSuggestions();
+                }
                 debugLog("reset: the cursor moved");
+            } else if (moved) {
+                debugLog("cursor moved right after a key; kept");
             }
             if (prism_engine_debug(engine_)) {
+                const auto &text = surrounding.text();
+                const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+                const auto end = utf8::nextNChar(text.begin(), cursor);
+                const auto start = utf8::nextNChar(text.begin(), cursor - std::min<size_t>(cursor, 16));
                 debugLog("surrounding cursor=" + std::to_string(surrounding.cursor()) +
-                         " length=" + std::to_string(utf8::length(surrounding.text())));
+                         " length=" + std::to_string(utf8::length(text)) + " before=\"" +
+                         std::string(start, end) + "\"");
             }
             state->lastText = surrounding.text();
             state->lastCursor = surrounding.cursor();
             state->reported = true;
+            learnPair(ic, state);
+            const auto &after = state->after;
+            if (after.run && after.known &&
+                (after.byCursor ? surrounding.cursor() <= after.cursor
+                                : utf8::length(surrounding.text()) <= after.length)) {
+                flushAfterKeys(state, "the client deleted");
+            }
         }));
 
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextFocusIn, EventWatcherPhase::PreInputMethod, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            debugLog("reset: focus in, program=\"" + ic->program() + "\"");
             prism_session_reset(ic->propertyFor(&factory_)->session);
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
@@ -227,6 +315,7 @@ PrismType::PrismType(Instance *instance)
                 return;
             }
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            debugLog("manual input method switch");
             prism_session_mode_switched(ic->propertyFor(&factory_)->session);
         }));
 
@@ -240,6 +329,7 @@ PrismType::PrismType(Instance *instance)
 }
 
 PrismType::~PrismType() {
+    suggestTimer_.reset();
     handlers_.clear();
     aiEvent_.reset();
     applyTimer_.reset();
@@ -415,15 +505,31 @@ std::string PrismType::preeditText(InputContext *ic) const {
 }
 
 void PrismType::onKey(KeyEvent &event) {
-    if (event.isRelease()) {
-        return;
-    }
     auto *ic = event.inputContext();
     auto *state = ic->propertyFor(&factory_);
     if (state->replaying) {
         return;
     }
+    // A key is released well after the client handled keys forwarded at its press.
+    if (event.isRelease()) {
+        flushAfterKeys(state, "key release");
+        return;
+    }
+    state->lastKey = now(CLOCK_MONOTONIC);
+    state->pauseTimer.reset();
     state->ignore.clear();
+    flushAfterKeys(state, "next key");
+    if (handleSuggestionKey(event)) {
+        return;
+    }
+    if (!event.key().isModifier()) {
+        hideSuggestions();
+    }
+    if (event.key().sym() == FcitxKey_space &&
+        !event.key().states().testAny(
+            KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper})) {
+        scheduleSuggestions(ic, state);
+    }
     const int profile = prism_engine_select(engine_, ic->program().c_str());
     if (handleHotkey(event, profile) || handleInlineKey(event)) {
         return;
@@ -434,22 +540,36 @@ void PrismType::onKey(KeyEvent &event) {
     }
     const int mode = modeOf(ic);
     if (mode == kInactive) {
+        debugLog("inactive: program=\"" + ic->program() + "\" im=" +
+                 instance_->currentInputMethod());
         prism_session_reset(state->session);
         return;
     }
     const auto lang = static_cast<uint32_t>(mode);
+    const uint64_t caps = ic->capabilityFlags().toInteger();
+    if (caps != state->loggedCaps) {
+        state->loggedCaps = caps;
+        char hex[32];
+        snprintf(hex, sizeof hex, "%llx", static_cast<unsigned long long>(caps));
+        debugLog(std::string("field flags=") + hex + " program=\"" + ic->program() + "\"");
+    }
+    prism_session_set_field(engine_, state->session, caps);
 
     if (isLanguageKey(key)) {
         PrismAction action{};
         if (prism_engine_undo_enabled(engine_) &&
             prism_session_undo(engine_, state->session, &action)) {
+            debugLog("language key: undo");
             apply(ic, state, action);
             event.filterAndAccept();
+        } else {
+            debugLog("language key: nothing to undo");
         }
         return;
     }
     if (key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super,
                                        KeyState::Hyper})) {
+        debugLog("reset: shortcut " + key.toString());
         prism_session_reset(state->session);
         return;
     }
@@ -459,16 +579,32 @@ void PrismType::onKey(KeyEvent &event) {
     }
     const uint32_t physical = physicalChar(event.rawKey(), key);
     if (physical == 0) {
+        debugLog("reset: key " + key.toString() + " code=" + std::to_string(event.rawKey().code()));
         prism_session_reset(state->session);
         return;
     }
+    if (!prism_session_typing(state->session)) {
+        if (const auto before = textBeforeCursor(ic)) {
+            prism_session_context(state->session, before->c_str(), charAfterCursor(ic).c_str());
+        }
+    }
     PrismAction action{};
     prism_session_key(engine_, state->session, physical, lang, &action);
+    schedulePause(ic, state);
     if (action.kind == PRISM_NONE) {
         return;
     }
-    apply(ic, state, action);
-    if (!action.pass_key) {
+    const Key raw = event.rawKey();
+    const bool held = apply(ic, state, action, &raw);
+    if (const char *hint = prism_session_hint(engine_, state->session)) {
+        // After the key reaches the engine, which redraws the panel.
+        instance_->eventDispatcher().schedule([this, ref = ic->watch(), text = std::string(hint)]() {
+            if (auto *target = ref.get()) {
+                showInfo(target, text);
+            }
+        });
+    }
+    if (!action.pass_key || held) {
         event.filterAndAccept();
     }
 }
@@ -484,6 +620,8 @@ void PrismType::switchTo(InputContext *ic, uint32_t lang) {
     switching_ = true;
     instance_->setCurrentInputMethod(ic, name, false);
     switching_ = false;
+    const auto *entry = instance_->inputMethodEntry(ic);
+    debugLog("switch to " + name + ", now " + (entry ? entry->uniqueName() : "none"));
 }
 
 void PrismType::debugLog(const std::string &message) {
@@ -492,7 +630,7 @@ void PrismType::debugLog(const std::string &message) {
     }
 }
 
-void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
+bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
     // Delete through surrounding text only when the client's report shows the
     // text being deleted right before the cursor. Reports lag behind fast
     // typing, and editors such as VS Code report a hidden buffer instead of
@@ -509,7 +647,7 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
             before.compare(before.size() - expect.size(), expect.size(), expect) == 0) {
             ic->deleteSurroundingText(-chars, chars);
             debugLog("delete " + std::to_string(chars) + " through surrounding text");
-            return;
+            return false;
         }
     }
     debugLog("delete " + std::to_string(chars) + " with BackSpace");
@@ -517,12 +655,13 @@ void PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
     }
+    return chars > 0;
 }
 
-void PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii) {
+bool PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii) {
     if (ascii) {
         ic->deleteSurroundingText(-before, before + after);
-        return;
+        return false;
     }
     for (int i = 0; i < after; i++) {
         ic->forwardKey(Key(FcitxKey_Delete), false);
@@ -532,6 +671,43 @@ void PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii
         ic->forwardKey(Key(FcitxKey_BackSpace), false);
         ic->forwardKey(Key(FcitxKey_BackSpace), true);
     }
+    return before + after > 0;
+}
+
+void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
+                          std::function<void()> work) {
+    flushAfterKeys(state, "more keys");
+    auto &pending = state->after;
+    pending.run = std::move(work);
+    const auto &surrounding = ic->surroundingText();
+    pending.known =
+        ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid();
+    pending.byCursor = before > 0;
+    if (pending.known) {
+        const size_t cursor = surrounding.cursor();
+        const size_t length = utf8::length(surrounding.text());
+        pending.known = pending.byCursor ? cursor >= static_cast<size_t>(before)
+                                         : length >= static_cast<size_t>(after);
+        pending.cursor = cursor - std::min<size_t>(cursor, before);
+        pending.length = length - std::min<size_t>(length, after);
+    }
+    // Clients that don't report, or report something else, get a moment.
+    pending.timer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kAfterKeysUsec, 0,
+        [this, state](EventSourceTime *, uint64_t) {
+            flushAfterKeys(state, "timeout");
+            return true;
+        });
+}
+
+void PrismType::flushAfterKeys(State *state, const char *why) {
+    if (!state->after.run) {
+        return;
+    }
+    auto run = std::move(state->after.run);
+    state->after.run = nullptr;
+    debugLog(std::string("after forwarded keys: ") + why);
+    run();
 }
 
 void PrismType::commit(InputContext *ic, State *state, const std::string &text) {
@@ -553,7 +729,26 @@ void PrismType::replay(InputContext *ic, State *state, const std::string &keys, 
     state->replaying = false;
 }
 
-void PrismType::apply(InputContext *ic, State *state, const PrismAction &action) {
+void PrismType::resend(InputContext *ic, State *state, const Key &key) {
+    state->replaying = true;
+    KeyEvent press(ic, key);
+    if (!ic->keyEvent(press)) {
+        const auto ch = Key::keySymToUnicode(key.sym());
+        if (ch >= 0x20 && ch != 0x7f) {
+            ic->commitString(utf8::UCS4ToUTF8(ch));
+        } else {
+            ic->forwardKey(key, false);
+            ic->forwardKey(key, true);
+        }
+    }
+    KeyEvent release(ic, key, true);
+    ic->keyEvent(release);
+    state->replaying = false;
+}
+
+bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
+                      const Key *passed) {
+    flushAfterKeys(state, "next action");
     const std::string text = action.text ? action.text : "";
     const int mode = modeOf(ic);
     const uint32_t current = mode == kInactive ? PRISM_LATIN : static_cast<uint32_t>(mode);
@@ -573,20 +768,35 @@ void PrismType::apply(InputContext *ic, State *state, const PrismAction &action)
     if (remove < 0) {
         remove = static_cast<int>(prism_session_on_screen(state->session));
     }
-    if (remove > 0) {
-        deleteBefore(ic, remove, action.expect ? action.expect : "");
-    }
-    if (action.kind == PRISM_COMMIT && !text.empty()) {
-        commit(ic, state, text);
-    }
+    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "");
     prism_session_applied(engine_, state->session);
     switching_ = false;
-    if (action.kind == PRISM_REPLAY) {
-        replay(ic, state, text, action.lang);
+    auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,
+                 onScreen = action.on_screen_after]() {
+        if (kind == PRISM_COMMIT && !text.empty()) {
+            commit(ic, state, text);
+        }
+        if (kind == PRISM_REPLAY) {
+            replay(ic, state, text, lang);
+        }
+        if (onScreen >= 0) {
+            prism_session_set_on_screen(state->session, onScreen);
+        }
+    };
+    if (!keys) {
+        rest();
+        return false;
     }
-    if (action.on_screen_after >= 0) {
-        prism_session_set_on_screen(state->session, action.on_screen_after);
+    // The key would reach the client before the held text, so it waits too.
+    if (action.pass_key && passed) {
+        afterKeys(ic, state, remove, 0, [this, ic, state, rest, key = *passed]() {
+            rest();
+            resend(ic, state, key);
+        });
+        return true;
     }
+    afterKeys(ic, state, remove, 0, std::move(rest));
+    return false;
 }
 
 PendingAi PrismType::capture(InputContext *ic) {
@@ -673,8 +883,13 @@ void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
         auto line = currentLine(ic);
         if (known && line && line->text == pending.original &&
             surrounding.cursor() == surrounding.anchor()) {
-            deleteAround(ic, line->before, line->after, isAscii(line->text));
-            ic->commitString(pending.result);
+            const std::string result = pending.result;
+            if (deleteAround(ic, line->before, line->after, isAscii(line->text))) {
+                afterKeys(ic, state, line->before, line->after,
+                          [ic, result]() { ic->commitString(result); });
+            } else {
+                ic->commitString(result);
+            }
             done = true;
         }
     } else {
@@ -893,6 +1108,174 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     // Any other key dismisses the panel and goes on to the application.
     closeInline();
     return false;
+}
+
+void PrismType::schedulePause(InputContext *ic, State *state) {
+    const uint32_t ms = prism_engine_pause_ms(engine_);
+    if (ms == 0 || !prism_session_typing(state->session)) {
+        return;
+    }
+    state->pauseTimer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + uint64_t{ms} * 1000, 0,
+        [this, ref = ic->watch()](EventSourceTime *, uint64_t) {
+            auto *target = ref.get();
+            if (!target || !target->hasFocus()) {
+                return true;
+            }
+            const int mode = modeOf(target);
+            if (mode == kInactive) {
+                return true;
+            }
+            auto *state = target->propertyFor(&factory_);
+            PrismAction action{};
+            if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode),
+                                    &action)) {
+                apply(target, state, action);
+                if (const char *hint = prism_session_hint(engine_, state->session)) {
+                    showInfo(target, hint);
+                }
+            }
+            return true;
+        });
+}
+
+void PrismType::learnPair(InputContext *ic, State *state) {
+    if (!state->learnPending) {
+        return;
+    }
+    const auto before = textBeforeCursor(ic);
+    if (!before || before->empty() || before->back() != ' ' || *before == state->lastLearned) {
+        return;
+    }
+    state->learnPending = false;
+    state->lastLearned = *before;
+    prism_predict_learn(engine_, ic->program().c_str(), before->c_str());
+}
+
+void PrismType::scheduleSuggestions(InputContext *ic, State *state) {
+    uint32_t delay = 0;
+    const char *accept = nullptr;
+    if (isPrivateField(ic) ||
+        !prism_predict_settings(engine_, ic->program().c_str(), &delay, &accept)) {
+        return;
+    }
+    // Romaji input methods use Space to convert, not to end a word.
+    if (const auto *entry = instance_->inputMethodEntry(ic);
+        entry && prism_engine_lang_of_im(engine_, entry->uniqueName().c_str(),
+                                         entry->isKeyboard()) == PRISM_KANA) {
+        return;
+    }
+    state->learnPending = true;
+    suggest_.accept.clear();
+    for (const auto &key : Key::keyListFromString(accept ? accept : "")) {
+        suggest_.accept.push_back(key.normalize());
+    }
+    suggest_.acceptName = accept ? accept : "";
+    suggestTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + uint64_t{delay} * 1000, 0,
+        [this, ref = ic->watch()](EventSourceTime *, uint64_t) {
+            auto *target = ref.get();
+            if (!target || !target->hasFocus()) {
+                return true;
+            }
+            learnPair(target, target->propertyFor(&factory_));
+            if (inline_.stage != InlineRun::Stage::Hidden || !preeditText(target).empty()) {
+                return true;
+            }
+            if (const auto before = textBeforeCursor(target);
+                before && !before->empty() && before->back() == ' ') {
+                showSuggestions(target, *before);
+            }
+            return true;
+        });
+}
+
+void PrismType::showSuggestions(InputContext *ic, const std::string &before) {
+    const uint32_t count = prism_predict(engine_, ic->program().c_str(), before.c_str());
+    if (count == 0) {
+        return;
+    }
+    suggest_.ic = ic->watch();
+    suggest_.before = before;
+    suggest_.words.clear();
+    auto list = std::make_unique<CommonCandidateList>();
+    std::vector<std::string> labels;
+    for (uint32_t i = 0; i < count; i++) {
+        suggest_.words.emplace_back(prism_predict_word(engine_, i));
+        labels.push_back(std::to_string(i + 1) + " ");
+    }
+    list->setLabels(labels);
+    list->setPageSize(static_cast<int>(count));
+    list->setLayoutHint(CandidateLayoutHint::Horizontal);
+    for (size_t i = 0; i < suggest_.words.size(); i++) {
+        list->append<SuggestionWord>(Text(suggest_.words[i]),
+                                     [this, i](InputContext *target) { insertSuggestion(target, i); });
+    }
+    list->setGlobalCursorIndex(0);
+    ic->inputPanel().setCandidateList(std::move(list));
+    std::string hint = "Alt+1–" + std::to_string(count) + " · Esc";
+    if (!suggest_.acceptName.empty()) {
+        hint = suggest_.acceptName + " · " + hint;
+    }
+    ic->inputPanel().setAuxDown(Text(hint));
+    ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+}
+
+void PrismType::hideSuggestions() {
+    suggestTimer_.reset();
+    if (auto *ic = suggest_.ic.get(); ic && !suggest_.words.empty()) {
+        ic->inputPanel().setCandidateList(nullptr);
+        ic->inputPanel().setAuxDown(Text());
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    }
+    suggest_.words.clear();
+    suggest_.ic.unwatch();
+}
+
+bool PrismType::handleSuggestionKey(KeyEvent &event) {
+    auto *ic = event.inputContext();
+    if (suggest_.words.empty() || suggest_.ic.get() != ic) {
+        return false;
+    }
+    const Key &key = event.key();
+    if (key.isModifier()) {
+        return false;
+    }
+    int pick = -1;
+    if (!suggest_.accept.empty() && key.checkKeyList(suggest_.accept)) {
+        pick = 0;
+    } else if (key.sym() >= FcitxKey_1 && key.sym() <= FcitxKey_9 &&
+               key.states() == KeyStates{KeyState::Alt}) {
+        pick = static_cast<int>(key.sym() - FcitxKey_1);
+    } else if (key.sym() == FcitxKey_Escape) {
+        hideSuggestions();
+        event.filterAndAccept();
+        return true;
+    }
+    if (pick < 0 || static_cast<size_t>(pick) >= suggest_.words.size()) {
+        return false;
+    }
+    insertSuggestion(ic, static_cast<size_t>(pick));
+    event.filterAndAccept();
+    return true;
+}
+
+void PrismType::insertSuggestion(InputContext *ic, size_t index) {
+    if (suggest_.ic.get() != ic || index >= suggest_.words.size()) {
+        return;
+    }
+    const std::string word = suggest_.words[index];
+    const std::string before = suggest_.before + word + " ";
+    hideSuggestions();
+    auto *state = ic->propertyFor(&factory_);
+    prism_session_reset(state->session);
+    commit(ic, state, word + " ");
+    state->learnPending = false;
+    state->lastLearned = before;
+    prism_predict_learn(engine_, ic->program().c_str(), before.c_str());
+    debugLog("suggestion " + std::to_string(index + 1) + " inserted");
+    // Like a phone keyboard, offer what may follow right away.
+    showSuggestions(ic, before);
 }
 
 } // namespace prismtype

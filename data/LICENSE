@@ -1,24 +1,30 @@
 Data licenses
 =============
 
-data/dict/en.txt and data/dict/ko.txt
--------------------------------------
+data/dict/en.txt, data/dict/ja.txt, data/dict/ko-more.txt
+---------------------------------------------------------
+Derived from wordfreq 3.1.1 by Robyn Speer (https://github.com/rspeer/wordfreq),
+whose data is licensed under Creative Commons Attribution-ShareAlike 4.0
+International (https://creativecommons.org/licenses/by-sa/4.0/) and built
+from Wikipedia, OPUS OpenSubtitles 2018, SUBTLEX, OSCAR web text, news, books,
+Twitter, and Reddit. Changes: kept words made of lowercase ASCII letters (en),
+Japanese script (ja), or Hangul syllables (ko); for ja, each word was replaced
+by its most likely hiragana reading from the open source mozc dictionary
+(https://github.com/google/mozc, src/data/dictionary_oss, based on IPAdic;
+notice below) and counts of equal readings were added up; for ko-more, only
+words ko.txt lacks, without stems and endings. See scripts/gen-wordfreq.py.
+
+data/dict/ko.txt
+----------------
 Derived from FrequencyWords by Hermit Dave
 (https://github.com/hermitdave/FrequencyWords), content/2018, which is built
 from OpenSubtitles 2018 (http://opus.nlpl.eu/OpenSubtitles2018.php).
+Licensed under CC BY-SA 4.0 as above. Changes: kept only words made of Hangul
+syllables, the 100,000 most frequent of the full list.
 
-Licensed under Creative Commons Attribution-ShareAlike 4.0 International
-(https://creativecommons.org/licenses/by-sa/4.0/). Changes: kept only words
-made of lowercase ASCII letters (en) or Hangul syllables (ko), and for ko the
-100,000 most frequent such words of the full list.
-
-data/dict/ja.txt
-----------------
-Japanese words and counts from FrequencyWords (content/2016/ja), licensed
-under CC BY-SA 4.0 as above. Readings come from the open source mozc
-dictionary (https://github.com/google/mozc, src/data/dictionary_oss), which
-is based on IPAdic. Changes: each word was replaced by its most likely reading
-in hiragana, and counts of equal readings were added up.
+data/dict/en-extra.txt, data/dict/ko-extra.txt, data/dict/ja-extra.txt
+----------------------------------------------------------------------
+Written for Prism Type; MIT like the code.
 
 The IPAdic license requires this notice:
 

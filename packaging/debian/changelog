@@ -1,0 +1,21 @@
+prism-type (0.2.0) unstable; urgency=medium
+
+  * Context across English nouns and from the text before the cursor, Korean
+    words with particles, hand-kept phrases, convert on pause, local models
+    by GGUF link only, translation presets per language, and a cleaner
+    settings window.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 04 Dec 2026 00:00:00 +0000
+
+prism-type (0.1.1) unstable; urgency=medium
+
+  * Word suggestions, language pair switches, wordfreq word lists, and
+    packages for Fedora and Debian.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 04 Dec 2026 00:00:00 +0000
+
+prism-type (0.1.0) unstable; urgency=medium
+
+  * First package.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 04 Dec 2026 00:00:00 +0000

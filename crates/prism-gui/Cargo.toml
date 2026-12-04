@@ -3,6 +3,7 @@ name = "prism-gui"
 description = "Prism Type popup and settings window"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [[bin]]

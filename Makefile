@@ -4,7 +4,7 @@ DESTDIR ?=
 CARGO ?= cargo
 BUILD := build/fcitx5
 
-.PHONY: all build install test clean
+.PHONY: all build install test tidy clean
 
 all: build
 
@@ -29,6 +29,10 @@ test:
 	cmake -S fcitx5 -B build/fcitx5-test -DCMAKE_BUILD_TYPE=Release -DPRISM_BUILD_TESTS=ON
 	cmake --build build/fcitx5-test
 	cd build/fcitx5-test && ctest --output-on-failure
+
+# Sorts and dedupes data/dict/*-extra.txt; run before every commit.
+tidy:
+	python3 -I scripts/tidy-extra.py
 
 clean:
 	$(CARGO) clean
