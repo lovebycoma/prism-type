@@ -962,13 +962,6 @@ impl Settings {
                         .desired_width(300.0),
                 );
             });
-            row(ui, t("Start from"), None, |ui| {
-                for (label, template) in prism_ai::command::TEMPLATES.iter().rev() {
-                    if ui.button(*label).clicked() {
-                        command.template = template.to_string();
-                    }
-                }
-            });
         });
         card(ui, Some(t("Cloud providers")), |ui| {
             theme::note(

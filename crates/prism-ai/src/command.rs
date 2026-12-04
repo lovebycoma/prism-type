@@ -16,14 +16,6 @@ use std::time::{Duration, Instant};
 use crate::Result;
 use crate::provider::ChatRequest;
 
-/// Templates for tools people commonly have, by label.
-pub const TEMPLATES: &[(&str, &str)] = &[
-    ("Vibe", "vibe -p {prompt}"),
-    ("Claude Code", "claude -p {prompt}"),
-    ("Codex", "codex exec --skip-git-repo-check {prompt}"),
-    ("Gemini CLI", "gemini -p {prompt}"),
-];
-
 /// How long a tool may take before it is stopped.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
