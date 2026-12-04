@@ -13,7 +13,7 @@ fcitx5 작성 도우미
 
 </div>
 
-Prism Type은 fcitx5 환경에서 오프라인으로 동작하는 AI 작성 도우미입니다. 영어·한국어·일본어를 자동으로 오가며 작성을 돕습니다.
+Prism Type은 fcitx5 환경에서 오프라인으로 동작하는 작성 도우미입니다. 영어·한국어·일본어를 자동으로 오가며 피로도를 낮추고, AI를 이용하여 문장을 다듬을 수 있습니다.
 
 모든 행동은 개인정보 보호를 위해 오프라인으로 동작하며 원하는 경우 외부 AI를 사용할 수 있습니다.
 
@@ -64,13 +64,15 @@ i18n.inputMethod = {
 
 ### 모델
 
-프리셋은 기본으로 로컬 모델을 씁니다. llama.cpp를 설치하고, 쓰고 싶은 모델의 GGUF 파일 링크로 받으면 됩니다.
+AI 기능을 쓰려면 모델을 하나 이상 추가해야 합니다. 설정 → AI의 모델 목록에서 추가를 누르고 로컬, CLI 도구, API 중에 고르면 됩니다. 프리셋처럼 이름을 붙여 두고 프리셋마다 다른 모델을 쓸 수도 있습니다.
+
+로컬 모델은 llama.cpp를 설치하고 원하는 모델의 GGUF 파일을 받으면 됩니다.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
 ```
 
-설정 → AI에 링크를 넣어도 됩니다. 외부 AI는 OpenAI, Claude, Gemini 호환 API를 지원하고, Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.
+설정 → AI의 모델 파일에 링크를 넣어도 되고, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
 
 ## 사용법
 
@@ -84,7 +86,14 @@ prism-type model pull https://example.com/model.gguf
 
 결과는 커서 옆 후보 창에 뜨고 Enter로 적용, Esc로 취소합니다. 선택한 글이 없으면 지금 줄에 적용됩니다. 프리셋은 설정 → AI에서 만들 수 있고, 프롬프트의 `{{text}}` 자리에 글이 들어갑니다.
 
-자주 사용하는 기능이 아니거나 랩탑 등 배터리 환경이라면 설정 → AI에서 백그라운드 서비스가 꺼지는 시간을 짧게 설정하여 불필요한 리소스 사용을 막을 수 있습니다.
+**로컬 AI 사용 시:**
+인터넷 없이 컴퓨터 안에서 돌아갑니다. 모델을 추가할 때 로컬을 고르고 받아둔 gguf 파일을 선택하면 됩니다.
+
+**CLI 사용 시:**
+Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 모델을 추가할 때 CLI 도구를 고르고 명령을 넣으면 됩니다(기본값 `vibe -p {prompt}`). API 키 없이 개인 구독으로 쓸 수 있습니다.
+
+**API 사용 시:**
+OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다. 모델마다 키와 주소를 따로 두니 여러 서비스를 함께 넣어도 됩니다.
 
 ### 자동 변환
 
@@ -92,7 +101,9 @@ prism-type model pull https://example.com/model.gguf
 
 AI 없이 사전과 통계로만 판단해서 빠릅니다. 키를 누를 때마다 영어, 한글, 로마자로 동시에 읽어 보고 말이 되는 쪽을 고르는데, 한 언어로만 읽히는 순간에는 스페이스 전에도 바로 바뀝니다.
 
-`to`와 `새`처럼 둘 다 말이 되는 단어는 일단 두었다가 다음 단어를 보고 같이 고칩니다. `keyboard가`처럼 영어 뒤에 붙은 조사도 알아봅니다. 언어 쌍마다 켜고 끌 수도 있습니다.
+`to`와 `새`처럼 둘 다 말이 되는 단어는 일단 두었다가 다음 단어를 보고 같이 고칩니다. `내 github에서`, `나 Chat GPT 등을`처럼 사이에 영어가 끼어 있어도 괜찮고, `CLI` 같은 약어 뒤에서는 위쪽 줄의 글도 참고합니다. `keyboard가`처럼 영어 뒤에 붙은 조사도 알아봅니다. 언어 쌍마다 켜고 끌 수도 있습니다.
+
+사전에 없는 이름이나 신조어는 계속 쓰다 보면 배우고, 자동 변환 메뉴에서 직접 추가할 수도 있습니다.
 
 스페이스나 마침표를 치기 전까지 바뀌지 않는 단어가 신경 쓰인다면 "기다리면 변환"을 켜 보세요. 잠깐 멈추면 스페이스를 친 것처럼 바꿔줍니다.
 
@@ -113,6 +124,7 @@ AI 없이 사전과 통계로만 판단해서 빠릅니다. 키를 누를 때마
 ```sh
 echo "I has a apple" | prism-type grammar
 prism-type run "To English" "오늘 회의는 3시에 시작합니다"
+prism-type grammar -r Vibe "I has a apple"   # 다른 모델로
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 

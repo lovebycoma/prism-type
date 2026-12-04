@@ -129,11 +129,16 @@ fn handle(shared: &Shared, mut stream: UnixStream) {
         }
         Request::Models { provider } => {
             let config = shared.config();
-            let result = if provider == "local" {
-                Err("local models are listed by `prism-type model list`".to_string())
-            } else {
-                prism_ai::task::cloud_provider(&config, &provider).and_then(|p| p.list_models())
-            };
+            let result = config.resolve_model(&provider).and_then(|m| {
+                if m.kind.is_api() {
+                    prism_ai::task::api_provider(&m).and_then(|p| p.list_models())
+                } else {
+                    Err(format!(
+                        "{} is not an API model; local files are listed by `prism-type model list`",
+                        m.name
+                    ))
+                }
+            });
             match result {
                 Ok(ids) => write_event(&mut stream, &Event::Models { ids }),
                 Err(message) => write_event(&mut stream, &Event::Error { message }),

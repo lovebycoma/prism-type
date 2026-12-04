@@ -18,7 +18,8 @@ Writing (reads stdin when TEXT is omitted):
   PRESET [TEXT]                  The same, when no command has that name
   run -p PROMPT [TEXT]           Run a one-off prompt; {{text}} marks the text
       Options: --profile NAME uses that profile's presets and settings
-               -r PROVIDER[:MODEL] overrides the preset's model
+               -r MODEL uses another model (its name in Settings,
+                  or PROVIDER[:MODEL_ID] such as openai:gpt-5-mini)
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
 
 Conversion:
@@ -31,7 +32,7 @@ Models:
   model list                     Show downloaded local models
   model pull LINK                Download a GGUF file by https:// link
   model rm FILE                  Delete a local model
-  models PROVIDER                List models a cloud provider offers
+  models NAME                    List model ids the API of model NAME offers
 
 Service:
   daemon                         Run the AI daemon in the foreground
@@ -218,13 +219,14 @@ fn model(args: &[String]) {
     match args.first().map(String::as_str) {
         Some("list") | None => {
             let config = Config::load_or_default();
-            let active = catalog::resolve(&config.providers.local.model);
+            let used: Vec<_> = config
+                .models
+                .iter()
+                .filter(|m| m.kind == prism_config::ModelKind::Local)
+                .filter_map(|m| catalog::resolve(&m.model))
+                .collect();
             for (path, bytes) in catalog::files() {
-                let mark = if active.as_ref() == Some(&path) {
-                    "*"
-                } else {
-                    " "
-                };
+                let mark = if used.contains(&path) { "*" } else { " " };
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 println!("{mark} {name}  {}", catalog::human_size(bytes));
             }
@@ -255,7 +257,7 @@ fn model(args: &[String]) {
             })
             .unwrap_or_else(|e| fail(e));
             eprintln!(
-                "\nSaved to {}\nUse it by picking it in Settings → AI, or set providers.local.model to {}.",
+                "\nSaved to {}\nUse it by adding a local model with {} in Settings → AI.",
                 link.path().display(),
                 link.file
             );
@@ -334,7 +336,13 @@ fn main() {
             let profile = config.profile_named(name.map(String::as_str));
             println!("Profile: {}\n", profile.name);
             for p in &profile.presets {
-                let route = profile.route_for(Some(p));
+                let route = match profile.route_for(Some(p)) {
+                    r if r.is_empty() => config
+                        .models
+                        .first()
+                        .map_or("-".to_string(), |m| m.name.clone()),
+                    r => r,
+                };
                 println!(
                     "{:16} {:14} {:22} {}",
                     p.name,
@@ -357,7 +365,7 @@ fn main() {
         "models" => {
             let provider = rest
                 .first()
-                .unwrap_or_else(|| fail("models needs a provider"));
+                .unwrap_or_else(|| fail("models needs a model name"));
             match prism_ipc::call(
                 &prism_ipc::Request::Models {
                     provider: provider.clone(),
@@ -424,11 +432,9 @@ fn main() {
 
 fn toml_string(config: &Config) -> String {
     let mut redacted = config.clone();
-    for name in prism_config::CLOUD_PROVIDERS {
-        if let Some(c) = redacted.providers.cloud_mut(name)
-            && !c.api_key.is_empty()
-        {
-            c.api_key = "<set>".into();
+    for m in &mut redacted.models {
+        if !m.api_key.is_empty() {
+            m.api_key = "<set>".into();
         }
     }
     toml::to_string_pretty(&redacted).unwrap_or_default()

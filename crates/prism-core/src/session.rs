@@ -288,10 +288,14 @@ struct Held {
     kana_pending: bool,
     /// Ambiguous words in a row held together (so vhs, 내 폰).
     words: usize,
-    /// An English word after the held words stays as typed while they wait
-    /// (so github, then 에서: 내 github 에서).
-    bridged: bool,
+    /// English words after the held words that stay as typed while they wait
+    /// (so github 에서 → 내 github 에서; sk Chat GPT 등을 → 나 Chat GPT 등을).
+    bridged: u8,
 }
+
+/// At most this many English words may sit between held words and the
+/// Korean word that flips them (Chat GPT is two).
+const MAX_BRIDGED: u8 = 3;
 
 /// At most this many ambiguous words in a row wait for a clear word.
 const MAX_HELD_WORDS: usize = 6;
@@ -310,7 +314,7 @@ impl Held {
             },
             screen: format!("{}{word}{trailing}", self.screen),
             trailing,
-            bridged: true,
+            bridged: self.bridged + 1,
             ..self
         }
     }
@@ -336,7 +340,7 @@ impl Held {
             screen: format!("{}{}", self.screen, next.screen),
             kana_pending: false,
             words: self.words + 1,
-            bridged: self.bridged || next.bridged,
+            bridged: self.bridged.max(next.bridged),
         }
     }
 }
@@ -364,9 +368,20 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct Session {
+    /// Every key since the last space, digits and punctuation included, for
+    /// phrases that span them (G-스팟, 몰?루).
+    token: String,
+    /// Something in the token already converted, so the field no longer
+    /// shows it as typed.
+    token_converted: bool,
     /// True once a word ended since the last reset, so the session knows its
     /// own context; until then the text before the cursor stands in.
     context_known: bool,
+    /// The language most recent words before the cursor are in (lines above
+    /// included), for words the previous word can't decide (CLI 모드).
+    doc_lang: Option<Lang>,
+    /// The previous word was an acronym, which says nothing about language.
+    after_acronym: bool,
     /// The next word starts inside a word already on screen (typing into
     /// 단만), with the language of the letters next to the cursor.
     inside_word: Option<Option<Lang>>,
@@ -448,6 +463,57 @@ fn detector(settings: &Settings) -> Detector<'_> {
         .with_langs(settings.langs)
         .with_pairs(settings.pairs)
         .with_user_words(&settings.user_words)
+}
+
+/// Keys since the last space as `lang` shows them: runs of letters through
+/// its layout, digits and punctuation as that mode types them.
+fn token_text(token: &str, lang: Lang, layouts: &Layouts) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for k in token.chars() {
+        if matches!(classify(k, lang, layouts), KeyClass::Word) {
+            run.push(k);
+        } else {
+            out.push_str(&layouts.text(&run, lang));
+            run.clear();
+            out.push(typed(k, lang, layouts));
+        }
+    }
+    out.push_str(&layouts.text(&run, lang));
+    out
+}
+
+/// True for an acronym such as CLI or API: two or more capitals.
+fn is_acronym(word: &str) -> bool {
+    word.chars().count() >= 2 && word.chars().all(|c| c.is_ascii_uppercase())
+}
+
+/// The language most of the last words of `text` are in, when one clearly
+/// leads. Acronyms and code don't count.
+fn text_majority(text: &str) -> Option<Lang> {
+    const WORDS: usize = 40;
+    let (mut ko, mut en) = (0u32, 0u32);
+    for word in text.split_whitespace().rev().take(WORDS) {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        if is_acronym(word) {
+            continue;
+        }
+        match text_lang(word) {
+            Some(Lang::Hangul) => ko += 1,
+            Some(Lang::Latin) => en += 1,
+            _ => {}
+        }
+    }
+    // Two to one, from at least two words.
+    if ko + en < 2 {
+        None
+    } else if ko >= 2 * en {
+        Some(Lang::Hangul)
+    } else if en >= 2 * ko {
+        Some(Lang::Latin)
+    } else {
+        None
+    }
 }
 
 /// The language a word on screen is written in, when its script says so.
@@ -539,6 +605,8 @@ impl Session {
         self.kana_composing = false;
         self.held = None;
         self.prev_lang = None;
+        self.token.clear();
+        self.after_acronym = false;
         self.context_known = false;
         self.last = None;
         self.pending = None;
@@ -552,6 +620,9 @@ impl Session {
     /// more often stale or a hidden buffer's (VS Code). Typing right after a
     /// letter edits that word, so it takes the letter's language.
     pub fn seed_context(&mut self, before: &str, _after: &str) {
+        if self.keys.is_empty() {
+            self.doc_lang = text_majority(before);
+        }
         if self.context_known || !self.keys.is_empty() || self.held.is_some() {
             self.inside_word = None;
             return;
@@ -672,12 +743,37 @@ impl Session {
         settings: &Settings,
         learned: &Learned,
     ) -> Action {
+        let action = self.key_inner(physical, lang, settings, learned);
+        if action.kind != ActionKind::None {
+            self.token_converted = true;
+        }
+        if matches!(physical, ' ' | '\n' | '\t') {
+            self.token_converted = false;
+        }
+        action
+    }
+
+    fn key_inner(
+        &mut self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Action {
         self.pending = None;
         self.pending_hint = None;
         self.hint = None;
         if !self.converting(settings) && settings.snippet_prefix.is_none() {
             self.reset();
             return Action::none();
+        }
+        if matches!(physical, ' ' | '\n' | '\t') {
+            if let Some(action) = self.finish_token(physical, lang, settings) {
+                return action;
+            }
+            self.token.clear();
+        } else {
+            self.token.push(physical);
         }
         let class = classify(physical, lang, &settings.layouts);
         let ch = match class {
@@ -771,8 +867,29 @@ impl Session {
         }
         let mut candidate = self.keys.clone();
         candidate.push(ch);
-        let blocked =
-            self.dirty || self.code || self.locked || self.snippet || !self.converting(settings);
+        // A word switched to romaji mid-word that stops reading as romaji
+        // (nodej, then s) was never Japanese: it goes where its keys read best.
+        if let Some(from) = self.midword_from
+            && lang == Lang::Kana
+            && from != Lang::Kana
+            && self.locked
+            && !self.dirty
+            && self.converting(settings)
+            && romaji::reading(&settings.layouts.latin.text(&candidate)).invalid > 0
+        {
+            let target = detector(settings)
+                .judge_word(&candidate, Lang::Kana)
+                .map_or(from, |j| j.lang);
+            if target != Lang::Kana {
+                return self.midword(Some(ch), lang, target, settings);
+            }
+        }
+        let blocked = self.dirty
+            || self.code
+            || self.locked
+            || self.snippet
+            || !self.converting(settings)
+            || self.phrase_ahead(settings);
         if settings.midword && !blocked && candidate.len() >= settings.midword_min_keys {
             let learned_here = settings
                 .words
@@ -789,6 +906,7 @@ impl Session {
         // complete, even after the word already switched to English.
         if settings.midword
             && self.converting(settings)
+            && !self.phrase_ahead(settings)
             && lang == Lang::Latin
             && self.stem == 0
             && !(self.dirty || self.code || self.snippet)
@@ -962,6 +1080,12 @@ impl Session {
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         self.last = None;
+        // Inside what may be a phrase with punctuation (몰?루), nothing
+        // converts and held words keep waiting for the space.
+        if !matches!(ch, ' ' | '\n' | '\t') && self.phrase_ahead(settings) {
+            self.end_word();
+            return Action::none();
+        }
         if !self.keys.is_empty() {
             self.context_known = true;
         }
@@ -1026,7 +1150,9 @@ impl Session {
             && convertible
             && !self.snippet
             && !is_excluded(&self.keys, settings, learned)
-            && let Some(prev) = self.prev_lang
+            && let Some(prev) = self
+                .prev_lang
+                .or(self.doc_lang.filter(|_| self.after_acronym))
             && prev != lang
             && prev != Lang::Kana
             && let Some(alt) = detector(settings).alternative(&self.keys, lang)
@@ -1057,7 +1183,12 @@ impl Session {
         let confident = user.is_some()
             || judgement.is_some()
             || (convertible && detector(settings).is_confident(&self.keys, lang));
-        let prev_lang = (ch == ' ' && confident).then_some(final_lang);
+        // An acronym (CLI, API) is as common in Korean text as in English,
+        // so it says nothing about the next word.
+        let acronym =
+            final_lang == Lang::Latin && is_acronym(&settings.layouts.latin.text(&self.keys));
+        let prev_lang = (ch == ' ' && confident && !acronym).then_some(final_lang);
+        let after_acronym = ch == ' ' && acronym;
         let held = match user {
             // A learned word can still be flipped by the next word.
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
@@ -1113,7 +1244,7 @@ impl Session {
                 (Some(prior), None)
                     if prior.lang == Lang::Latin
                         && prior.alt.lang == Lang::Hangul
-                        && !prior.bridged
+                        && prior.bridged < MAX_BRIDGED
                         && !prior.kana_pending =>
                 {
                     bridge.map(|(word, korean)| prior.bridge(&word, korean, ch))
@@ -1121,12 +1252,14 @@ impl Session {
                 (_, next) => next,
             };
             self.prev_lang = prev_lang;
+            self.after_acronym = after_acronym;
             self.attached = attached;
             self.kana_composing = composing;
             return Action::none();
         };
         self.held = held;
         self.prev_lang = prev_lang;
+        self.after_acronym = after_acronym;
         let original_text = if self.snippet {
             format!(
                 "{}{}",
@@ -1217,6 +1350,90 @@ impl Session {
         }
     }
 
+    /// True while the keys since the last space start a phrase with digits or
+    /// punctuation, so nothing in them converts yet.
+    fn phrase_ahead(&self, settings: &Settings) -> bool {
+        self.converting(settings) && detector(settings).token_phrase_prefix(&self.token)
+    }
+
+    /// At a space or Enter, turns the keys since the last space into a phrase
+    /// with digits or punctuation (G-스팟) when they type one. Nothing in them
+    /// converted, so the field shows them as typed in `lang`, except Hangul's
+    /// last syllable, which sits in the preedit.
+    fn finish_token(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Action> {
+        if lang == Lang::Kana || !self.converting(settings) || self.snippet {
+            return None;
+        }
+        let layouts = &settings.layouts;
+        let d = detector(settings);
+        // English joined by hyphens typed in Hangul mode (en-extra as
+        // 두-ㄷㅌㅅㄱㅁ): code protection kept each part as typed.
+        let hyphenated = lang == Lang::Hangul
+            && !self.token_converted
+            && settings.pairs.allows(Lang::Hangul, Lang::Latin)
+            && d.hyphenated_english(&self.token);
+        let phrase: String = match d.token_phrase(&self.token) {
+            Some(p) => p.to_string(),
+            None if hyphenated => layouts.latin.text(&self.token),
+            None => return None,
+        };
+        let phrase = phrase.as_str();
+        let target = if hyphenated {
+            Lang::Latin
+        } else {
+            Lang::Hangul
+        };
+        let shown = token_text(&self.token, lang, layouts);
+        if shown == phrase {
+            return None;
+        }
+        let ends_composing = lang == Lang::Hangul
+            && self
+                .token
+                .chars()
+                .next_back()
+                .is_some_and(|k| layouts.korean.is_jamo_key(k));
+        let mut on_screen = shown.clone();
+        if ends_composing {
+            on_screen.pop();
+        }
+        // The phrase is clearly Korean, so a held word meant in Korean flips
+        // with it (그 G-스팟).
+        let (before, before_shown) = match self.take_held(target) {
+            Some(h) => (
+                format!("{}{}", h.alt.text, h.trailing),
+                (h.screen, format!("{}{}", h.shown_text, h.trailing)),
+            ),
+            None => (String::new(), (String::new(), String::new())),
+        };
+        let (held_screen, held_text) = before_shown;
+        let text = format!("{before}{phrase}");
+        let original = format!("{held_text}{shown}");
+        on_screen = format!("{held_screen}{on_screen}");
+        let last = LastConversion {
+            keys: std::mem::take(&mut self.token),
+            original_text: original.clone(),
+            original_lang: lang,
+            screen: format!("{text}{ch}"),
+            trailing: ch.to_string(),
+            midword: false,
+        };
+        self.pending_hint = Some(format!("{original} → {text}"));
+        self.pending = Some(Pending::Boundary { last });
+        self.held = None;
+        self.prev_lang = Some(target);
+        self.context_known = true;
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang: target,
+            text,
+            delete: Some(on_screen.chars().count()),
+            expect: on_screen,
+            pass_key: true,
+            on_screen_after: None,
+        })
+    }
+
     /// The current word as it would read in `lang`, as an action's text.
     fn text_in(&self, lang: Lang, settings: &Settings) -> String {
         match lang {
@@ -1255,7 +1472,7 @@ impl Session {
             trailing: ' ',
             kana_pending: false,
             words: 1,
-            bridged: false,
+            bridged: 0,
         })
     }
 
@@ -1286,7 +1503,7 @@ impl Session {
             trailing: ' ',
             kana_pending: kana,
             words: 1,
-            bridged: false,
+            bridged: 0,
         })
     }
 

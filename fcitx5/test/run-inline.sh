@@ -5,7 +5,9 @@ port=18493
 config="$XDG_CONFIG_HOME/prism-type"
 mkdir -p "$config" "$XDG_RUNTIME_DIR"
 cat > "$config/config.toml" <<TOML
-[providers.openai]
+[[models]]
+name = "Mock"
+kind = "openai"
 api_key = "test"
 base_url = "http://127.0.0.1:$port/v1"
 model = "mock-chat"
@@ -13,7 +15,7 @@ model = "mock-chat"
 name = "Default"
 [profiles.assistant]
 enabled = true
-default_route = "openai"
+default_route = "Mock"
 TOML
 python3 -I "$(dirname "$0")/mock_provider.py" "$port" &
 mock=$!

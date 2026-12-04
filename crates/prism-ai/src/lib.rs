@@ -1,6 +1,7 @@
 //! Writing presets and the providers that run them.
 
 pub mod catalog;
+pub mod command;
 pub mod download;
 pub mod local;
 pub mod provider;

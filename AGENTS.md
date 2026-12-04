@@ -8,10 +8,13 @@ Prism Type combines two tools for Linux desktops. Each one turns on and off
 on its own (`assistant.enabled`, `conversion.enabled`).
 
 1. **AI writing assistant.** Everything is a **preset**: a prompt
-   template, a result type (diff, replace, answer), a hotkey, and a
-   `provider[:model]` route. Grammar, fluency, rewrite, translate, and explain
-   are only default presets, not code paths. A local GGUF model the user downloads by link; cloud
-   providers have no default model and pick from the provider's model list.
+   template, a result type (diff, replace, answer), a hotkey, and a model
+   by name. Grammar, fluency, rewrite, translate, and explain are only
+   default presets, not code paths. Models are a global list (`[[models]]`,
+   `Model`), managed like presets: each is a local GGUF file the user
+   downloads by link, a CLI tool, or an OpenAI-, Claude-, or
+   Gemini-compatible API with its own key, base URL, and model id picked from
+   the service's list. There are no default models.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
@@ -109,7 +112,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). Up to six such words in a row are held together
   (`Held::then`). If the next word clearly belongs to that other language, one
-  action fixes them all (`rm dork` → `그 애가`). One English word may sit
+  action fixes them all (`rm dork` → `그 애가`). Up to three English words may sit
   between held English and the Korean word that flips it (`Held::bridge`,
   `so github 에서` → `내 github 에서`); it flips too only when its Korean
   reading is a word and it is not common English (`vhs` → `폰`). A mid-word
@@ -119,7 +122,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the context; a manual switch ends it only in the middle of a word. A fresh
   session (after a click or focus change) takes the previous word's language
   from the text before the cursor (`Session::seed_context`), so `so` typed
-  after `회의 끝나고 ` becomes `내`.
+  after `회의 끝나고 ` becomes `내`. An acronym (CLI, API) sets no previous
+  language; the word after one follows the language most of the last words
+  before the cursor are in, lines above included (`text_majority`, CLI 모드).
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
@@ -213,6 +218,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
+- A preset's `route` (and `assistant.default_route`) names a model; empty
+  means the default, and an empty default means the first model.
+  `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
+  Older configs' `[providers.*]` sections and `provider[:model]` routes move
+  into `models` when parsed (`move_providers_to_models`); `providers.local`
+  stays for the llama.cpp server settings. Renaming or removing a model in
+  settings updates the presets that use it.
+- A `command` model runs a signed-in CLI tool (`command::complete`,
+  default `vibe -p {prompt}`) without a shell, in the runtime folder, with
+  structured output off; it is how personal subscriptions work without API
+  keys.
 - Replies use structured output (`ChatRequest::structured`): JSON schema on
   OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
   schema on Gemini. `task::partial_result` streams the decoded `result`.

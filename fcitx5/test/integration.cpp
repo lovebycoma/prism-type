@@ -620,6 +620,13 @@ void run(Instance *instance, const std::string &korean) {
     ic->updateSurroundingText();
     f.type("so ");
     expect("text before the cursor is context", f.text, "회의 끝나고 내 ");
+    // Korean lines above decide a word after an acronym (CLI 모드).
+    f.reset("keyboard-us");
+    f.text = "설정을 바꾸려면 ";
+    ic->surroundingText().setText(f.text, 9, 9);
+    ic->updateSurroundingText();
+    f.type("CLI ahem ");
+    expect("the text above decides after an acronym", f.text, "설정을 바꾸려면 CLI 모드 ");
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     // Deleting through surrounding text leaves the client's report as it was.

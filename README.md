@@ -64,13 +64,15 @@ i18n.inputMethod = {
 
 ### Models
 
-Presets use a local model by default. Install llama.cpp and download any model you like by its GGUF file link.
+To use AI, add at least one model. In the model list under Settings → AI, press Add and pick a local model, a CLI tool, or an API. Models have names like presets, and each preset can use a different one.
+
+For a local model, install llama.cpp and download any model you like by its GGUF file link.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
 ```
 
-You can also paste the link in Settings → AI. For external AI, OpenAI-, Claude-, and Gemini-compatible APIs work, and changing the base URL lets you use places like Mistral or OpenRouter.
+You can also paste the link under Model files in Settings → AI, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
 ## Usage
 
@@ -84,7 +86,14 @@ Pick one of your prompt presets and the AI's rewrite replaces your text.
 
 The result shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line. You can make your own presets in Settings → AI; your text goes where `{{text}}` is in the prompt.
 
-If you don't use it much, or you're on a laptop battery, set the background service to stop sooner in Settings → AI to save resources.
+**With a local model:**
+It runs on your computer with no internet. Add a local model and pick a .gguf file you downloaded.
+
+**With a CLI tool:**
+If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Add a model, pick CLI tool, and enter its command (by default `vibe -p {prompt}`). No API key needed; your personal subscription works.
+
+**With an API:**
+OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter. Each model has its own key and URL, so you can add as many services as you like.
 
 ### Auto-conversion
 
@@ -92,7 +101,9 @@ Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`
 
 There's no AI here, just word lists and statistics, so it's fast. Every key is read as English, Korean, and romaji at once, and the reading that makes sense wins. Once only one language fits, it switches even before you press Space.
 
-Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together. It also knows Korean particles after English words, like `keyboard가`. You can turn each language pair on or off.
+Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together, even with English in between (`내 github에서`, `나 Chat GPT 등을`), and after an acronym like `CLI` it also looks at the lines above. It also knows Korean particles after English words, like `keyboard가`. You can turn each language pair on or off.
+
+Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
 
 If words that only change after Space or a period bother you, turn on "Convert when you pause". A short pause then counts like Space.
 
@@ -113,6 +124,7 @@ Use these when you want different settings per app, like turning auto-conversion
 ```sh
 echo "I has a apple" | prism-type grammar
 prism-type run "To English" "오늘 회의는 3시에 시작합니다"
+prism-type grammar -r Vibe "I has a apple"   # with another model
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 

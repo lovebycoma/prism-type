@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use prism_config::{Config, Output, split_route};
+use prism_config::{Config, Model, ModelKind, Output};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -261,40 +261,35 @@ pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
     out
 }
 
-/// Builds a client for a cloud provider. The model may be empty, which is
-/// enough to list models.
-pub fn cloud_provider(config: &Config, name: &str) -> Result<Provider> {
-    let cloud = config
-        .providers
-        .cloud(name)
-        .ok_or_else(|| format!("unknown provider: {name}"))?;
-    let kind = match name {
-        "openai" => Kind::OpenAi,
-        "anthropic" => Kind::Anthropic,
-        _ => Kind::Gemini,
+/// Builds a client for a model behind an API. The model id may be empty,
+/// which is enough to list models.
+pub fn api_provider(model: &Model) -> Result<Provider> {
+    let kind = match model.kind {
+        ModelKind::OpenAi => Kind::OpenAi,
+        ModelKind::Anthropic => Kind::Anthropic,
+        ModelKind::Gemini => Kind::Gemini,
+        _ => return Err(format!("{}: not an API model", model.name)),
     };
-    let api_key = cloud.key().ok_or_else(|| {
-        format!(
-            "{name}: set an API key in Settings → AI or in ${}",
-            cloud.api_key_env
-        )
-    })?;
+    let api_key = model
+        .key()
+        .ok_or_else(|| match model.api_key_env.as_str() {
+            "" => format!("{}: set an API key in Settings → AI", model.name),
+            env => format!(
+                "{}: set an API key in Settings → AI or in ${env}",
+                model.name
+            ),
+        })?;
     Ok(Provider {
         kind,
-        base_url: cloud.base_url.clone(),
+        base_url: model.base_url.clone(),
         api_key: Some(api_key),
-        model: cloud.model.clone(),
-        extra: cloud.extra.clone(),
+        model: model.model.trim().to_string(),
+        extra: model.extra.clone(),
     })
 }
 
-/// Resolves a request's route. `local_url` starts or reuses the local server
-/// for a model id and returns its base URL.
-pub fn provider_for(
-    config: &Config,
-    req: &TaskRequest,
-    local_url: &mut dyn FnMut(&str) -> Result<String>,
-) -> Result<(String, Provider)> {
+/// The model a request goes to.
+pub fn model_for(config: &Config, req: &TaskRequest) -> Result<Model> {
     let route = req
         .route
         .clone()
@@ -303,31 +298,39 @@ pub fn provider_for(
             let profile = config.profile_named(req.profile.as_deref());
             profile.route_for(profile.preset(&req.preset))
         });
-    let (name, model) = split_route(&route);
-    if name == "local" {
-        let model = model.unwrap_or_else(|| config.providers.local.model.clone());
-        let base_url = local_url(&model)?;
-        return Ok((
-            name,
-            Provider {
-                kind: Kind::Local,
-                base_url,
-                api_key: None,
-                model,
-                extra: Default::default(),
-            },
-        ));
+    config.resolve_model(&route)
+}
+
+/// Builds the client for a local or API model. `local_url` starts or reuses
+/// the local server for a model file and returns its base URL.
+pub fn provider_for(
+    model: &Model,
+    local_url: &mut dyn FnMut(&str) -> Result<String>,
+) -> Result<Provider> {
+    if model.kind == ModelKind::Local {
+        if model.model.trim().is_empty() {
+            return Err(format!(
+                "{}: no model file chosen. Pick one in Settings → AI.",
+                model.name
+            ));
+        }
+        let base_url = local_url(model.model.trim())?;
+        return Ok(Provider {
+            kind: Kind::Local,
+            base_url,
+            api_key: None,
+            model: model.model.trim().to_string(),
+            extra: Default::default(),
+        });
     }
-    let mut provider = cloud_provider(config, &name)?;
-    if let Some(model) = model {
-        provider.model = model;
-    }
-    if provider.model.trim().is_empty() {
+    let provider = api_provider(model)?;
+    if provider.model.is_empty() {
         return Err(format!(
-            "{name}: no model chosen. Pick one in Settings → AI."
+            "{}: no model chosen. Pick one in Settings → AI.",
+            model.name
         ));
     }
-    Ok((name, provider))
+    Ok(provider)
 }
 
 /// Runs a task end to end, streaming deltas to `on_delta`.
@@ -348,8 +351,25 @@ pub fn run(
         return Err(format!("text is longer than {limit} characters"));
     }
     let started = Instant::now();
+    let model = model_for(config, req)?;
+    if model.kind == ModelKind::Command {
+        // A command-line tool can't be held to a JSON shape.
+        let mut plain = config.clone();
+        for p in &mut plain.profiles {
+            p.assistant.structured_output = false;
+        }
+        let (prompt, output) = build_prompt(&plain, req)?;
+        let text = crate::command::complete(&model.command, &prompt, on_delta)?;
+        return Ok(RunResult {
+            text: clean_output(output, &req.text, &text),
+            model: model.summary(),
+            provider: model.name,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
     let (prompt, output) = build_prompt(config, req)?;
-    let (name, provider) = provider_for(config, req, local_url)?;
+    let provider = provider_for(&model, local_url)?;
+    let name = model.name;
     let raw = if prompt.structured {
         // Stream the decoded result, not the JSON around it.
         let mut shown = 0;
@@ -447,17 +467,42 @@ mod tests {
     }
 
     #[test]
+    fn runs_a_command_line_tool() {
+        let mut config = Config::default();
+        let mut tool = Model::new(ModelKind::Command, "Printer");
+        tool.command = "printf %s fixed".into();
+        config.models.push(tool);
+        let req = TaskRequest {
+            preset: "grammar".into(),
+            text: "teh".into(),
+            ..Default::default()
+        };
+        let result = run(&config, &req, &mut |_| Err("no local".into()), &mut |_| {
+            true
+        })
+        .unwrap();
+        assert_eq!(result.text, "fixed");
+        assert_eq!(
+            (result.provider.as_str(), result.model.as_str()),
+            ("Printer", "printf")
+        );
+    }
+
+    #[test]
     fn cloud_models_have_no_default() {
         let mut config = Config::default();
-        config.providers.openai.api_key = "sk-test".into();
+        let mut api = Model::new(ModelKind::OpenAi, "Cloud");
+        api.api_key = "sk-test".into();
+        config.models.push(api);
         let req = TaskRequest {
             preset: "grammar".into(),
             text: "x".into(),
-            route: Some("openai".into()),
+            route: Some("Cloud".into()),
             ..Default::default()
         };
         let mut no_local = |_: &str| -> Result<String> { Err("no".into()) };
-        let err = provider_for(&config, &req, &mut no_local).unwrap_err();
+        let model = model_for(&config, &req).unwrap();
+        let err = provider_for(&model, &mut no_local).unwrap_err();
         assert!(err.contains("no model chosen"), "{err}");
     }
 }

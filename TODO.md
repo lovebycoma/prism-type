@@ -30,11 +30,14 @@ today; unchecked items are planned or open.
 - [x] A mid-word switch to English waits for the word's end before deciding held words (`내 github에서` typed in Hangul mode)
 - [x] Sentence-level eval: mixed sentences typed straight through one session, and after existing text (100/100)
 - [x] Seed the context from the text before the cursor (after a click, in an existing sentence)
+- [x] Acronyms are neutral; the word after one follows the paragraph's language (CLI 모드)
+- [ ] A held word at the end of a line, decided by the next line (needs deleting across the line break)
 - [x] A known word with a particle is Korean (밈이 for a hand-kept 밈), also mid-word
 - [x] Typing into a word already on screen (어 into 단만) takes the letters' language
 - [x] An English word before a particle is not romaji (main에, main에도 not マイン), with Japanese on in the sentence eval
 - [x] Hand-kept phrases with letters or jamo (T야, L을가져가, ㄹㅇㅋㅋ), matched whole
-- [ ] Phrases with digits or punctuation (몰?루, 10UBD, P-스팟): track the whole token across the keys that now end a word
+- [x] Phrases with digits or punctuation (몰?루, 10UBD, G-스팟): the whole token since the last space
+- [x] Words that leave romaji mid-word go back (nodejs), hyphenated English from Hangul mode (en-extra), endings after English (GOAT네)
 - [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
@@ -111,6 +114,9 @@ today; unchecked items are planned or open.
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
 - [x] Learned word pairs listed in settings, each removable
+- [x] CLI tool provider (Claude Code, Codex, Gemini CLI, or any command) for personal subscriptions without API keys
+- [x] Your-language setting removed from settings; {{your_language}} follows the locale
+- [x] Learned-from-typing words shown as known and learning
 - [x] Translation as one preset per language (To English, To Korean) instead of a separate target setting
 - [ ] Built-in word pairs from an open corpus, so suggestions work before anything is learned
 - [ ] Suggestions in apps without surrounding text
@@ -158,10 +164,11 @@ today; unchecked items are planned or open.
 - [x] Local models by GGUF link only (any https site), in settings and `prism-type model pull`; no built-in model list
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
 - [x] Bring your own provider per preset, by API: OpenAI-, Claude-, or Gemini-compatible, at any base URL
-- [x] Per-preset model (`provider:model`) and a default model
+- [x] Per-preset model and a default model
+- [x] Models managed like presets: a list of local files, CLI tools, and APIs, each with its own settings; old provider settings migrate
 - [x] No default cloud model: models come from the provider's list (non-chat models filtered out)
 - [x] Streaming results
-- [x] Expert knobs: extra request JSON per provider, llama.cpp arguments, context, GPU layers
+- [x] Expert knobs: extra request JSON per model, llama.cpp arguments, context, GPU layers
 
 ### Experimental
 - [ ] Autocomplete: next-word suggestions with the local model, shown in the candidate window
