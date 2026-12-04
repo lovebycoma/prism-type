@@ -64,7 +64,7 @@ i18n.inputMethod = {
 
 ### Models
 
-Presets use a local model by default. Install llama.cpp and download any model you like by its GGUF file link.
+Models live in a list in Settings → AI, just like presets. Press Add and pick a local model, a CLI tool, or an API, and each preset can use whichever model you want. For a local model, install llama.cpp and download any model you like by its GGUF file link.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
@@ -88,10 +88,10 @@ The result shows up in the candidate window next to the cursor: Enter applies, E
 Download any GGUF model and use it, by link or by putting a .gguf file you already have in `~/.local/share/prism-type/models`.
 
 **With a CLI tool:**
-If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Put its command under CLI tool in Settings → AI (by default `vibe -p {prompt}`) and pick CLI tool as the model. No API key needed; your personal subscription works.
+If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Add a CLI tool model in Settings → AI and enter its command (by default `vibe -p {prompt}`). No API key needed; your personal subscription works.
 
 **With an API:**
-OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter.
+OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter. Each model has its own key and URL, so you can add as many services as you like.
 
 ### Auto-conversion
 

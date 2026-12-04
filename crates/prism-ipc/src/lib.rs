@@ -18,7 +18,8 @@ pub type Result<T> = std::result::Result<T, String>;
 pub enum Request {
     Run(TaskRequest),
     Status,
-    /// Lists models offered by a cloud provider.
+    /// Lists the model ids the API behind a model (by name, or a provider
+    /// id) offers.
     Models {
         provider: String,
     },

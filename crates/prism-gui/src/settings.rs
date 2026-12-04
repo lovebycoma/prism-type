@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{self, Color32, RichText, Sense};
 use prism_ai::{catalog, download};
 use prism_config::{
-    AppRule, Assistant, CLOUD_PROVIDERS, Config, Output, PROFILE_OFF, PROVIDERS, Popup, Preset,
-    Profile, lang_code, lang_from_code, paths, split_route,
+    AppRule, Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile,
+    lang_code, lang_from_code, paths,
 };
 use prism_core::{
     Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, TypedWords,
@@ -79,7 +79,9 @@ pub struct Settings {
     typed: TypedWords,
     input_methods: Vec<String>,
     selected_preset: usize,
-    extra_json: Vec<(String, String)>,
+    selected_model: usize,
+    /// Each model's extra request JSON as typed, parsed on save.
+    extra_json: Vec<String>,
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
     models: ModelLists,
@@ -230,22 +232,7 @@ impl Settings {
         let typed = TypedWords::parse(
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
-        let extra_json = CLOUD_PROVIDERS
-            .iter()
-            .map(|p| {
-                let extra = config
-                    .providers
-                    .cloud(p)
-                    .map(|c| c.extra.clone())
-                    .unwrap_or_default();
-                let text = if extra.is_empty() {
-                    String::new()
-                } else {
-                    serde_json::to_string(&extra).unwrap_or_default()
-                };
-                (p.to_string(), text)
-            })
-            .collect();
+        let extra_json = config.models.iter().map(extra_text).collect();
         Settings {
             page: initial_page(),
             profile: config.profile_index(&config.profile).unwrap_or(0),
@@ -256,6 +243,7 @@ impl Settings {
             typed,
             input_methods: prism_config::fcitx_input_methods(),
             selected_preset: 0,
+            selected_model: 0,
             try_keys: String::new(),
             new_snippet: Default::default(),
             new_word: (String::new(), Lang::Hangul),
@@ -278,16 +266,12 @@ impl Settings {
             clean_lines(&mut p.conversion.never_convert);
             clean_lines(&mut p.assistant.dictionary);
         }
-        for (provider, text) in &self.extra_json {
-            let extra = if text.trim().is_empty() {
+        for (m, text) in c.models.iter_mut().zip(&self.extra_json) {
+            m.extra = if text.trim().is_empty() {
                 Default::default()
             } else {
-                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
-                    .map_err(|e| format!("{provider} JSON: {e}"))?
+                serde_json::from_str(text).map_err(|e| format!("{} JSON: {e}", m.name))?
             };
-            if let Some(cloud) = c.providers.cloud_mut(provider) {
-                cloud.extra = extra;
-            }
         }
         let unique = |names: Vec<String>, what: &str| -> Result<(), String> {
             let mut seen = std::collections::HashSet::new();
@@ -309,6 +293,7 @@ impl Settings {
         for p in &c.profiles {
             unique(p.presets.iter().map(|x| x.name.clone()).collect(), "preset")?;
         }
+        unique(model_names(&c), "model")?;
         if c.profiles
             .iter()
             .any(|p| p.name.trim().eq_ignore_ascii_case(PROFILE_OFF))
@@ -674,8 +659,7 @@ impl Settings {
     }
 
     fn presets_page(&mut self, ui: &mut egui::Ui) {
-        let models = Arc::clone(&self.models);
-        let defaults = provider_defaults(&self.config);
+        let names = model_names(&self.config);
         let p = &mut self.config.profiles[self.profile];
         let a = &mut p.assistant;
         card(ui, None, |ui| {
@@ -792,14 +776,7 @@ impl Settings {
                             keys::field(ui, ("preset", self.selected_preset), &mut preset.hotkey);
                             ui.end_row();
                             ui.label(t("Model"));
-                            route_picker(
-                                ui,
-                                "preset-route",
-                                &mut preset.route,
-                                true,
-                                &models,
-                                &defaults,
-                            );
+                            model_picker(ui, "preset-route", &mut preset.route, true, &names);
                             ui.end_row();
                         });
                     ui.add_space(4.0);
@@ -859,24 +836,14 @@ impl Settings {
     }
 
     fn models_page(&mut self, ui: &mut egui::Ui) {
-        let models = Arc::clone(&self.models);
-        let defaults = provider_defaults(&self.config);
+        let names = model_names(&self.config);
         let a = &mut self.config.profiles[self.profile].assistant;
         card(ui, None, |ui| {
             row(
                 ui,
                 t("Default model for presets"),
                 Some(t("A preset can pick its own model")),
-                |ui| {
-                    route_picker(
-                        ui,
-                        "default-route",
-                        &mut a.default_route,
-                        false,
-                        &models,
-                        &defaults,
-                    );
-                },
+                |ui| model_picker(ui, "default-route", &mut a.default_route, false, &names),
             );
         });
         card(ui, Some(t("Generation")), |ui| {
@@ -899,7 +866,9 @@ impl Settings {
             });
         });
 
-        card(ui, Some(t("Local models")), |ui| {
+        self.models_card(ui);
+
+        card(ui, Some(t("Model files")), |ui| {
             theme::note(
                 ui,
                 &tf(
@@ -946,111 +915,6 @@ impl Settings {
             });
         });
 
-        let snapshot = self.synced().unwrap_or_else(|_| self.config.clone());
-        let command = &mut self.config.providers.command;
-        card(ui, Some(t("CLI tool")), |ui| {
-            theme::note(
-                ui,
-                t(
-                    "Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
-                ),
-            );
-            row(ui, t("Command"), None, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut command.template)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(300.0),
-                );
-            });
-        });
-        card(ui, Some(t("Cloud providers")), |ui| {
-            theme::note(
-                ui,
-                t(
-                    "Each API works with any service that speaks it: change the base URL, \
-                     for example to Mistral or OpenRouter for the OpenAI-compatible API.",
-                ),
-            );
-            for (i, name) in CLOUD_PROVIDERS.into_iter().enumerate() {
-                let Some(cloud) = self.config.providers.cloud_mut(name) else {
-                    continue;
-                };
-                let state = match (cloud.key().is_some(), cloud.model.is_empty()) {
-                    (false, _) => String::new(),
-                    (true, true) => format!("  · {}", t("pick a model")),
-                    (true, false) => format!("  · {}", cloud.model),
-                };
-                let label = t(prism_config::provider_label(name));
-                egui::CollapsingHeader::new(RichText::new(format!("{label}{state}")).strong())
-                    .id_salt(name)
-                    .show(ui, |ui| {
-                        egui::Grid::new(("cloud", name))
-                            .num_columns(2)
-                            .spacing([12.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label(t("API key"));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut cloud.api_key)
-                                        .password(true)
-                                        .hint_text(tf("or set ${}", &cloud.api_key_env)),
-                                );
-                                ui.end_row();
-                                ui.label(t("Base URL"));
-                                ui.text_edit_singleline(&mut cloud.base_url);
-                                ui.end_row();
-                                ui.label(t("Model"));
-                                ui.horizontal_wrapped(|ui| {
-                                    let list = models.lock().unwrap().get(name).cloned();
-                                    let ids = list.as_ref().and_then(|l| l.as_ref().ok());
-                                    let shown = if cloud.model.is_empty() {
-                                        t("None").to_string()
-                                    } else {
-                                        cloud.model.clone()
-                                    };
-                                    egui::ComboBox::from_id_salt(("model", name))
-                                        .selected_text(shown)
-                                        .width(220.0)
-                                        .show_ui(ui, |ui| match ids {
-                                            Some(ids) => {
-                                                for id in ids {
-                                                    ui.selectable_value(
-                                                        &mut cloud.model,
-                                                        id.clone(),
-                                                        id,
-                                                    );
-                                                }
-                                            }
-                                            None => {
-                                                ui.label(
-                                                    RichText::new(t("Fetch the list first."))
-                                                        .weak(),
-                                                );
-                                            }
-                                        });
-                                    let fetch = ui
-                                        .add_enabled(
-                                            cloud.key().is_some(),
-                                            egui::Button::new(t("Fetch models")),
-                                        )
-                                        .on_disabled_hover_text(t("Enter an API key first"));
-                                    if fetch.clicked() {
-                                        fetch_models(&models, &snapshot, name, ui.ctx());
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label(t("Extra request JSON"));
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.extra_json[i].1)
-                                        .hint_text(r#"{"reasoning_effort":"low"}"#),
-                                );
-                                ui.end_row();
-                            });
-                        if let Some(Err(e)) = models.lock().unwrap().get(name) {
-                            ui.colored_label(theme::error(ui), e);
-                        }
-                    });
-            }
-        });
         card(ui, Some(t("Background service")), |ui| {
             row(
                 ui,
@@ -1064,6 +928,221 @@ impl Settings {
             );
         });
     }
+
+    /// The model list, edited like presets: a list on the left, the selected
+    /// model's settings on the right.
+    fn models_card(&mut self, ui: &mut egui::Ui) {
+        let lists = Arc::clone(&self.models);
+        let models = &mut self.config.models;
+        if self.extra_json.len() != models.len() {
+            self.extra_json = models.iter().map(extra_text).collect();
+        }
+        if self.selected_model >= models.len() {
+            self.selected_model = models.len().saturating_sub(1);
+        }
+        let mut renamed = None;
+        let mut removed = None;
+        card(ui, Some(t("Models")), |ui| {
+            ui.with_layout(theme::split_layout(ui, 620.0), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(180.0);
+                    let mut swap = None;
+                    for (i, m) in models.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let item = ui
+                                .selectable_label(self.selected_model == i, &m.name)
+                                .on_hover_text(t(m.kind.label()));
+                            if item.clicked() {
+                                self.selected_model = i;
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("↓").clicked() && i + 1 < models.len() {
+                                        swap = Some((i, i + 1));
+                                    }
+                                    if ui.small_button("↑").clicked() && i > 0 {
+                                        swap = Some((i, i - 1));
+                                    }
+                                },
+                            );
+                        });
+                    }
+                    if let Some((a, b)) = swap {
+                        models.swap(a, b);
+                        self.extra_json.swap(a, b);
+                        if self.selected_model == a {
+                            self.selected_model = b;
+                        } else if self.selected_model == b {
+                            self.selected_model = a;
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.menu_button(t("Add"), |ui| {
+                            for kind in ModelKind::ALL {
+                                if ui.button(t(kind.label())).clicked() {
+                                    let name = prism_config::unique_name(
+                                        t(kind.label()),
+                                        models.iter().map(|m| m.name.as_str()),
+                                    );
+                                    models.push(Model::new(kind, &name));
+                                    self.extra_json.push(String::new());
+                                    self.selected_model = models.len() - 1;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if !models.is_empty() && ui.button(t("Duplicate")).clicked() {
+                            let i = self.selected_model;
+                            let mut copy = models[i].clone();
+                            copy.name = prism_config::unique_name(
+                                &tf("{} copy", &copy.name),
+                                models.iter().map(|m| m.name.as_str()),
+                            );
+                            models.insert(i + 1, copy);
+                            self.extra_json.insert(i + 1, self.extra_json[i].clone());
+                            self.selected_model += 1;
+                        }
+                        if !models.is_empty() && ui.button(t("Remove")).clicked() {
+                            let i = self.selected_model;
+                            removed = Some(models.remove(i).name);
+                            self.extra_json.remove(i);
+                            self.selected_model = i.saturating_sub(1);
+                        }
+                    });
+                });
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    let i = self.selected_model;
+                    let Some(m) = models.get_mut(i) else {
+                        ui.label(
+                            RichText::new(t("No models yet. Add one for presets to use.")).weak(),
+                        );
+                        return;
+                    };
+                    let old_name = m.name.clone();
+                    egui::Grid::new("model")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label(t("Name"));
+                            ui.text_edit_singleline(&mut m.name);
+                            ui.end_row();
+                            ui.label(t("Type"));
+                            let mut kind = m.kind;
+                            egui::ComboBox::from_id_salt("model-kind")
+                                .selected_text(t(kind.label()))
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for k in ModelKind::ALL {
+                                        ui.selectable_value(&mut kind, k, t(k.label()));
+                                    }
+                                });
+                            if kind != m.kind {
+                                m.set_kind(kind);
+                                self.extra_json[i] = extra_text(m);
+                            }
+                            ui.end_row();
+                            match m.kind {
+                                ModelKind::Local => {
+                                    ui.label(t("File"));
+                                    local_file_picker(ui, &mut m.model);
+                                    ui.end_row();
+                                }
+                                ModelKind::Command => {
+                                    ui.label(t("Command"));
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut m.command)
+                                            .font(egui::TextStyle::Monospace)
+                                            .hint_text(prism_config::DEFAULT_COMMAND)
+                                            .desired_width(300.0),
+                                    );
+                                    ui.end_row();
+                                }
+                                _ => {
+                                    ui.label(t("API key"));
+                                    let hint = if m.api_key_env.is_empty() {
+                                        String::new()
+                                    } else {
+                                        tf("or set ${}", &m.api_key_env)
+                                    };
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut m.api_key)
+                                            .password(true)
+                                            .hint_text(hint),
+                                    );
+                                    ui.end_row();
+                                    ui.label(t("Base URL"));
+                                    ui.text_edit_singleline(&mut m.base_url);
+                                    ui.end_row();
+                                    ui.label(t("Model"));
+                                    api_model_picker(ui, m, &lists);
+                                    ui.end_row();
+                                    ui.label(t("Extra request JSON"));
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.extra_json[i])
+                                            .hint_text(r#"{"reasoning_effort":"low"}"#),
+                                    );
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    match m.kind {
+                        ModelKind::Local => theme::note(
+                            ui,
+                            t("Download or copy .gguf files in Model files below."),
+                        ),
+                        ModelKind::Command => theme::note(
+                            ui,
+                            t(
+                                "Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
+                            ),
+                        ),
+                        _ => {
+                            theme::note(
+                                ui,
+                                t(
+                                    "Each API works with any service that speaks it: change the base URL, \
+                                     for example to Mistral or OpenRouter for the OpenAI-compatible API.",
+                                ),
+                            );
+                            if let Some(Err(e)) = lists.lock().unwrap().get(&m.name) {
+                                ui.colored_label(theme::error(ui), e);
+                            }
+                        }
+                    }
+                    if m.name != old_name {
+                        renamed = Some((old_name, m.name.clone()));
+                    }
+                });
+            });
+        });
+        // Presets follow their model's new name, and fall back to the default
+        // when it is removed.
+        let retarget = |config: &mut Config, old: &str, new: &str| {
+            for p in &mut config.profiles {
+                let routes = std::iter::once(&mut p.assistant.default_route)
+                    .chain(p.presets.iter_mut().map(|x| &mut x.route));
+                for route in routes {
+                    if route.trim().eq_ignore_ascii_case(old.trim()) && !old.trim().is_empty() {
+                        *route = new.to_string();
+                    }
+                }
+            }
+        };
+        if let Some((old, new)) = renamed {
+            retarget(&mut self.config, &old, &new);
+            let mut lists = self.models.lock().unwrap();
+            if let Some(list) = lists.remove(&old) {
+                lists.insert(new, list);
+            }
+        }
+        if let Some(old) = removed {
+            retarget(&mut self.config, &old, "");
+        }
+    }
+
     /// Downloaded model files, and a field to download another by link.
     fn local_models(&mut self, ui: &mut egui::Ui) {
         self.downloads
@@ -1085,11 +1164,7 @@ impl Settings {
                     for (path, bytes) in &files {
                         let id = path.to_string_lossy().to_string();
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        let local = &mut self.config.providers.local;
-                        let chosen = catalog::resolve(&local.model).as_ref() == Some(path);
-                        if ui.radio(chosen, name.as_ref()).on_hover_text(&id).clicked() {
-                            local.model = name.to_string();
-                        }
+                        ui.label(name.as_ref()).on_hover_text(&id);
                         ui.label(RichText::new(catalog::human_size(*bytes)).weak());
                         if self.confirm_delete.as_deref() == Some(id.as_str()) {
                             ui.horizontal(|ui| {
@@ -1850,11 +1925,11 @@ impl Settings {
             );
         });
         card(ui, Some(t("Reset settings")), |ui| {
-            ui.label(t("Puts every setting back to its default. API keys, downloaded models, and learned words stay. Takes effect when you save."));
+            ui.label(t("Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save."));
             if ui.button(t("Reset settings")).clicked() {
-                let providers = self.config.providers.clone();
                 self.config = Config {
-                    providers,
+                    models: std::mem::take(&mut self.config.models),
+                    providers: self.config.providers.clone(),
                     ..Config::default()
                 };
                 self.profile = 0;
@@ -1921,116 +1996,117 @@ fn profile_combo(
         });
 }
 
-/// What an empty model means for each provider, for labels.
-fn provider_defaults(config: &Config) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let local = config.providers.local.model.clone();
-    out.insert("local".to_string(), local);
-    for name in CLOUD_PROVIDERS {
-        let model = config
-            .providers
-            .cloud(name)
-            .map(|c| c.model.clone())
-            .unwrap_or_default();
-        out.insert(name.to_string(), model);
-    }
-    out
+/// The names presets can pick.
+fn model_names(config: &Config) -> Vec<String> {
+    config.models.iter().map(|m| m.name.clone()).collect()
 }
 
-/// Fetches a provider's models in the background, with the settings as shown.
-fn fetch_models(store: &ModelLists, config: &Config, name: &str, ctx: &egui::Context) {
+/// A model's extra request JSON as the settings field shows it.
+fn extra_text(m: &Model) -> String {
+    if m.extra.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&m.extra).unwrap_or_default()
+    }
+}
+
+/// Fetches the model ids an API offers in the background, with the settings as shown.
+fn fetch_models(store: &ModelLists, model: Model, ctx: &egui::Context) {
     let store = Arc::clone(store);
-    let config = config.clone();
-    let name = name.to_string();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let result = prism_ai::task::cloud_provider(&config, &name).and_then(|p| p.list_models());
-        store.lock().unwrap().insert(name, result);
+        let result = prism_ai::task::api_provider(&model).and_then(|p| p.list_models());
+        store.lock().unwrap().insert(model.name, result);
         ctx.request_repaint();
     });
 }
 
-/// Picks `provider[:model]`. With `allow_default`, an empty route means the default.
-fn route_picker(
+/// Picks a model id from the list the API offers.
+fn api_model_picker(ui: &mut egui::Ui, m: &mut Model, lists: &ModelLists) {
+    ui.horizontal_wrapped(|ui| {
+        let list = lists.lock().unwrap().get(&m.name).cloned();
+        let ids = list.as_ref().and_then(|l| l.as_ref().ok());
+        let shown = if m.model.is_empty() {
+            t("None").to_string()
+        } else {
+            m.model.clone()
+        };
+        egui::ComboBox::from_id_salt("api-model")
+            .selected_text(shown)
+            .width(220.0)
+            .show_ui(ui, |ui| match ids {
+                Some(ids) => {
+                    for id in ids {
+                        ui.selectable_value(&mut m.model, id.clone(), id);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(t("Fetch the list first.")).weak());
+                }
+            });
+        let fetch = ui
+            .add_enabled(m.key().is_some(), egui::Button::new(t("Fetch models")))
+            .on_disabled_hover_text(t("Enter an API key first"));
+        if fetch.clicked() {
+            fetch_models(lists, m.clone(), ui.ctx());
+        }
+    });
+}
+
+/// Picks a GGUF file from the models folder.
+fn local_file_picker(ui: &mut egui::Ui, model: &mut String) {
+    let files: Vec<String> = catalog::files()
+        .iter()
+        .filter_map(|(p, _)| Some(p.file_name()?.to_string_lossy().to_string()))
+        .collect();
+    let shown = if model.is_empty() {
+        t("None").to_string()
+    } else {
+        model.clone()
+    };
+    egui::ComboBox::from_id_salt("local-file")
+        .selected_text(shown)
+        .width(260.0)
+        .show_ui(ui, |ui| {
+            for f in &files {
+                ui.selectable_value(model, f.clone(), f);
+            }
+            if files.is_empty() {
+                ui.label(RichText::new(t("No model files yet.")).weak());
+            }
+        });
+}
+
+/// Picks a model by name. With `allow_default`, empty means the profile's
+/// default; otherwise it means the first model.
+fn model_picker(
     ui: &mut egui::Ui,
     id: &str,
     route: &mut String,
     allow_default: bool,
-    models: &ModelLists,
-    defaults: &HashMap<String, String>,
+    names: &[String],
 ) {
-    let (mut provider, model) = split_route(route);
-    let mut model = model.unwrap_or_default();
-    if provider.is_empty() && !allow_default {
-        provider = "local".into();
-    }
-    let model_width = (ui.available_width() - 130.0).clamp(140.0, 240.0);
-    ui.horizontal_wrapped(|ui| {
-        let shown = if provider.is_empty() {
-            t("Default").to_string()
-        } else {
-            t(prism_config::provider_label(&provider)).to_string()
-        };
-        egui::ComboBox::from_id_salt((id, "provider"))
-            .selected_text(shown)
-            .width(190.0)
-            .show_ui(ui, |ui| {
-                if allow_default {
-                    ui.selectable_value(&mut provider, String::new(), t("Default"));
-                }
-                for p in PROVIDERS {
-                    let label = t(prism_config::provider_label(p));
-                    ui.selectable_value(&mut provider, p.to_string(), label);
-                }
-            });
-        // A command-line tool has no model to pick here; its command does.
-        if provider.is_empty() || provider == "command" {
-            model.clear();
-            return;
-        }
-        let fallback = defaults.get(&provider).cloned().unwrap_or_default();
-        let fallback = if fallback.is_empty() {
-            t("no model chosen").to_string()
-        } else {
-            fallback
-        };
-        let choices: Vec<String> = if provider == "local" {
-            catalog::files()
-                .iter()
-                .filter_map(|(p, _)| Some(p.file_name()?.to_string_lossy().to_string()))
-                .collect()
-        } else {
-            models
-                .lock()
-                .unwrap()
-                .get(&provider)
-                .and_then(|l| l.as_ref().ok().cloned())
-                .unwrap_or_default()
-        };
-        let provider_model = tf("Provider's model ({})", &fallback);
-        let shown = if model.is_empty() {
-            provider_model.clone()
-        } else {
-            model.clone()
-        };
-        egui::ComboBox::from_id_salt((id, "model"))
-            .selected_text(shown)
-            .width(model_width)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut model, String::new(), provider_model);
-                for c in &choices {
-                    ui.selectable_value(&mut model, c.clone(), c);
-                }
-                if choices.is_empty() && provider != "local" {
-                    ui.label(RichText::new(t("Fetch models in Models for more.")).weak());
-                }
-            });
-    });
-    *route = if model.trim().is_empty() {
-        provider
-    } else {
-        format!("{provider}:{}", model.trim())
+    let empty = match names.first() {
+        _ if allow_default => t("Default").to_string(),
+        Some(first) => tf("First model ({})", first),
+        None => t("No models yet").to_string(),
     };
+    let shown = if route.trim().is_empty() {
+        empty.clone()
+    } else if names.iter().any(|n| n.eq_ignore_ascii_case(route.trim())) {
+        route.clone()
+    } else {
+        tf("{} (missing)", route)
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(route, String::new(), empty);
+            for n in names {
+                ui.selectable_value(route, n.clone(), n);
+            }
+        });
 }
 
 fn layout_combo<'a>(
@@ -2167,7 +2243,7 @@ impl eframe::App for Settings {
                                     theme::group_title(
                                         ui,
                                         t("Models"),
-                                        t("Downloaded models, API keys, and the background service, shared by all profiles."),
+                                        t("Models, model files, and the background service, shared by all profiles."),
                                     );
                                     self.models_page(ui);
                                 }
