@@ -64,13 +64,15 @@ i18n.inputMethod = {
 
 ### Models
 
-Models live in a list in Settings → AI, just like presets. Press Add and pick a local model, a CLI tool, or an API, and each preset can use whichever model you want. For a local model, install llama.cpp and download any model you like by its GGUF file link.
+To use AI, add at least one model. In the model list under Settings → AI, press Add and pick a local model, a CLI tool, or an API. Models have names like presets, and each preset can use a different one.
+
+For a local model, install llama.cpp and download any model you like by its GGUF file link.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
 ```
 
-You can also paste the link in Settings → AI. Using a CLI tool or an API is covered under AI below.
+You can also paste the link under Model files in Settings → AI, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
 ## Usage
 
@@ -85,10 +87,10 @@ Pick one of your prompt presets and the AI's rewrite replaces your text.
 The result shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line. You can make your own presets in Settings → AI; your text goes where `{{text}}` is in the prompt.
 
 **With a local model:**
-Download any GGUF model and use it, by link or by putting a .gguf file you already have in `~/.local/share/prism-type/models`.
+It runs on your computer with no internet. Add a local model and pick a .gguf file you downloaded.
 
 **With a CLI tool:**
-If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Add a CLI tool model in Settings → AI and enter its command (by default `vibe -p {prompt}`). No API key needed; your personal subscription works.
+If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Add a model, pick CLI tool, and enter its command (by default `vibe -p {prompt}`). No API key needed; your personal subscription works.
 
 **With an API:**
 OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter. Each model has its own key and URL, so you can add as many services as you like.
@@ -122,6 +124,7 @@ Use these when you want different settings per app, like turning auto-conversion
 ```sh
 echo "I has a apple" | prism-type grammar
 prism-type run "To English" "오늘 회의는 3시에 시작합니다"
+prism-type grammar -r Vibe "I has a apple"   # with another model
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 

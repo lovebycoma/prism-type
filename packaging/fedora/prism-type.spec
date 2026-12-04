@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,9 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Fri Dec 04 2026 Prism Type contributors - 0.2.1-1
+- Models managed like presets (local files, CLI tools, and APIs), CLI tools
+  for signed-in AI subscriptions, and acronyms that follow the paragraph
 * Fri Dec 04 2026 Prism Type contributors - 0.2.0-1
 - Context across English nouns and from the text before the cursor, Korean
   words with particles, hand-kept phrases, convert on pause, local models by
