@@ -64,7 +64,7 @@ i18n.inputMethod = {
 
 ### 모델
 
-프리셋은 기본으로 로컬 모델을 씁니다. llama.cpp를 설치하고, 쓰고 싶은 모델의 GGUF 파일 링크로 받으면 됩니다.
+모델은 프리셋처럼 설정 → AI의 목록에서 관리합니다. 추가 버튼으로 로컬 모델, CLI 도구, API 중 하나를 골라 넣고, 프리셋마다 원하는 모델을 고르면 됩니다. 로컬 모델은 llama.cpp를 설치하고, 쓰고 싶은 모델의 GGUF 파일 링크로 받으면 됩니다.
 
 ```sh
 prism-type model pull https://example.com/model.gguf
@@ -88,10 +88,10 @@ prism-type model pull https://example.com/model.gguf
 원하는 gguf 모델을 다운받아 사용할 수 있습니다. 링크로 받거나, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
 
 **CLI 사용 시:**
-Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI의 CLI 도구에 명령을 넣고(기본값 `vibe -p {prompt}`), 모델을 CLI 도구로 고르면 됩니다. API 키 없이 개인 구독으로 쓸 수 있습니다.
+Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI에서 CLI 도구 모델을 추가하고 명령을 넣으면 됩니다(기본값 `vibe -p {prompt}`). API 키 없이 개인 구독으로 쓸 수 있습니다.
 
 **API 사용 시:**
-OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.
+OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다. 모델마다 키와 주소를 따로 두니 여러 서비스를 함께 넣어도 됩니다.
 
 ### 자동 변환
 

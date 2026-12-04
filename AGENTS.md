@@ -8,10 +8,13 @@ Prism Type combines two tools for Linux desktops. Each one turns on and off
 on its own (`assistant.enabled`, `conversion.enabled`).
 
 1. **AI writing assistant.** Everything is a **preset**: a prompt
-   template, a result type (diff, replace, answer), a hotkey, and a
-   `provider[:model]` route. Grammar, fluency, rewrite, translate, and explain
-   are only default presets, not code paths. A local GGUF model the user downloads by link; cloud
-   providers have no default model and pick from the provider's model list.
+   template, a result type (diff, replace, answer), a hotkey, and a model
+   by name. Grammar, fluency, rewrite, translate, and explain are only
+   default presets, not code paths. Models are a global list (`[[models]]`,
+   `Model`), managed like presets: each is a local GGUF file the user
+   downloads by link, a CLI tool, or an OpenAI-, Claude-, or
+   Gemini-compatible API with its own key, base URL, and model id picked from
+   the service's list. There are no default models.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
@@ -215,10 +218,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
-- The `command` provider runs a signed-in CLI tool (`command::complete`,
+- A preset's `route` (and `assistant.default_route`) names a model; empty
+  means the default, and an empty default means the first model.
+  `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
+  Older configs' `[providers.*]` sections and `provider[:model]` routes move
+  into `models` when parsed (`move_providers_to_models`); `providers.local`
+  stays for the llama.cpp server settings. Renaming or removing a model in
+  settings updates the presets that use it.
+- A `command` model runs a signed-in CLI tool (`command::complete`,
   default `vibe -p {prompt}`) without a shell, in the runtime folder, with
   structured output off; it is how personal subscriptions work without API
-  keys. It never becomes the default route: the default stays local.
+  keys.
 - Replies use structured output (`ChatRequest::structured`): JSON schema on
   OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
   schema on Gemini. `task::partial_result` streams the decoded `result`.

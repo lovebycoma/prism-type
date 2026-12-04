@@ -164,10 +164,11 @@ today; unchecked items are planned or open.
 - [x] Local models by GGUF link only (any https site), in settings and `prism-type model pull`; no built-in model list
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
 - [x] Bring your own provider per preset, by API: OpenAI-, Claude-, or Gemini-compatible, at any base URL
-- [x] Per-preset model (`provider:model`) and a default model
+- [x] Per-preset model and a default model
+- [x] Models managed like presets: a list of local files, CLI tools, and APIs, each with its own settings; old provider settings migrate
 - [x] No default cloud model: models come from the provider's list (non-chat models filtered out)
 - [x] Streaming results
-- [x] Expert knobs: extra request JSON per provider, llama.cpp arguments, context, GPU layers
+- [x] Expert knobs: extra request JSON per model, llama.cpp arguments, context, GPU layers
 
 ### Experimental
 - [ ] Autocomplete: next-word suggestions with the local model, shown in the candidate window
