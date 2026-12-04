@@ -423,6 +423,14 @@ void run(Instance *instance, const std::string &korean) {
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
 
+        // An English word before a particle is not romaji (main에, not まいん).
+        f.reset("hangul");
+        f.type("maindp ");
+        expect("English with a particle stays out of romaji", f.text, "main에 ");
+        f.reset("keyboard-us");
+        f.type("maindp ");
+        expect("also from Latin mode", f.text, "main에 ");
+
         // The long vowel mark belongs to the word, unless it's English.
         f.reset("keyboard-us");
         f.type("ko-hi- ");

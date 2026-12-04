@@ -264,6 +264,7 @@ regressions such as 소다 typed as `the`.
 - Run `make tidy` (scripts/tidy-extra.py) before every commit: it sorts the
   hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
   drops words the main lists already have.
+- Work on the `dev` branch; merge it into `main` at each major version.
 - Commit messages start with a type prefix: `feat:`, `fix:`, `add:`,
   `chore:`, `docs:`, `refactor:`, `test:` (for example `fix: keep AI typed
   with Shift out of mozc`).
