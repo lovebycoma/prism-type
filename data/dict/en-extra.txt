@@ -1,5 +1,9 @@
 # English words to add by hand: brand names, technical terms, and slang that
 # the word lists lack. One lowercase word per line; they rank as fairly common
 # words. Run the eval with --dict 100000 after changing this file.
+chatgpt
 gguf
+gpt
+mkdir
+nodejs
 sudo
