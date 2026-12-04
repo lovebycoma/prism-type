@@ -85,10 +85,10 @@ Pick one of your prompt presets and the AI's rewrite replaces your text.
 The result shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line. You can make your own presets in Settings → AI; your text goes where `{{text}}` is in the prompt.
 
 **With a local model:**
-Download any GGUF model and use it.
+Download any GGUF model and use it, by link or by putting a .gguf file you already have in `~/.local/share/prism-type/models`.
 
 **With a CLI tool:**
-If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Put its command under CLI tool in Settings → AI (by default `claude -p {prompt}`) and pick CLI tool as the model. No API key needed; your personal subscription works.
+If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Put its command under CLI tool in Settings → AI (by default `vibe -p {prompt}`) and pick CLI tool as the model. No API key needed; your personal subscription works.
 
 **With an API:**
 OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter.
