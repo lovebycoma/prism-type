@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+# Cargo comes from rustup (1.88 or newer), since Debian's rustc is older.
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	$(MAKE) build PREFIX=/usr
+
+override_dh_auto_test:
+	cargo test --release -p prism-core -p prism-config -p prism-ai
+
+override_dh_auto_install:
+	$(MAKE) install PREFIX=/usr DESTDIR=$(CURDIR)/debian/prism-type
+
+override_dh_auto_clean:
+	rm -rf build
+
+override_dh_dwz:

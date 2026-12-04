@@ -59,10 +59,6 @@ const KO: &[(&str, &str)] = &[
         r#"앱별 프로필은 앱별 설정에서 정합니다."#,
     ),
     (
-        r#"The writing assistant is off in this profile."#,
-        r#"이 프로필에서는 글쓰기 도우미가 꺼져 있습니다."#,
-    ),
-    (
         r#"Lists this profile's presets"#,
         r#"이 프로필의 프리셋을 보여 줍니다"#,
     ),
@@ -76,10 +72,6 @@ const KO: &[(&str, &str)] = &[
         r#"내려받은 모델, API 키, 백그라운드 서비스입니다."#,
     ),
     (r#"Background service"#, r#"백그라운드 서비스"#),
-    (
-        r#"Auto-conversion is off in this profile."#,
-        r#"이 프로필에서는 자동 변환이 꺼져 있습니다."#,
-    ),
     (
         r#"Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\.gnome\..*, code|codium. Some Wayland apps report no name; for those, the default profile applies."#,
         r#"프로그램은 fcitx5가 알려 주는 이름 전체를 대소문자 구분 없이 정규 표현식으로 비교합니다: firefox, org\.gnome\..*, code|codium. 이름을 알려 주지 않는 일부 Wayland 앱에는 기본 프로필이 적용됩니다."#,
@@ -148,6 +140,82 @@ const KO: &[(&str, &str)] = &[
         r#"프로필은 Prism Type이 무엇을 할지 정합니다. 전체에 쓸 프로필 하나와, 앱마다 쓸 프로필을 고를 수 있습니다."#,
     ),
     (r#"Add"#, r#"추가"#),
+    (r#"Local"#, r#"로컬"#),
+    (r#"OpenAI-compatible API"#, r#"OpenAI 호환 API"#),
+    (r#"Claude-compatible API"#, r#"Claude 호환 API"#),
+    (r#"Gemini-compatible API"#, r#"Gemini 호환 API"#),
+    (
+        r#"Each API works with any service that speaks it: change the base URL, for example to Mistral or OpenRouter for the OpenAI-compatible API."#,
+        r#"각 API는 같은 방식을 쓰는 서비스라면 어디든 쓸 수 있습니다. Base URL만 바꾸세요. 예: OpenAI 호환 API로 Mistral, OpenRouter 사용."#,
+    ),
+    (
+        r#"Learned from your typing and kept only in {}."#,
+        r#"입력한 글에서 배우며 {}에만 저장됩니다."#,
+    ),
+    (r#"(sentence start)"#, r#"(문장 시작)"#),
+    (r#"Forget all"#, r#"모두 지우기"#),
+    (r#"Refresh"#, r#"새로 고침"#),
+    (r#"Convert when you pause"#, r#"기다리면 변환"#),
+    (
+        r#"A pause in typing counts like Space or a period"#,
+        r#"입력을 잠시 멈추면 스페이스나 마침표를 친 것처럼 변환합니다"#,
+    ),
+    (r#"Pause (ms)"#, r#"기다리는 시간(ms)"#),
+    (r#"Download any GGUF model"#, r#"원하는 GGUF 모델 내려받기"#),
+    (
+        r#"A direct https:// link to a .gguf file."#,
+        r#".gguf 파일로 바로 가는 https:// 링크를 넣으세요."#,
+    ),
+    (
+        r#"Paused. Download it again to resume."#,
+        r#"멈췄습니다. 다시 내려받으면 이어 받습니다."#,
+    ),
+    (
+        r#"Names and terms in no dictionary that you keep typing. Stored only on this computer."#,
+        r#"사전에 없는 이름이나 용어를 계속 쓰면 배웁니다. 이 컴퓨터에만 저장됩니다."#,
+    ),
+    (r#"Learn after this many uses"#, r#"이만큼 쓰면 배우기"#),
+    (r#"Add a word"#, r#"단어 추가"#),
+    (
+        r#"Known at once, in the language you pick"#,
+        r#"고른 언어의 단어로 바로 인식합니다"#,
+    ),
+    (r#"added"#, r#"직접 추가"#),
+    (
+        r#"What this profile does. Apps can each use a different profile."#,
+        r#"이 프로필에서 쓸 기능입니다. 앱마다 다른 프로필을 쓸 수 있습니다."#,
+    ),
+    (r#"In the {} profile"#, r#"{} 프로필"#),
+    (
+        r#"Downloaded models, API keys, and the background service, shared by all profiles."#,
+        r#"내려받은 모델, API 키, 백그라운드 서비스입니다. 모든 프로필이 함께 씁니다."#,
+    ),
+    (r#"AI"#, r#"AI"#),
+    (r#"Word suggestions"#, r#"단어 추천"#),
+    (
+        r#"After a space and a pause, the words you often type next"#,
+        r#"띄어쓰기 후 잠시 멈추면, 다음에 자주 쓰는 단어를 보여 줍니다"#,
+    ),
+    (r#"Wait before suggesting (ms)"#, r#"추천 전 대기 시간(ms)"#),
+    (r#"Suggestions"#, r#"추천 개수"#),
+    (r#"Insert the first suggestion"#, r#"첫 추천 넣기"#),
+    (
+        r#"Alt+1 to Alt+9 pick any suggestion"#,
+        r#"Alt+1~Alt+9로 원하는 추천을 고릅니다"#,
+    ),
+    (r#"Learned word pairs"#, r#"학습한 단어 쌍"#),
+    (
+        r#"Learned from your typing; they stay on this computer"#,
+        r#"입력에서 배우며, 이 컴퓨터에만 저장됩니다"#,
+    ),
+    (r#"Forget"#, r#"지우기"#),
+    (
+        r#"Pairs conversion switches between, in both directions. A pair needs both input methods in your fcitx5 group."#,
+        r#"서로 바꿔 줄 언어 쌍입니다(양방향). 두 입력기가 모두 fcitx5 그룹에 있어야 합니다."#,
+    ),
+    (r#"English ↔ Korean"#, r#"영어 ↔ 한국어"#),
+    (r#"English ↔ Japanese"#, r#"영어 ↔ 일본어"#),
+    (r#"Korean ↔ Japanese"#, r#"한국어 ↔ 일본어"#),
     (r#"Profile {}"#, r#"프로필 {}"#),
     (r#"Remove"#, r#"삭제"#),
     (r#"★ is used everywhere"#, r#"★ 표시는 전체에 쓰는 프로필"#),
@@ -174,13 +242,8 @@ const KO: &[(&str, &str)] = &[
     (r#"Fields"#, r#"입력란"#),
     (r#"Learned from typing"#, r#"입력에서 배운 단어"#),
     (r#"Learn words I type"#, r#"입력한 단어 배우기"#),
-    (
-        r#"Names and terms in no dictionary, once kept twice. Stored only on this computer."#,
-        r#"사전에 없는 이름이나 용어를 두 번 그대로 쓰면 배웁니다. 이 컴퓨터에만 저장됩니다."#,
-    ),
     (r#"Known words ({})"#, r#"아는 단어 ({})"#),
     (r#"Nothing learned yet."#, r#"아직 배운 단어가 없습니다."#),
-    (r#"Forget all"#, r#"모두 잊기"#),
     (r#"Show what changed"#, r#"바뀐 내용 보여 주기"#),
     (
         r#"A brief note at the cursor after each conversion"#,
@@ -255,7 +318,6 @@ const KO: &[(&str, &str)] = &[
         r#"A name or code such as ko, ja, en, or auto"#,
         r#"ko, ja, en 같은 코드나 이름, 또는 auto"#,
     ),
-    (r#"Translate your language to"#, r#"내 언어를 번역할 언어"#),
     (r#"Now {}"#, r#"현재 {}"#),
     (r#"Your presets"#, r#"내 프리셋"#),
     (r#"Preset {}"#, r#"프리셋 {}"#),
@@ -268,8 +330,8 @@ const KO: &[(&str, &str)] = &[
     (r#"Model"#, r#"모델"#),
     (r#"Prompt"#, r#"프롬프트"#),
     (
-        r#"Placeholders: {{text}}, {{language}} (of the text), {{your_language}}, {{target_language}}"#,
-        r#"자리표시자: {{text}}, {{language}} (글의 언어), {{your_language}}, {{target_language}}"#,
+        r#"Placeholders: {{text}}, {{language}} (of the text), {{your_language}}"#,
+        r#"자리표시자: {{text}}, {{language}} (글의 언어), {{your_language}}"#,
     ),
     (r#"Never change these terms"#, r#"바꾸지 않을 용어"#),
     (
@@ -277,9 +339,11 @@ const KO: &[(&str, &str)] = &[
         r#"한 줄에 하나씩, 예: 제품 이름"#,
     ),
     (r#"Advanced"#, r#"고급"#),
+    (r#"Common prompt"#, r#"공통 프롬프트"#),
+    (r#"Restore default"#, r#"기본값으로"#),
     (
-        r#"System prompt, sent with every request"#,
-        r#"모든 요청에 함께 보내는 시스템 프롬프트"#,
+        r#"Sent with every preset, before the preset's own prompt."#,
+        r#"모든 프리셋에 프리셋 프롬프트보다 먼저 함께 보냅니다."#,
     ),
     (
         r#"Explain changes ({{original}} is the text before the change)"#,
@@ -292,15 +356,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Default model for presets"#, r#"프리셋 기본 모델"#),
     (r#"Local models"#, r#"로컬 모델"#),
-    (
-        r#"Downloaded once from Hugging Face into {}"#,
-        r#"Hugging Face에서 한 번 내려받아 {}에 저장합니다"#,
-    ),
-    (r#"Show uncensored models"#, r#"무검열 모델 보기"#),
-    (
-        r#"Abliterated Gemma 4 builds by huihui-ai, with refusals removed"#,
-        r#"거절 응답을 없앤 huihui-ai의 abliterated Gemma 4"#,
-    ),
+    (r#"Kept in {}"#, r#"{}에 저장합니다"#),
     (r#"llama.cpp server"#, r#"llama.cpp 서버"#),
     (r#"Server program"#, r#"서버 프로그램"#),
     (r#"Context size"#, r#"컨텍스트 크기"#),

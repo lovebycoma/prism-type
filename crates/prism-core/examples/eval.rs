@@ -6,6 +6,10 @@
 //!
 //! eval --dict N [--quiet] types the N most frequent dictionary words in each
 //! mode instead, as a stress test for mid-word switching.
+//!
+//! eval --sentence "내 github에서" [hangul] types one sentence straight through
+//! from Latin (or Hangul) mode and prints the result; EVAL_TRACE=1 shows each
+//! action.
 
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, romaji,
@@ -118,6 +122,234 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
         late,
         converted,
     }
+}
+
+// Sentences typed straight through by someone who doesn't watch the input
+// mode, for context. Words mix languages the way people write.
+const SENTENCES: &[&str] = &[
+    "내 github에서 무엇을 해야 할까",
+    "그 API를 호출하면 에러가 나요",
+    "이 PR 좀 봐 주세요",
+    "오늘 회의에서 roadmap 얘기를 했어요",
+    "새 노트북에 linux를 설치했다",
+    "내 폰 문제가 좀 있어",
+    "그 애가 먼저 연락했어",
+    "이번 release는 다음 주에 나갑니다",
+    "코드 리뷰 끝나면 merge 해 주세요",
+    "docker 이미지를 다시 빌드했어요",
+    "회의는 3시에 시작합니다",
+    "내 말 좀 들어 봐",
+    "그 사람 진짜 좋은 사람이야",
+    "오늘 점심은 뭐 먹을까",
+    "이거 slack에 올려 줄래",
+    "나 지금 집에 가는 중이야",
+    "I pushed the fix to the main branch",
+    "so what do you think about it",
+    "the build is green now",
+    "can you review my pull request",
+    "we need more tests for the parser",
+    "this is so good",
+    "let me know when you are free",
+    "my github profile is public",
+    "it is not a bug",
+    "do you want to go home",
+    "to be honest I have no idea",
+    "is it ok to merge this",
+    "so I did go to the end",
+    "he is a good man",
+    "이 bug 진짜 이상해",
+    "그 test는 통과했어",
+    "내 mac에서는 잘 돼",
+    "새 branch를 만들었어",
+    "이거 code review 해 줄래",
+    "오늘 standup 몇 시야",
+    "나도 그 영화 봤어",
+    "이 정도면 충분해",
+    "go to the store and buy milk",
+    "she is in the kitchen",
+    "what is the plan for today",
+    "I so want this to work",
+    "the file is too big",
+    "we can fix it later",
+    "밈이 뭐야",
+    "그 짤을 봤어",
+    "요즘 밈은 너무 빨라",
+    "너 T야",
+    "ㄹㅇㅋㅋ 진짜",
+];
+
+// Text already before the cursor, then what is typed after it: the last word
+// reads as both languages and only the text before can tell which.
+const AFTER_TEXT: &[(&str, &str)] = &[
+    ("회의 끝나고 ", "내"),
+    ("오늘은 ", "그"),
+    ("나는 ", "새"),
+    ("I think ", "so"),
+    ("you are ", "to"),
+    ("it is ", "so"),
+];
+
+/// Keys someone types for `sentence` without looking at the input mode.
+fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
+    let mut keys = String::new();
+    for ch in sentence.chars() {
+        if ch == ' ' {
+            keys.push(' ');
+        } else if prism_core::hangul::is_hangul(ch) {
+            keys.push_str(&layouts.korean.decompose(&ch.to_string()));
+        } else {
+            keys.push_str(&layouts.latin.keys_for(&ch.to_string()));
+        }
+    }
+    keys
+}
+
+/// Types `keys` from `mode` through one session and returns what the screen
+/// shows. Hangul's last syllable and a romaji engine's text sit in a preedit,
+/// which an action drops before deleting.
+fn type_sentence(keys: &str, mode: Lang, settings: &Settings) -> String {
+    type_after(String::new(), keys, "", mode, settings)
+}
+
+/// Like `type_sentence`, after `screen` is already in the field. The addon
+/// shows the session the text before the cursor when a word starts.
+fn type_after(
+    mut screen: String,
+    keys: &str,
+    after: &str,
+    mut mode: Lang,
+    settings: &Settings,
+) -> String {
+    let learned = Learned::default();
+    let layouts = settings.layouts;
+    let mut session = Session::new();
+    let mut typed = String::new();
+    let committed = |typed: &str, mode: Lang| -> (String, String) {
+        let text = render(typed, mode, &layouts);
+        match mode {
+            Lang::Latin => (text, String::new()),
+            Lang::Hangul if !typed.is_empty() => {
+                let mut on: Vec<char> = text.chars().collect();
+                let pre = on.pop().map(String::from).unwrap_or_default();
+                (on.into_iter().collect(), pre)
+            }
+            _ => (String::new(), text),
+        }
+    };
+    for ch in keys.chars().chain(std::iter::once(' ')) {
+        if session.keys().is_empty() {
+            session.seed_context(&screen, after);
+        }
+        let action = session.key(ch, mode, settings, &learned);
+        if std::env::var_os("EVAL_TRACE").is_some() && action.kind != ActionKind::None {
+            eprintln!(
+                "{ch:?} {mode:?} screen={screen:?} typed={typed:?} -> {:?} {:?} {:?} del={:?} expect={:?}",
+                action.kind, action.lang, action.text, action.delete, action.expect
+            );
+        }
+        if action.kind != ActionKind::None {
+            let (on, _) = committed(&typed, mode);
+            screen.push_str(&on);
+            // Like the addon: no count means the word the session has on screen.
+            let n = action.delete.unwrap_or(session.on_screen());
+            for _ in 0..n {
+                screen.pop();
+            }
+            typed.clear();
+            match action.kind {
+                ActionKind::Commit => screen.push_str(&action.text),
+                _ => {
+                    typed = match action.lang {
+                        Lang::Kana => layouts.latin.keys_for(&action.text),
+                        _ => action.text.clone(),
+                    }
+                }
+            }
+            mode = action.lang;
+            session.applied();
+            // Replayed keys go through the engine, which commits finished syllables.
+            if action.kind == ActionKind::Replay && mode == Lang::Hangul {
+                let on = committed(&typed, mode).0;
+                if !on.is_empty() {
+                    session.committed(&on);
+                }
+            }
+        }
+        if action.kind == ActionKind::None || action.pass_key {
+            if ch == ' ' {
+                let (on, pre) = committed(&typed, mode);
+                if mode == Lang::Hangul {
+                    session.committed(&pre);
+                }
+                screen.push_str(&on);
+                screen.push_str(&pre);
+                screen.push(' ');
+                typed.clear();
+            } else {
+                let before = committed(&typed, mode).0;
+                typed.push(ch);
+                // fcitx5-hangul commits each finished syllable.
+                let after = committed(&typed, mode).0;
+                if mode == Lang::Hangul && after.len() > before.len() {
+                    session.committed(&after[before.len()..]);
+                }
+            }
+        }
+    }
+    let (on, pre) = committed(&typed, mode);
+    screen + &on + &pre
+}
+
+/// Sentence-level accuracy, which is where context matters.
+fn sentences(quiet: bool) -> usize {
+    let layouts = Layouts::default();
+    let settings = Settings {
+        layouts,
+        langs: Langs::of(&[Lang::Latin, Lang::Hangul]),
+        ..Settings::default()
+    };
+    let mut right = 0;
+    let mut total = 0;
+    for start in [Lang::Latin, Lang::Hangul] {
+        for sentence in SENTENCES {
+            total += 1;
+            let got = type_sentence(&sentence_keys(sentence, &layouts), start, &settings);
+            if got.trim_end() == *sentence {
+                right += 1;
+            } else if !quiet {
+                println!("      {start:?}: {got} (want {sentence})");
+            }
+        }
+    }
+    for start in [Lang::Latin, Lang::Hangul] {
+        for (before, typed) in AFTER_TEXT {
+            total += 1;
+            let want = format!("{before}{typed}");
+            let keys = sentence_keys(typed, &layouts);
+            let got = type_after(before.to_string(), &keys, "", start, &settings);
+            if got.trim_end() == want {
+                right += 1;
+            } else if !quiet {
+                println!("      {start:?}: {got} (want {want})");
+            }
+        }
+    }
+    // Typed into a word already there: its letters decide the language.
+    for (before, typed, after) in [("단", "어", "만"), ("회의", "가", "")] {
+        for start in [Lang::Latin, Lang::Hangul] {
+            total += 1;
+            let keys = sentence_keys(typed, &layouts);
+            let got = type_after(before.to_string(), &keys, after, start, &settings);
+            let want = format!("{before}{typed}");
+            if got.trim_end() == want {
+                right += 1;
+            } else if !quiet {
+                println!("      {start:?}: {got} (want {want}, typed inside a word)");
+            }
+        }
+    }
+    println!("Sentences typed without watching the mode: {right}/{total}");
+    right
 }
 
 static EN_DICT: &str = include_str!("../../../data/dict/en.txt");
@@ -238,6 +470,24 @@ fn held_out_korean(quiet: bool) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--sentence") {
+        let layouts = Layouts::default();
+        let settings = Settings {
+            layouts,
+            langs: Langs::of(&[Lang::Latin, Lang::Hangul]),
+            ..Settings::default()
+        };
+        let start = if args.get(i + 2).map(String::as_str) == Some("hangul") {
+            Lang::Hangul
+        } else {
+            Lang::Latin
+        };
+        println!(
+            "{}",
+            type_sentence(&sentence_keys(&args[i + 1], &layouts), start, &settings)
+        );
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--dict") {
         let n = args
             .get(i + 1)
@@ -350,5 +600,6 @@ fn main() {
         }
     }
     println!("\nConversions made before Space (midword on): {early_total}/{converted_total}");
+    sentences(quiet);
     println!("Words wrongly converted in their own mode: {failures}");
 }

@@ -361,6 +361,26 @@ void run(Instance *instance, const std::string &korean) {
                          })
         .release();
 
+    if (korean == "pause") {
+        // A pause ends the word like Space, without typing one.
+        f.reset("keyboard-us");
+        f.type("rk");
+        return;
+    }
+
+    if (korean == "predict") {
+        // Word pairs are learned from the text the client reports after a space.
+        f.reset("keyboard-us");
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        for (const char *word : {"good", "morning", "good", "night", "good", "morning", "good"}) {
+            f.type(std::string(word) + " ");
+            const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+            ic->surroundingText().setText(f.text, cursor, cursor);
+            ic->updateSurroundingText();
+        }
+        return;
+    }
+
     if (korean == "inline") {
         // A preset hotkey runs the preset and shows the result in the panel.
         f.reset("keyboard-us");
@@ -459,8 +479,8 @@ void run(Instance *instance, const std::string &korean) {
     expect("English after a Korean word keeps the space", f.text, "안녕하세요 React ");
 
     f.reset("keyboard-us");
-    f.type("roQkrcla dkssud ");
-    expect("next Korean word decides an unknown word", f.text, "개빡침 안녕 ");
+    f.type("roQkrcls dkssud ");
+    expect("next Korean word decides an unknown word", f.text, "개빡친 안녕 ");
 
     // Edits change the text, so reports after a conversion keep 한/영 working.
     f.reset("keyboard-us");
@@ -529,6 +549,9 @@ void run(Instance *instance, const std::string &korean) {
     f.gtk = true;
     f.type("sensitive data");
     expect("a GTK client gets BackSpaces before the commit", f.text, "sensitive data");
+    f.reset("hangul");
+    f.type("watchtower");
+    expect("a GTK client gets BackSpaces before a mid-word commit", f.text, "watchtower");
     f.gtk = false;
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
@@ -567,6 +590,30 @@ void run(Instance *instance, const std::string &korean) {
     f.type("GitHubdp ");
     expect("English stem with Korean particle", f.text, "GitHub에 ");
 
+    // An English noun between a held word and a Korean word stays English.
+    f.reset("keyboard-us");
+    f.type("so github dptj ");
+    expect("held word flips across an English noun", f.text, "내 github 에서 ");
+    f.reset("keyboard-us");
+    f.type("so githubdptj ");
+    expect("a particle after the noun flips the held word", f.text, "내 github에서 ");
+    f.reset("hangul");
+    f.type("so githubdptj ");
+    expect("an English noun with a particle keeps 내", f.text, "내 github에서 ");
+    f.reset("hangul");
+    f.type("so macdptjsms ");
+    expect("a short noun switched mid-word still takes a particle", f.text, "내 mac에서는 ");
+
+    // After a click into Korean text, an ambiguous word follows it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "회의 끝나고 ";
+    ic->surroundingText().setText(f.text, 7, 7);
+    ic->updateSurroundingText();
+    f.type("so ");
+    expect("text before the cursor is context", f.text, "회의 끝나고 내 ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+
     // Deleting through surrounding text leaves the client's report as it was.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
@@ -585,7 +632,7 @@ void run(Instance *instance, const std::string &korean) {
     expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
            "Prism · pick a preset");
     const auto *list = ic->inputPanel().candidateList().get();
-    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "9");
+    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "10");
     f.press(Key(FcitxKey_Down));
     list = ic->inputPanel().candidateList().get();
     expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
@@ -614,13 +661,13 @@ void run(Instance *instance, const std::string &korean) {
 
     // A word in no dictionary, kept twice, becomes a known word.
     f.reset("hangul");
-    f.type("wm ");
-    expect("a rare syllable stays before it is learned", f.text, "즈 ");
+    f.type("qj ");
+    expect("a rare syllable stays before it is learned", f.text, "버 ");
     f.reset("keyboard-us");
-    f.type("wm a wm a ");
+    f.type("qj a qj a ");
     f.reset("hangul");
-    f.type("wm ");
-    expect("a learned word wins in the other mode", f.text, "wm ");
+    f.type("qj ");
+    expect("a learned word wins in the other mode", f.text, "qj ");
 
     // Email fields skip conversion by default.
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Email);
@@ -654,7 +701,7 @@ void run(Instance *instance, const std::string &korean) {
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
         std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
             << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = false\n"
-               "[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\n";
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\n";
     }
     f.reset("keyboard-us");
     f.type(";sig dkssud ");
@@ -662,6 +709,29 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";tjaud ");
     expect("a snippet named in Korean expands", f.text, "감사합니다 ");
+}
+
+std::string candidates(InputContext *ic) {
+    std::string out;
+    if (const auto *list = ic->inputPanel().candidateList().get()) {
+        for (int i = 0; i < list->size(); i++) {
+            out += (i ? "," : "") + list->candidate(i).text().toString();
+        }
+    }
+    return out;
+}
+
+void finishPredict(Instance *instance) {
+    Field &f = *field;
+    auto *ic = f.ic;
+    expect("suggestions follow the last word", candidates(ic), "morning,night");
+    f.press(Key(FcitxKey_Tab));
+    expect("Tab inserts the first suggestion", f.text,
+           "good morning good night good morning good morning ");
+    expect("what may follow shows right away", candidates(ic), "good");
+    f.type("x");
+    expect("typing hides the suggestions", candidates(ic) + f.text,
+           "good morning good night good morning good morning x");
 }
 
 } // namespace
@@ -673,7 +743,17 @@ int main(int argc, char **argv) {
         std::filesystem::remove_all(std::filesystem::path(data) / "prism-type");
     }
     if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && korean != "inline") {
-        std::filesystem::remove_all(std::filesystem::path(config) / "prism-type");
+        const auto dir = std::filesystem::path(config) / "prism-type";
+        std::filesystem::remove_all(dir);
+        // Every feature starts off, so turn on the ones under test.
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+            << (korean == "pause" ? "convert_on_pause = true\npause_ms = 200\n" : "")
+            << "[profiles.assistant]\nenabled = true\n[profiles.snippets]\nenabled = true\n"
+               "[profiles.prediction]\nenabled = "
+            << (korean == "predict" ? "true" : "false") << "\ndelay_ms = 50\n";
+
     }
     // fcitx5-hangul reads its layout from the private config dir set by the test.
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
@@ -696,6 +776,36 @@ int main(int argc, char **argv) {
     int waited = 0;
     instance.eventDispatcher().schedule([&instance, korean, &poll, &waited]() {
         run(&instance, korean);
+        if (korean == "pause") {
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 500000, 0,
+                [&instance](EventSourceTime *, uint64_t) {
+                    Field &f = *field;
+                    // 가 is still composing in fcitx5-hangul.
+                    expect("a pause converts the word",
+                           f.text + f.ic->inputPanel().clientPreedit().toString() +
+                               f.ic->inputPanel().preedit().toString(),
+                           "가");
+                    expect("a pause switches the input method", instance.inputMethod(f.ic),
+                           "hangul");
+                    f.type("w ");
+                    expect("typing goes on in the new mode", f.text, "갖 ");
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "predict") {
+            // Suggestions show after the pause that follows a space.
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 300000, 0,
+                [&instance](EventSourceTime *, uint64_t) {
+                    finishPredict(&instance);
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
         if (korean != "inline") {
             instance.exit();
             return;

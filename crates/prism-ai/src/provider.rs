@@ -1,4 +1,4 @@
-//! Streaming chat clients for OpenAI-compatible APIs (OpenAI, Mistral, and
+//! Streaming chat clients for OpenAI-compatible APIs (any such service, and
 //! the local llama.cpp server), Anthropic, and Gemini.
 
 use std::io::{BufRead, BufReader};
@@ -31,7 +31,6 @@ fn result_schema() -> Value {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     OpenAi,
-    Mistral,
     Local,
     Anthropic,
     Gemini,
@@ -110,7 +109,7 @@ impl Provider {
 
     fn body(&self, req: &ChatRequest) -> (String, Value) {
         let mut body = match self.kind {
-            Kind::OpenAi | Kind::Mistral | Kind::Local => {
+            Kind::OpenAi | Kind::Local => {
                 let mut b = json!({
                     "model": self.model,
                     "stream": true,
@@ -180,7 +179,7 @@ impl Provider {
 
     fn delta(&self, event: &Value) -> Option<String> {
         match self.kind {
-            Kind::OpenAi | Kind::Mistral | Kind::Local => event
+            Kind::OpenAi | Kind::Local => event
                 .pointer("/choices/0/delta/content")
                 .and_then(Value::as_str)
                 .map(str::to_string),
