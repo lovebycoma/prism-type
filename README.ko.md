@@ -70,9 +70,7 @@ i18n.inputMethod = {
 prism-type model pull https://example.com/model.gguf
 ```
 
-설정 → AI에 링크를 넣어도 됩니다. 외부 AI는 OpenAI, Claude, Gemini 호환 API를 지원하고, Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.
-
-API 키가 없다면 로그인해 둔 CLI 도구로도 쓸 수 있습니다. 설정 → AI의 "CLI 도구"에 명령을 넣고 모델을 "CLI 도구"로 고르면 됩니다. 기본값은 Claude Code(`claude -p {prompt}`)이고, Codex나 Gemini CLI처럼 답을 출력하는 도구라면 무엇이든 됩니다. Claude, ChatGPT, Google 개인 구독을 그대로 쓰는 방법입니다.
+설정 → AI에 링크를 넣어도 됩니다. CLI 도구나 API를 쓰는 방법은 아래 AI 항목에 있습니다.
 
 ## 사용법
 
@@ -90,11 +88,10 @@ API 키가 없다면 로그인해 둔 CLI 도구로도 쓸 수 있습니다. 설
 원하는 gguf 모델을 다운받아 사용할 수 있습니다.
 
 **CLI 사용 시:**
-Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 간단한 AI를 이용할 수 있습니다.
+Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등 CLI 도구가 깔려있다면, Headless 모드로 빠르게 AI를 이용할 수 있습니다. 설정 → AI의 CLI 도구에 명령을 넣고(기본값 `claude -p {prompt}`), 모델을 CLI 도구로 고르면 됩니다. API 키 없이 개인 구독으로 쓸 수 있습니다.
 
 **API 사용 시:**
-OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다.
-
+OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다. Base URL만 바꾸면 Mistral이나 OpenRouter 같은 곳도 쓸 수 있습니다.
 
 ### 자동 변환
 
@@ -102,7 +99,9 @@ OpenAI, Anthropic, Google 호환 API를 사용할 수 있습니다.
 
 AI 없이 사전과 통계로만 판단해서 빠릅니다. 키를 누를 때마다 영어, 한글, 로마자로 동시에 읽어 보고 말이 되는 쪽을 고르는데, 한 언어로만 읽히는 순간에는 스페이스 전에도 바로 바뀝니다.
 
-`to`와 `새`처럼 둘 다 말이 되는 단어는 일단 두었다가 다음 단어를 보고 같이 고칩니다. `keyboard가`처럼 영어 뒤에 붙은 조사도 알아봅니다. 언어 쌍마다 켜고 끌 수도 있습니다.
+`to`와 `새`처럼 둘 다 말이 되는 단어는 일단 두었다가 다음 단어를 보고 같이 고칩니다. `내 github에서`, `나 Chat GPT 등을`처럼 사이에 영어가 끼어 있어도 괜찮고, `CLI` 같은 약어 뒤에서는 위쪽 줄의 글도 참고합니다. `keyboard가`처럼 영어 뒤에 붙은 조사도 알아봅니다. 언어 쌍마다 켜고 끌 수도 있습니다.
+
+사전에 없는 이름이나 신조어는 계속 쓰다 보면 배우고, 자동 변환 메뉴에서 직접 추가할 수도 있습니다.
 
 스페이스나 마침표를 치기 전까지 바뀌지 않는 단어가 신경 쓰인다면 "기다리면 변환"을 켜 보세요. 잠깐 멈추면 스페이스를 친 것처럼 바꿔줍니다.
 

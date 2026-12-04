@@ -70,9 +70,7 @@ Presets use a local model by default. Install llama.cpp and download any model y
 prism-type model pull https://example.com/model.gguf
 ```
 
-You can also paste the link in Settings → AI. For external AI, OpenAI-, Claude-, and Gemini-compatible APIs work, and changing the base URL lets you use places like Mistral or OpenRouter.
-
-No API key? Use a CLI tool you're signed in to: set its command under "CLI tool" in Settings → AI and pick "CLI tool" as the model. The default is Claude Code (`claude -p {prompt}`), and any tool that prints its answer works, such as Codex or Gemini CLI. This is how a personal Claude, ChatGPT, or Google subscription answers presets.
+You can also paste the link in Settings → AI. Using a CLI tool or an API is covered under AI below.
 
 ## Usage
 
@@ -86,7 +84,14 @@ Pick one of your prompt presets and the AI's rewrite replaces your text.
 
 The result shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line. You can make your own presets in Settings → AI; your text goes where `{{text}}` is in the prompt.
 
-If you don't use it much, or you're on a laptop battery, set the background service to stop sooner in Settings → AI to save resources.
+**With a local model:**
+Download any GGUF model and use it.
+
+**With a CLI tool:**
+If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Put its command under CLI tool in Settings → AI (by default `claude -p {prompt}`) and pick CLI tool as the model. No API key needed; your personal subscription works.
+
+**With an API:**
+OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter.
 
 ### Auto-conversion
 
@@ -94,7 +99,9 @@ Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`
 
 There's no AI here, just word lists and statistics, so it's fast. Every key is read as English, Korean, and romaji at once, and the reading that makes sense wins. Once only one language fits, it switches even before you press Space.
 
-Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together. It also knows Korean particles after English words, like `keyboard가`. You can turn each language pair on or off.
+Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together, even with English in between (`내 github에서`, `나 Chat GPT 등을`), and after an acronym like `CLI` it also looks at the lines above. It also knows Korean particles after English words, like `keyboard가`. You can turn each language pair on or off.
+
+Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
 
 If words that only change after Space or a period bother you, turn on "Convert when you pause". A short pause then counts like Space.
 
