@@ -3,6 +3,7 @@ name = "prism-fcitx"
 description = "C ABI used by the Prism Type fcitx5 addon"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [lib]

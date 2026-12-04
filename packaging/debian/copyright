@@ -1,0 +1,13 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: prism-type
+Source: https://github.com/lovebycoma/prism-type
+
+Files: *
+Copyright: Prism Type contributors
+License: MIT
+ See /usr/share/licenses/prism-type/LICENSE.
+
+Files: data/*
+Copyright: FrequencyWords contributors, mozc authors
+License: CC-BY-SA-4.0 and IPAdic
+ See /usr/share/licenses/prism-type/DATA-LICENSE.

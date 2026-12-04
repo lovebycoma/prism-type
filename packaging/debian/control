@@ -1,0 +1,24 @@
+Source: prism-type
+Section: utils
+Priority: optional
+Maintainer: Prism Type contributors <prism-type@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               g++,
+               make,
+               libfcitx5core-dev (>= 5.1),
+               fcitx5-modules-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/lovebycoma/prism-type
+Rules-Requires-Root: no
+
+Package: prism-type
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}, fcitx5 (>= 5.1)
+Recommends: fontconfig
+Suggests: fcitx5-hangul, fcitx5-mozc, llama.cpp
+Description: AI writing presets and offline auto-conversion for fcitx5
+ Prism Type adds two things to fcitx5: writing presets (grammar, rewrite,
+ translate, and your own) that run on a local model or a cloud provider, and
+ offline auto-conversion of words typed in the wrong input mode between
+ English, Korean, and Japanese.

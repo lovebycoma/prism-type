@@ -1,5 +1,9 @@
-//! Look and building blocks: rounded cards, setting rows, and toggle switches,
-//! in light and dark variants that follow the system theme.
+//! Look and building blocks, after shadcn/ui: a page title, sections made of
+//! a title and a bordered card, setting rows with a line between them, and
+//! toggle switches, in light and dark variants that follow the system theme.
+//! Pages use only these, so spacing and type stay the same everywhere.
+
+use std::cell::Cell;
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke,
@@ -145,16 +149,16 @@ fn apply(style: &mut egui::Style, dark: bool) {
     style.text_styles = [
         (
             TextStyle::Small,
-            FontId::new(12.0, FontFamily::Proportional),
+            FontId::new(SMALL, FontFamily::Proportional),
         ),
-        (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(BODY, FontFamily::Proportional)),
         (
             TextStyle::Button,
-            FontId::new(14.5, FontFamily::Proportional),
+            FontId::new(BODY, FontFamily::Proportional),
         ),
         (
             TextStyle::Heading,
-            FontId::new(22.0, FontFamily::Proportional),
+            FontId::new(TITLE, FontFamily::Proportional),
         ),
         (
             TextStyle::Monospace,
@@ -164,25 +168,80 @@ fn apply(style: &mut egui::Style, dark: bool) {
     .into();
 }
 
-/// A rounded group of settings with an optional title above it.
+// Type scale: descriptions, body text, section titles, group titles, page titles.
+pub const SMALL: f32 = 12.5;
+pub const BODY: f32 = 14.0;
+const SECTION: f32 = 15.0;
+const GROUP: f32 = 18.0;
+const TITLE: f32 = 22.0;
+// Spacing: around the page, between sections, and inside cards and rows.
+const SECTION_GAP: f32 = 24.0;
+const ROW_PAD: f32 = 10.0;
+
+thread_local! {
+    /// Rows drawn so far in the card being built, so rows after the first
+    /// get a line above them.
+    static CARD_ROWS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// The padding around page content, smaller on narrow windows.
+pub fn page_margin(width: f32) -> Margin {
+    if width < 560.0 {
+        Margin::symmetric(16, 16)
+    } else {
+        Margin::symmetric(32, 28)
+    }
+}
+
+/// A page title with a short description and a line under them.
+pub fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).strong().size(TITLE));
+    if !subtitle.is_empty() {
+        ui.label(RichText::new(subtitle).weak().size(BODY));
+    }
+    ui.add_space(14.0);
+    line(ui);
+    ui.add_space(SECTION_GAP - 6.0);
+}
+
+/// A title over a group of sections within a page, such as Models.
+pub fn group_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    ui.add_space(SECTION_GAP);
+    ui.label(RichText::new(title).strong().size(GROUP));
+    if !subtitle.is_empty() {
+        ui.label(RichText::new(subtitle).weak().size(BODY));
+    }
+    ui.add_space(12.0);
+}
+
+/// A section: an optional title over a bordered card. Rows inside it get a
+/// line between them.
 pub fn card<R>(ui: &mut egui::Ui, title: Option<&str>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     if let Some(title) = title {
-        ui.add_space(6.0);
-        ui.label(RichText::new(title).strong().size(15.5));
-        ui.add_space(2.0);
+        ui.label(RichText::new(title).strong().size(SECTION));
+        ui.add_space(8.0);
     }
     let dark = ui.visuals().dark_mode;
+    let outer = CARD_ROWS.with(|c| c.replace(Some(0)));
     let inner = egui::Frame::new()
         .fill(card_fill(dark))
         .stroke(Stroke::new(1.0, card_stroke(dark)))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(16, 12))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(20, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
         });
-    ui.add_space(8.0);
+    CARD_ROWS.with(|c| c.set(outer));
+    ui.add_space(SECTION_GAP);
     inner.inner
+}
+
+/// A muted note inside a card, such as what a section is for.
+pub fn note(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).weak().size(SMALL));
+    ui.add_space(4.0);
 }
 
 /// Below this width, rows and split views stack vertically.
@@ -202,46 +261,67 @@ pub fn split_layout(ui: &egui::Ui, min_width: f32) -> egui::Layout {
 }
 
 /// A setting: label and description on the left, the control on the right.
-/// On narrow screens the control goes below the label.
+/// On narrow screens the control goes below the label. Rows after the first
+/// in a card get a line above them.
 pub fn row<R>(
     ui: &mut egui::Ui,
     label: &str,
     description: Option<&str>,
     control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    if is_narrow(ui) {
-        return ui
-            .vertical(|ui| {
-                ui.label(label);
-                if let Some(d) = description {
-                    ui.label(RichText::new(d).weak().small());
-                }
-                ui.horizontal_wrapped(control).inner
-            })
-            .inner;
+    let index = CARD_ROWS.with(|c| {
+        let n = c.get();
+        c.set(n.map(|n| n + 1));
+        n
+    });
+    if index.is_some_and(|n| n > 0) {
+        line(ui);
     }
-    ui.horizontal(|ui| {
+    ui.add_space(ROW_PAD);
+    let text = |ui: &mut egui::Ui| {
+        ui.label(RichText::new(label).size(BODY));
+        if let Some(d) = description {
+            ui.label(RichText::new(d).weak().size(SMALL));
+        }
+    };
+    let out = if is_narrow(ui) {
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() * 0.55).max(200.0));
-            ui.label(label);
-            if let Some(d) = description {
-                ui.label(RichText::new(d).weak().small());
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
-            .inner
-    })
-    .inner
+            text(ui);
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(control).inner
+        })
+        .inner
+    } else {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() * 0.55).max(200.0));
+                text(ui);
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control)
+                .inner
+        })
+        .inner
+    };
+    ui.add_space(ROW_PAD);
+    out
 }
 
-/// A thin line between rows inside a card.
-pub fn divider(ui: &mut egui::Ui) {
-    ui.add_space(2.0);
+/// A thin line across a card or page.
+fn line(ui: &mut egui::Ui) {
     let dark = ui.visuals().dark_mode;
     let rect = ui.available_rect_before_wrap();
-    let y = rect.top();
-    ui.painter()
-        .hline(rect.x_range(), y, Stroke::new(1.0, card_stroke(dark)));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top(),
+        Stroke::new(1.0, card_stroke(dark)),
+    );
+    ui.add_space(1.0);
+}
+
+/// A line between parts of a card that are not rows.
+pub fn divider(ui: &mut egui::Ui) {
+    ui.add_space(6.0);
+    line(ui);
     ui.add_space(6.0);
 }
 
@@ -277,14 +357,4 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
             .circle_filled(egui::pos2(x, rect.center().y), radius - 3.0, Color32::WHITE);
     }
     response
-}
-
-/// A page title with a short explanation.
-pub fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.add_space(4.0);
-    ui.heading(title);
-    if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).weak());
-    }
-    ui.add_space(8.0);
 }

@@ -26,6 +26,11 @@ pub fn data_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share").join(APP)
 }
 
+/// Source and build files that `install.sh` fetches when run from the internet.
+pub fn cache_dir() -> PathBuf {
+    xdg("XDG_CACHE_HOME", ".cache").join(APP)
+}
+
 pub fn runtime_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => dir.join(APP),
@@ -47,6 +52,16 @@ pub fn learned_file() -> PathBuf {
     data_dir().join("learned.tsv")
 }
 
+/// Words in no dictionary that were typed and kept, with counts.
+pub fn typed_words_file() -> PathBuf {
+    data_dir().join("typed.tsv")
+}
+
+/// Word pairs learned for next-word suggestions, with counts.
+pub fn word_pairs_file() -> PathBuf {
+    data_dir().join("pairs.tsv")
+}
+
 pub fn models_dir() -> PathBuf {
     data_dir().join("models")
 }
@@ -57,5 +72,5 @@ pub fn socket_path() -> PathBuf {
 
 /// All directories owned by Prism Type, for purging.
 pub fn owned_dirs() -> Vec<PathBuf> {
-    vec![config_dir(), data_dir(), runtime_dir()]
+    vec![config_dir(), data_dir(), cache_dir(), runtime_dir()]
 }

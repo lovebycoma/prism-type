@@ -75,7 +75,14 @@ bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);
+/* The focused field's fcitx5 capability flags; some field types turn
+   conversion off. Call after prism_engine_active. */
+void prism_session_set_field(PrismEngine *engine, PrismSession *session, uint64_t caps);
 void prism_session_mode_switched(PrismSession *session);
+/* The text around the cursor, when a word starts. A session with no context of
+   its own (after a click) takes the previous word's language from it, and
+   leaves a word alone when typing next to letters already there. */
+void prism_session_context(PrismSession *session, const char *before, const char *after);
 void prism_session_committed(PrismSession *session, const char *text);
 void prism_session_backspace(PrismSession *session, uint32_t lang, bool preedit_empty);
 uint32_t prism_session_on_screen(PrismSession *session);
@@ -85,6 +92,8 @@ void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t phys
                        uint32_t lang, PrismAction *out);
 bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction *out);
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
+/* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
+const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
 
 /* Readable when AI replies are waiting. */
 int prism_engine_event_fd(PrismEngine *engine);
@@ -117,6 +126,25 @@ uint32_t prism_inline_line_count(PrismEngine *engine);
 uint32_t prism_inline_run_count(PrismEngine *engine, uint32_t line);
 /* Text of a run in a display line; `style` gets a PRISM_STYLE_* value. */
 const char *prism_inline_run(PrismEngine *engine, uint32_t line, uint32_t run, uint32_t *style);
+
+/* Milliseconds of typing pause after which the current word converts as if
+   Space ended it, for the selected profile; 0 when off. */
+uint32_t prism_engine_pause_ms(PrismEngine *engine);
+/* Converts the current word after a pause. Returns true with an action. */
+bool prism_session_pause(PrismEngine *engine, PrismSession *session, uint32_t lang,
+                         PrismAction *out);
+
+/* Next-word suggestions after a space and a pause. Returns whether
+   `program`'s profile suggests words, with the delay and the key that inserts
+   the first suggestion (valid until the next call). */
+bool prism_predict_settings(PrismEngine *engine, const char *program, uint32_t *delay_ms,
+                            const char **accept_key);
+/* Learns the word pair that ends at `before`, the text before the cursor. */
+void prism_predict_learn(PrismEngine *engine, const char *program, const char *before);
+/* Suggestions for the word after `before`. Returns how many. */
+uint32_t prism_predict(PrismEngine *engine, const char *program, const char *before);
+/* A suggestion from the last prism_predict. Valid until the next call. */
+const char *prism_predict_word(PrismEngine *engine, uint32_t index);
 
 #ifdef __cplusplus
 }

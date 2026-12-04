@@ -219,6 +219,7 @@ pub fn reading(latin: &str) -> Reading {
         }
         let matched = (1..=4.min(s.len() - i))
             .rev()
+            .filter(|&n| s.is_char_boundary(i + n))
             .find_map(|n| t.map.get(&s[i..i + n]).map(|&(kana, rare)| (n, kana, rare)));
         if let Some((n, kana, rare)) = matched {
             out.kana.push_str(kana);
@@ -240,6 +241,11 @@ pub fn reading(latin: &str) -> Reading {
             Some('c') if c == 't' && bytes.get(i + 2) == Some(&b'h') => {
                 out.kana.push('っ');
                 i += 1;
+            }
+            // `tc` may still become っch (matchi).
+            Some('c') if c == 't' && i + 2 == s.len() => {
+                out.pending = s[i..].to_string();
+                break;
             }
             Some(n) if c == 'n' && is_consonant(n) && n != 'y' => {
                 out.kana.push('ん');
@@ -329,6 +335,7 @@ mod tests {
     #[test]
     fn flags_english_spellings() {
         assert!(reading("hello").rare > 0);
+        assert!(reading("aゐ").invalid > 0);
         assert!(reading("the").rare > 0);
         assert!(kana("bring").is_none());
         assert!(kana("street").is_none());

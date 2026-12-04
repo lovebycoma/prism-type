@@ -2,6 +2,7 @@
 // fcitx5-hangul, a stand-in romaji engine, and the Prism Type addon, then
 // types into a simulated text field. It never talks to the user's running fcitx5.
 
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,7 +107,7 @@ private:
         static const std::pair<const char *, const char *> table[] = {
             {"shi", "し"}, {"ri", "り"}, {"ga", "が"}, {"to", "と"}, {"wa", "わ"}, {"ta", "た"},
             {"ha", "は"},  {"he", "へ"}, {"a", "あ"},  {"i", "い"},  {"u", "う"},  {"e", "え"},
-            {"o", "お"},
+            {"o", "お"},   {"ko", "こ"}, {"hi", "ひ"}, {"ge", "げ"}, {"mu", "む"}, {"-", "ー"},
         };
         std::string out;
         size_t i = 0;
@@ -203,6 +204,10 @@ struct Field {
     std::string (*latin)(char) = nullptr;
     // Like Wayland text-input-v3, a key's deletions apply before its commits.
     bool batching = false;
+    // Like GTK, which queues forwarded keys but applies commits at once: a
+    // key's BackSpaces apply after its commits, and the field then reports
+    // its text.
+    bool gtk = false;
     int pendingBackspaces = 0;
     std::string pendingCommits;
 
@@ -223,15 +228,36 @@ struct Field {
     }
 
     bool send(const Key &key) {
+        if (gtk) {
+            // A key's press and release reach GTK clients as separate events.
+            const bool handled = sendBatch(key, false);
+            sendBatch(key, true);
+            return handled;
+        }
         batching = true;
         const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
-        frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, true);
+        return sendBatch(key, true) || handled;
+    }
+
+    bool sendBatch(const Key &key, bool release) {
+        batching = true;
+        const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, release);
         batching = false;
+        if (gtk) {
+            text += pendingCommits;
+        }
         for (; pendingBackspaces > 0; pendingBackspaces--) {
             popChar(text);
         }
-        text += pendingCommits;
+        if (!gtk) {
+            text += pendingCommits;
+        }
         pendingCommits.clear();
+        if (gtk) {
+            const auto cursor = static_cast<unsigned>(utf8::length(text));
+            ic->surroundingText().setText(text, cursor, cursor);
+            ic->updateSurroundingText();
+        }
         return handled;
     }
 
@@ -335,6 +361,26 @@ void run(Instance *instance, const std::string &korean) {
                          })
         .release();
 
+    if (korean == "pause") {
+        // A pause ends the word like Space, without typing one.
+        f.reset("keyboard-us");
+        f.type("rk");
+        return;
+    }
+
+    if (korean == "predict") {
+        // Word pairs are learned from the text the client reports after a space.
+        f.reset("keyboard-us");
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        for (const char *word : {"good", "morning", "good", "night", "good", "morning", "good"}) {
+            f.type(std::string(word) + " ");
+            const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+            ic->surroundingText().setText(f.text, cursor, cursor);
+            ic->updateSurroundingText();
+        }
+        return;
+    }
+
     if (korean == "inline") {
         // A preset hotkey runs the preset and shows the result in the panel.
         f.reset("keyboard-us");
@@ -376,6 +422,25 @@ void run(Instance *instance, const std::string &korean) {
         f.reset("hangul");
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        // An English word before a particle is not romaji (main에, not まいん).
+        f.reset("hangul");
+        f.type("maindp ");
+        expect("English with a particle stays out of romaji", f.text, "main에 ");
+        f.reset("keyboard-us");
+        f.type("maindp ");
+        expect("also from Latin mode", f.text, "main에 ");
+
+        // The long vowel mark belongs to the word, unless it's English.
+        f.reset("keyboard-us");
+        f.type("ko-hi- ");
+        expect("long vowel typed in Latin mode", f.text, "こーひー");
+        f.reset("hangul");
+        f.type("ge-mu ");
+        expect("long vowel typed in Hangul mode", f.text, "げーむ");
+        f.reset("keyboard-us");
+        f.type("to-do ");
+        expect("English with a hyphen stays", f.text, "to-do ");
 
         setGroup(instance, {"keyboard-us"});
         f.reset("keyboard-us");
@@ -422,8 +487,8 @@ void run(Instance *instance, const std::string &korean) {
     expect("English after a Korean word keeps the space", f.text, "안녕하세요 React ");
 
     f.reset("keyboard-us");
-    f.type("roQkrcla dkssud ");
-    expect("next Korean word decides an unknown word", f.text, "개빡침 안녕 ");
+    f.type("roQkrcls dkssud ");
+    expect("next Korean word decides an unknown word", f.text, "개빡친 안녕 ");
 
     // Edits change the text, so reports after a conversion keep 한/영 working.
     f.reset("keyboard-us");
@@ -444,7 +509,8 @@ void run(Instance *instance, const std::string &korean) {
     f.type("dkssud ");
     ic->surroundingText().setText("hello 안녕 ", 9, 9);
     ic->updateSurroundingText();
-    // A click: the same text, another cursor position.
+    // A click: the same text, another cursor position, a moment after typing.
+    usleep(150000);
     ic->surroundingText().setText("hello 안녕 ", 2, 2);
     ic->updateSurroundingText();
     f.press(Key(FcitxKey_Hangul));
@@ -466,6 +532,36 @@ void run(Instance *instance, const std::string &korean) {
     }
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("noisy surrounding reports don't stop conversion", f.text, "안녕 ");
+
+    // VSCodium rewrites its text after every key, moving the cursor back and
+    // forth with the text unchanged. That is no cursor move by the user.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    for (char c : std::string("ther rjator ")) {
+        f.type(std::string(1, c));
+        // Placeholder text, so deletions use BackSpace, which the test models.
+        const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+        ic->surroundingText().setText(std::string(cursor, '.'), cursor, cursor);
+        ic->updateSurroundingText();
+        ic->surroundingText().setText(std::string(cursor + 1, '.'), cursor - 1, cursor - 1);
+        ic->updateSurroundingText();
+        ic->surroundingText().setText(std::string(cursor + 1, '.'), cursor, cursor);
+        ic->updateSurroundingText();
+    }
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
+
+    // Zen: BackSpaces for Korean text must land before the English commit.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.gtk = true;
+    f.type("sensitive data");
+    expect("a GTK client gets BackSpaces before the commit", f.text, "sensitive data");
+    f.reset("hangul");
+    f.type("watchtower");
+    expect("a GTK client gets BackSpaces before a mid-word commit", f.text, "watchtower");
+    f.gtk = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     f.reset("hangul");
     f.type("Ema ");
@@ -502,6 +598,30 @@ void run(Instance *instance, const std::string &korean) {
     f.type("GitHubdp ");
     expect("English stem with Korean particle", f.text, "GitHub에 ");
 
+    // An English noun between a held word and a Korean word stays English.
+    f.reset("keyboard-us");
+    f.type("so github dptj ");
+    expect("held word flips across an English noun", f.text, "내 github 에서 ");
+    f.reset("keyboard-us");
+    f.type("so githubdptj ");
+    expect("a particle after the noun flips the held word", f.text, "내 github에서 ");
+    f.reset("hangul");
+    f.type("so githubdptj ");
+    expect("an English noun with a particle keeps 내", f.text, "내 github에서 ");
+    f.reset("hangul");
+    f.type("so macdptjsms ");
+    expect("a short noun switched mid-word still takes a particle", f.text, "내 mac에서는 ");
+
+    // After a click into Korean text, an ambiguous word follows it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "회의 끝나고 ";
+    ic->surroundingText().setText(f.text, 7, 7);
+    ic->updateSurroundingText();
+    f.type("so ");
+    expect("text before the cursor is context", f.text, "회의 끝나고 내 ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+
     // Deleting through surrounding text leaves the client's report as it was.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
@@ -520,7 +640,7 @@ void run(Instance *instance, const std::string &korean) {
     expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
            "Prism · pick a preset");
     const auto *list = ic->inputPanel().candidateList().get();
-    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "9");
+    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "10");
     f.press(Key(FcitxKey_Down));
     list = ic->inputPanel().candidateList().get();
     expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
@@ -543,10 +663,31 @@ void run(Instance *instance, const std::string &korean) {
     f.type("jdpps ");
     expect("Dvorak: English typed in Hangul mode", f.text, "hello ");
 
-    // fcitx5's addon settings turn Prism Type off and on.
     group.inputMethodList()[0] = InputMethodGroupItem("keyboard-us");
     instance->inputMethodManager().setGroup(group);
     f.latin = nullptr;
+
+    // A word in no dictionary, kept twice, becomes a known word.
+    f.reset("hangul");
+    f.type("qj ");
+    expect("a rare syllable stays before it is learned", f.text, "버 ");
+    f.reset("keyboard-us");
+    f.type("qj a qj a ");
+    f.reset("hangul");
+    f.type("qj ");
+    expect("a learned word wins in the other mode", f.text, "qj ");
+
+    // Email fields skip conversion by default.
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Email);
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("an email field keeps what was typed", f.text, "dkssud ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Email));
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("a plain field converts again", f.text, "안녕 ");
+
+    // fcitx5's addon settings turn Prism Type off and on.
     auto *addon = instance->addonManager().addon("prismtype");
     RawConfig off;
     addon->getConfig()->save(off);
@@ -563,6 +704,42 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("keyboard-us");
     f.type("dkssud ");
     expect("switching it back on converts again", f.text, "안녕 ");
+
+    // Snippets expand even with auto-conversion off, named in either mode.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = false\n"
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\n";
+    }
+    f.reset("keyboard-us");
+    f.type(";sig dkssud ");
+    expect("a snippet expands with conversion off", f.text, "Best regards dkssud ");
+    f.reset("hangul");
+    f.type(";tjaud ");
+    expect("a snippet named in Korean expands", f.text, "감사합니다 ");
+}
+
+std::string candidates(InputContext *ic) {
+    std::string out;
+    if (const auto *list = ic->inputPanel().candidateList().get()) {
+        for (int i = 0; i < list->size(); i++) {
+            out += (i ? "," : "") + list->candidate(i).text().toString();
+        }
+    }
+    return out;
+}
+
+void finishPredict(Instance *instance) {
+    Field &f = *field;
+    auto *ic = f.ic;
+    expect("suggestions follow the last word", candidates(ic), "morning,night");
+    f.press(Key(FcitxKey_Tab));
+    expect("Tab inserts the first suggestion", f.text,
+           "good morning good night good morning good morning ");
+    expect("what may follow shows right away", candidates(ic), "good");
+    f.type("x");
+    expect("typing hides the suggestions", candidates(ic) + f.text,
+           "good morning good night good morning good morning x");
 }
 
 } // namespace
@@ -574,7 +751,17 @@ int main(int argc, char **argv) {
         std::filesystem::remove_all(std::filesystem::path(data) / "prism-type");
     }
     if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && korean != "inline") {
-        std::filesystem::remove_all(std::filesystem::path(config) / "prism-type");
+        const auto dir = std::filesystem::path(config) / "prism-type";
+        std::filesystem::remove_all(dir);
+        // Every feature starts off, so turn on the ones under test.
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+            << (korean == "pause" ? "convert_on_pause = true\npause_ms = 200\n" : "")
+            << "[profiles.assistant]\nenabled = true\n[profiles.snippets]\nenabled = true\n"
+               "[profiles.prediction]\nenabled = "
+            << (korean == "predict" ? "true" : "false") << "\ndelay_ms = 50\n";
+
     }
     // fcitx5-hangul reads its layout from the private config dir set by the test.
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
@@ -597,6 +784,36 @@ int main(int argc, char **argv) {
     int waited = 0;
     instance.eventDispatcher().schedule([&instance, korean, &poll, &waited]() {
         run(&instance, korean);
+        if (korean == "pause") {
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 500000, 0,
+                [&instance](EventSourceTime *, uint64_t) {
+                    Field &f = *field;
+                    // 가 is still composing in fcitx5-hangul.
+                    expect("a pause converts the word",
+                           f.text + f.ic->inputPanel().clientPreedit().toString() +
+                               f.ic->inputPanel().preedit().toString(),
+                           "가");
+                    expect("a pause switches the input method", instance.inputMethod(f.ic),
+                           "hangul");
+                    f.type("w ");
+                    expect("typing goes on in the new mode", f.text, "갖 ");
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "predict") {
+            // Suggestions show after the pause that follows a space.
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 300000, 0,
+                [&instance](EventSourceTime *, uint64_t) {
+                    finishPredict(&instance);
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
         if (korean != "inline") {
             instance.exit();
             return;

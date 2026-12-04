@@ -1,26 +1,44 @@
 # Data
 
 `dict/en.txt`, `dict/ko.txt`, and `dict/ja.txt` hold `word count` lines, most
-frequent first. `ja.txt` lists hiragana readings.
-They are compiled into the binaries. To rebuild them from FrequencyWords:
+frequent first. `ja.txt` lists hiragana readings. They are compiled into the
+binaries.
+
+`en.txt` and `ja.txt` come from [wordfreq](https://github.com/rspeer/wordfreq)
+3.1.1 (Wikipedia, subtitles, web text, Twitter, Reddit, and more, through
+about 2021); counts are per billion words. `ja.txt` maps wordfreq's words to
+readings with the open source mozc dictionary:
 
 ```sh
-curl -sLO https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt
-LC_ALL=C.UTF-8 awk '$1 ~ /^[a-z]+$/ {print $1" "$2}' en_50k.txt > dict/en.txt
-curl -sLO https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/ko/ko_full.txt
-LC_ALL=C.UTF-8 awk '$1 ~ /^[가-힣]+$/ {print $1" "$2}' ko_full.txt | head -100000 > dict/ko.txt
-```
-
-`ja.txt` maps the Japanese list to readings with the open source mozc
-dictionary:
-
-```sh
-curl -sLO https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2016/ja/ja_50k.txt
+curl -sLO https://files.pythonhosted.org/packages/24/61/62835c475d69872d30689f284497853fe33fe1d6dd18f57346d13305861d/wordfreq-3.1.1-py3-none-any.whl
+unzip -q wordfreq-3.1.1-py3-none-any.whl 'wordfreq/data/*'
 mkdir mozc && for i in 00 01 02 03 04 05 06 07 08 09; do
   curl -sL -o mozc/dictionary$i.txt \
     https://raw.githubusercontent.com/google/mozc/master/src/data/dictionary_oss/dictionary$i.txt
 done
-python3 ../scripts/gen-ja-dict.py ja_50k.txt mozc > dict/ja.txt
+python3 ../scripts/gen-wordfreq.py words en wordfreq/data/large_en.msgpack.gz 50000 > dict/en.txt
+python3 ../scripts/gen-wordfreq.py words ja wordfreq/data/large_ja.msgpack.gz 80000 > ja-words.txt
+python3 ../scripts/gen-ja-dict.py ja-words.txt mozc > dict/ja.txt
 ```
+
+`ko.txt` comes from FrequencyWords, because conversion compares whole words
+between spaces (밥을, 내가) and wordfreq counts Korean morphemes (밥, 을):
+
+```sh
+curl -sLO https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/ko/ko_full.txt
+LC_ALL=C.UTF-8 awk '$1 ~ /^[가-힣]+$/ {print $1" "$2}' ko_full.txt | head -100000 > dict/ko.txt
+```
+
+`dict/ko-more.txt` adds Korean words from wordfreq that `ko.txt` lacks (카톡,
+구독), leaving out stems and endings:
+
+```sh
+python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dict/ko.txt > dict/ko-more.txt
+```
+
+`dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
+hand for brand names, technical terms, and slang (밈) the other lists lack;
+Japanese entries are hiragana readings. Run the eval with `--dict 100000`
+after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 
 See `LICENSE` in this directory for the data licenses.

@@ -2,6 +2,7 @@
 #define PRISMTYPE_H
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,21 @@
 
 namespace prismtype {
 
+// Work that waits until the client has applied keys we forwarded. Toolkits
+// such as GTK queue forwarded keys but apply commits at once, so a commit sent
+// with them lands before the BackSpaces that should precede it.
+struct AfterKeys {
+    std::function<void()> run;
+    std::unique_ptr<fcitx::EventSourceTime> timer;
+    // A surrounding report shows the keys applied once its cursor is at most
+    // `cursor` (or, when only text after the cursor goes, its length at most
+    // `length`).
+    bool known = false;
+    bool byCursor = true;
+    size_t cursor = 0;
+    size_t length = 0;
+};
+
 class State : public fcitx::InputContextProperty {
 public:
     State() : session(prism_session_new()) {}
@@ -40,6 +56,28 @@ public:
     std::string lastText;
     unsigned int lastCursor = 0;
     bool reported = false;
+    // When the last key was pressed, in microseconds on CLOCK_MONOTONIC.
+    uint64_t lastKey = 0;
+    // Capability flags last written to the debug log.
+    uint64_t loggedCaps = 0;
+    AfterKeys after;
+    // A space was typed; learn the word pair before it once the client reports it.
+    bool learnPending = false;
+    // Text before the cursor when a pair was last learned, so a late report
+    // of the same text doesn't count it twice.
+    std::string lastLearned;
+    // Converts the current word when typing pauses.
+    std::unique_ptr<fcitx::EventSourceTime> pauseTimer;
+};
+
+// Next-word suggestions shown after a space and a pause.
+struct Suggestions {
+    fcitx::TrackableObjectReference<fcitx::InputContext> ic;
+    std::vector<std::string> words;
+    // The text before the cursor they follow.
+    std::string before;
+    fcitx::KeyList accept;
+    std::string acceptName;
 };
 
 struct PendingAi {
@@ -67,8 +105,8 @@ public:
     const char *typeName() const override { return "PrismTypeConfig"; }
 
     fcitx::Option<bool> enabled{this, "Enabled", "Enable Prism Type", true};
-    fcitx::Option<bool> conversion{this, "Conversion", "Auto-conversion", true};
-    fcitx::Option<bool> assistant{this, "Assistant", "Writing assistant", true};
+    fcitx::Option<bool> conversion{this, "Conversion", "Auto-conversion", false};
+    fcitx::Option<bool> assistant{this, "Assistant", "Writing assistant", false};
     fcitx::ExternalOption settings;
 };
 
@@ -104,10 +142,22 @@ private:
     // The PRISM_* language of the active input method, or kInactive.
     int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
-    void apply(fcitx::InputContext *ic, State *state, const PrismAction &action);
+    // Returns true when it holds back `passed`, the key that caused the
+    // action, to send it after the action's text.
+    bool apply(fcitx::InputContext *ic, State *state, const PrismAction &action,
+               const fcitx::Key *passed = nullptr);
+    // Sends a key through the input method again, or to the client if no
+    // input method takes it.
+    void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
-    void deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
-    void deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
+    // Both return true when they forwarded keys.
+    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
+    bool deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
+    // Runs `work` once the client has applied the keys just forwarded to
+    // delete `before` chars before the cursor and `after` chars after it.
+    void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
+                   std::function<void()> work);
+    void flushAfterKeys(State *state, const char *why);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     std::string preeditText(fcitx::InputContext *ic) const;
@@ -127,6 +177,13 @@ private:
     void debugLog(const std::string &message);
     void copyToClipboard(const std::string &text);
     void loadHotkeys();
+    void scheduleSuggestions(fcitx::InputContext *ic, State *state);
+    void showSuggestions(fcitx::InputContext *ic, const std::string &before);
+    void hideSuggestions();
+    bool handleSuggestionKey(fcitx::KeyEvent &event);
+    void insertSuggestion(fcitx::InputContext *ic, size_t index);
+    void learnPair(fcitx::InputContext *ic, State *state);
+    void schedulePause(fcitx::InputContext *ic, State *state);
 
     fcitx::AddonInstance *clipboard();
 
@@ -145,6 +202,8 @@ private:
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;
+    Suggestions suggest_;
+    std::unique_ptr<fcitx::EventSourceTime> suggestTimer_;
     mutable std::unique_ptr<PrismTypeConfig> config_;
     // Input method names by PRISM_* language.
     std::string ims_[3];

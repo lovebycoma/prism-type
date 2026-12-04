@@ -2,25 +2,80 @@
 # Installs Prism Type for the current user only, or removes it again.
 # Nothing outside your home directory is touched, and no fcitx5 or system
 # setting is changed. Every installed file is listed in a manifest so
-# `./install.sh uninstall` removes exactly what was added.
+# uninstalling removes exactly what was added.
+#
+# Run it from a checkout, or straight from the internet:
+#   curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+# Then it fetches the source with git into ~/.cache/prism-type/src, and later
+# runs update it.
 set -eu
 
+REPO="${PRISM_REPO:-https://github.com/lovebycoma/prism-type.git}"
+BRANCH="${PRISM_BRANCH:-main}"
 PREFIX="${PREFIX:-$HOME/.local}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/prism-type"
 LIBDIR="$PREFIX/lib/prism-type"
 MANIFEST="$LIBDIR/install-manifest"
-cd "$(dirname "$0")"
 
 usage() {
     cat <<USAGE
-Usage: ./install.sh [install|uninstall] [--purge]
+Usage: install.sh [install|uninstall] [--purge]
 
-  install     Build and install into $PREFIX (default)
+  install     Build and install into $PREFIX (default); also updates
   uninstall   Remove every installed file
   --purge     With uninstall: also delete settings, learned words, and models
 
-Set PREFIX to install elsewhere, e.g. PREFIX=~/apps ./install.sh
+From the internet, pass arguments after -s --:
+  curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh -s -- uninstall
+
+Set PREFIX to install elsewhere, e.g. PREFIX=~/apps sh install.sh
 USAGE
+}
+
+# The command that installs what building needs, for this distribution.
+deps_command() {
+    ids=""
+    if [ -r /etc/os-release ]; then
+        ids=$(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}")
+    fi
+    case " $ids " in
+        *" arch "*|*" artix "*)
+            echo "sudo pacman -S --needed git rust cmake fcitx5" ;;
+        *" fedora "*|*" rhel "*)
+            echo "sudo dnf install git cargo rust cmake gcc-c++ make fcitx5-devel" ;;
+        *" debian "*|*" ubuntu "*)
+            echo "sudo apt install git build-essential cmake libfcitx5core-dev fcitx5-modules-dev, and Rust 1.88 or newer from https://rustup.rs" ;;
+        *)
+            echo "install git, Rust 1.88 or newer, cmake, a C++ compiler, and fcitx5's development files" ;;
+    esac
+}
+
+need() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        echo "$1 is missing. To build Prism Type: $(deps_command)" >&2
+        exit 1
+    fi
+}
+
+# Uses the checkout this script is in, or fetches the source.
+enter_source() {
+    here=$(dirname "$0")
+    if [ -f "$here/Cargo.toml" ] && [ -d "$here/crates/prism-core" ]; then
+        cd "$here"
+        return
+    fi
+    need git
+    if [ -d "$CACHE/src/.git" ]; then
+        echo "Updating the source in $CACHE/src"
+        git -C "$CACHE/src" fetch --depth 1 origin "$BRANCH"
+        git -C "$CACHE/src" reset --hard --quiet FETCH_HEAD
+    else
+        echo "Fetching the source into $CACHE/src"
+        mkdir -p "$CACHE"
+        git clone --depth 1 --branch "$BRANCH" "$REPO" "$CACHE/src"
+    fi
+    cd "$CACHE/src"
 }
 
 put() { # put MODE SOURCE DEST
@@ -29,14 +84,22 @@ put() { # put MODE SOURCE DEST
 }
 
 do_install() {
-    command -v cargo >/dev/null || { echo "cargo is required (pacman -S rust)"; exit 1; }
-    command -v cmake >/dev/null || { echo "cmake is required (pacman -S cmake)"; exit 1; }
+    enter_source
+    need cargo
+    need cmake
+    need c++
+    export CARGO_TARGET_DIR="$PWD/target"
     cargo build --release --locked -p prism-type -p prism-gui -p prism-fcitx
     cmake -S fcitx5 -B build/fcitx5 -DCMAKE_BUILD_TYPE=Release \
         -DPRISM_ADDON_DIR="$LIBDIR" \
-        -DPRISM_ADDON_CONF_DIR="$DATA_HOME/fcitx5/addon" >/dev/null
+        -DPRISM_ADDON_CONF_DIR="$DATA_HOME/fcitx5/addon" >/dev/null \
+        || { echo "cmake failed. To build Prism Type: $(deps_command)" >&2; exit 1; }
     cmake --build build/fcitx5
 
+    # A running daemon exits when its program is replaced; stop it anyway.
+    if [ -x "$PREFIX/bin/prism-type" ]; then
+        "$PREFIX/bin/prism-type" stop >/dev/null 2>&1 || true
+    fi
     mkdir -p "$LIBDIR"
     : > "$MANIFEST.new"
     put 755 target/release/prism-type "$PREFIX/bin/prism-type"
@@ -70,29 +133,35 @@ do_uninstall() {
     else
         echo "No install found in $PREFIX."
     fi
+    # The fetched source and build files.
+    [ -e "$CACHE" ] && rm -rf "$CACHE" && echo "removed $CACHE"
     if [ "$purge" = 1 ]; then
         for dir in "${XDG_CONFIG_HOME:-$HOME/.config}/prism-type" "$DATA_HOME/prism-type" \
                    "${XDG_RUNTIME_DIR:-/nonexistent}/prism-type"; do
             [ -e "$dir" ] && rm -rf "$dir" && echo "removed $dir"
         done
     else
-        echo "Settings and models were kept. Remove them too with: ./install.sh uninstall --purge"
+        echo "Settings and models were kept. Remove them too with the uninstall --purge option."
     fi
     echo "Restart fcitx5 to unload the addon."
 }
 
-action=install
-purge=0
-for arg in "$@"; do
-    case "$arg" in
-        install|uninstall) action="$arg" ;;
-        --purge) purge=1 ;;
-        -h|--help) usage; exit 0 ;;
-        *) usage; exit 1 ;;
+# Everything runs from here, so a download cut short runs nothing.
+main() {
+    action=install
+    purge=0
+    for arg in "$@"; do
+        case "$arg" in
+            install|uninstall) action="$arg" ;;
+            --purge) purge=1 ;;
+            -h|--help) usage; exit 0 ;;
+            *) usage; exit 1 ;;
+        esac
+    done
+    case "$action" in
+        install) do_install ;;
+        uninstall) do_uninstall "$purge" ;;
     esac
-done
+}
 
-case "$action" in
-    install) do_install ;;
-    uninstall) do_uninstall "$purge" ;;
-esac
+main "$@"
