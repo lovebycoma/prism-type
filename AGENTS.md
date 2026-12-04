@@ -109,7 +109,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). Up to six such words in a row are held together
   (`Held::then`). If the next word clearly belongs to that other language, one
-  action fixes them all (`rm dork` → `그 애가`). One English word may sit
+  action fixes them all (`rm dork` → `그 애가`). Up to three English words may sit
   between held English and the Korean word that flips it (`Held::bridge`,
   `so github 에서` → `내 github 에서`); it flips too only when its Korean
   reading is a word and it is not common English (`vhs` → `폰`). A mid-word
@@ -213,6 +213,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
+- The `command` provider runs a signed-in CLI tool (`command::complete`,
+  default `claude -p {prompt}`) without a shell, in the runtime folder, with
+  structured output off; it is how personal subscriptions work without API
+  keys. It never becomes the default route: the default stays local.
 - Replies use structured output (`ChatRequest::structured`): JSON schema on
   OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
   schema on Gemini. `task::partial_result` streams the decoded `result`.

@@ -176,7 +176,10 @@ const GROUP: f32 = 18.0;
 const TITLE: f32 = 22.0;
 // Spacing: around the page, between sections, and inside cards and rows.
 const SECTION_GAP: f32 = 24.0;
-const ROW_PAD: f32 = 10.0;
+// The same on all four sides of a card; rows add space only around the
+// line between them.
+const CARD_PAD: i8 = 18;
+const ROW_PAD: f32 = 12.0;
 
 thread_local! {
     /// Rows drawn so far in the card being built, so rows after the first
@@ -227,7 +230,7 @@ pub fn card<R>(ui: &mut egui::Ui, title: Option<&str>, add: impl FnOnce(&mut egu
         .fill(card_fill(dark))
         .stroke(Stroke::new(1.0, card_stroke(dark)))
         .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(20, 8))
+        .inner_margin(Margin::same(CARD_PAD))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -239,9 +242,8 @@ pub fn card<R>(ui: &mut egui::Ui, title: Option<&str>, add: impl FnOnce(&mut egu
 
 /// A muted note inside a card, such as what a section is for.
 pub fn note(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(4.0);
     ui.label(RichText::new(text).weak().size(SMALL));
-    ui.add_space(4.0);
+    ui.add_space(6.0);
 }
 
 /// Below this width, rows and split views stack vertically.
@@ -275,16 +277,17 @@ pub fn row<R>(
         n
     });
     if index.is_some_and(|n| n > 0) {
+        ui.add_space(ROW_PAD);
         line(ui);
+        ui.add_space(ROW_PAD);
     }
-    ui.add_space(ROW_PAD);
     let text = |ui: &mut egui::Ui| {
         ui.label(RichText::new(label).size(BODY));
         if let Some(d) = description {
             ui.label(RichText::new(d).weak().size(SMALL));
         }
     };
-    let out = if is_narrow(ui) {
+    if is_narrow(ui) {
         ui.vertical(|ui| {
             text(ui);
             ui.add_space(4.0);
@@ -301,9 +304,7 @@ pub fn row<R>(
                 .inner
         })
         .inner
-    };
-    ui.add_space(ROW_PAD);
-    out
+    }
 }
 
 /// A thin line across a card or page.

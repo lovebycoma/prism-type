@@ -696,18 +696,6 @@ impl Settings {
                     ui.radio_value(&mut a.popup, Popup::Panel, t("Next to the cursor"));
                 },
             );
-            row(
-                ui,
-                t("Your language"),
-                Some(&tf(
-                    "For explanations and translations. Now {}",
-                    &a.your_language(),
-                )),
-                |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut a.language).desired_width(110.0))
-                        .on_hover_text(t("A name or code such as ko, ja, en, or auto"));
-                },
-            );
         });
 
         let presets = &mut p.presets;
@@ -773,7 +761,7 @@ impl Settings {
                             self.selected_preset = self.selected_preset.saturating_sub(1);
                         }
                     });
-                    if ui.small_button(t("Restore defaults")).clicked() {
+                    if ui.button(t("Restore defaults")).clicked() {
                         *presets = prism_config::default_presets();
                         self.selected_preset = 0;
                     }
@@ -842,7 +830,7 @@ impl Settings {
                     .desired_rows(3),
             );
             if a.system_prompt != Assistant::default().system_prompt
-                && ui.small_button(t("Restore default")).clicked()
+                && ui.button(t("Restore default")).clicked()
             {
                 a.system_prompt = Assistant::default().system_prompt;
             }
@@ -956,6 +944,29 @@ impl Settings {
         });
 
         let snapshot = self.synced().unwrap_or_else(|_| self.config.clone());
+        let command = &mut self.config.providers.command;
+        card(ui, Some(t("CLI tool")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "Use an AI tool you're signed in to, such as Claude Code with a Claude subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
+                ),
+            );
+            row(ui, t("Command"), None, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut command.template)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(300.0),
+                );
+            });
+            row(ui, t("Start from"), None, |ui| {
+                for (label, template) in prism_ai::command::TEMPLATES.iter().rev() {
+                    if ui.button(*label).clicked() {
+                        command.template = template.to_string();
+                    }
+                }
+            });
+        });
         card(ui, Some(t("Cloud providers")), |ui| {
             theme::note(
                 ui,
@@ -1567,42 +1578,53 @@ impl Settings {
                 .into_iter()
                 .map(|(w, l, n)| (w.to_string(), l, n))
                 .collect();
-            let known = words.iter().filter(|(_, _, n)| *n >= after).count();
             let mut forget = None;
             let mut forget_all = false;
-            egui::CollapsingHeader::new(tf("Known words ({})", &known.to_string()))
-                .id_salt("typed-words")
-                .show(ui, |ui| {
-                    if words.is_empty() {
-                        ui.label(RichText::new(t("Nothing learned yet.")).weak());
-                    }
-                    for (word, lang, count) in &words {
-                        ui.horizontal_wrapped(|ui| {
-                            let text = RichText::new(word.as_str());
-                            ui.label(if *count >= after {
-                                text.strong()
-                            } else {
-                                text.weak()
+            // Known words act like dictionary words; the others are still
+            // being counted.
+            let (known, learning): (Vec<_>, Vec<_>) =
+                words.iter().partition(|(_, _, n)| *n >= after);
+            for (title, list, salt) in [
+                (
+                    tf("Known words ({})", &known.len().to_string()),
+                    &known,
+                    "typed-known",
+                ),
+                (
+                    tf("Learning ({})", &learning.len().to_string()),
+                    &learning,
+                    "typed-learning",
+                ),
+            ] {
+                egui::CollapsingHeader::new(title)
+                    .id_salt(salt)
+                    .show(ui, |ui| {
+                        if list.is_empty() {
+                            ui.label(RichText::new(t("None yet.")).weak());
+                        }
+                        for (word, lang, count) in list.iter() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(word.as_str());
+                                let uses = if *count >= TypedWords::ADDED {
+                                    t("added").to_string()
+                                } else {
+                                    format!("×{count}")
+                                };
+                                ui.label(
+                                    RichText::new(format!("{} {uses}", lang_label(*lang)))
+                                        .weak()
+                                        .small(),
+                                );
+                                if ui.small_button(t("Remove")).clicked() {
+                                    forget = Some(word.clone());
+                                }
                             });
-                            let uses = if *count >= TypedWords::ADDED {
-                                t("added").to_string()
-                            } else {
-                                format!("×{count}")
-                            };
-                            ui.label(
-                                RichText::new(format!("{} {uses}", lang_label(*lang)))
-                                    .weak()
-                                    .small(),
-                            );
-                            if ui.small_button(t("Remove")).clicked() {
-                                forget = Some(word.clone());
-                            }
-                        });
-                    }
-                    if !words.is_empty() && ui.button(t("Forget all")).clicked() {
-                        forget_all = true;
-                    }
-                });
+                        }
+                    });
+            }
+            if !words.is_empty() && ui.button(t("Forget all")).clicked() {
+                forget_all = true;
+            }
             if forget.is_some() || forget_all {
                 match forget {
                     Some(word) => typed.remove(&word),
@@ -1965,7 +1987,8 @@ fn route_picker(
                     ui.selectable_value(&mut provider, p.to_string(), label);
                 }
             });
-        if provider.is_empty() {
+        // A command-line tool has no model to pick here; its command does.
+        if provider.is_empty() || provider == "command" {
             model.clear();
             return;
         }

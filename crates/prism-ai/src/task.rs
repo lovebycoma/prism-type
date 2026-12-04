@@ -288,6 +288,19 @@ pub fn cloud_provider(config: &Config, name: &str) -> Result<Provider> {
     })
 }
 
+/// The provider name a request goes to.
+fn route_name(config: &Config, req: &TaskRequest) -> String {
+    let route = req
+        .route
+        .clone()
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| {
+            let profile = config.profile_named(req.profile.as_deref());
+            profile.route_for(profile.preset(&req.preset))
+        });
+    split_route(&route).0
+}
+
 /// Resolves a request's route. `local_url` starts or reuses the local server
 /// for a model id and returns its base URL.
 pub fn provider_for(
@@ -348,6 +361,23 @@ pub fn run(
         return Err(format!("text is longer than {limit} characters"));
     }
     let started = Instant::now();
+    if route_name(config, req) == "command" {
+        // A command-line tool can't be held to a JSON shape.
+        let mut plain = config.clone();
+        for p in &mut plain.profiles {
+            p.assistant.structured_output = false;
+        }
+        let (prompt, output) = build_prompt(&plain, req)?;
+        let template = &config.providers.command.template;
+        let text = crate::command::complete(template, &prompt, on_delta)?;
+        let program = crate::command::split(template)?.remove(0);
+        return Ok(RunResult {
+            text: clean_output(output, &req.text, &text),
+            provider: "command".into(),
+            model: program,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
     let (prompt, output) = build_prompt(config, req)?;
     let (name, provider) = provider_for(config, req, local_url)?;
     let raw = if prompt.structured {
@@ -444,6 +474,27 @@ mod tests {
         };
         let (chat, _) = build_prompt(&config, &req).unwrap();
         assert!(chat.user.contains("into Korean"), "{}", chat.user);
+    }
+
+    #[test]
+    fn runs_a_command_line_tool() {
+        let mut config = Config::default();
+        config.providers.command.template = "printf %s fixed".into();
+        let req = TaskRequest {
+            preset: "grammar".into(),
+            text: "teh".into(),
+            route: Some("command".into()),
+            ..Default::default()
+        };
+        let result = run(&config, &req, &mut |_| Err("no local".into()), &mut |_| {
+            true
+        })
+        .unwrap();
+        assert_eq!(result.text, "fixed");
+        assert_eq!(
+            (result.provider.as_str(), result.model.as_str()),
+            ("command", "printf")
+        );
     }
 
     #[test]

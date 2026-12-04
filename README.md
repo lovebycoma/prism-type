@@ -72,6 +72,8 @@ prism-type model pull https://example.com/model.gguf
 
 You can also paste the link in Settings → AI. For external AI, OpenAI-, Claude-, and Gemini-compatible APIs work, and changing the base URL lets you use places like Mistral or OpenRouter.
 
+No API key? Use a CLI tool you're signed in to: set its command under "CLI tool" in Settings → AI and pick "CLI tool" as the model. The default is Claude Code (`claude -p {prompt}`), and any tool that prints its answer works, such as Codex or Gemini CLI. This is how a personal Claude, ChatGPT, or Google subscription answers presets.
+
 ## Usage
 
 Open the settings with `prism-type-gui`. Turn on a feature in your profile and its menu shows up.
