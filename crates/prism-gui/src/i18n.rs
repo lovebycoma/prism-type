@@ -154,13 +154,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Add"#, r#"추가"#),
     (r#"Local"#, r#"로컬"#),
-    (r#"OpenAI-compatible API"#, r#"OpenAI 호환 API"#),
-    (r#"Claude-compatible API"#, r#"Claude 호환 API"#),
-    (r#"Gemini-compatible API"#, r#"Gemini 호환 API"#),
-    (
-        r#"Each API works with any service that speaks it: change the base URL, for example to Mistral or OpenRouter for the OpenAI-compatible API."#,
-        r#"각 API는 같은 방식을 쓰는 서비스라면 어디든 쓸 수 있습니다. Base URL만 바꾸세요. 예: OpenAI 호환 API로 Mistral, OpenRouter 사용."#,
-    ),
     (
         r#"Learned from your typing and kept only in {}."#,
         r#"입력한 글에서 배우며 {}에만 저장됩니다."#,
@@ -391,14 +384,7 @@ const KO: &[(&str, &str)] = &[
     (r#"Threads (0 = automatic)"#, r#"스레드 (0 = 자동)"#),
     (r#"Unload after idle (minutes)"#, r#"쉬면 내리기 (분)"#),
     (r#"Extra arguments"#, r#"추가 인자"#),
-    (r#"API key"#, r#"API 키"#),
-    (r#"or set ${}"#, r#"또는 ${} 설정"#),
-    (r#"Base URL"#, r#"기본 URL"#),
     (r#"None"#, r#"없음"#),
-    (r#"Fetch the list first."#, r#"먼저 목록을 받아 오세요."#),
-    (r#"Fetch models"#, r#"모델 목록 받기"#),
-    (r#"Enter an API key first"#, r#"먼저 API 키를 넣으세요"#),
-    (r#"Extra request JSON"#, r#"요청에 더할 JSON"#),
     (r#"Generation"#, r#"생성"#),
     (r#"Strict reply format"#, r#"엄격한 응답 형식"#),
     (

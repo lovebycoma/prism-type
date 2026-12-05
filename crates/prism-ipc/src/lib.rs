@@ -18,11 +18,6 @@ pub type Result<T> = std::result::Result<T, String>;
 pub enum Request {
     Run(TaskRequest),
     Status,
-    /// Lists the model ids the API behind a model (by name, or a provider
-    /// id) offers.
-    Models {
-        provider: String,
-    },
     /// Stops the local model server to free memory.
     Unload,
     Shutdown,
@@ -35,7 +30,6 @@ pub enum Event {
     Done(RunResult),
     Error { message: String },
     Status(Status),
-    Models { ids: Vec<String> },
     Ok,
 }
 
