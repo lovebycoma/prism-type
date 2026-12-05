@@ -39,6 +39,6 @@ python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dic
 `dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
 hand for brand names, technical terms, and slang (밈) the other lists lack;
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
-after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
+after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 
 See `LICENSE` in this directory for the data licenses.

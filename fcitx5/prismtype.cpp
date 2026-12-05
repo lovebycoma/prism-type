@@ -114,6 +114,54 @@ bool isAscii(const std::string &text) {
                        [](char c) { return static_cast<unsigned char>(c) < 0x80; });
 }
 
+// Keys that move the cursor out of the word being typed.
+bool isMovementKey(const Key &key) {
+    switch (key.sym()) {
+    case FcitxKey_Home:
+    case FcitxKey_End:
+    case FcitxKey_Left:
+    case FcitxKey_Right:
+    case FcitxKey_Up:
+    case FcitxKey_Down:
+    case FcitxKey_Page_Up:
+    case FcitxKey_Page_Down:
+    case FcitxKey_Tab:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Keys that select text: Shift with a movement key, or Ctrl+A.
+bool isSelectionKey(const Key &key) {
+    const auto states = key.states();
+    if (states.test(KeyState::Ctrl) && (key.sym() == FcitxKey_a || key.sym() == FcitxKey_A)) {
+        return true;
+    }
+    if (!states.test(KeyState::Shift)) {
+        return false;
+    }
+    switch (key.sym()) {
+    case FcitxKey_Home:
+    case FcitxKey_End:
+    case FcitxKey_Left:
+    case FcitxKey_Right:
+    case FcitxKey_Up:
+    case FcitxKey_Down:
+    case FcitxKey_Page_Up:
+    case FcitxKey_Page_Down:
+    case FcitxKey_KP_Home:
+    case FcitxKey_KP_End:
+    case FcitxKey_KP_Left:
+    case FcitxKey_KP_Right:
+    case FcitxKey_KP_Up:
+    case FcitxKey_KP_Down:
+        return true;
+    default:
+        return false;
+    }
+}
+
 std::optional<LineSpan> currentLine(InputContext *ic) {
     const auto &surrounding = ic->surroundingText();
     if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid()) {
@@ -265,7 +313,7 @@ PrismType::PrismType(Instance *instance)
                 const auto end = utf8::nextNChar(text.begin(), cursor);
                 const auto start = utf8::nextNChar(text.begin(), cursor - std::min<size_t>(cursor, 16));
                 debugLog("surrounding cursor=" + std::to_string(surrounding.cursor()) +
-                         " length=" + std::to_string(utf8::length(text)) + " before=\"" +
+                         " anchor=" + std::to_string(surrounding.anchor()) + " length=" + std::to_string(utf8::length(text)) + " before=\"" +
                          std::string(start, end) + "\"");
             }
             state->lastText = surrounding.text();
@@ -538,6 +586,7 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
+    state->selecting = isSelectionKey(key);
     const int mode = modeOf(ic);
     if (mode == kInactive) {
         debugLog("inactive: program=\"" + ic->program() + "\" im=" +
@@ -574,13 +623,26 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     if (key.sym() == FcitxKey_BackSpace) {
-        prism_session_backspace(state->session, lang, preeditText(ic).empty());
+        prism_session_backspace(engine_, state->session, lang, preeditText(ic).empty());
         return;
     }
     const uint32_t physical = physicalChar(event.rawKey(), key);
     if (physical == 0) {
         debugLog("reset: key " + key.toString() + " code=" + std::to_string(event.rawKey().code()));
+        // Leaving a word with a movement key ends it like Space would, which
+        // matters for words inserted into a sentence (世界の|から|Kitchen).
+        bool held = false;
+        PrismAction action{};
+        if (isMovementKey(key) && prism_session_typing(state->session) &&
+            prism_session_pause(engine_, state->session, lang, &action)) {
+            action.pass_key = true;
+            const Key raw = event.rawKey();
+            held = apply(ic, state, action, &raw);
+        }
         prism_session_reset(state->session);
+        if (held) {
+            event.filterAndAccept();
+        }
         return;
     }
     if (!prism_session_typing(state->session)) {
@@ -592,6 +654,30 @@ void PrismType::onKey(KeyEvent &event) {
     prism_session_key(engine_, state->session, physical, lang, &action);
     schedulePause(ic, state);
     if (action.kind == PRISM_NONE) {
+        // Punctuation follows the text right before it: 。 after Japanese,
+        // a plain dot after Korean or English in a romaji engine.
+        const uint32_t typedChar = Key::keySymToUnicode(key.sym());
+        if (typedChar != 0 && preeditText(ic).empty() &&
+            !key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super})) {
+            if (const auto before = textBeforeCursor(ic)) {
+                if (const uint32_t fit = prism_fitting_punctuation(engine_, before->c_str(),
+                                                                    typedChar, lang)) {
+                    commit(ic, state, utf8::UCS4ToUTF8(fit));
+                    event.filterAndAccept();
+                    return;
+                }
+            }
+        }
+        // A romaji engine types 　 for Space with nothing to convert; in
+        // Korean or English text a plain space fits (彼女 라고).
+        if (lang == PRISM_KANA && key.sym() == FcitxKey_space &&
+            !key.states().test(KeyState::Shift) && preeditText(ic).empty()) {
+            if (const auto before = textBeforeCursor(ic);
+                before && prism_half_width_space(before->c_str())) {
+                commit(ic, state, " ");
+                event.filterAndAccept();
+            }
+        }
         return;
     }
     const Key raw = event.rawKey();
@@ -750,6 +836,25 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
                       const Key *passed) {
     flushAfterKeys(state, "next action");
     const std::string text = action.text ? action.text : "";
+    // Text spanning several words is replaced only when the field doesn't
+    // show something else; a wrong count would delete the text before it.
+    if (action.strict && action.expect) {
+        const auto &surrounding = ic->surroundingText();
+        const bool known = ic->capabilityFlags().test(CapabilityFlag::SurroundingText) &&
+                           surrounding.isValid() && surrounding.cursor() == surrounding.anchor();
+        bool consistent = false;
+        if (known) {
+            const auto &all = surrounding.text();
+            const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(all));
+            const std::string before(all.begin(), utf8::nextNChar(all.begin(), cursor));
+            consistent = prism_expect_consistent(before.c_str(), action.expect);
+        }
+        if (!consistent) {
+            debugLog(std::string("left as typed: the field doesn't show \"") + action.expect + "\"");
+            prism_session_reset(state->session);
+            return false;
+        }
+    }
     const int mode = modeOf(ic);
     const uint32_t current = mode == kInactive ? PRISM_LATIN : static_cast<uint32_t>(mode);
     int remove = action.delete_chars;
@@ -757,9 +862,18 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     switching_ = true;
     // Drop the preedit instead of letting the switch commit it. Deleting a
     // commit made in the same batch fails on Wayland, where text-input-v3
-    // applies deletions before commits.
-    if (!preeditText(ic).empty()) {
+    // applies deletions before commits. A romaji engine's preedit may also
+    // hold earlier Japanese not yet confirmed, which is committed, not lost.
+    if (const std::string preedit = preeditText(ic); !preedit.empty()) {
+        const std::string kept =
+            current == PRISM_KANA
+                ? prism_session_preedit_kept(engine_, state->session, preedit.c_str())
+                : "";
         ic->reset();
+        if (!kept.empty()) {
+            debugLog("kept the preedit before the word: \"" + kept + "\"");
+            commit(ic, state, kept);
+        }
     }
     if (action.lang != current) {
         switchTo(ic, action.lang);
@@ -772,7 +886,11 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     prism_session_applied(engine_, state->session);
     switching_ = false;
     auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,
-                 onScreen = action.on_screen_after]() {
+                 onScreen = action.on_screen_after,
+                 prefix = std::string(action.prefix ? action.prefix : "")]() {
+        if (!prefix.empty()) {
+            commit(ic, state, prefix);
+        }
         if (kind == PRISM_COMMIT && !text.empty()) {
             commit(ic, state, text);
         }
@@ -802,13 +920,27 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
 PendingAi PrismType::capture(InputContext *ic) {
     PendingAi pending;
     pending.ic = ic->watch();
+    auto *state = ic->propertyFor(&factory_);
+    auto *cb = clipboard();
+    const std::string primary = cb ? cb->call<IClipboard::primary>(ic) : std::string();
     const auto &surrounding = ic->surroundingText();
     if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid()) {
         pending.cursor = surrounding.cursor();
         pending.anchor = surrounding.anchor();
+        const auto &text = surrounding.text();
+        const auto cursor = utf8::nextNChar(
+            text.begin(), std::min<size_t>(surrounding.cursor(), utf8::length(text)));
         if (surrounding.cursor() != surrounding.anchor()) {
             pending.source = "selection";
             pending.original = surrounding.selectedText();
+        } else if (state->selecting ||
+                   prism_hidden_selection(std::string(text.begin(), cursor).c_str(),
+                                          std::string(cursor, text.end()).c_str(),
+                                          primary.c_str())) {
+            // Some clients (Zen) don't report their selection. Deleting the
+            // line with keys would delete the selection and then the text
+            // after it, so the selection (primary) is replaced instead.
+            debugLog("ai: the client may have an unreported selection");
         } else if (auto line = currentLine(ic); line && !line->text.empty()) {
             // Without a selection, work on the line around the cursor. Clients
             // such as Chromium report only part of a long field.
@@ -816,13 +948,9 @@ PendingAi PrismType::capture(InputContext *ic) {
             pending.original = line->text;
         }
     }
-    if (pending.original.empty()) {
-        if (auto *cb = clipboard()) {
-            pending.original = cb->call<IClipboard::primary>(ic);
-            if (!pending.original.empty()) {
-                pending.source = "primary";
-            }
-        }
+    if (pending.original.empty() && !primary.empty()) {
+        pending.original = primary;
+        pending.source = "primary";
     }
     if (pending.source.empty()) {
         pending.source = "none";
@@ -1111,7 +1239,7 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
 }
 
 void PrismType::schedulePause(InputContext *ic, State *state) {
-    const uint32_t ms = prism_engine_pause_ms(engine_);
+    const uint32_t ms = prism_engine_pause_ms(engine_, state->session);
     if (ms == 0 || !prism_session_typing(state->session)) {
         return;
     }

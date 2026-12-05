@@ -29,6 +29,11 @@ typedef struct {
     const char *text;
     /* The text the deletion removes, or "" when unknown. */
     const char *expect;
+    /* Apply only when the client's report doesn't contradict `expect`
+       (prism_expect_consistent): the text spans several words. */
+    bool strict;
+    /* UTF-8 text committed as is before `text`, or "". */
+    const char *prefix;
 } PrismAction;
 
 PrismEngine *prism_engine_new(void);
@@ -79,12 +84,33 @@ void prism_engine_log(PrismEngine *engine, const char *message);
    conversion off. Call after prism_engine_active. */
 void prism_session_set_field(PrismEngine *engine, PrismSession *session, uint64_t caps);
 void prism_session_mode_switched(PrismSession *session);
+/* Whether Space in a romaji engine with nothing to convert should type a
+   plain space instead of the engine's ideographic one, because the text
+   before the cursor is mostly Korean or English. */
+bool prism_half_width_space(const char *before);
+/* The part of a romaji engine's preedit to commit before switching away:
+   earlier Japanese not yet confirmed, without the current word. Valid until
+   the next call. */
+const char *prism_session_preedit_kept(PrismEngine *engine, PrismSession *session,
+                                       const char *preedit);
+/* The punctuation (a code point) to type instead of `typed` in `lang`, or 0:
+   Japanese punctuation right after Japanese, plain punctuation right after
+   Korean or English in a romaji engine. */
+uint32_t prism_fitting_punctuation(PrismEngine *engine, const char *before, uint32_t typed,
+                                   uint32_t lang);
+/* False when `before`, the text reported before the cursor, contradicts
+   `expect`; a report a few characters behind still counts. */
+bool prism_expect_consistent(const char *before, const char *expect);
+/* True when `primary`, the last selected text, sits right before or after the
+   cursor: a selection the client didn't report. */
+bool prism_hidden_selection(const char *before, const char *after, const char *primary);
 /* The text around the cursor, when a word starts. A session with no context of
    its own (after a click) takes the previous word's language from it, and
    leaves a word alone when typing next to letters already there. */
 void prism_session_context(PrismSession *session, const char *before, const char *after);
 void prism_session_committed(PrismSession *session, const char *text);
-void prism_session_backspace(PrismSession *session, uint32_t lang, bool preedit_empty);
+void prism_session_backspace(PrismEngine *engine, PrismSession *session, uint32_t lang,
+                             bool preedit_empty);
 uint32_t prism_session_on_screen(PrismSession *session);
 void prism_session_set_on_screen(PrismSession *session, uint32_t chars);
 /* `physical` is the key's US QWERTY character; '\n' is Return, '\t' is Tab. */
@@ -129,7 +155,7 @@ const char *prism_inline_run(PrismEngine *engine, uint32_t line, uint32_t run, u
 
 /* Milliseconds of typing pause after which the current word converts as if
    Space ended it, for the selected profile; 0 when off. */
-uint32_t prism_engine_pause_ms(PrismEngine *engine);
+uint32_t prism_engine_pause_ms(PrismEngine *engine, PrismSession *session);
 /* Converts the current word after a pause. Returns true with an action. */
 bool prism_session_pause(PrismEngine *engine, PrismSession *session, uint32_t lang,
                          PrismAction *out);

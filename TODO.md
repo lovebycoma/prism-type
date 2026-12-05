@@ -38,6 +38,24 @@ today; unchecked items are planned or open.
 - [x] Hand-kept phrases with letters or jamo (T야, L을가져가, ㄹㅇㅋㅋ), matched whole
 - [x] Phrases with digits or punctuation (몰?루, 10UBD, G-스팟): the whole token since the last space
 - [x] Words that leave romaji mid-word go back (nodejs), hyphenated English from Hangul mode (en-extra), endings after English (GOAT네)
+- [x] Held words wait across borrowed English nouns and commas, decided by common English or Korean (`내 github, gitlab 에서`), also for Korean typed in Hangul mode
+- [x] Hyphenated terms judged part by part (`K-팝`, `T-스팟`, `P-스팟` typed in Hangul mode)
+- [x] Jamo chat decided by English frequency, no list (ㅇㅇ, ㄱㅅ, ㅋㅋㅋ, ㅇㅋㅇㅋ stay; test, css convert); capitals on keys Shift doesn't change are English (AF, S26U)
+- [x] Stretched words (아녀ㅕㅕㅕ, 리로이ㅣㅣㅣ) and tokens with digits judged part by part (ㄴㄴ26임., ㄴㄴS26U)
+- [ ] `ssS26U dla` typed from Latin mode: nothing in it is clearly Korean
+- [x] Addresses and paths typed in Hangul mode turn into English at the space (`www.google.com`, `user@gmail.com`)
+- [x] Numbers and punctuation before a word stand apart (`100마리`, `#태그`, `@민수`)
+- [x] Held words flip as soon as the next word switches to Korean mid-word
+- [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
+- [x] Word lists load in the background when the input method group is known
+- [x] Space in mozc types a plain space in Korean or English text, 　 only in Japanese text
+- [x] Japanese with an English word in a romaji engine stays there (世界のKitchenから)
+- [x] English + Japanese particle (kitchenkara → kitchenから), also typed right after English
+- [x] Switching away from mozc keeps earlier unconfirmed Japanese instead of dropping it
+- [x] Japanese punctuation after Japanese, plain punctuation after Korean or English in mozc
+- [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
+- [ ] Clicking away right after typing an inserted word, before the pause
+- [ ] A particle after English in no list (`gitlab에서`, `vercel에서`) reads the whole word as Korean
 - [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
@@ -155,6 +173,7 @@ today; unchecked items are planned or open.
 - [x] Popup editor when an app gives no text to work on
 - [x] Strict reply format: structured output (`{"result": ...}`) on every provider, grammar-enforced on llama.cpp
 - [x] CLI for scripts and editors (`prism-type grammar < file`, `prism-type run PRESET`)
+- [x] Zen: a selection the client doesn't report is replaced, not the line (the next line was deleted)
 
 ### Models
 - [x] Local models by default: Gemma 4 E2B, E4B, 12B, 26B A4B, 31B in Q4_0/Q8_0 (BF16 for small ones)
@@ -185,6 +204,8 @@ today; unchecked items are planned or open.
 - [x] Debian 13+ and Ubuntu 24.04+ (`packaging/debian`, Rust from rustup; needs testing)
 - [x] fcitx5 addon
 - [x] English, Korean, and Japanese
+- [ ] Spanish
+- [ ] BSD (FreeBSD, OpenBSD)
 - [x] English and Korean READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
@@ -193,4 +214,5 @@ today; unchecked items are planned or open.
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)
+- [x] Debug log copy (with version and desktop) and clear buttons in Settings → About
 - [ ] CI (GitHub Actions) once the repository is public
