@@ -1512,14 +1512,39 @@ impl<'a> Detector<'a> {
             return None;
         }
         let len = keys.len();
-        (2..=len.saturating_sub(2)).rev().find(|&i| {
-            let (stem, tail) = keys.split_at(i);
-            let particle = self.layouts.korean.compose(tail);
-            ko_clean(&particle)
-                && PARTICLES.contains(&particle.text.as_str())
-                && (self.particle_stem_word(stem, ended)
-                    || self.en_compound(stem, &self.readings(stem)))
-        })
+        let particle_at = |i: usize| {
+            let particle = self.layouts.korean.compose(&keys[i..]);
+            ko_clean(&particle) && PARTICLES.contains(&particle.text.as_str())
+        };
+        // A stem that is a word or an acronym first (GUI + 에는), then one
+        // that only looks English by its case (GUIdp + 는 would be wrong).
+        (2..=len.saturating_sub(2))
+            .rev()
+            .find(|&i| particle_at(i) && self.solid_stem(&keys[..i], ended))
+            .or_else(|| {
+                (2..=len.saturating_sub(2)).rev().find(|&i| {
+                    let stem = &keys[..i];
+                    particle_at(i)
+                        && (self.particle_stem_word(stem, ended)
+                            || self.en_compound(stem, &self.readings(stem)))
+                })
+            })
+    }
+
+    /// True for a stem that is an English word common enough to take a
+    /// particle, or an acronym in capitals (GUI, API).
+    fn solid_stem(&self, stem: &str, ended: bool) -> bool {
+        let r = self.readings(stem);
+        if !r.latin.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        let max_rank = match r.latin.len() {
+            ..=3 if ended => SHORT_STEM_ENDED_RANK,
+            ..=3 => SHORT_STEM_RANK,
+            _ => 30_000,
+        };
+        self.en_rank(&r).is_some_and(|rank| rank < max_rank)
+            || r.latin.len() >= 2 && r.latin.chars().all(|c| c.is_ascii_uppercase())
     }
 
     /// True when the keys read as an English word that a Korean particle may follow.

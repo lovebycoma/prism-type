@@ -40,7 +40,7 @@ Prism Type은 fcitx5 환경에서 오프라인으로 동작하는 작성 도우�
 | 스니펫 | 자주 쓰는 글을 이름으로 저장해 두고 짧게 불러옵니다. | `;sig` + Space → 서명 |
 | 단어 추천 | 평소 쓰는 글에서 배워 다음 단어를 추천합니다. | `회의` 다음에 `시간` |
 
-자동 변환, 스니펫, 단어 추천은 컴퓨터 안에서만 동작합니다. AI 도우미도 로컬 모델로 쓸 수 있고, 원하는 경우에만 외부 AI를 연결합니다.
+자동 변환, 스니펫, 단어 추천은 컴퓨터 안에서만 동작합니다. AI 도우미도 로컬 모델로 쓸 수 있고, 원하는 경우에만 로그인해 둔 CLI 도구(Claude Code, Codex 등)를 연결합니다.
 
 ## 빠른 시작
 
@@ -90,7 +90,7 @@ i18n.inputMethod = {
 
 **옵션:** 모든 기능은 꺼진 채로 시작합니다. `prism-type-gui`로 설정을 열고, 프로필 페이지에서 AI 도우미, 언어별 자동 변환, 스니펫, 단어 추천 중 필요한 것을 켭니다.
 
-**(필요한 경우) AI 옵션:** 설정 → AI의 모델 목록에서 추가를 누르고 로컬, CLI 도구, API 중 하나를 고릅니다. 모델마다 이름을 붙여 두고 프리셋마다 다른 모델을 쓸 수도 있습니다. 기본 모델은 없습니다.
+**(필요한 경우) AI 옵션:** 설정 → AI의 모델 목록에서 추가를 누르고 로컬이나 CLI 도구를 고릅니다. 모델마다 이름을 붙여 두고 프리셋마다 다른 모델을 쓸 수도 있습니다. 기본 모델은 없습니다.
 
 로컬 모델은 llama.cpp를 설치하고 원하는 모델의 GGUF 파일을 다운받으면 됩니다.
 설정 → AI의 모델 파일에 링크를 넣어도 되고, 이미 가진 gguf 파일을 `~/.local/share/prism-type/models`에 넣어도 됩니다.
@@ -124,8 +124,17 @@ i18n.inputMethod = {
 | 모델 종류 | 특징 | 추가 방법 |
 | --- | --- | --- |
 | 로컬 | 인터넷 없이 컴퓨터 안에서 돌아갑니다. | 로컬을 고르고 받아 둔 gguf 파일을 선택합니다. |
-| CLI 도구 | Codex(ChatGPT), Claude Code, Antigravity(Google), Vibe(Mistral) 등을 Headless 모드로 씁니다. API 키 없이 개인 구독으로 쓸 수 있습니다. | CLI 도구를 고르고 명령을 넣습니다(기본값 `vibe -p {prompt}`). |
-| API | OpenAI, Anthropic, Google 호환 API를 씁니다. Base URL을 바꾸면 Mistral, OpenRouter 등도 쓸 수 있습니다. | 모델마다 키와 주소를 따로 넣습니다. |
+| CLI 도구 | 로그인해 둔 AI 도구를 Headless 모드로 씁니다. API 키 없이 개인 구독으로 쓸 수 있습니다. | CLI 도구를 고르고 명령을 넣습니다(기본값 `vibe -p {prompt}`). |
+
+CLI 도구 명령 예시입니다. `{prompt}` 자리에 프롬프트가 들어가고, 셸을 거치지 않고 실행합니다. 도구를 설치하고 한 번 로그인해 두면 됩니다.
+
+| 도구 | 명령 |
+| --- | --- |
+| Mistral Vibe | `vibe -p {prompt}` |
+| Claude Code | `claude -p {prompt}` |
+| Codex | `codex exec {prompt}` |
+| Antigravity CLI | `agy -p {prompt}` |
+| opencode | `opencode run {prompt}` |
 
 ### 단어 추천
 
@@ -221,7 +230,7 @@ Prism Type은 앱이 입력기에 알려 주는 커서 주변 글(surrounding te
 
 ## 개인정보
 
-자동 변환과 단어 추천은 컴퓨터 안에서만 처리됩니다. 외부 AI를 쓰도록 설정한 경우에만 해당 글이 그 서비스로 전송됩니다. 배운 단어는 `~/.local/share/prism-type`에 저장됩니다.
+자동 변환과 단어 추천은 컴퓨터 안에서만 처리됩니다. AI 도우미에 CLI 도구를 쓰도록 설정한 경우에만 해당 글이 그 도구를 거쳐 도구의 서비스로 전송됩니다. 배운 단어는 `~/.local/share/prism-type`에 저장됩니다.
 
 ## 제거
 

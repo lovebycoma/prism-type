@@ -101,6 +101,7 @@ today; unchecked items are planned or open.
 - [x] Learned words you add with a language; they win over the dictionaries but yield to clear context
 - [ ] Undo with Ctrl+Z before a click or Enter
 - [ ] Double-press 한/영 within 0.6 s to revert the previous word after more typing
+- [ ] Forget words still being learned (`typed.tsv`, under the use count) when they go unused for a while since their last use, so typos kept once don't pile up
 
 ### Control
 - [x] Pause/resume hotkey (Ctrl+Alt+W)
@@ -132,7 +133,7 @@ today; unchecked items are planned or open.
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
 - [x] Learned word pairs listed in settings, each removable
-- [x] CLI tool provider (Claude Code, Codex, Gemini CLI, or any command) for personal subscriptions without API keys
+- [x] CLI tool provider (Claude Code, Codex, Antigravity CLI, or any command) for personal subscriptions without API keys
 - [x] Your-language setting removed from settings; {{your_language}} follows the locale
 - [x] Learned-from-typing words shown as known and learning
 - [x] Translation as one preset per language (To English, To Korean) instead of a separate target setting
@@ -182,12 +183,11 @@ today; unchecked items are planned or open.
 - [x] Uncensored (abliterated) Gemma 4 models, listed with the rest
 - [x] Local models by GGUF link only (any https site), in settings and `prism-type model pull`; no built-in model list
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
-- [x] Bring your own provider per preset, by API: OpenAI-, Claude-, or Gemini-compatible, at any base URL
+- [x] Cloud API providers removed: CLI tools (Claude Code, Codex, Antigravity CLI, opencode, Vibe) cover them; older configs drop their API models
 - [x] Per-preset model and a default model
-- [x] Models managed like presets: a list of local files, CLI tools, and APIs, each with its own settings; old provider settings migrate
-- [x] No default cloud model: models come from the provider's list (non-chat models filtered out)
+- [x] Models managed like presets: a list of local files and CLI tools, each with its own settings; old provider settings migrate
 - [x] Streaming results
-- [x] Expert knobs: extra request JSON per model, llama.cpp arguments, context, GPU layers
+- [x] Expert knobs: llama.cpp arguments, context, GPU layers
 
 ### Experimental
 - [ ] Autocomplete: next-word suggestions with the local model, shown in the candidate window
