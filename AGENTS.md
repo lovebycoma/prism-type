@@ -12,9 +12,9 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    by name. Grammar, fluency, rewrite, translate, and explain are only
    default presets, not code paths. Models are a global list (`[[models]]`,
    `Model`), managed like presets: each is a local GGUF file the user
-   downloads by link, a CLI tool, or an OpenAI-, Claude-, or
-   Gemini-compatible API with its own key, base URL, and model id picked from
-   the service's list. There are no default models.
+   downloads by link, or a CLI tool the user is signed in to (Vibe, Claude
+   Code, Codex, Antigravity CLI, opencode) run in its headless mode. There are no
+   cloud API clients and no default models.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
@@ -30,7 +30,8 @@ language. Keep languages pluggable.
 ## Principles (do not break)
 
 - **Offline and private.** No telemetry, no network calls except model
-  downloads the user starts and cloud providers the user configures.
+  downloads the user starts. Cloud AI only runs through CLI tools the user
+  installs and signs in to.
 - **Never touch system settings.** Don't edit fcitx5 profiles, environment
   variables, systemd/OpenRC/dinit services, or autostart entries. fcitx5-hangul's
   config may be *read* to detect the layout, never written. The daemon starts
@@ -52,7 +53,7 @@ language. Keep languages pluggable.
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
 crates/prism-config  Config schema (TOML), XDG paths, per-app rules
 crates/prism-diff    Word diff of a preset result and line layout for the panel
-crates/prism-ai      Prompts, providers by API (OpenAI-, Claude-, Gemini-compatible, llama.cpp), model catalog
+crates/prism-ai      Prompts, the local llama.cpp client, CLI tools, model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (egui)
@@ -301,8 +302,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `Control+G`) before matching.
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
   `conversion`, `assistant`, `snippets`, and its own `presets`). Only the master switch, UI
-  language, default `profile`, `idle_exit_minutes`, `providers` (API keys,
-  local models), and `[[apps]]` are global. App rules (regular expressions over
+  language, default `profile`, `idle_exit_minutes`, `models`, `providers`
+  (the llama.cpp server), and `[[apps]]` are global. App rules (regular expressions over
   the program name) pick a profile or `off`. `prism_engine_select(program)`
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
@@ -312,15 +313,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
   Older configs' `[providers.*]` sections and `provider[:model]` routes move
   into `models` when parsed (`move_providers_to_models`); `providers.local`
-  stays for the llama.cpp server settings. Renaming or removing a model in
-  settings updates the presets that use it.
+  stays for the llama.cpp server settings. Cloud API models of older configs
+  read as `ModelKind::Removed` and are dropped, and presets using them fall
+  back to the default model. Renaming or removing a model in settings updates
+  the presets that use it.
 - A `command` model runs a signed-in CLI tool (`command::complete`,
   default `vibe -p {prompt}`) without a shell, in the runtime folder, with
   structured output off; it is how personal subscriptions work without API
   keys.
-- Replies use structured output (`ChatRequest::structured`): JSON schema on
-  OpenAI-compatible APIs and llama.cpp, a forced tool on Anthropic, a response
-  schema on Gemini. `task::partial_result` streams the decoded `result`.
+- Local replies use structured output (`ChatRequest::structured`): a JSON
+  schema llama.cpp turns into a grammar. `task::partial_result` streams the
+  decoded `result`.
 - `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{language}}`,
   `{{your_language}}`, `{{target_language}}`, `{{original}}` for "Explain
   changes"). Don't add task-specific code; add placeholders or preset fields.
@@ -340,7 +343,7 @@ make test                                   # unit tests + fcitx5 integration te
 The integration test (`fcitx5/test/integration.cpp`) runs a **private** fcitx5
 instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
 romaji engine registered as `mozc`. `prismtype-inline` also runs a mock
-provider (`fcitx5/test/mock_provider.py`, needs python3) and a private daemon
+CLI tool (`fcitx5/test/mock_tool.py`, needs python3) and a private daemon
 socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
@@ -389,8 +392,7 @@ regressions such as 소다 typed as `the`.
 - Every feature (`assistant`, `conversion`, `snippets`, `prediction`) defaults
   to off; tests turn on what they need.
 - Keep `TODO.md` current: check items off when done, add new ones as found.
-- Cloud providers get no default model, and neither do local ones: local
-  models are GGUF files downloaded by link (`download::Link`, https only)
+- There are no default models: local models are GGUF files downloaded by link (`download::Link`, https only)
   into the models folder; `catalog` lists them and resolves the configured
   model (a path, a file name, or an old catalog id).
 - User docs exist in English (`README.md`) and Korean (`README.ko.md`); update

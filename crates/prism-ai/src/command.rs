@@ -1,5 +1,5 @@
 //! Replies from a command-line AI tool the user is signed in to, such as
-//! Vibe, Claude Code, Codex, or Gemini CLI in their headless modes. This lets a
+//! Vibe, Claude Code, Codex, or Antigravity CLI in their headless modes. This lets a
 //! personal subscription answer presets without an API key, and works with
 //! any tool that prints its reply.
 //!

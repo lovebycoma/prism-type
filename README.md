@@ -40,7 +40,7 @@ Prism Type is a writing assistant for fcitx5 that works offline. Turn on only th
 | Snippets | Saves text you type often under a name and brings it back with a few keys. | `;sig` + Space → your signature |
 | Word suggestions | Learns from what you write and suggests the next word. | `meeting` → `notes` |
 
-Auto-conversion, snippets, and word suggestions run only on your computer. The AI assistant can use a local model too, and external AI is used only if you set it up.
+Auto-conversion, snippets, and word suggestions run only on your computer. The AI assistant can use a local model too, and a CLI tool you're signed in to (Claude Code, Codex, ...) only if you set one up.
 
 ## Quick start
 
@@ -90,7 +90,7 @@ i18n.inputMethod = {
 
 **Options:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: the AI assistant, auto-conversion per language, snippets, and word suggestions.
 
-**AI (if you want it):** In the model list under Settings → AI, press Add and pick a local model, a CLI tool, or an API. Models have names, and each preset can use a different one. There is no default model.
+**AI (if you want it):** In the model list under Settings → AI, press Add and pick a local model or a CLI tool. Models have names, and each preset can use a different one. There is no default model.
 
 For a local model, install llama.cpp and download the model's GGUF file. Paste the link under Model files in Settings → AI, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
@@ -123,8 +123,17 @@ Grammar, polish, rewrite, translate, and explain come as default presets. You ca
 | Model type | What it is | How to add |
 | --- | --- | --- |
 | Local | Runs on your computer with no internet. | Pick Local and choose a .gguf file you downloaded. |
-| CLI tool | Uses Codex (ChatGPT), Claude Code, Antigravity (Google), Vibe (Mistral), and similar tools in headless mode. Your personal subscription works, no API key needed. | Pick CLI tool and enter its command (by default `vibe -p {prompt}`). |
-| API | Uses OpenAI-, Anthropic-, and Google-compatible APIs. Change the base URL for Mistral, OpenRouter, and others. | Enter a key and URL for each model. |
+| CLI tool | Uses an AI tool you're signed in to, in its headless mode. Your personal subscription works, no API key needed. | Pick CLI tool and enter its command (by default `vibe -p {prompt}`). |
+
+Example commands for CLI tools. The prompt goes where `{prompt}` is, and the command runs without a shell. Install the tool and sign in once.
+
+| Tool | Command |
+| --- | --- |
+| Mistral Vibe | `vibe -p {prompt}` |
+| Claude Code | `claude -p {prompt}` |
+| Codex | `codex exec {prompt}` |
+| Antigravity CLI | `agy -p {prompt}` |
+| opencode | `opencode run {prompt}` |
 
 ### Word suggestions
 
@@ -220,7 +229,7 @@ The log holds the keys you typed and the text around them, so check it for priva
 
 ## Privacy
 
-Auto-conversion and word suggestions stay on your computer. Text only goes out when you set up an external AI, and then only to that service. Learned words are kept in `~/.local/share/prism-type`.
+Auto-conversion and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service. Learned words are kept in `~/.local/share/prism-type`.
 
 ## Uninstall
 
