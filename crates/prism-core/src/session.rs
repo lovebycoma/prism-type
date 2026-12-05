@@ -239,6 +239,12 @@ pub struct Action {
     pub on_screen_after: Option<usize>,
     /// The text the deletion removes. Wayland needs it to count bytes.
     pub expect: String,
+    /// Apply only when the field's report doesn't contradict `expect`: the
+    /// text spans several words, so a wrong count would delete other text.
+    pub strict: bool,
+    /// Text committed as is before `text` (Kitchen before から replayed into a
+    /// romaji engine).
+    pub prefix: String,
 }
 
 impl Action {
@@ -251,6 +257,8 @@ impl Action {
             pass_key: true,
             on_screen_after: None,
             expect: String::new(),
+            strict: false,
+            prefix: String::new(),
         }
     }
 }
@@ -290,12 +298,21 @@ struct Held {
     words: usize,
     /// English words after the held words that stay as typed while they wait
     /// (so github 에서 → 내 github 에서; sk Chat GPT 등을 → 나 Chat GPT 등을).
+    /// Only words that Korean sentences borrow wait; common English such as
+    /// `the` or `is` shows an English sentence.
     bridged: u8,
+    /// No held word reads as English that starts a noun phrase with the next
+    /// word, so English nouns after them don't decide them: `so github` and
+    /// `sk Chat GPT` are no English, so they wait for the word after (내
+    /// github 에서), while `en extra` may be English, so held 두 flips and
+    /// held en stays. Never for rare syllables that letters explain better
+    /// (버 for qj).
+    before_nouns: bool,
 }
 
-/// At most this many English words may sit between held words and the
-/// Korean word that flips them (Chat GPT is two).
-const MAX_BRIDGED: u8 = 3;
+/// At most this many English words may sit between held words and the word
+/// that decides them (github, gitlab 에서).
+const MAX_BRIDGED: u8 = 8;
 
 /// At most this many ambiguous words in a row wait for a clear word.
 const MAX_HELD_WORDS: usize = 6;
@@ -317,6 +334,24 @@ impl Held {
             bridged: self.bridged + 1,
             ..self
         }
+    }
+
+    /// Keeps waiting past a key typed between words, such as the space after
+    /// a comma (github, gitlab 에서).
+    fn extend(&mut self, ch: char) {
+        self.shown_text.push(self.trailing);
+        self.alt.text.push(self.trailing);
+        self.trailing = ch;
+        self.screen.push(ch);
+    }
+
+    /// True for words left in Hangul whose English reading is a function
+    /// word (내 for so): English the user meant would go on as a sentence.
+    fn awaits_english(&self) -> bool {
+        self.lang == Lang::Hangul
+            && self.alt.lang == Lang::Latin
+            && !self.kana_pending
+            && self.before_nouns
     }
 
     /// The held words followed by `next`, when both wait for the same language.
@@ -341,6 +376,7 @@ impl Held {
             kana_pending: false,
             words: self.words + 1,
             bridged: self.bridged.max(next.bridged),
+            before_nouns: self.before_nouns && next.before_nouns,
         }
     }
 }
@@ -374,6 +410,13 @@ pub struct Session {
     /// Something in the token already converted, so the field no longer
     /// shows it as typed.
     token_converted: bool,
+    /// What the field shows for the words of the token before the current
+    /// one, from the engine's commits: its composition can differ from ours
+    /// (fcitx5-hangul's AutoReorder makes 뭎 from ㅜㅁㅍ).
+    token_screen: String,
+    /// Keys typed since the last word of the token, such as `.`, which
+    /// follow anything the engine still flushes for that word.
+    token_tail: String,
     /// True once a word ended since the last reset, so the session knows its
     /// own context; until then the text before the cursor stands in.
     context_known: bool,
@@ -385,10 +428,20 @@ pub struct Session {
     /// The next word starts inside a word already on screen (typing into
     /// 단만), with the language of the letters next to the cursor.
     inside_word: Option<Option<Lang>>,
+    /// The language of the letters on screen right before the current word
+    /// (Kitchen|kara, の|kara), which it joins.
+    joined: Option<Lang>,
+    /// Text follows the cursor, so the word being typed is inserted into a
+    /// sentence and no space may end it.
+    inserting: bool,
     keys: String,
     start_lang: Option<Lang>,
     /// Text of the current word that is visible in the application.
     screen: String,
+    /// Digits typed in Hangul mode: the engine first commits the syllable it
+    /// composes, so they land after that commit (ㄴㄴ2, not ㄴ2ㄴ) and join
+    /// `screen` at the next key.
+    screen_after: String,
     code: bool,
     dirty: bool,
     locked: bool,
@@ -402,6 +455,9 @@ pub struct Session {
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
     held: Option<Held>,
+    /// Held words set aside when a hyphen splits the token (rm T-), until the
+    /// space shows whether the token is Korean (그 T-스팟).
+    token_held: Option<Held>,
     /// The field asks for no conversion, such as an email address field.
     conversion_off: bool,
     /// Language of the previous word, when it was clear.
@@ -534,6 +590,83 @@ fn text_lang(word: &str) -> Option<Lang> {
     }
 }
 
+/// True when a space typed in a romaji engine with nothing to convert should
+/// be a plain space rather than the engine's ideographic one (　), because
+/// the sentence being written is mostly Korean or English (彼女 라고).
+/// Earlier sentences, then lines above, count only while what is counted is
+/// too short to tell. Japanese runs without spaces, so this counts
+/// characters, an English letter as a third of a syllable.
+pub fn half_width_space(before: &str) -> bool {
+    const CHARS: usize = 60;
+    // About four syllables: enough to go by.
+    const ENOUGH: u32 = 12;
+    let (mut ja, mut other) = (0u32, 0u32);
+    let mut counted = 0;
+    // The character after the current one, as the text runs.
+    let mut next: Option<char> = None;
+    for c in before.chars().rev() {
+        // A sentence ends at 。！？ or at .!?… before a space (not 1.5 or a.com).
+        let sentence_end = matches!(c, '。' | '！' | '？')
+            || matches!(c, '.' | '!' | '?' | '…') && next.is_none_or(char::is_whitespace);
+        if (c == '\n' || sentence_end) && ja + other >= ENOUGH {
+            break;
+        }
+        next = Some(c);
+        if c.is_whitespace() {
+            continue;
+        }
+        if matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}') {
+            ja += 3;
+        } else if crate::hangul::is_syllable(c) {
+            other += 3;
+        } else if c.is_ascii_alphabetic() {
+            other += 1;
+        }
+        counted += 1;
+        if counted == CHARS {
+            break;
+        }
+    }
+    other > ja
+}
+
+/// Japanese counterparts of ASCII punctuation, as a romaji engine types them.
+const JA_PUNCTUATION: &[(char, char)] = &[
+    ('.', '。'),
+    (',', '、'),
+    ('!', '！'),
+    ('?', '？'),
+    ('(', '（'),
+    (')', '）'),
+    ('[', '「'),
+    (']', '」'),
+    ('~', '〜'),
+    (':', '：'),
+    (';', '；'),
+];
+
+/// True for kana, kanji, and Japanese punctuation.
+fn japanese_char(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff01}'..='\u{ff5e}')
+}
+
+/// The punctuation to type instead of `typed` when it doesn't fit the text
+/// right before the cursor: Japanese punctuation right after Japanese typed
+/// in Latin or Hangul mode (から.  → から。), and plain punctuation right
+/// after Korean or English typed in a romaji engine with nothing to convert
+/// (안녕。 → 안녕.). Only the character before the cursor counts, so a.com
+/// or Kitchen. in Japanese text keeps its dot.
+pub fn fitting_punctuation(before: &str, typed: char, lang: Lang) -> Option<char> {
+    let prev = before.chars().next_back()?;
+    let japanese = JA_PUNCTUATION.iter().find(|(a, _)| *a == typed)?.1;
+    match lang {
+        Lang::Kana => {
+            (crate::hangul::is_syllable(prev) || prev.is_ascii_alphanumeric()).then_some(typed)
+        }
+        _ => japanese_char(prev).then_some(japanese),
+    }
+}
+
 /// What an action's `text` should be to produce `keys` in `lang`.
 fn replay_text(keys: &str, lang: Lang, layouts: &Layouts) -> String {
     match lang {
@@ -553,7 +686,12 @@ impl Session {
 
     /// Chars of the current word that are visible in the application.
     pub fn on_screen(&self) -> usize {
-        self.screen.chars().count()
+        self.screen.chars().count() + self.screen_after.chars().count()
+    }
+
+    fn settle_screen(&mut self) {
+        let after = std::mem::take(&mut self.screen_after);
+        self.screen.push_str(&after);
     }
 
     /// The visible text of the current word.
@@ -590,12 +728,14 @@ impl Session {
         self.keys.clear();
         self.start_lang = None;
         self.screen.clear();
+        self.screen_after.clear();
         self.code = false;
         self.dirty = false;
         self.locked = false;
         self.snippet = false;
         self.midword_from = None;
         self.stem = 0;
+        self.joined = None;
     }
 
     /// Forgets everything, e.g. after a click, focus change, or cursor key.
@@ -604,8 +744,11 @@ impl Session {
         self.attached = false;
         self.kana_composing = false;
         self.held = None;
+        self.token_held = None;
         self.prev_lang = None;
         self.token.clear();
+        self.token_screen.clear();
+        self.token_tail.clear();
         self.after_acronym = false;
         self.context_known = false;
         self.last = None;
@@ -619,9 +762,10 @@ impl Session {
     /// the cursor; only `before` is used, since text after the cursor is
     /// more often stale or a hidden buffer's (VS Code). Typing right after a
     /// letter edits that word, so it takes the letter's language.
-    pub fn seed_context(&mut self, before: &str, _after: &str) {
+    pub fn seed_context(&mut self, before: &str, after: &str) {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
+            self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
         }
         if self.context_known || !self.keys.is_empty() || self.held.is_some() {
             self.inside_word = None;
@@ -686,7 +830,40 @@ impl Session {
         if self.start_lang == Some(Lang::Hangul) {
             self.screen
                 .extend(text.chars().filter(|&c| crate::hangul::is_hangul(c)));
+        } else if self.keys.is_empty() && !self.token.is_empty() {
+            // The rest of a word the engine flushed at punctuation (www.).
+            self.token_screen
+                .extend(text.chars().filter(|&c| crate::hangul::is_hangul(c)));
         }
+    }
+
+    /// What a romaji engine's preedit holds before the current word, which a
+    /// switch away must commit rather than drop: earlier Japanese not yet
+    /// confirmed (世界のKitchenから before 를). The word shows as its romaji
+    /// reading; engines may show letters full-width. When the preedit doesn't
+    /// end with the word, all of it is kept if it holds earlier text (losing
+    /// text is worse), and none if it holds only this word.
+    pub fn preedit_before_word(&self, preedit: &str, layouts: &Layouts) -> String {
+        let r = romaji::reading(&layouts.latin.text(&self.keys));
+        let word: Vec<char> = format!("{}{}", r.kana, r.pending).chars().collect();
+        let shown: Vec<char> = preedit.chars().collect();
+        let narrow = |c: char| match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            _ => c,
+        };
+        let ends = shown.len() >= word.len()
+            && shown[shown.len() - word.len()..]
+                .iter()
+                .zip(&word)
+                .all(|(&a, &b)| narrow(a).eq_ignore_ascii_case(&narrow(b)));
+        let keep = if ends {
+            shown.len() - word.len()
+        } else if self.kana_composing {
+            shown.len()
+        } else {
+            0
+        };
+        shown[..keep].iter().collect()
     }
 
     /// Reports a manual input method switch.
@@ -706,22 +883,54 @@ impl Session {
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
-    pub fn backspace(&mut self, lang: Lang, preedit_empty: bool) {
+    pub fn backspace(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
         self.last = None;
         if self.keys.is_empty() {
             self.attached = false;
             self.held = None;
             self.kept = None;
+            // Back into earlier text: the next word reads its context, and the
+            // letters it joins, from the field again.
+            self.context_known = false;
+            self.prev_lang = None;
             return;
         }
         if lang == Lang::Hangul && preedit_empty {
-            self.dirty = true;
-            self.screen.pop();
+            // A committed syllable went: drop the keys that typed it, so a
+            // corrected word still converts. The engine may have composed
+            // otherwise (AutoReorder), and then the keys are unknown.
+            let Some(syllable) = self.screen.pop() else {
+                self.dirty = true;
+                return;
+            };
+            let typed = layouts.korean.decompose(&syllable.to_string());
+            if !self.dirty && self.stem == 0 && self.keys.ends_with(&typed) {
+                self.keys.truncate(self.keys.len() - typed.len());
+            } else {
+                self.dirty = true;
+            }
+            if self.keys.is_empty() && !self.dirty {
+                self.end_word();
+            }
             return;
         }
-        // Backspace removes a whole kana, so the keys no longer match.
+        // Backspace removes a whole kana (or one pending letter): drop the
+        // keys that typed it.
         if lang == Lang::Kana {
-            self.dirty = true;
+            let shown = |keys: &str| {
+                let r = romaji::reading(&layouts.latin.text(keys));
+                r.kana.chars().count() + r.pending.chars().count()
+            };
+            let target = shown(&self.keys).saturating_sub(1);
+            while !self.keys.is_empty() && shown(&self.keys) > target {
+                self.keys.pop();
+            }
+            if shown(&self.keys) != target {
+                self.dirty = true;
+            }
+            if self.keys.is_empty() {
+                self.end_word();
+            }
             return;
         }
         self.keys.pop();
@@ -763,15 +972,21 @@ impl Session {
         self.pending = None;
         self.pending_hint = None;
         self.hint = None;
+        self.settle_screen();
         if !self.converting(settings) && settings.snippet_prefix.is_none() {
             self.reset();
             return Action::none();
         }
+        let mut rejoin = None;
         if matches!(physical, ' ' | '\n' | '\t') {
             if let Some(action) = self.finish_token(physical, lang, settings) {
                 return action;
             }
+            rejoin = self.hyphenated_bridge(physical, lang, settings);
             self.token.clear();
+            self.token_screen.clear();
+            self.token_tail.clear();
+            self.token_held = None;
         } else {
             self.token.push(physical);
         }
@@ -786,12 +1001,24 @@ impl Session {
         };
         if matches!(class, KeyClass::Digit) {
             self.last = None;
+            // A number before a word (100마리, 3時) stands apart, so the word
+            // after it is judged alone. Held words can't wait across it: the
+            // text between them would no longer be what a fix deletes.
+            if self.keys.is_empty() && !self.snippet && !self.code && !self.dirty {
+                self.end_word();
+                self.held = None;
+                self.attached = false;
+                return Action::none();
+            }
             if self.start_lang.is_none() {
                 self.start_lang = Some(lang);
                 self.attached = false;
             }
             self.code = true;
-            if lang != Lang::Kana {
+            if lang == Lang::Hangul {
+                self.screen_after
+                    .push(typed(physical, lang, &settings.layouts));
+            } else if lang != Lang::Kana {
                 self.screen.push(typed(physical, lang, &settings.layouts));
             }
             return Action::none();
@@ -808,7 +1035,36 @@ impl Session {
             self.screen = ch.to_string();
             return Action::none();
         }
-        self.boundary(ch, lang, settings, learned)
+        if !matches!(physical, ' ' | '\n' | '\t') {
+            let tail = std::mem::take(&mut self.token_tail);
+            self.token_screen.push_str(&tail);
+            self.token_screen.push_str(&self.screen);
+            self.token_tail.push(ch);
+        }
+        let action = self.boundary(ch, lang, settings, learned);
+        if let Some(held) = rejoin
+            && action.kind == ActionKind::None
+            && self.held.is_none()
+        {
+            self.held = Some(held);
+        }
+        action
+    }
+
+    /// Held words set aside at a hyphen, waiting past the token when it is
+    /// English joined by hyphens (그 e-mail 주소).
+    fn hyphenated_bridge(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Held> {
+        let h = self.token_held.take()?;
+        let waits = (h.lang == Lang::Latin
+            && h.alt.lang == Lang::Hangul
+            && h.before_nouns
+            && !h.kana_pending)
+            || h.awaits_english();
+        if ch != ' ' || lang != Lang::Latin || !waits || h.bridged >= MAX_BRIDGED {
+            return None;
+        }
+        let (text, last, korean) = detector(settings).token_parts(&self.token, lang)?;
+        (last == Lang::Latin && !korean).then(|| h.bridge(&text, None, ch))
     }
 
     /// True when `-` typed outside Kana mode is the long vowel mark of
@@ -847,7 +1103,9 @@ impl Session {
             self.start_lang = Some(lang);
             // Typing into a word already on screen: its letters say the
             // language (어 into 단만 from Latin mode is Korean).
-            if let Some(Some(target)) = self.inside_word.take()
+            let neighbor = self.inside_word.take();
+            self.joined = neighbor.flatten();
+            if let Some(Some(target)) = neighbor
                 && target != lang
                 && target != Lang::Kana
                 && lang != Lang::Kana
@@ -895,9 +1153,19 @@ impl Session {
                 .words
                 .get(&detector(settings).reading(&candidate, lang))
                 == Some(&lang);
+            // English plus a Japanese particle (kitchenkara) waits for the
+            // word's end, where only the particle goes to kana.
+            let ja_particle = || detector(settings).ja_particle_stem(&candidate).is_some();
             if !learned_here
                 && !is_excluded(&candidate, settings, learned)
-                && let Some(target) = detector(settings).judge_prefix(&candidate, lang)
+                && let Some(target) =
+                    detector(settings)
+                        .judge_prefix(&candidate, lang)
+                        .or_else(|| {
+                            let prev = self.prev_lang?;
+                            detector(settings).context_prefix(&candidate, lang, prev)
+                        })
+                && !(target == Lang::Kana && ja_particle())
             {
                 return self.midword(Some(ch), lang, target, settings);
             }
@@ -943,7 +1211,7 @@ impl Session {
             midword: true,
         };
         let before = layouts.text(&keys, lang);
-        let (action, hint) = match target {
+        let (mut action, hint) = match target {
             Lang::Hangul | Lang::Kana => (
                 Action {
                     kind: ActionKind::Replay,
@@ -953,6 +1221,8 @@ impl Session {
                     pass_key: false,
                     on_screen_after: None,
                     expect: self.screen.clone(),
+                    strict: false,
+                    prefix: String::new(),
                 },
                 format!("{before} → {}", layouts.text(&keys, target)),
             ),
@@ -970,11 +1240,34 @@ impl Session {
                         pass_key: false,
                         on_screen_after,
                         expect: self.screen.clone(),
+                        strict: false,
+                        prefix: String::new(),
                     },
                     format!("{before} → {text}"),
                 )
             }
         };
+        // The word is clearly Korean now, so held words meant in Korean flip
+        // with it at once instead of when it ends (rm tkf → 그 살).
+        if target == Lang::Hangul
+            && lang == Lang::Latin
+            && let Some(h) = self.held.take_if(|h| {
+                h.lang == Lang::Latin
+                    && h.alt.lang == Lang::Hangul
+                    && h.bridged == 0
+                    && !h.kana_pending
+                    && !h.screen.is_empty()
+            })
+        {
+            action.text = format!(
+                "{}{}{}",
+                layouts.korean.decompose(&h.alt.text),
+                h.trailing,
+                action.text
+            );
+            action.expect = format!("{}{}", h.screen, self.screen);
+            action.delete = Some(action.expect.chars().count());
+        }
         self.pending_hint = Some(hint);
         // A Latin commit stays on screen as part of the word; engines commit their own.
         let screen = if action.kind == ActionKind::Commit {
@@ -996,6 +1289,7 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        self.settle_screen();
         if self.keys.chars().count() < 2
             || self.pending.is_some()
             || self.dirty
@@ -1007,6 +1301,12 @@ impl Session {
             || is_excluded(&self.keys, settings, learned)
         {
             return None;
+        }
+        if self.joins_japanese(lang, settings) {
+            return Some(self.midword(None, lang, Lang::Kana, settings));
+        }
+        if let Some(action) = self.ja_particle(None, lang, settings) {
+            return Some(action);
         }
         let target = match self
             .user_word(settings)
@@ -1069,6 +1369,8 @@ impl Session {
             pass_key: false,
             on_screen_after: None,
             expect,
+            strict: false,
+            prefix: String::new(),
         }
     }
 
@@ -1085,6 +1387,19 @@ impl Session {
         if !matches!(ch, ' ' | '\n' | '\t') && self.phrase_ahead(settings) {
             self.end_word();
             return Action::none();
+        }
+        // Held words wait across a comma and the space after it.
+        if self.keys.is_empty()
+            && ch == ' '
+            && let Some(h) = self.held.as_mut().filter(|h| h.trailing == ',')
+        {
+            h.extend(ch);
+            self.attached = false;
+            return Action::none();
+        }
+        // A hyphen inside the token: the space decides (그 T-스팟).
+        if ch == '-' && !self.keys.is_empty() && self.token_held.is_none() {
+            self.token_held = self.held.take();
         }
         if !self.keys.is_empty() {
             self.context_known = true;
@@ -1160,7 +1475,38 @@ impl Session {
         {
             judgement = Some((alt.text, alt.lang));
         }
-        let attached = CODE_PUNCTUATION.contains(ch);
+        let decided =
+            phrase.is_some() || user.is_some() || matches!(judgement, Some((_, Lang::Hangul)));
+        // Letters joined to Japanese on screen that read as romaji (の|kara).
+        if !decided
+            && phrase.is_none()
+            && (ch == ' ' || ch == '\n' && settings.convert_on_enter)
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && !self.locked
+            && self.converting(settings)
+            && self.joins_japanese(lang, settings)
+        {
+            let mut action = self.midword(None, lang, Lang::Kana, settings);
+            action.pass_key = true;
+            if let Some(Pending::Midword { last, .. }) = self.pending.take() {
+                self.pending = Some(Pending::Boundary { last });
+            }
+            return action;
+        }
+        if !decided && let Some(action) = self.ja_particle(Some(ch), lang, settings) {
+            return action;
+        }
+        // Punctuation joins code (a.b, x_y) only after something; at the start
+        // of a token it leads a word (#태그, @민수, ~요, -안녕).
+        let attached = CODE_PUNCTUATION.contains(ch)
+            && self
+                .token
+                .chars()
+                .rev()
+                .skip(1)
+                .any(|k| settings.layouts.latin.output(k).is_ascii_alphanumeric());
         // A word converted mid-word is locked but can still decide the held word.
         let fixable = !self.keys.is_empty()
             && !self.dirty
@@ -1222,16 +1568,9 @@ impl Session {
                 }),
                 _ => None,
             };
-            // One English word may sit between held words and the clear
-            // Korean word that flips them (내 github 에서).
-            let bridge = (ch == ' '
-                && lang == Lang::Latin
-                && convertible
-                && !self.snippet
-                && !self.code
-                && self.keys.chars().all(|c| c.is_ascii_alphabetic()))
-            .then(|| {
-                let typed = settings.layouts.latin.text(&self.keys);
+            // English that Korean sentences borrow may sit between held
+            // words and the word that decides them (내 github, gitlab 에서).
+            let bridge = self.borrowed_english(ch, lang, settings).map(|typed| {
                 let korean = detector(settings).bridge_reading(&self.keys);
                 (typed, korean)
             });
@@ -1244,10 +1583,16 @@ impl Session {
                 (Some(prior), None)
                     if prior.lang == Lang::Latin
                         && prior.alt.lang == Lang::Hangul
+                        && prior.before_nouns
                         && prior.bridged < MAX_BRIDGED
                         && !prior.kana_pending =>
                 {
                     bridge.map(|(word, korean)| prior.bridge(&word, korean, ch))
+                }
+                // Korean held words wait the same way for English that
+                // shows an English sentence (내 github 에서 typed in Hangul mode).
+                (Some(prior), None) if prior.awaits_english() && prior.bridged < MAX_BRIDGED => {
+                    bridge.map(|(word, _)| prior.bridge(&word, None, ch))
                 }
                 (_, next) => next,
             };
@@ -1257,7 +1602,22 @@ impl Session {
             self.kana_composing = composing;
             return Action::none();
         };
-        self.held = held;
+        // English converted from Hangul mode that Korean sentences borrow
+        // doesn't decide held Korean words either.
+        self.held = match self.held.take() {
+            Some(prior)
+                if target == Lang::Latin
+                    && matches!(ch, ' ' | ',')
+                    && prior.awaits_english()
+                    && prior.bridged < MAX_BRIDGED
+                    && !self.snippet
+                    && text.chars().all(|c| c.is_ascii_alphabetic())
+                    && !detector(settings).sentence_english(&self.keys) =>
+            {
+                Some(prior.bridge(&text, None, ch))
+            }
+            _ => held,
+        };
         self.prev_lang = prev_lang;
         self.after_acronym = after_acronym;
         let original_text = if self.snippet {
@@ -1297,7 +1657,109 @@ impl Session {
             pass_key: true,
             on_screen_after: None,
             expect: self.screen.clone(),
+            strict: false,
+            prefix: String::new(),
         }
+    }
+
+    /// At a word's end, an English word followed by a Japanese particle in
+    /// romaji keeps the English and replays the particle into the romaji
+    /// engine: kitchenkara → kitchenから, also when the particle was typed
+    /// right after English on screen (Kitchen|kara), or when a romaji engine
+    /// holds both as letters after a capital (Kitchenkara).
+    fn ja_particle(&mut self, ch: Option<char>, lang: Lang, settings: &Settings) -> Option<Action> {
+        let ends = match ch {
+            Some(ch) => ch == ' ' || ch == '\n' && settings.convert_on_enter,
+            None => true,
+        };
+        if !ends
+            || self.keys.is_empty()
+            || self.dirty
+            || self.code
+            || self.snippet
+            || self.stem != 0
+            || !self.converting(settings)
+            || !settings.pairs.allows(lang, Lang::Kana) && lang != Lang::Kana
+        {
+            return None;
+        }
+        let d = detector(settings);
+        let latin = &settings.layouts.latin;
+        let (prefix, tail, expect) = match lang {
+            Lang::Latin => {
+                let stem = if self.joined == Some(Lang::Latin) && d.ja_particle(&self.keys) {
+                    0
+                } else {
+                    d.ja_particle_stem(&self.keys)?
+                };
+                let tail = &self.keys[stem..];
+                (String::new(), latin.text(tail), latin.text(tail))
+            }
+            // Everything sits in the engine's preedit, dropped before applying.
+            Lang::Kana => {
+                let stem = d.ja_particle_stem(&self.keys)?;
+                let english = latin.text(&self.keys[..stem]);
+                if !english.chars().any(|c| c.is_ascii_uppercase()) {
+                    return None;
+                }
+                (english, latin.text(&self.keys[stem..]), String::new())
+            }
+            // Typed in Hangul mode: the English comes back as letters too.
+            Lang::Hangul => {
+                if !settings.pairs.allows(Lang::Hangul, Lang::Latin) {
+                    return None;
+                }
+                let stem = d.ja_particle_stem(&self.keys)?;
+                (
+                    latin.text(&self.keys[..stem]),
+                    latin.text(&self.keys[stem..]),
+                    self.screen.clone(),
+                )
+            }
+        };
+        self.pending_hint = Some(format!(
+            "{prefix}{tail} → {prefix}{}",
+            romaji::reading(&tail).kana
+        ));
+        self.pending = Some(Pending::Retro);
+        self.held = None;
+        self.prev_lang = Some(Lang::Kana);
+        self.kana_composing = false;
+        Some(Action {
+            kind: ActionKind::Replay,
+            lang: Lang::Kana,
+            text: tail,
+            delete: Some(expect.chars().count()),
+            pass_key: ch.is_some(),
+            on_screen_after: None,
+            expect,
+            strict: false,
+            prefix,
+        })
+    }
+
+    /// True while the word is inserted into a sentence (text follows the
+    /// cursor), where no space ends it, so a pause has to.
+    pub fn inserting(&self) -> bool {
+        self.inserting && !self.keys.is_empty()
+    }
+
+    /// Letters typed in Latin or Hangul mode right after kana or kanji that
+    /// read as complete romaji are Japanese (の|kara → のから).
+    fn joins_japanese(&self, lang: Lang, settings: &Settings) -> bool {
+        if self.joined != Some(Lang::Kana)
+            || lang == Lang::Kana
+            || !settings.langs.has(Lang::Kana)
+            || !settings.pairs.allows(lang, Lang::Kana)
+        {
+            return false;
+        }
+        let latin = settings.layouts.latin.text(&self.keys);
+        let r = romaji::reading(&latin);
+        latin.chars().all(|c| c.is_ascii_lowercase())
+            && r.invalid == 0
+            && r.pending.is_empty()
+            && !r.kana.is_empty()
     }
 
     /// The current word in `lang` when it is in no dictionary and reads as
@@ -1366,40 +1828,44 @@ impl Session {
         }
         let layouts = &settings.layouts;
         let d = detector(settings);
-        // English joined by hyphens typed in Hangul mode (en-extra as
-        // 두-ㄷㅌㅅㄱㅁ): code protection kept each part as typed.
-        let hyphenated = lang == Lang::Hangul
+        // English joined by hyphens (en-extra as 두-ㄷㅌㅅㄱㅁ) or an address
+        // (ㅈㅈㅈ.해해디.채ㅡ) typed in Hangul mode: code protection kept each
+        // part as typed.
+        let latin_token = lang == Lang::Hangul
             && !self.token_converted
             && settings.pairs.allows(Lang::Hangul, Lang::Latin)
-            && d.hyphenated_english(&self.token);
-        let phrase: String = match d.token_phrase(&self.token) {
-            Some(p) => p.to_string(),
-            None if hyphenated => layouts.latin.text(&self.token),
-            None => return None,
+            && (d.hyphenated_english(&self.token) || d.latin_address(&self.token));
+        // Parts the code protection kept whole, each judged on its own (K-팝,
+        // ㅖ-스팟 → P-스팟, ㄴㄴ26임, S26U). A `-` inside the word is romaji's
+        // long vowel mark (ko-hi-), not a join.
+        let parts = (!self.token_converted && !self.keys.contains('-'))
+            .then(|| d.token_parts(&self.token, lang))
+            .flatten();
+        let (phrase, target, korean) = match d.token_phrase(&self.token) {
+            Some(p) => (p.to_string(), Lang::Hangul, true),
+            None if latin_token => (layouts.latin.text(&self.token), Lang::Latin, false),
+            None => parts?,
         };
         let phrase = phrase.as_str();
-        let target = if hyphenated {
-            Lang::Latin
-        } else {
-            Lang::Hangul
-        };
         let shown = token_text(&self.token, lang, layouts);
         if shown == phrase {
             return None;
         }
-        let ends_composing = lang == Lang::Hangul
-            && self
-                .token
-                .chars()
-                .next_back()
-                .is_some_and(|k| layouts.korean.is_jamo_key(k));
-        let mut on_screen = shown.clone();
-        if ends_composing {
-            on_screen.pop();
-        }
+        // What the engine committed; the preedit is dropped before deleting.
+        let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
         // The phrase is clearly Korean, so a held word meant in Korean flips
         // with it (그 G-스팟).
-        let (before, before_shown) = match self.take_held(target) {
+        let token_held = self.token_held.take();
+        let held = if korean {
+            self.take_held(Lang::Hangul).or_else(|| {
+                token_held.filter(|h| {
+                    h.alt.lang == Lang::Hangul && !h.kana_pending && !h.screen.is_empty()
+                })
+            })
+        } else {
+            None
+        };
+        let (before, before_shown) = match held {
             Some(h) => (
                 format!("{}{}", h.alt.text, h.trailing),
                 (h.screen, format!("{}{}", h.shown_text, h.trailing)),
@@ -1429,9 +1895,29 @@ impl Session {
             text,
             delete: Some(on_screen.chars().count()),
             expect: on_screen,
+            strict: true,
+            prefix: String::new(),
             pass_key: true,
             on_screen_after: None,
         })
+    }
+
+    /// The current word, ended by `ch`, when it is English that Korean
+    /// sentences borrow (github, not the), so held words may wait past it.
+    fn borrowed_english(&self, ch: char, lang: Lang, settings: &Settings) -> Option<String> {
+        let typed = settings.layouts.latin.text(&self.keys);
+        (matches!(ch, ' ' | ',')
+            && lang == Lang::Latin
+            && !self.keys.is_empty()
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && self.converting(settings)
+            && typed
+                .split('-')
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))
+            && !detector(settings).sentence_english(&self.keys))
+        .then_some(typed)
     }
 
     /// The current word as it would read in `lang`, as an action's text.
@@ -1473,6 +1959,8 @@ impl Session {
             kana_pending: false,
             words: 1,
             bridged: 0,
+            before_nouns: !d.phrase_english(&self.keys)
+                && !(shown_lang == Lang::Hangul && d.rare_reading(&self.keys)),
         })
     }
 
@@ -1504,6 +1992,8 @@ impl Session {
             kana_pending: kana,
             words: 1,
             bridged: 0,
+            before_nouns: !detector(settings).phrase_english(&self.keys)
+                && !(lang == Lang::Hangul && detector(settings).rare_reading(&self.keys)),
         })
     }
 
@@ -1527,6 +2017,14 @@ impl Session {
             None => return None,
         };
         if target == Lang::Kana || lang == Lang::Kana && judgement.is_none() {
+            return None;
+        }
+        // Korean sentences borrow English nouns (내 github), so only English
+        // that shows an English sentence flips held Korean words.
+        if target == Lang::Latin
+            && self.held.as_ref().is_some_and(Held::awaits_english)
+            && !detector(settings).sentence_english(&self.keys)
+        {
             return None;
         }
         let h = self.take_held(target)?;
@@ -1559,6 +2057,8 @@ impl Session {
             text,
             delete: Some(expect.chars().count()),
             expect,
+            strict: false,
+            prefix: String::new(),
             pass_key: true,
             on_screen_after: None,
         })
@@ -1594,6 +2094,8 @@ impl Session {
                 pass_key: false,
                 on_screen_after: None,
                 expect: self.screen.clone(),
+                strict: false,
+                prefix: String::new(),
             });
         }
         let text = if to_kana {
@@ -1607,6 +2109,8 @@ impl Session {
             text,
             delete: Some(last.screen.chars().count()),
             expect: last.screen.clone(),
+            strict: false,
+            prefix: String::new(),
             pass_key: false,
             on_screen_after: None,
         })
@@ -2150,7 +2654,7 @@ mod flow_tests {
         for ch in "qj ".chars() {
             s.key(ch, Lang::Latin, &settings, &learned);
         }
-        s.backspace(Lang::Latin, true);
+        s.backspace(Lang::Latin, true, &settings.layouts);
         s.key('x', Lang::Latin, &settings, &learned);
         assert_eq!(s.take_typed_word(), None);
     }
@@ -2182,6 +2686,256 @@ mod flow_tests {
         let mut s = Session::new();
         let actions = type_keys(&mut s, "sodlf ", Lang::Latin, &Settings::default());
         assert_eq!(actions[0].text, "sodl", "{actions:?}");
+    }
+
+    #[test]
+    fn addresses_delete_what_the_engine_committed() {
+        // fcitx5-hangul with AutoReorder shows 뭎 for ㅜㅁㅍ, unlike our own
+        // composition; the commits below follow a real debug log.
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        let mut key = |s: &mut Session, k: char| s.key(k, Lang::Hangul, &settings, &learned);
+        let steps: &[(char, &str)] = &[
+            ('w', ""),
+            ('w', "ㅈ"),
+            ('w', "ㅈ"),
+            ('.', "ㅈ"),
+            ('n', ""),
+            ('a', ""),
+            ('v', ""),
+            ('e', "뭎"),
+            ('r', "ㄷ"),
+            ('.', "ㄱ"),
+            ('c', ""),
+            ('o', ""),
+            ('m', "채"),
+        ];
+        for &(k, commit) in steps {
+            assert_eq!(key(&mut s, k).kind, ActionKind::None);
+            if !commit.is_empty() {
+                s.committed(commit);
+            }
+        }
+        let action = key(&mut s, ' ');
+        assert_eq!(
+            (action.text.as_str(), action.expect.as_str(), action.strict),
+            ("www.naver.com", "ㅈㅈㅈ.뭎ㄷㄱ.채", true)
+        );
+    }
+
+    #[test]
+    fn a_corrected_typo_still_converts() {
+        let settings = Settings {
+            midword: false,
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        // `teh` in Hangul mode shows ㅅ도 (ㅅ committed), then three
+        // BackSpaces take it all back, the last one the committed ㅅ.
+        let mut s = Session::new();
+        for (k, commit) in [('t', ""), ('e', "ㅅ"), ('h', "")] {
+            s.key(k, Lang::Hangul, &settings, &learned);
+            if !commit.is_empty() {
+                s.committed(commit);
+            }
+        }
+        s.backspace(Lang::Hangul, false, &settings.layouts);
+        s.backspace(Lang::Hangul, false, &settings.layouts);
+        s.backspace(Lang::Hangul, true, &settings.layouts);
+        let actions = type_keys(&mut s, "the ", Lang::Hangul, &settings);
+        let last = actions.last().expect("conversion");
+        assert_eq!(
+            (last.lang, last.text.as_str()),
+            (Lang::Latin, "the"),
+            "{actions:?}"
+        );
+
+        // In a romaji engine one BackSpace takes a pending letter or a kana.
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..settings
+        };
+        let mut s = Session::new();
+        type_keys(&mut s, "hellp", Lang::Kana, &settings);
+        s.backspace(Lang::Kana, false, &settings.layouts);
+        let actions = type_keys(&mut s, "o ", Lang::Kana, &settings);
+        let last = actions.last().expect("conversion");
+        assert_eq!(
+            (last.lang, last.text.as_str()),
+            (Lang::Latin, "hello"),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn spaces_follow_the_text_language() {
+        assert!(half_width_space("오늘 본 영화는 彼女"));
+        assert!(half_width_space("I watched 彼女"));
+        assert!(!half_width_space("今日は彼女と映画を見ました"));
+        assert!(!half_width_space(""));
+        // The line being written decides, not the paragraph above it.
+        assert!(!half_width_space(
+            "오늘 본 영화 얘기를 길게 써 봤어요\n今日は彼女と"
+        ));
+        assert!(half_width_space(
+            "今日は彼女と映画を見ました\n오늘 본 영화는 彼女"
+        ));
+        // A line too short to tell goes by the lines above.
+        assert!(half_width_space("오늘 본 영화 얘기를 길게 써 봤어요\n彼女"));
+        // Within a line, the sentence being written decides first.
+        assert!(!half_width_space(
+            "오늘 본 영화가 정말 좋았어요. 今日は彼女と"
+        ));
+        assert!(half_width_space(
+            "今日は彼女と映画を見ました。오늘 본 영화는 彼女"
+        ));
+        // A short sentence goes by the one before it.
+        assert!(half_width_space("오늘 본 영화가 정말 좋았어요. 彼女"));
+        // Dots inside numbers and addresses end no sentence.
+        assert!(!half_width_space("今日は1.5倍の彼女と"));
+    }
+
+    #[test]
+    fn japanese_with_an_english_word_stays() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        // 世界のKitchenから typed in a romaji engine.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "sekainoKitchenkara ", Lang::Kana, &settings);
+        assert!(
+            actions.iter().all(|a| a.kind == ActionKind::None),
+            "{actions:?}"
+        );
+        // English plus a particle: the English stays, the particle goes to kana.
+        for (keys, mode, prefix) in [
+            ("kitchenkara ", Lang::Latin, ""),
+            ("GitHubde ", Lang::Latin, ""),
+            ("Kitchenkara ", Lang::Kana, "Kitchen"),
+        ] {
+            let mut s = Session::new();
+            let actions = type_keys(&mut s, keys, mode, &settings);
+            let last = actions.last().expect("split");
+            assert_eq!(last.lang, Lang::Kana, "{keys}: {actions:?}");
+            assert!(
+                matches!(last.text.as_str(), "kara" | "de"),
+                "{keys}: {actions:?}"
+            );
+            assert_eq!(last.prefix, prefix, "{keys}: {actions:?}");
+        }
+        // Short stems and Korean words are not English plus a particle: のって
+        // converts whole, 소재 stays.
+        for (keys, mode) in [("notte ", Lang::Latin), ("thwo ", Lang::Hangul)] {
+            let mut s = Session::new();
+            let actions = type_keys(&mut s, keys, mode, &settings);
+            assert!(
+                actions
+                    .iter()
+                    .all(|a| a.prefix.is_empty() && a.text != "tte" && a.text != "wo"),
+                "{keys}: {actions:?}"
+            );
+        }
+        // English alone with capitals still leaves romaji.
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "GitHub ", Lang::Kana, &settings);
+        assert_eq!(
+            actions.last().map(|a| a.lang),
+            Some(Lang::Latin),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn switching_away_keeps_earlier_japanese() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let layouts = settings.layouts;
+        let mut s = Session::new();
+        // 를 typed while the engine still holds 世界のKitchenから.
+        type_keys(&mut s, "fm", Lang::Kana, &settings);
+        assert_eq!(
+            s.preedit_before_word("世界のKitchenからｆｍ", &layouts),
+            "世界のKitchenから"
+        );
+        assert_eq!(
+            s.preedit_before_word("世界のKitchenからfm", &layouts),
+            "世界のKitchenから"
+        );
+        // Only the word: nothing to keep.
+        assert_eq!(s.preedit_before_word("ｆｍ", &layouts), "");
+        // Something else: the word alone, shown otherwise by the engine.
+        assert_eq!(s.preedit_before_word("へll", &layouts), "");
+        // After earlier text joined the preedit (a bracket), keep it all
+        // rather than lose it.
+        let mut s = Session::new();
+        type_keys(&mut s, "kara)fm", Lang::Kana, &settings);
+        assert_eq!(s.preedit_before_word("から）ふｍ", &layouts), "から）ふｍ");
+    }
+
+    #[test]
+    fn punctuation_follows_the_text_before_it() {
+        assert_eq!(
+            fitting_punctuation("世界のKitchenから", '.', Lang::Latin),
+            Some('。')
+        );
+        assert_eq!(fitting_punctuation("彼女", ',', Lang::Hangul), Some('、'));
+        assert_eq!(fitting_punctuation("안녕", '.', Lang::Kana), Some('.'));
+        assert_eq!(fitting_punctuation("hello", '?', Lang::Kana), Some('?'));
+        // A dot after letters inside Japanese text stays (naver.com, Kitchen.).
+        assert_eq!(fitting_punctuation("見てnaver", '.', Lang::Latin), None);
+        // Japanese after Japanese is the engine's to type.
+        assert_eq!(fitting_punctuation("から", '.', Lang::Kana), None);
+        assert_eq!(fitting_punctuation("", '.', Lang::Latin), None);
+    }
+
+    #[test]
+    fn words_inserted_into_japanese_convert_on_a_pause() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        // Clicked into 世界の|Kitchen, or after 世界のKitchen| before です:
+        // no space ends the word, so the pause (or a movement key) does.
+        for (before, after, mode) in [
+            ("世界の", "Kitchen", Lang::Latin),
+            ("世界の", "Kitchen", Lang::Hangul),
+            ("世界のKitchen", "です", Lang::Latin),
+        ] {
+            let mut s = Session::new();
+            s.seed_context(before, after);
+            type_keys(&mut s, "kara", mode, &settings);
+            assert!(s.inserting(), "{before}|{after}");
+            let action = s.pause(mode, &settings, &learned).expect("conversion");
+            assert_eq!(
+                (action.lang, action.text.as_str()),
+                (Lang::Kana, "kara"),
+                "{before}|{after} {mode:?}"
+            );
+        }
+        // At the end of the text nothing follows, so the space decides.
+        let mut s = Session::new();
+        s.seed_context("世界の", "");
+        type_keys(&mut s, "kara", Lang::Latin, &settings);
+        assert!(!s.inserting());
+    }
+
+    #[test]
+    fn japanese_laughter_stays() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "www ", Lang::Kana, &settings);
+        assert!(
+            actions.iter().all(|a| a.kind == ActionKind::None),
+            "{actions:?}"
+        );
     }
 
     #[test]
@@ -2387,8 +3141,16 @@ mod flow_tests {
         let settings = Settings::default();
         // 개빡친 is in no list (개빡침 is now a hand-kept word).
         let actions = type_keys(&mut s, "roQkrcls dkssud ", Lang::Latin, &settings);
-        let last = actions.last().expect("fix");
-        assert_eq!(last.text, "개빡친 안녕", "{actions:?}");
+        // It flips as soon as 안녕 switches to Korean mid-word.
+        let fix = actions
+            .iter()
+            .find(|a| a.expect.starts_with("roQkrcls "))
+            .expect("fix");
+        assert_eq!((fix.kind, fix.lang), (ActionKind::Replay, Lang::Hangul));
+        assert!(
+            fix.text.starts_with(&crate::hangul::decompose("개빡친 ")),
+            "{actions:?}"
+        );
     }
 
     #[test]

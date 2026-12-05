@@ -1923,6 +1923,43 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut self.config.debug_log),
             );
+            let log = paths::runtime_dir().join("debug.log");
+            let size = std::fs::metadata(&log).map_or(0, |m| m.len());
+            row(
+                ui,
+                t("Recorded log"),
+                Some(&if size == 0 {
+                    t("Empty.").to_string()
+                } else {
+                    tf(
+                        "{} KB. Copy adds the version and desktop, for an issue report.",
+                        &size.div_ceil(1024).to_string(),
+                    )
+                }),
+                |ui| {
+                    if ui
+                        .add_enabled(size > 0, egui::Button::new(t("Copy")))
+                        .clicked()
+                    {
+                        match debug_report(&log) {
+                            Ok(text) => {
+                                ui.ctx().copy_text(text);
+                                self.status = t("Debug log copied").into();
+                            }
+                            Err(e) => self.status = e,
+                        }
+                    }
+                    if ui
+                        .add_enabled(size > 0, egui::Button::new(t("Clear")))
+                        .clicked()
+                    {
+                        self.status = match std::fs::write(&log, "") {
+                            Ok(()) => t("Debug log cleared").into(),
+                            Err(e) => tf("Could not clear the debug log: {}", &e.to_string()),
+                        };
+                    }
+                },
+            );
         });
         card(ui, Some(t("Reset settings")), |ui| {
             ui.label(t("Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save."));
@@ -2258,4 +2295,25 @@ impl eframe::App for Settings {
                 });
             });
     }
+}
+
+/// Lines of the debug log a copy takes, from the end; enough for one bug and
+/// small enough to paste into an issue.
+const REPORT_LINES: usize = 3000;
+
+/// The end of the debug log with the version and desktop on top, for an
+/// issue report.
+fn debug_report(log: &std::path::Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(log)
+        .map_err(|e| tf("Could not read the debug log: {}", &e.to_string()))?;
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = &lines[lines.len().saturating_sub(REPORT_LINES)..];
+    let env = |name| std::env::var(name).unwrap_or_else(|_| "?".into());
+    Ok(format!(
+        "Prism Type {} · {} · {}\n{}\n",
+        env!("CARGO_PKG_VERSION"),
+        env("XDG_CURRENT_DESKTOP"),
+        env("XDG_SESSION_TYPE"),
+        tail.join("\n")
+    ))
 }
