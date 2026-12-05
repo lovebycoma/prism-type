@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,10 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Sat Dec 05 2026 Prism Type contributors - 0.2.3-1
+- AI through local models and CLI tools only (cloud API models removed),
+  English stems with acronyms before particles (GUI에는), and a working
+  clipboard in the settings window
 * Sat Dec 05 2026 Prism Type contributors - 0.2.2-1
 - Jamo chat by word frequency instead of a list, words with digits and
   symbols judged part by part, Japanese particles after English, Japanese

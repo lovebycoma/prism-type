@@ -1,7 +1,6 @@
 //! The settings window. Everything Prism Type does lives in a profile; the
 //! sidebar lists the profiles, and the selected one opens into its parts.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, RichText, Sense};
@@ -57,9 +56,6 @@ enum Page {
     About,
 }
 
-type ModelList = Result<Vec<String>, String>;
-type ModelLists = Arc<Mutex<HashMap<String, ModelList>>>;
-
 #[derive(Default)]
 struct Download {
     done: u64,
@@ -80,11 +76,8 @@ pub struct Settings {
     input_methods: Vec<String>,
     selected_preset: usize,
     selected_model: usize,
-    /// Each model's extra request JSON as typed, parsed on save.
-    extra_json: Vec<String>,
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
-    models: ModelLists,
     try_keys: String,
     new_snippet: (String, String),
     new_word: (String, Lang),
@@ -232,7 +225,6 @@ impl Settings {
         let typed = TypedWords::parse(
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
-        let extra_json = config.models.iter().map(extra_text).collect();
         Settings {
             page: initial_page(),
             profile: config.profile_index(&config.profile).unwrap_or(0),
@@ -248,10 +240,8 @@ impl Settings {
             new_snippet: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             new_typed: (String::new(), Lang::Hangul),
-            extra_json,
             downloads: Vec::new(),
             confirm_delete: None,
-            models: Default::default(),
             purge_confirm: false,
             pairs: None,
             model_link: String::new(),
@@ -265,13 +255,6 @@ impl Settings {
         for p in &mut c.profiles {
             clean_lines(&mut p.conversion.never_convert);
             clean_lines(&mut p.assistant.dictionary);
-        }
-        for (m, text) in c.models.iter_mut().zip(&self.extra_json) {
-            m.extra = if text.trim().is_empty() {
-                Default::default()
-            } else {
-                serde_json::from_str(text).map_err(|e| format!("{} JSON: {e}", m.name))?
-            };
         }
         let unique = |names: Vec<String>, what: &str| -> Result<(), String> {
             let mut seen = std::collections::HashSet::new();
@@ -932,11 +915,7 @@ impl Settings {
     /// The model list, edited like presets: a list on the left, the selected
     /// model's settings on the right.
     fn models_card(&mut self, ui: &mut egui::Ui) {
-        let lists = Arc::clone(&self.models);
         let models = &mut self.config.models;
-        if self.extra_json.len() != models.len() {
-            self.extra_json = models.iter().map(extra_text).collect();
-        }
         if self.selected_model >= models.len() {
             self.selected_model = models.len().saturating_sub(1);
         }
@@ -970,7 +949,6 @@ impl Settings {
                     }
                     if let Some((a, b)) = swap {
                         models.swap(a, b);
-                        self.extra_json.swap(a, b);
                         if self.selected_model == a {
                             self.selected_model = b;
                         } else if self.selected_model == b {
@@ -987,7 +965,6 @@ impl Settings {
                                         models.iter().map(|m| m.name.as_str()),
                                     );
                                     models.push(Model::new(kind, &name));
-                                    self.extra_json.push(String::new());
                                     self.selected_model = models.len() - 1;
                                     ui.close();
                                 }
@@ -1001,13 +978,11 @@ impl Settings {
                                 models.iter().map(|m| m.name.as_str()),
                             );
                             models.insert(i + 1, copy);
-                            self.extra_json.insert(i + 1, self.extra_json[i].clone());
                             self.selected_model += 1;
                         }
                         if !models.is_empty() && ui.button(t("Remove")).clicked() {
                             let i = self.selected_model;
                             removed = Some(models.remove(i).name);
-                            self.extra_json.remove(i);
                             self.selected_model = i.saturating_sub(1);
                         }
                     });
@@ -1041,7 +1016,6 @@ impl Settings {
                                 });
                             if kind != m.kind {
                                 m.set_kind(kind);
-                                self.extra_json[i] = extra_text(m);
                             }
                             ui.end_row();
                             match m.kind {
@@ -1060,32 +1034,7 @@ impl Settings {
                                     );
                                     ui.end_row();
                                 }
-                                _ => {
-                                    ui.label(t("API key"));
-                                    let hint = if m.api_key_env.is_empty() {
-                                        String::new()
-                                    } else {
-                                        tf("or set ${}", &m.api_key_env)
-                                    };
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut m.api_key)
-                                            .password(true)
-                                            .hint_text(hint),
-                                    );
-                                    ui.end_row();
-                                    ui.label(t("Base URL"));
-                                    ui.text_edit_singleline(&mut m.base_url);
-                                    ui.end_row();
-                                    ui.label(t("Model"));
-                                    api_model_picker(ui, m, &lists);
-                                    ui.end_row();
-                                    ui.label(t("Extra request JSON"));
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.extra_json[i])
-                                            .hint_text(r#"{"reasoning_effort":"low"}"#),
-                                    );
-                                    ui.end_row();
-                                }
+                                ModelKind::Removed => {}
                             }
                         });
                     match m.kind {
@@ -1099,18 +1048,7 @@ impl Settings {
                                 "Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
                             ),
                         ),
-                        _ => {
-                            theme::note(
-                                ui,
-                                t(
-                                    "Each API works with any service that speaks it: change the base URL, \
-                                     for example to Mistral or OpenRouter for the OpenAI-compatible API.",
-                                ),
-                            );
-                            if let Some(Err(e)) = lists.lock().unwrap().get(&m.name) {
-                                ui.colored_label(theme::error(ui), e);
-                            }
-                        }
+                        ModelKind::Removed => {}
                     }
                     if m.name != old_name {
                         renamed = Some((old_name, m.name.clone()));
@@ -1133,10 +1071,6 @@ impl Settings {
         };
         if let Some((old, new)) = renamed {
             retarget(&mut self.config, &old, &new);
-            let mut lists = self.models.lock().unwrap();
-            if let Some(list) = lists.remove(&old) {
-                lists.insert(new, list);
-            }
         }
         if let Some(old) = removed {
             retarget(&mut self.config, &old, "");
@@ -2036,58 +1970,6 @@ fn profile_combo(
 /// The names presets can pick.
 fn model_names(config: &Config) -> Vec<String> {
     config.models.iter().map(|m| m.name.clone()).collect()
-}
-
-/// A model's extra request JSON as the settings field shows it.
-fn extra_text(m: &Model) -> String {
-    if m.extra.is_empty() {
-        String::new()
-    } else {
-        serde_json::to_string(&m.extra).unwrap_or_default()
-    }
-}
-
-/// Fetches the model ids an API offers in the background, with the settings as shown.
-fn fetch_models(store: &ModelLists, model: Model, ctx: &egui::Context) {
-    let store = Arc::clone(store);
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let result = prism_ai::task::api_provider(&model).and_then(|p| p.list_models());
-        store.lock().unwrap().insert(model.name, result);
-        ctx.request_repaint();
-    });
-}
-
-/// Picks a model id from the list the API offers.
-fn api_model_picker(ui: &mut egui::Ui, m: &mut Model, lists: &ModelLists) {
-    ui.horizontal_wrapped(|ui| {
-        let list = lists.lock().unwrap().get(&m.name).cloned();
-        let ids = list.as_ref().and_then(|l| l.as_ref().ok());
-        let shown = if m.model.is_empty() {
-            t("None").to_string()
-        } else {
-            m.model.clone()
-        };
-        egui::ComboBox::from_id_salt("api-model")
-            .selected_text(shown)
-            .width(220.0)
-            .show_ui(ui, |ui| match ids {
-                Some(ids) => {
-                    for id in ids {
-                        ui.selectable_value(&mut m.model, id.clone(), id);
-                    }
-                }
-                None => {
-                    ui.label(RichText::new(t("Fetch the list first.")).weak());
-                }
-            });
-        let fetch = ui
-            .add_enabled(m.key().is_some(), egui::Button::new(t("Fetch models")))
-            .on_disabled_hover_text(t("Enter an API key first"));
-        if fetch.clicked() {
-            fetch_models(lists, m.clone(), ui.ctx());
-        }
-    });
 }
 
 /// Picks a GGUF file from the models folder.

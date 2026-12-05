@@ -8,7 +8,6 @@ use std::path::Path;
 
 use prism_core::{KoreanLayout, Langs, LatinLayout, Layouts};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -208,18 +207,13 @@ impl Default for Prediction {
     }
 }
 
-/// The local model server, plus settings older configs kept per provider.
-/// Those move into `Config::models` when read and are never written back.
+/// The local model server, plus the CLI tool older configs kept here, which
+/// moves into `Config::models` when read and is never written back. Older
+/// cloud API sections are ignored: Prism Type no longer calls APIs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Providers {
     pub local: Local,
-    #[serde(skip_serializing)]
-    pub openai: Option<Cloud>,
-    #[serde(skip_serializing)]
-    pub anthropic: Option<Cloud>,
-    #[serde(skip_serializing)]
-    pub gemini: Option<Cloud>,
     #[serde(skip_serializing)]
     pub command: Option<CommandTool>,
 }
@@ -246,23 +240,6 @@ pub struct Local {
     pub extra_args: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct Cloud {
-    pub api_key: String,
-    pub api_key_env: String,
-    pub base_url: String,
-    pub model: String,
-    pub extra: Map<String, Value>,
-}
-
-impl Cloud {
-    /// Whether an older config set this provider up.
-    fn used(&self) -> bool {
-        !self.api_key.trim().is_empty() || !self.model.trim().is_empty()
-    }
-}
-
 /// What a model runs on.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -272,31 +249,21 @@ pub enum ModelKind {
     Local,
     /// A command-line AI tool the user is signed in to, such as Vibe or Claude Code.
     Command,
-    /// Any service with an OpenAI-compatible API (OpenAI, Mistral, OpenRouter, ...).
-    OpenAi,
-    /// Any service with an Anthropic-compatible (Claude) API.
-    Anthropic,
-    /// Any service with a Gemini-compatible API.
-    Gemini,
+    /// A cloud API model of an older config. Prism Type no longer calls APIs
+    /// (CLI tools cover them), so these are dropped when a config is read.
+    #[serde(other)]
+    Removed,
 }
 
 impl ModelKind {
-    pub const ALL: [ModelKind; 5] = [
-        ModelKind::Local,
-        ModelKind::Command,
-        ModelKind::OpenAi,
-        ModelKind::Anthropic,
-        ModelKind::Gemini,
-    ];
+    pub const ALL: [ModelKind; 2] = [ModelKind::Local, ModelKind::Command];
 
     /// The name configs and `provider[:model]` routes use.
     pub fn id(self) -> &'static str {
         match self {
             ModelKind::Local => "local",
             ModelKind::Command => "command",
-            ModelKind::OpenAi => "openai",
-            ModelKind::Anthropic => "anthropic",
-            ModelKind::Gemini => "gemini",
+            ModelKind::Removed => "removed",
         }
     }
 
@@ -308,29 +275,7 @@ impl ModelKind {
         match self {
             ModelKind::Local => "Local",
             ModelKind::Command => "CLI tool",
-            ModelKind::OpenAi => "OpenAI-compatible API",
-            ModelKind::Anthropic => "Claude-compatible API",
-            ModelKind::Gemini => "Gemini-compatible API",
-        }
-    }
-
-    pub fn is_api(self) -> bool {
-        matches!(
-            self,
-            ModelKind::OpenAi | ModelKind::Anthropic | ModelKind::Gemini
-        )
-    }
-
-    /// The service an API starts with, and the variable its key may be in.
-    fn api_defaults(self) -> (&'static str, &'static str) {
-        match self {
-            ModelKind::OpenAi => ("https://api.openai.com/v1", "OPENAI_API_KEY"),
-            ModelKind::Anthropic => ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
-            ModelKind::Gemini => (
-                "https://generativelanguage.googleapis.com/v1beta",
-                "GEMINI_API_KEY",
-            ),
-            _ => ("", ""),
+            ModelKind::Removed => "Removed",
         }
     }
 }
@@ -338,15 +283,13 @@ impl ModelKind {
 /// The command a new CLI tool starts with.
 pub const DEFAULT_COMMAND: &str = "vibe -p {prompt}";
 
-/// A model presets pick by name: a local GGUF file, a CLI tool, or a model
-/// behind an API.
+/// A model presets pick by name: a local GGUF file or a CLI tool.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Model {
     pub name: String,
     pub kind: ModelKind,
     /// Local: a GGUF file, as a path or a file name in the models folder.
-    /// APIs: the model id, picked from the service's list.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
     /// CLI tool: the command line, run without a shell. `{prompt}` (system
@@ -354,21 +297,10 @@ pub struct Model {
     /// arguments; without one, the prompt goes to standard input.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub command: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub base_url: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub api_key: String,
-    /// The environment variable to read the key from when `api_key` is empty.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub api_key_env: String,
-    /// Merged into every request body, e.g. `{ reasoning_effort = "low" }`.
-    #[serde(skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Model {
     pub fn new(kind: ModelKind, name: &str) -> Model {
-        let (base_url, env) = kind.api_defaults();
         Model {
             name: name.into(),
             kind,
@@ -377,46 +309,22 @@ impl Model {
             } else {
                 String::new()
             },
-            base_url: base_url.into(),
-            api_key_env: env.into(),
             ..Default::default()
         }
     }
 
-    /// Switches the kind, starting the new kind's settings fresh. A changed
-    /// base URL and the API key stay, since the service may speak both APIs.
+    /// Switches the kind, starting the new kind's settings fresh.
     pub fn set_kind(&mut self, kind: ModelKind) {
         if kind == self.kind {
             return;
         }
         let fresh = Model::new(kind, &self.name);
-        if self.base_url.is_empty() || self.base_url == self.kind.api_defaults().0 {
-            self.base_url = fresh.base_url;
-        }
-        if !kind.is_api() {
-            self.base_url.clear();
-            self.api_key.clear();
-            self.extra.clear();
-        }
         self.kind = kind;
         self.model.clear();
         self.command = fresh.command;
-        self.api_key_env = fresh.api_key_env;
     }
 
-    pub fn key(&self) -> Option<String> {
-        if !self.api_key.trim().is_empty() {
-            return Some(self.api_key.trim().to_string());
-        }
-        if self.api_key_env.is_empty() {
-            return None;
-        }
-        std::env::var(&self.api_key_env)
-            .ok()
-            .filter(|k| !k.trim().is_empty())
-    }
-
-    /// What it runs: the model id, the file, or the program.
+    /// What it runs: the file or the program.
     pub fn summary(&self) -> String {
         match self.kind {
             ModelKind::Command => self.command.split_whitespace().next().unwrap_or("").into(),
@@ -943,92 +851,88 @@ impl Config {
     /// Turns the per-provider settings of older configs into models, and
     /// `provider[:model]` routes into model names.
     fn move_providers_to_models(&mut self) {
-        let src = Providers {
-            local: self.providers.local.clone(),
-            openai: self.providers.openai.take(),
-            anthropic: self.providers.anthropic.take(),
-            gemini: self.providers.gemini.take(),
-            command: self.providers.command.take(),
-        };
+        let local = self.providers.local.model.trim().to_string();
+        let command = self.providers.command.take();
         self.providers.local.model.clear();
-        if !self.models.is_empty() {
-            return;
-        }
-        let cloud = |kind: ModelKind| match kind {
-            ModelKind::OpenAi => src.openai.as_ref(),
-            ModelKind::Anthropic => src.anthropic.as_ref(),
-            ModelKind::Gemini => src.gemini.as_ref(),
-            _ => None,
-        };
-        let legacy = |kind: ModelKind| {
-            let mut m = Model::new(kind, "");
-            if let Some(c) = cloud(kind) {
-                m.model = c.model.trim().to_string();
-                m.api_key = c.api_key.clone();
-                if !c.api_key_env.is_empty() {
-                    m.api_key_env = c.api_key_env.clone();
-                }
-                if !c.base_url.is_empty() {
-                    m.base_url = c.base_url.clone();
-                }
-                m.extra = c.extra.clone();
-            }
-            match kind {
-                ModelKind::Local => m.model = src.local.model.trim().to_string(),
-                ModelKind::Command => {
-                    if let Some(c) = &src.command
-                        && !c.template.trim().is_empty()
-                    {
-                        m.command = c.template.clone();
+        if self.models.is_empty() {
+            let legacy = |kind: ModelKind| {
+                let mut m = Model::new(kind, "");
+                match kind {
+                    ModelKind::Local => m.model = local.clone(),
+                    _ => {
+                        if let Some(c) = &command
+                            && !c.template.trim().is_empty()
+                        {
+                            m.command = c.template.clone();
+                        }
                     }
                 }
-                _ => {}
-            }
-            m
-        };
-        let add = |mut m: Model, models: &mut Vec<Model>| -> String {
-            m.name = unique_name(&model_name(&m), models.iter().map(|m| m.name.as_str()));
-            let name = m.name.clone();
-            models.push(m);
-            name
-        };
-        let mut models = Vec::new();
-        // Providers that were set up, in the order settings showed them.
-        if !src.local.model.trim().is_empty() {
-            add(legacy(ModelKind::Local), &mut models);
-        }
-        for kind in [ModelKind::OpenAi, ModelKind::Anthropic, ModelKind::Gemini] {
-            if cloud(kind).is_some_and(Cloud::used) {
-                add(legacy(kind), &mut models);
-            }
-        }
-        let name_of = |route: &str, models: &mut Vec<Model>| -> String {
-            let (provider, model) = split_route(route);
-            let Some(kind) = ModelKind::from_id(&provider) else {
-                return route.trim().to_string();
+                m
             };
-            let mut m = legacy(kind);
-            if let Some(model) = model {
-                m.model = model;
+            let add = |mut m: Model, models: &mut Vec<Model>| -> String {
+                m.name = unique_name(&model_name(&m), models.iter().map(|m| m.name.as_str()));
+                let name = m.name.clone();
+                models.push(m);
+                name
+            };
+            let mut models = Vec::new();
+            if !local.is_empty() {
+                add(legacy(ModelKind::Local), &mut models);
             }
-            if kind == ModelKind::Local && m.model.is_empty() {
-                return String::new();
+            // Old `provider[:model]` routes; cloud APIs fall back to the default.
+            let name_of = |route: &str, models: &mut Vec<Model>| -> String {
+                let (provider, model) = split_route(route);
+                let Some(kind) = ModelKind::from_id(&provider) else {
+                    let api = matches!(provider.as_str(), "openai" | "anthropic" | "gemini");
+                    return if api {
+                        String::new()
+                    } else {
+                        route.trim().to_string()
+                    };
+                };
+                let mut m = legacy(kind);
+                if let Some(model) = model {
+                    m.model = model;
+                }
+                if kind == ModelKind::Local && m.model.is_empty() {
+                    return String::new();
+                }
+                match models
+                    .iter()
+                    .find(|e| e.kind == kind && (kind == ModelKind::Command || e.model == m.model))
+                {
+                    Some(e) => e.name.clone(),
+                    None => add(m, models),
+                }
+            };
+            for p in &mut self.profiles {
+                p.assistant.default_route = name_of(&p.assistant.default_route, &mut models);
+                for preset in &mut p.presets {
+                    preset.route = name_of(&preset.route, &mut models);
+                }
             }
-            match models
-                .iter()
-                .find(|e| e.kind == kind && (kind == ModelKind::Command || e.model == m.model))
-            {
-                Some(e) => e.name.clone(),
-                None => add(m, models),
-            }
-        };
+            self.models = models;
+        }
+        // Cloud API models of older configs: presets using them fall back to
+        // the default model.
+        let removed: Vec<String> = self
+            .models
+            .iter()
+            .filter(|m| m.kind == ModelKind::Removed)
+            .map(|m| m.name.trim().to_lowercase())
+            .collect();
+        self.models.retain(|m| m.kind != ModelKind::Removed);
+        let gone = |route: &str| removed.contains(&route.trim().to_lowercase());
         for p in &mut self.profiles {
-            p.assistant.default_route = name_of(&p.assistant.default_route, &mut models);
+            if gone(&p.assistant.default_route) {
+                p.assistant.default_route.clear();
+            }
             for preset in &mut p.presets {
-                preset.route = name_of(&preset.route, &mut models);
+                if gone(&preset.route) {
+                    preset.route.clear();
+                }
             }
         }
-        self.models = models;
     }
 
     /// The model a route names: a model's name, or `provider[:model]` as the
@@ -1363,17 +1267,14 @@ route = "openai"
                     ModelKind::Local,
                     "gemma-4-E4B-it-Q4_0.gguf"
                 ),
-                ("mistral-small", ModelKind::OpenAi, "mistral-small"),
-                ("mistral-large", ModelKind::OpenAi, "mistral-large"),
                 ("claude", ModelKind::Command, "claude"),
             ]
         );
-        assert_eq!(config.models[2].api_key, "sk-1");
-        assert_eq!(config.models[2].base_url, "https://api.mistral.ai/v1");
         let p = &config.profiles[0];
         assert_eq!(p.assistant.default_route, "gemma-4-E4B-it-Q4_0");
+        // Cloud API routes fall back to the default model.
         let routes: Vec<&str> = p.presets.iter().map(|x| x.route.as_str()).collect();
-        assert_eq!(routes, ["mistral-large", "claude", "mistral-small"]);
+        assert_eq!(routes, ["", "claude", ""]);
         // The old sections are not written back, and a second read keeps the models.
         let saved = toml::to_string_pretty(&config).unwrap();
         assert!(!saved.contains("[providers.openai]"), "{saved}");
@@ -1394,17 +1295,49 @@ route = "openai"
     #[test]
     fn resolves_names_and_provider_routes() {
         let mut config = Config::default();
-        let mut api = Model::new(ModelKind::OpenAi, "Fast");
-        api.model = "gpt-mini".into();
-        config.models = vec![Model::new(ModelKind::Command, "Vibe"), api];
+        let mut local = Model::new(ModelKind::Local, "Gemma");
+        local.model = "gemma.gguf".into();
+        config.models = vec![Model::new(ModelKind::Command, "Vibe"), local];
         assert_eq!(config.resolve_model("").unwrap().name, "Vibe");
-        assert_eq!(config.resolve_model("fast").unwrap().model, "gpt-mini");
-        let other = config.resolve_model("openai:gpt-big").unwrap();
+        assert_eq!(config.resolve_model("gemma").unwrap().model, "gemma.gguf");
+        let other = config.resolve_model("local:qwen.gguf").unwrap();
         assert_eq!(
             (other.name.as_str(), other.model.as_str()),
-            ("Fast", "gpt-big")
+            ("Gemma", "qwen.gguf")
         );
         assert!(config.resolve_model("nope").is_err());
+        assert!(config.resolve_model("openai:gpt").is_err());
+    }
+
+    #[test]
+    fn cloud_api_models_are_dropped() {
+        let config = Config::parse(
+            r#"
+[[models]]
+name = "Vibe"
+kind = "command"
+command = "vibe -p {prompt}"
+[[models]]
+name = "Fast"
+kind = "openai"
+model = "gpt-mini"
+api_key = "sk-1"
+[[profiles]]
+name = "Default"
+[profiles.assistant]
+default_route = "Fast"
+[[profiles.presets]]
+name = "A"
+prompt = "x"
+route = "Fast"
+"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Vibe"]);
+        assert_eq!(config.profiles[0].assistant.default_route, "");
+        assert_eq!(config.profiles[0].presets[0].route, "");
+        assert!(!toml::to_string_pretty(&config).unwrap().contains("sk-1"));
     }
 
     #[test]

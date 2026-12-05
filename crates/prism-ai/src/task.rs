@@ -7,7 +7,7 @@ use prism_config::{Config, Model, ModelKind, Output};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::provider::{ChatRequest, Kind, Provider};
+use crate::provider::{ChatRequest, Provider};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct TaskRequest {
@@ -261,33 +261,6 @@ pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
     out
 }
 
-/// Builds a client for a model behind an API. The model id may be empty,
-/// which is enough to list models.
-pub fn api_provider(model: &Model) -> Result<Provider> {
-    let kind = match model.kind {
-        ModelKind::OpenAi => Kind::OpenAi,
-        ModelKind::Anthropic => Kind::Anthropic,
-        ModelKind::Gemini => Kind::Gemini,
-        _ => return Err(format!("{}: not an API model", model.name)),
-    };
-    let api_key = model
-        .key()
-        .ok_or_else(|| match model.api_key_env.as_str() {
-            "" => format!("{}: set an API key in Settings → AI", model.name),
-            env => format!(
-                "{}: set an API key in Settings → AI or in ${env}",
-                model.name
-            ),
-        })?;
-    Ok(Provider {
-        kind,
-        base_url: model.base_url.clone(),
-        api_key: Some(api_key),
-        model: model.model.trim().to_string(),
-        extra: model.extra.clone(),
-    })
-}
-
 /// The model a request goes to.
 pub fn model_for(config: &Config, req: &TaskRequest) -> Result<Model> {
     let route = req
@@ -301,36 +274,25 @@ pub fn model_for(config: &Config, req: &TaskRequest) -> Result<Model> {
     config.resolve_model(&route)
 }
 
-/// Builds the client for a local or API model. `local_url` starts or reuses
-/// the local server for a model file and returns its base URL.
+/// Builds the client for a local model. `local_url` starts or reuses the
+/// local server for a model file and returns its base URL.
 pub fn provider_for(
     model: &Model,
     local_url: &mut dyn FnMut(&str) -> Result<String>,
 ) -> Result<Provider> {
-    if model.kind == ModelKind::Local {
-        if model.model.trim().is_empty() {
-            return Err(format!(
-                "{}: no model file chosen. Pick one in Settings → AI.",
-                model.name
-            ));
-        }
-        let base_url = local_url(model.model.trim())?;
-        return Ok(Provider {
-            kind: Kind::Local,
-            base_url,
-            api_key: None,
-            model: model.model.trim().to_string(),
-            extra: Default::default(),
-        });
+    if model.kind != ModelKind::Local {
+        return Err(format!("{}: not a local model", model.name));
     }
-    let provider = api_provider(model)?;
-    if provider.model.is_empty() {
+    if model.model.trim().is_empty() {
         return Err(format!(
-            "{}: no model chosen. Pick one in Settings → AI.",
+            "{}: no model file chosen. Pick one in Settings → AI.",
             model.name
         ));
     }
-    Ok(provider)
+    Ok(Provider {
+        base_url: local_url(model.model.trim())?,
+        model: model.model.trim().to_string(),
+    })
 }
 
 /// Runs a task end to end, streaming deltas to `on_delta`.
@@ -489,20 +451,18 @@ mod tests {
     }
 
     #[test]
-    fn cloud_models_have_no_default() {
+    fn local_models_need_a_file() {
         let mut config = Config::default();
-        let mut api = Model::new(ModelKind::OpenAi, "Cloud");
-        api.api_key = "sk-test".into();
-        config.models.push(api);
+        config.models.push(Model::new(ModelKind::Local, "Gemma"));
         let req = TaskRequest {
             preset: "grammar".into(),
             text: "x".into(),
-            route: Some("Cloud".into()),
+            route: Some("Gemma".into()),
             ..Default::default()
         };
         let mut no_local = |_: &str| -> Result<String> { Err("no".into()) };
         let model = model_for(&config, &req).unwrap();
         let err = provider_for(&model, &mut no_local).unwrap_err();
-        assert!(err.contains("no model chosen"), "{err}");
+        assert!(err.contains("no model file chosen"), "{err}");
     }
 }

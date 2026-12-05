@@ -19,7 +19,7 @@ Writing (reads stdin when TEXT is omitted):
   run -p PROMPT [TEXT]           Run a one-off prompt; {{text}} marks the text
       Options: --profile NAME uses that profile's presets and settings
                -r MODEL uses another model (its name in Settings,
-                  or PROVIDER[:MODEL_ID] such as openai:gpt-5-mini)
+                  or PROVIDER[:MODEL] such as local:gemma.gguf)
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
 
 Conversion:
@@ -32,7 +32,6 @@ Models:
   model list                     Show downloaded local models
   model pull LINK                Download a GGUF file by https:// link
   model rm FILE                  Delete a local model
-  models NAME                    List model ids the API of model NAME offers
 
 Service:
   daemon                         Run the AI daemon in the foreground
@@ -362,21 +361,6 @@ fn main() {
             }
         }
         "model" => model(rest),
-        "models" => {
-            let provider = rest
-                .first()
-                .unwrap_or_else(|| fail("models needs a model name"));
-            match prism_ipc::call(
-                &prism_ipc::Request::Models {
-                    provider: provider.clone(),
-                },
-                |_| true,
-            ) {
-                Ok(prism_ipc::Event::Models { ids }) => ids.iter().for_each(|id| println!("{id}")),
-                Ok(other) => fail(format!("unexpected reply: {other:?}")),
-                Err(e) => fail(e),
-            }
-        }
         "daemon" => daemon::run().unwrap_or_else(|e| fail(e)),
         "status" => match prism_ipc::connect_existing() {
             None => println!("daemon: not running (starts on demand)"),
@@ -431,13 +415,7 @@ fn main() {
 }
 
 fn toml_string(config: &Config) -> String {
-    let mut redacted = config.clone();
-    for m in &mut redacted.models {
-        if !m.api_key.is_empty() {
-            m.api_key = "<set>".into();
-        }
-    }
-    toml::to_string_pretty(&redacted).unwrap_or_default()
+    toml::to_string_pretty(config).unwrap_or_default()
 }
 
 #[cfg(test)]

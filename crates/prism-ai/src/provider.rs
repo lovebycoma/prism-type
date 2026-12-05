@@ -1,5 +1,5 @@
-//! Streaming chat clients for OpenAI-compatible APIs (any such service, and
-//! the local llama.cpp server), Anthropic, and Gemini.
+//! Streaming chat client for the local llama.cpp server, which speaks the
+//! OpenAI-compatible chat API on localhost.
 
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -14,7 +14,7 @@ pub struct ChatRequest {
     pub user: String,
     pub temperature: f32,
     pub max_tokens: u32,
-    /// Ask for `{"result": "..."}` through the provider's structured output.
+    /// Ask for `{"result": "..."}` through structured output.
     pub structured: bool,
 }
 
@@ -28,21 +28,10 @@ fn result_schema() -> Value {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    OpenAi,
-    Local,
-    Anthropic,
-    Gemini,
-}
-
 #[derive(Debug, Clone)]
 pub struct Provider {
-    pub kind: Kind,
     pub base_url: String,
-    pub api_key: Option<String>,
     pub model: String,
-    pub extra: serde_json::Map<String, Value>,
 }
 
 fn agent() -> ureq::Agent {
@@ -53,21 +42,6 @@ fn agent() -> ureq::Agent {
         .user_agent("prism-type")
         .build()
         .into()
-}
-
-/// Deep-merges `extra` into `body`.
-fn merge(body: &mut Value, extra: &serde_json::Map<String, Value>) {
-    let Some(obj) = body.as_object_mut() else {
-        return;
-    };
-    for (k, v) in extra {
-        match (obj.get_mut(k), v) {
-            (Some(existing @ Value::Object(_)), Value::Object(inner)) => merge(existing, inner),
-            _ => {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
-    }
 }
 
 fn error_message(status: u16, body: &str) -> String {
@@ -84,124 +58,26 @@ fn error_message(status: u16, body: &str) -> String {
 }
 
 impl Provider {
-    fn url(&self, path: &str) -> String {
-        format!(
-            "{}/{}",
-            self.base_url.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
-    }
-
-    fn auth<B>(&self, mut r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-        let key = self.api_key.clone().unwrap_or_default();
-        match self.kind {
-            Kind::Anthropic => {
-                r = r
-                    .header("x-api-key", key)
-                    .header("anthropic-version", "2023-06-01");
-            }
-            Kind::Gemini => r = r.header("x-goog-api-key", key),
-            _ if !key.is_empty() => r = r.header("Authorization", format!("Bearer {key}")),
-            _ => {}
-        }
-        r
-    }
-
     fn body(&self, req: &ChatRequest) -> (String, Value) {
-        let mut body = match self.kind {
-            Kind::OpenAi | Kind::Local => {
-                let mut b = json!({
-                    "model": self.model,
-                    "stream": true,
-                    "messages": [
-                        { "role": "system", "content": req.system },
-                        { "role": "user", "content": req.user },
-                    ],
-                });
-                if self.kind == Kind::OpenAi {
-                    // Reasoning models only accept the default temperature.
-                    b["max_completion_tokens"] = json!(req.max_tokens);
-                } else {
-                    b["max_tokens"] = json!(req.max_tokens);
-                    b["temperature"] = json!(req.temperature);
-                }
-                if req.structured {
-                    // llama.cpp turns the schema into a grammar, so the model can't stray.
-                    b["response_format"] = json!({
-                        "type": "json_schema",
-                        "json_schema": { "name": "result", "strict": true, "schema": result_schema() },
-                    });
-                }
-                (self.url("chat/completions"), b)
-            }
-            Kind::Anthropic => {
-                let mut b = json!({
-                    "model": self.model,
-                    "max_tokens": req.max_tokens,
-                    "stream": true,
-                    "system": req.system,
-                    "messages": [{ "role": "user", "content": req.user }],
-                });
-                if req.structured {
-                    b["tools"] = json!([{
-                        "name": "result",
-                        "description": "Return the finished text.",
-                        "input_schema": result_schema(),
-                    }]);
-                    b["tool_choice"] = json!({ "type": "tool", "name": "result" });
-                }
-                (self.url("messages"), b)
-            }
-            Kind::Gemini => {
-                let mut b = json!({
-                    "systemInstruction": { "parts": [{ "text": req.system }] },
-                    "contents": [{ "role": "user", "parts": [{ "text": req.user }] }],
-                    "generationConfig": {
-                        "temperature": req.temperature,
-                        "maxOutputTokens": req.max_tokens,
-                    },
-                });
-                if req.structured {
-                    b["generationConfig"]["responseMimeType"] = json!("application/json");
-                    b["generationConfig"]["responseSchema"] = json!({
-                        "type": "OBJECT",
-                        "properties": { "result": { "type": "STRING" } },
-                        "required": ["result"],
-                    });
-                }
-                let url = format!("models/{}:streamGenerateContent?alt=sse", self.model);
-                (self.url(&url), b)
-            }
-        };
-        merge(&mut body.1, &self.extra);
-        body
-    }
-
-    fn delta(&self, event: &Value) -> Option<String> {
-        match self.kind {
-            Kind::OpenAi | Kind::Local => event
-                .pointer("/choices/0/delta/content")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            Kind::Anthropic => (event["type"] == "content_block_delta")
-                .then(|| {
-                    event
-                        .pointer("/delta/text")
-                        .or_else(|| event.pointer("/delta/partial_json"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .flatten(),
-            Kind::Gemini => {
-                let parts = event.pointer("/candidates/0/content/parts")?.as_array()?;
-                let text: String = parts
-                    .iter()
-                    .filter(|p| p["thought"] != true)
-                    .filter_map(|p| p["text"].as_str())
-                    .collect();
-                (!text.is_empty()).then_some(text)
-            }
+        let mut b = json!({
+            "model": self.model,
+            "stream": true,
+            "max_tokens": req.max_tokens,
+            "temperature": req.temperature,
+            "messages": [
+                { "role": "system", "content": req.system },
+                { "role": "user", "content": req.user },
+            ],
+        });
+        if req.structured {
+            // llama.cpp turns the schema into a grammar, so the model can't stray.
+            b["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": { "name": "result", "strict": true, "schema": result_schema() },
+            });
         }
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        (url, b)
     }
 
     /// Streams a completion. `on_delta` returns `false` to stop early.
@@ -210,12 +86,9 @@ impl Provider {
         req: &ChatRequest,
         on_delta: &mut dyn FnMut(&str) -> bool,
     ) -> Result<String> {
-        if self.kind != Kind::Local && self.api_key.is_none() {
-            return Err("missing API key".into());
-        }
         let (url, body) = self.body(req);
-        let response = self
-            .auth(agent().post(&url))
+        let response = agent()
+            .post(&url)
             .send_json(&body)
             .map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
@@ -245,81 +118,18 @@ impl Provider {
             if let Some(message) = event.pointer("/error/message").and_then(Value::as_str) {
                 return Err(message.to_string());
             }
-            if let Some(text) = self.delta(&event) {
-                out.push_str(&text);
-                if !on_delta(&text) {
+            if let Some(text) = event
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+            {
+                out.push_str(text);
+                if !on_delta(text) {
                     break;
                 }
             }
         }
         Ok(out)
     }
-
-    /// Lists model ids the provider offers.
-    pub fn list_models(&self) -> Result<Vec<String>> {
-        let url = match self.kind {
-            Kind::Gemini => self.url("models?pageSize=200"),
-            _ => self.url("models"),
-        };
-        let response = self
-            .auth(agent().get(&url))
-            .call()
-            .map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let text = response
-            .into_body()
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
-        if status >= 400 {
-            return Err(error_message(status, &text));
-        }
-        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut ids: Vec<String> = match self.kind {
-            Kind::Gemini => v["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|m| {
-                    m["supportedGenerationMethods"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|x| x == "generateContent"))
-                })
-                .filter_map(|m| m["name"].as_str())
-                .map(|n| n.trim_start_matches("models/").to_string())
-                .collect(),
-            _ => v["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|m| m["capabilities"]["completion_chat"].as_bool() != Some(false))
-                .filter_map(|m| m["id"].as_str().map(str::to_string))
-                .filter(|id| is_chat_model(id))
-                .collect(),
-        };
-        ids.sort();
-        Ok(ids)
-    }
-}
-
-/// Filters out models that cannot chat, such as embeddings and speech.
-fn is_chat_model(id: &str) -> bool {
-    const NOT_CHAT: [&str; 13] = [
-        "embed",
-        "whisper",
-        "tts",
-        "dall-e",
-        "image",
-        "moderation",
-        "transcribe",
-        "audio",
-        "realtime",
-        "davinci",
-        "babbage",
-        "sora",
-        "ocr",
-    ];
-    let id = id.to_ascii_lowercase();
-    !NOT_CHAT.iter().any(|n| id.contains(n))
 }
 
 #[cfg(test)]
@@ -327,16 +137,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn merges_extra_deeply() {
-        let mut body = json!({ "a": 1, "generationConfig": { "temperature": 0.2 } });
-        let extra =
-            json!({ "generationConfig": { "thinkingConfig": { "thinkingBudget": 0 } }, "b": 2 });
-        merge(&mut body, extra.as_object().unwrap());
-        assert_eq!(body["generationConfig"]["temperature"], 0.2);
-        assert_eq!(
-            body["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-            0
-        );
-        assert_eq!(body["b"], 2);
+    fn asks_the_local_server_for_structured_output() {
+        let p = Provider {
+            base_url: "http://127.0.0.1:8080/v1/".into(),
+            model: "gemma.gguf".into(),
+        };
+        let req = ChatRequest {
+            system: "s".into(),
+            user: "u".into(),
+            temperature: 0.2,
+            max_tokens: 100,
+            structured: true,
+        };
+        let (url, body) = p.body(&req);
+        assert_eq!(url, "http://127.0.0.1:8080/v1/chat/completions");
+        assert_eq!(body["response_format"]["type"], "json_schema");
+        assert_eq!(body["messages"][1]["content"], "u");
     }
 }
