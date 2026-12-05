@@ -1,5 +1,5 @@
 > [!WARNING]
-> Prism Type is a personal vibe-coded project. Updates may stop at any time.
+> Prism Type is a personal vibe-coded project, and updates may stop at any time. [Sponsoring](https://litt.ly/itsinhachae) helps keep it going and growing.
 
 <div align="center">
 
@@ -13,18 +13,38 @@ A writing assistant for fcitx5
 
 </div>
 
-Prism Type is a writing assistant for fcitx5 that works offline.
+&nbsp;
 
-- Auto Korean/English/Japanese: switches between Korean, English, and Japanese on its own.
-- AI assistant: rewrite sentences quickly with prompt presets.
-- Snippets: keep words and sentences you type often, and write them fast with snippets.
-- Word suggestions: learns how you usually write, then predicts and suggests what comes next.
+## Contents
 
-Everything runs offline for privacy, and you can use an external AI if you want.
+- [Introduction](#introduction)
+- [Quick start](#quick-start)
+- [Usage](#usage)
+  - [Auto-conversion](#auto-conversion) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Snippets](#snippets) · [Profiles](#profiles) · [Terminal](#terminal)
+- [How it works](#how-it-works)
+  - [How does auto-conversion work?](#how-does-auto-conversion-work)
+- [Troubleshooting](#troubleshooting)
+- [Privacy](#privacy)
+- [Uninstall](#uninstall)
+- [Build from source](#build-from-source)
+- [License](#license)
 
-## Quick install
+## Introduction
 
-You need fcitx5. Auto-conversion works between the input methods in your fcitx5 group, so add the ones you use.
+Prism Type is a writing assistant for fcitx5 that works offline. Turn on only the features you need.
+
+| Feature | What it does | Example |
+| --- | --- | --- |
+| Auto Korean/English/Japanese | Fixes words typed in the wrong input mode. | `dkssud` → `안녕`, `arigatou` → `ありがとう` |
+| AI assistant | Corrects, polishes, or translates a sentence with one hotkey. You can write your own prompt presets. | `I has a apple` → `I have an apple` |
+| Snippets | Saves text you type often under a name and brings it back with a few keys. | `;sig` + Space → your signature |
+| Word suggestions | Learns from what you write and suggests the next word. | `meeting` → `notes` |
+
+Auto-conversion, snippets, and word suggestions run only on your computer. The AI assistant can use a local model too, and external AI is used only if you set it up.
+
+## Quick start
+
+**Prepare:** You need fcitx5. Auto-conversion works between the input methods in your fcitx5 group, so add the ones you use.
 
 | Language | Input method | Package (Arch, Fedora, Debian/Ubuntu) |
 | --- | --- | --- |
@@ -34,17 +54,16 @@ You need fcitx5. Auto-conversion works between the input methods in your fcitx5 
 
 With only one input method, auto-conversion stays off. With two, it converts between those two.
 
-Everything starts off. Turn on what you need on your profile's page in the settings: writing assistant, auto-conversion per language, snippets, and word suggestions.
-
-Building needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files.
+**Install:** Building needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
 ```
 
-This gets the source with git, builds it, and installs it in your home directory. If a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it. Restart fcitx5 afterwards (`fcitx5 -rd`).
+This gets the source with git, builds it, and installs it in your home directory. If a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it. Restart fcitx5 when it's done (`fcitx5 -rd`).
 
-### Packages
+<details>
+<summary>Install from a package</summary>
 
 - Arch: `cd packaging/arch && makepkg -si`
 - Fedora: `packaging/fedora/build.sh`
@@ -67,50 +86,45 @@ i18n.inputMethod = {
 };
 ```
 
-### Models
+</details>
 
-To use AI, add at least one model. In the model list under Settings → AI, press Add and pick a local model, a CLI tool, or an API. Models have names like presets, and each preset can use a different one.
+**Options:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: the AI assistant, auto-conversion per language, snippets, and word suggestions.
 
-For a local model, install llama.cpp and download any model you like by its GGUF file link.
+**AI (if you want it):** In the model list under Settings → AI, press Add and pick a local model, a CLI tool, or an API. Models have names, and each preset can use a different one. There is no default model.
 
-```sh
-prism-type model pull https://example.com/model.gguf
-```
-
-You can also paste the link under Model files in Settings → AI, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
+For a local model, install llama.cpp and download the model's GGUF file. Paste the link under Model files in Settings → AI, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
 ## Usage
 
 Open the settings with `prism-type-gui`. Turn on a feature in your profile and its menu shows up.
 
-### AI
-
-Select a sentence, or finish writing one, and press the hotkey (`Ctrl+Alt+Space` by default).
-
-Pick one of your prompt presets and the AI's rewrite replaces your text.
-
-The result shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line. You can make your own presets in Settings → AI; your text goes where `{{text}}` is in the prompt.
-
-**With a local model:**
-It runs on your computer with no internet. Add a local model and pick a .gguf file you downloaded.
-
-**With a CLI tool:**
-If you have a CLI tool such as Codex (ChatGPT), Claude Code, Antigravity (Google), or Vibe (Mistral) installed, you can use it in headless mode for fast answers. Add a model, pick CLI tool, and enter its command (by default `vibe -p {prompt}`). No API key needed; your personal subscription works.
-
-**With an API:**
-OpenAI-, Anthropic-, and Google-compatible APIs work. Change the base URL to use places like Mistral or OpenRouter. Each model has its own key and URL, so you can add as many services as you like.
-
 ### Auto-conversion
 
 Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 right away to undo it.
 
-There's no AI here, just word lists and statistics, so it's fast. Every key is read as English, Korean, and romaji at once, and the reading that makes sense wins. Once only one language fits, it switches even before you press Space.
+- Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together.
+- Korean and Japanese particles after English words work too, like `keyboard가` and `kitchenから`.
+- Korean chat written in jamo, like `ㅇㅇ`, `ㄱㅅ`, `ㅋㅋㅋ`, and stretched words like `아녀ㅕㅕㅕ` stay as typed.
+- Words mixed with digits or symbols, like `100마리`, `#태그`, `K-팝`, `S26U`, are read part by part.
+- When you insert a word in the middle of a sentence, a short pause or an arrow key converts it.
+- In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`.
+- Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
+- Each language pair (Korean↔English, English↔Japanese, Korean↔Japanese) can be turned on or off.
+- If words that only change at Space or a period bother you, turn on "Convert when you pause". A short pause then counts like Space.
 
-Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together, even with English in between (`내 github에서`, `나 Chat GPT 등을`), and after an acronym like `CLI` it also looks at the lines above. It also knows Korean particles after English words, like `keyboard가`. You can turn each language pair on or off.
+The details are in [How it works](#how-does-auto-conversion-work).
 
-Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
+### AI
 
-If words that only change after Space or a period bother you, turn on "Convert when you pause". A short pause then counts like Space.
+Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the AI's rewrite shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line.
+
+Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → AI; your text goes where `{{text}}` is in the prompt.
+
+| Model type | What it is | How to add |
+| --- | --- | --- |
+| Local | Runs on your computer with no internet. | Pick Local and choose a .gguf file you downloaded. |
+| CLI tool | Uses Codex (ChatGPT), Claude Code, Antigravity (Google), Vibe (Mistral), and similar tools in headless mode. Your personal subscription works, no API key needed. | Pick CLI tool and enter its command (by default `vibe -p {prompt}`). |
+| API | Uses OpenAI-, Anthropic-, and Google-compatible APIs. Change the base URL for Mistral, OpenRouter, and others. | Enter a key and URL for each model. |
 
 ### Word suggestions
 
@@ -118,11 +132,11 @@ Pause for a moment after a space and the words you often type next show up. Pres
 
 ### Snippets
 
-Type the prefix and a name, like `;sig`, then Space, and it turns into your saved text. `{date}` and `{time}` work too.
+Type the prefix and a name, like `;sig`, then Space, and it turns into your saved text. `{date}` and `{time}` insert the date and time.
 
 ### Profiles
 
-Use these when you want different settings per app, like turning auto-conversion off in your code editor. Set them by program name in Settings → Apps.
+Use these when you want different settings per app, for example turning auto-conversion off in your code editor only. Set them by program name in Settings → Apps.
 
 ### Terminal
 
@@ -133,13 +147,80 @@ prism-type grammar -r Vibe "I has a apple"   # with another model
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 
+## How it works
+
+### How does auto-conversion work?
+
+There is no AI here, only word lists and word frequencies, so it's fast and works offline.
+
+```mermaid
+flowchart LR
+    A[Key] --> B[Read in three languages]
+    B --> C[Compare with word lists]
+    C -->|One language fits| D[Convert]
+    C -->|Both fit| E[Wait]
+    E -->|Next word decides| D
+```
+
+**1. Read the same keys in three languages:** Prism Type records physical key positions, not the letters on screen, so one key sequence can be read as English, Korean, and romaji (Japanese) at once, with any Latin and Korean layout.
+
+| Keys | Read as English | Read as Korean | Read as romaji |
+| --- | --- | --- | --- |
+| `dkssud` | dkssud | **안녕** | (no word) |
+| `hello` | **hello** | ㅗ디ㅣㅐ | (no word) |
+| `arigatou` | arigatou | (no word) | **ありがとう** |
+
+**2. Look up and compare:** Each reading is looked up in a word list per language (50,000 English, about 110,000 Korean, and about 60,000 Japanese words), and how common each word is decides. If the reading in the current mode is a word, it stays; it converts only when just the other language makes sense. The Korean list holds whole words with particles (`밥을`), so a listed word followed by a fitting particle (이/가, 을/를, ...) counts as Korean too.
+
+Korean chat written in jamo is told apart without a list, by how common the English reading is. One jamo repeated (`ㅋㅋㅋ`, `ㅠㅠ`) or consonants whose English reading is no common word (`ㄱㅅ` is rt, `ㅇㅋㅇㅋ`) stay as chat; keys that read as common English, like `test` or `css`, become English. A capital on a key that Shift doesn't change in Korean (ㅁ, ㄴ) means English (`AF`, `S26U`).
+
+**3. Decide when:** Usually at the end of a word (Space, a period, Enter). In the middle of a word it converts as soon as only one language is possible. For example, `the` typed in Hangul mode waits, since it could become `소다`, but `ther` converts to English because no Korean word starts that way.
+
+**4. Look at the words around it:** Words that are common in both languages, like `to`/`새`, stay as typed for now (up to six in a row). When the next word clearly belongs to one language, the waiting words are fixed with it.
+
+- `rm dork` → `그 애가`: fixed the moment the next word turns Korean, even mid-word.
+- `so github, gitlab 에서` → `내 github, gitlab 에서`: English nouns like `github` appear in Korean sentences too, so waiting words keep waiting past them (up to eight, commas included). Common words that only appear in English sentences, like `the`, `is`, or `think`, mean an English sentence, and the waiting words stay.
+- When you start typing somewhere you clicked, the text before the cursor stands in for the previous word.
+- After an acronym like `CLI`, it follows the language of most recent words, lines above included.
+- A Korean particle after an English word (`keyboard가`) converts only the particle.
+
+**5. Learn as you type:**
+
+- A word that is in no list and that you keep as typed is remembered as your own word from the second time on.
+- A word you undo with the language key several times (3 by default) stops converting.
+- In the Auto-conversion menu you can set the language of any word yourself.
+
+**6. Digits and symbols:** Digits or symbols before a word stand apart from it (`100마리`, `#태그`). A word with digits or a hyphen between letters is judged part by part at Space: single letters and capitalized parts stay English, the rest are read as words (`ㅏ-vkq` → `K-팝`, `ㄴㄴS26U`). Symbols used in code, as in `build.sh` or `a/b`, keep it as typed. An address typed in Hangul mode (`ㅈㅈㅈ.해해디.채ㅡ`) becomes English as a whole.
+
+**7. Japanese:** Text typed in Japanese mode (mozc) converts only when it can't be Japanese. A particle after English (`kitchenkara`) keeps the English and sends only the particle to mozc, and romaji typed right after kana counts as Japanese. When it switches away from mozc, Japanese you haven't confirmed yet is committed, not lost.
+
+**8. Fix safely:** Prism Type counts the characters to delete itself and deletes through the app only when the text the app reports shows them; otherwise it sends BackSpace. A conversion spanning several words doesn't happen at all when the reported text differs from what it expects. After you fix a typo with BackSpace, it drops the deleted keys and keeps going.
+
 ## Troubleshooting
 
-If conversion acts up in one app, turn on the debug log in Settings → About and check `$XDG_RUNTIME_DIR/prism-type/debug.log`. It records your keys, so turn it off when you're done.
+| Problem | What to check |
+| --- | --- |
+| No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
+| A word converts wrongly | Press 한/영 right away to undo it. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
+| Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Apps. |
+| The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
+
+### Why apps behave differently
+
+Prism Type checks the text around the cursor that apps report to the input method (surrounding text) to see what to delete and what is selected. Some apps don't send it or send something else: VS Code reports a hidden buffer instead of the document, and Zen doesn't report the selection. Prism Type works around these apps where it can, but what an app doesn't send, an input method can't know, so full support is often not possible.
+
+### Send a debug log
+
+1. Turn on the debug log in Settings → About. Press Clear first so older lines don't mix in.
+2. Do the same thing again in the app where it goes wrong.
+3. Press Copy under "Recorded log" in Settings → About. The version and desktop are copied with it (the file is `$XDG_RUNTIME_DIR/prism-type/debug.log`).
+4. Paste it into an [issue](https://github.com/lovebycoma/prism-type/issues) with the app's name and what you did.
+
+The log holds the keys you typed and the text around them, so check it for private details before you post it, and turn the debug log off when you're done.
 
 ## Privacy
 
-Auto-conversion and word suggestions stay on your computer. Text only goes out when you set a preset to use an external AI, and then only to that service. Learned words are kept in `~/.local/share/prism-type`.
+Auto-conversion and word suggestions stay on your computer. Text only goes out when you set up an external AI, and then only to that service. Learned words are kept in `~/.local/share/prism-type`.
 
 ## Uninstall
 

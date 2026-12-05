@@ -17,9 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DICT = os.path.join(HERE, "..", "data", "dict")
 # The lists each extra file adds to.
 MAIN = {
-    "en": ["en.txt"],
-    "ko": ["ko.txt", "ko-more.txt"],
-    "ja": ["ja.txt"],
+    "en-extra": ["en.txt"],
+    "ko-extra": ["ko.txt", "ko-more.txt"],
+    "ja-extra": ["ja.txt"],
 }
 
 
@@ -29,7 +29,7 @@ def words_of(path):
 
 
 def tidy(lang):
-    path = os.path.join(DICT, f"{lang}-extra.txt")
+    path = os.path.join(DICT, f"{lang}.txt")
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     header = []
@@ -45,7 +45,7 @@ def tidy(lang):
         word = unicodedata.normalize("NFC", line.strip())
         if not word or word.startswith("#"):
             continue
-        if lang == "en":
+        if lang == "en-extra":
             word = word.lower()
         if word in seen:
             dropped.append(f"{word} (twice)")
