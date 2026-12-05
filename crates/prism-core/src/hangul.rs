@@ -136,6 +136,11 @@ pub fn is_syllable(c: char) -> bool {
     (SYLLABLE_BASE..=SYLLABLE_LAST).contains(&(c as u32))
 }
 
+/// The vowel of a syllable as a compatibility jamo (녀 → ㅕ).
+pub fn vowel_of(syllable: char) -> Option<char> {
+    is_syllable(syllable).then(|| JUNG[((syllable as u32 - SYLLABLE_BASE) / 28 % 21) as usize])
+}
+
 pub fn is_jamo(c: char) -> bool {
     ('\u{3131}'..='\u{3163}').contains(&c)
 }

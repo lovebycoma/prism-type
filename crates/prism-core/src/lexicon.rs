@@ -361,6 +361,22 @@ impl Lexicon {
         self.ja.get_or_init(Japanese::build)
     }
 
+    /// Builds now what typing in these languages loads on first use, so the
+    /// first words after the input method starts don't wait for it. Meant
+    /// for a background thread; languages not asked for stay unloaded.
+    pub fn warm(&self, english: bool, korean: &[KoreanLayout], japanese: bool) {
+        if english {
+            self.en();
+        }
+        for &layout in korean {
+            self.ko_keys_alive(layout, "");
+        }
+        if japanese {
+            self.ja();
+            crate::romaji::reading("a");
+        }
+    }
+
     /// Which word lists are loaded, as (English, Korean, Japanese).
     pub fn loaded(&self) -> (bool, bool, bool) {
         (

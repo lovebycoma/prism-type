@@ -66,6 +66,9 @@ public:
     // Text before the cursor when a pair was last learned, so a late report
     // of the same text doesn't count it twice.
     std::string lastLearned;
+    // The last key could have selected text (Shift+Home, Ctrl+A), which
+    // some clients (Zen) don't report.
+    bool selecting = false;
     // Converts the current word when typing pauses.
     std::unique_ptr<fcitx::EventSourceTime> pauseTimer;
 };

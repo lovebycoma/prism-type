@@ -15,9 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use prism_config::{Config, paths};
+use prism_core::lexicon::Lexicon;
 use prism_core::predict::{Context, WordPairs};
 use prism_core::{
-    Action, ActionKind, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, TypedWords,
+    Action, ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session,
+    Settings, TypedWords,
 };
 
 pub struct PrismEngine {
@@ -64,6 +66,8 @@ pub struct PrismSession {
     session: Session,
     text: CString,
     expect: CString,
+    prefix: CString,
+    kept: CString,
     hint: CString,
 }
 
@@ -76,6 +80,8 @@ pub struct PrismAction {
     on_screen_after: i32,
     text: *const c_char,
     expect: *const c_char,
+    strict: bool,
+    prefix: *const c_char,
 }
 
 struct Reply {
@@ -259,6 +265,7 @@ impl PrismEngine {
             latin: self.latin,
             korean: prism_config::fcitx_hangul_layout(),
         };
+        self.warm(detected.korean);
         let typed = &self.typed;
         self.profiles = self
             .config
@@ -371,6 +378,7 @@ fn field_bits(kind: &str) -> u64 {
 fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismAction) {
     session.text = CString::new(action.text.as_str()).unwrap_or_default();
     session.expect = CString::new(action.expect.as_str()).unwrap_or_default();
+    session.prefix = CString::new(action.prefix.as_str()).unwrap_or_default();
     let value = PrismAction {
         kind: match action.kind {
             ActionKind::None => 0,
@@ -383,6 +391,8 @@ fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismActi
         on_screen_after: action.on_screen_after.map(|n| n as i32).unwrap_or(-1),
         text: session.text.as_ptr(),
         expect: session.expect.as_ptr(),
+        strict: action.strict,
+        prefix: session.prefix.as_ptr(),
     };
     if !out.is_null() {
         // SAFETY: the caller passes a valid pointer to a PrismAction.
@@ -497,6 +507,24 @@ pub unsafe extern "C" fn prism_engine_assistant_active(
 }
 
 impl PrismEngine {
+    /// Loads the word lists of the group's languages in the background when
+    /// conversion is on, so the first word typed doesn't wait about 50 ms.
+    fn warm(&self, korean: KoreanLayout) {
+        let on = self.config.enabled && self.config.profiles.iter().any(|p| p.conversion.enabled);
+        if !on || self.langs.count() < 2 {
+            return;
+        }
+        let (en, ko, ja) = (
+            self.langs.has(Lang::Latin),
+            self.langs.has(Lang::Hangul),
+            self.langs.has(Lang::Kana),
+        );
+        let layouts = if ko { vec![korean] } else { Vec::new() };
+        let _ = std::thread::Builder::new()
+            .name("prism-warm".into())
+            .spawn(move || Lexicon::global().warm(en, &layouts, ja));
+    }
+
     /// Appends a line to the debug log when `debug_log` is on.
     fn log(&self, message: &str) {
         if !self.config.debug_log {
@@ -764,6 +792,8 @@ pub extern "C" fn prism_session_new() -> *mut PrismSession {
         session: Session::new(),
         text: CString::default(),
         expect: CString::default(),
+        prefix: CString::default(),
+        kept: CString::default(),
         hint: CString::default(),
     }))
 }
@@ -797,14 +827,20 @@ pub unsafe extern "C" fn prism_session_committed(session: *mut PrismSession, tex
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_backspace(
+    engine: *mut PrismEngine,
     session: *mut PrismSession,
     lang: u32,
     preedit_empty: bool,
 ) {
-    // SAFETY: valid session pointer.
-    unsafe { &mut *session }
-        .session
-        .backspace(lang_of(lang), preedit_empty);
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    guard((), || {
+        let layouts = e
+            .profiles
+            .get(e.current)
+            .map_or_else(Layouts::default, |p| p.layouts);
+        s.session.backspace(lang_of(lang), preedit_empty, &layouts);
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -863,6 +899,8 @@ pub unsafe extern "C" fn prism_session_key(
         pass_key: true,
         on_screen_after: None,
         expect: String::new(),
+        strict: false,
+        prefix: String::new(),
     });
     write_action(s, &action, out);
 }
@@ -1101,7 +1139,7 @@ pub unsafe extern "C" fn prism_predict(
         };
         e.suggestions = e
             .pairs
-            .suggest(&context, count, prism_core::lexicon::Lexicon::global())
+            .suggest(&context, count, Lexicon::global())
             .iter()
             .filter_map(|w| CString::new(w.as_str()).ok())
             .collect();
@@ -1122,13 +1160,17 @@ pub unsafe extern "C" fn prism_predict_word(engine: *mut PrismEngine, index: u32
 /// How long a pause converts the current word after, in milliseconds, for
 /// the selected profile; 0 when it doesn't.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_pause_ms(engine: *mut PrismEngine) -> u32 {
-    // SAFETY: valid engine pointer.
-    let e = unsafe { &*engine };
+pub unsafe extern "C" fn prism_engine_pause_ms(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &*session) };
     guard(0, || {
         let on = e.profiles.get(e.current).is_some_and(|s| s.enabled);
         match e.config.profiles.get(e.current) {
-            Some(p) if on && p.conversion.convert_on_pause => {
+            // A word inserted into a sentence has no space to end it.
+            Some(p) if on && (p.conversion.convert_on_pause || s.session.inserting()) => {
                 p.conversion.pause_ms.clamp(200, 5_000) as u32
             }
             _ => 0,
@@ -1171,6 +1213,114 @@ pub unsafe extern "C" fn prism_session_pause(
     }
 }
 
+/// True when `primary`, the last text selected anywhere, sits right after or
+/// right before the cursor: most likely a selection the client has but
+/// doesn't report (Zen reports no anchor). Clients report only text near the
+/// cursor, so a long selection (dragged over many lines) matches as far as
+/// the report reaches. Single characters match too easily to count.
+fn hidden_selection(before: &str, after: &str, primary: &str) -> bool {
+    let overlap = |seen: &str| seen.chars().count().min(primary.chars().count()) >= 2;
+    let forward = if after.len() >= primary.len() {
+        after.starts_with(primary)
+    } else {
+        primary.starts_with(after)
+    };
+    let backward = if before.len() >= primary.len() {
+        before.ends_with(primary)
+    } else {
+        primary.ends_with(before)
+    };
+    (forward && overlap(after)) || (backward && overlap(before))
+}
+
+/// False when `before`, the text the field reports before the cursor, shows
+/// something other than `expect`, the text a deletion would remove. A report
+/// may lag behind fast typing by a few characters, so `expect` without its
+/// last few characters counts too.
+fn expect_consistent(before: &str, expect: &str) -> bool {
+    let expect: Vec<char> = expect.chars().collect();
+    let lag = 3.min(expect.len().saturating_sub(1));
+    (0..=lag).any(|k| before.ends_with(&expect[..expect.len() - k].iter().collect::<String>()))
+}
+
+/// See `expect_consistent`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_expect_consistent(
+    before: *const c_char,
+    expect: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (before, expect) = unsafe { (str_arg(before), str_arg(expect)) };
+    guard(true, || expect_consistent(before, expect))
+}
+
+/// Whether a space typed in a romaji engine with nothing to convert should be
+/// a plain space, because the text before the cursor is mostly Korean or
+/// English (see `prism_core::half_width_space`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_half_width_space(before: *const c_char) -> bool {
+    // SAFETY: valid pointer from the addon.
+    let before = unsafe { str_arg(before) };
+    guard(false, || prism_core::half_width_space(before))
+}
+
+/// The part of a romaji engine's `preedit` to commit before switching away,
+/// valid until the next call: earlier Japanese not yet confirmed, without the
+/// current word, which the switch replaces.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_preedit_kept(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    preedit: *const c_char,
+) -> *const c_char {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, preedit) = unsafe { (&*engine, &mut *session, str_arg(preedit)) };
+    let kept = guard(preedit.to_string(), || {
+        let layouts = e
+            .profiles
+            .get(e.current)
+            .map_or_else(Layouts::default, |p| p.layouts);
+        s.session.preedit_before_word(preedit, &layouts)
+    });
+    s.kept = CString::new(kept).unwrap_or_default();
+    s.kept.as_ptr()
+}
+
+/// The punctuation to type instead of `typed` (a Unicode code point) in
+/// `lang`, or 0 to let the key through: Japanese punctuation right after
+/// Japanese, plain punctuation right after Korean or English in a romaji
+/// engine. Only when Japanese is in the group.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_fitting_punctuation(
+    engine: *mut PrismEngine,
+    before: *const c_char,
+    typed: u32,
+    lang: u32,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, before) = unsafe { (&*engine, str_arg(before)) };
+    let fit = || {
+        let typed = char::from_u32(typed)?;
+        if !e.langs.has(Lang::Kana) || e.langs.count() < 2 {
+            return None;
+        }
+        prism_core::fitting_punctuation(before, typed, lang_of(lang)).map(u32::from)
+    };
+    guard(0, || fit().unwrap_or(0))
+}
+
+/// See `hidden_selection`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_hidden_selection(
+    before: *const c_char,
+    after: *const c_char,
+    primary: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (before, after, primary) = unsafe { (str_arg(before), str_arg(after), str_arg(primary)) };
+    guard(false, || hidden_selection(before, after, primary))
+}
+
 /// Gives the session the text before the cursor when a word starts, so a
 /// fresh session (after a click or focus change) knows the previous word.
 #[unsafe(no_mangle)]
@@ -1182,4 +1332,51 @@ pub unsafe extern "C" fn prism_session_context(
     // SAFETY: valid pointers from the addon.
     let (s, before, after) = unsafe { (&mut *session, str_arg(before), str_arg(after)) };
     guard((), || s.session.seed_context(before, after));
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::hidden_selection;
+
+    #[test]
+    fn finds_selections_the_client_does_not_report() {
+        // Shift+Home from the end of the middle line: the cursor is at its start.
+        let after = "저리 문장 전부 완성하면 됨.\n다음 줄";
+        assert!(hidden_selection(
+            "위 줄\n",
+            after,
+            "저리 문장 전부 완성하면 됨."
+        ));
+        // Shift+End: the cursor is at the end.
+        assert!(hidden_selection(
+            "위 줄\n저리 문장",
+            "\n다음 줄",
+            "저리 문장"
+        ));
+        assert!(!hidden_selection("위 줄\n", after, "다른 글"));
+        assert!(!hidden_selection("위 줄\n", after, "저"));
+        assert!(!hidden_selection("위 줄\n", after, ""));
+        // A drag longer than the report: the visible part matches.
+        let long = "저리 문장 전부 완성하면 됨.\n다음 줄\n그 다음 줄";
+        assert!(hidden_selection("위 줄\n", "저리 문장 전부", long));
+        assert!(hidden_selection("줄\n그 다음 줄", "", long));
+        // At the end of the field nothing after the cursor counts.
+        assert!(!hidden_selection("위 줄\n", "", long));
+        assert!(!hidden_selection("위 줄\n", "저리 다른", long));
+    }
+
+    #[test]
+    fn checks_reports_against_the_expected_text() {
+        use super::expect_consistent;
+        let expect = "ㅈㅈㅈ.뭎ㄷㄱ.채";
+        assert!(expect_consistent("안녕하세요 ㅈㅈㅈ.뭎ㄷㄱ.채", expect));
+        // A report a key or two behind.
+        assert!(expect_consistent("안녕하세요 ㅈㅈㅈ.뭎ㄷㄱ.", expect));
+        // Another composition than the field shows: deleting by count would
+        // remove text before the token.
+        assert!(!expect_consistent(
+            "안녕하세요 ㅈㅈㅈ.뭎ㄷㄱ.채",
+            "ㅈㅈㅈ.ㅜㅁㅍㄷㄱ.채"
+        ));
+    }
 }

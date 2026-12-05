@@ -12,4 +12,7 @@ pub mod snippet;
 
 pub use detect::{Detector, Judgement, Lang, Langs, Pairs};
 pub use layout::{KoreanLayout, LatinLayout, Layouts};
-pub use session::{Action, ActionKind, Learned, Session, Settings, TypedWords};
+pub use session::{
+    Action, ActionKind, Learned, Session, Settings, TypedWords, fitting_punctuation,
+    half_width_space,
+};

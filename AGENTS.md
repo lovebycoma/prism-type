@@ -112,10 +112,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Context: a word left as typed whose other reading is also a common word is
   held (`Session::held`). Up to six such words in a row are held together
   (`Held::then`). If the next word clearly belongs to that other language, one
-  action fixes them all (`rm dork` → `그 애가`). Up to three English words may sit
-  between held English and the Korean word that flips it (`Held::bridge`,
-  `so github 에서` → `내 github 에서`); it flips too only when its Korean
-  reading is a word and it is not common English (`vhs` → `폰`). A mid-word
+  action fixes them all (`rm dork` → `그 애가`). English that Korean
+  sentences borrow (nouns, not the top 100 words, `Detector::sentence_english`)
+  doesn't decide held words: up to eight such words, commas included, may sit
+  between held words and the word that decides them (`Held::bridge`,
+  `so github, gitlab 에서` → `내 github, gitlab 에서`), and held Korean words
+  (`Held::awaits_english`, not rare syllables like 버) flip only on common
+  English (`내 github` stays, `내 is` → `so is`). A bridged word flips too only
+  when its Korean reading is a word and it is not common English (`vhs` → `폰`). A mid-word
   switch to English doesn't decide held words; the word's end does, since a
   Korean particle may follow (`github에서`), and a word switched mid-word
   still splits off a particle at its end (`mac에서는`). Enter and clicks end
@@ -125,6 +129,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   after `회의 끝나고 ` becomes `내`. An acronym (CLI, API) sets no previous
   language; the word after one follows the language most of the last words
   before the cursor are in, lines above included (`text_majority`, CLI 모드).
+- A word inserted into a sentence (text follows the cursor,
+  `Session::inserting`) has no space to end it, so the pause conversion runs
+  for it even with `convert_on_pause` off, and a movement key (arrows, Home,
+  End, PageUp/Down) ends the word through `prism_session_pause` before the
+  cursor moves. Letters joined to kana or kanji on screen that read as
+  complete romaji are Japanese (の|kara), and a particle joined to English
+  is too (Kitchen|kara). A click can't be seen in time; only the pause helps.
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
@@ -148,7 +159,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   100 ms pass. The integration test's `gtk` field models this order.
 - Without a selection, presets work on the current line. The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
-  text for ASCII), then commits.
+  text for ASCII), then commits. Some clients (Zen) report no selection
+  (anchor = cursor) while one exists; deleting the line with keys there would
+  delete the selection and then the next line. So when the last key could
+  select (Shift+movement, Ctrl+A, `State::selecting`) or the primary
+  selection sits right next to the cursor (`prism_hidden_selection`), the
+  addon uses the primary selection and only commits, which replaces it.
 - `debug_log = true` makes the addon log keys, actions, and deletions to
   `$XDG_RUNTIME_DIR/prism-type/debug.log`. Ask users for it when a bug only
   shows in one app.
@@ -180,6 +196,79 @@ packaging/           PKGBUILD, Nix package, desktop entry
   phrases: `Detector::phrase` matches them whole by the keys that type them,
   in any mode, at a word's end. Entries with digits or punctuation (몰?루,
   10UBD) can't match yet, since those keys end a word.
+- Letters joined by hyphens are judged part by part at the space
+  (`Detector::hyphen_parts`): a single letter or English-case part stays
+  English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`). Held words wait
+  across the token (`Session::token_held`) and flip with a Korean part
+  (`rm T-tmvkt` → `그 T-스팟`).
+- An address or path typed in Hangul mode (ㅈㅈㅈ.해해디.채ㅡ) turns into
+  English as a whole at the space (`Detector::latin_address`): parts joined by
+  `.`, `/`, `:`, or `@` (keys that type no jamo), none a Korean word, all
+  plausible English, one a known word of three letters or more.
+- A number or punctuation that leads a word stands apart from it: `100마리`,
+  `3時`, `#태그`, `@민수`, `-안녕` judge the letters alone. Punctuation joins
+  code (`a.b`, `x_y`) only after a letter or digit, and digits after letters
+  (`v2`, `mp3`) still protect the word.
+- A word switching to Korean mid-word flips held words meant in Korean at
+  once, in the same replay (`rm tkf` → `그 살`), instead of at its end; held
+  words with bridged English still wait for the word's end.
+- After a clearly English word, English typed in Hangul mode switches
+  mid-word once its keys spell a common English word whose Hangul reading is
+  no word (`Detector::context_prefix`).
+- BackSpace drops the keys of what it deleted, so a corrected typo still
+  converts: a committed syllable's keys (`decompose`, when they end the
+  keys) or one kana or pending letter of romaji. Otherwise the word is
+  marked dirty. BackSpace into earlier text makes the next word read its
+  context from the field again.
+- A romaji engine types 　 (U+3000) for Space with nothing to convert. When
+  the sentence being written is mostly Korean or English
+  (`prism_core::half_width_space`; earlier sentences, then lines above,
+  count only while what is counted is too short to tell), the addon commits
+  a plain space instead (彼女 라고); in Japanese text the engine's space stays.
+- One real Hangul syllable that is no listed word (덤) never turns into kana
+  that is no Japanese word (えじゃ), from either Hangul or Latin mode.
+- The addon loads the word lists of the group's languages in a background
+  thread when conversion is on (`Lexicon::warm`), so the first word after
+  fcitx5 starts doesn't wait ~50 ms. `cargo run --release -p prism-core
+  --example bench` times keys (one-time loads and the steady cost), and
+  `--example trace LANG KEYS...` prints the actions for raw keys (romaji
+  included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
+- In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
+  the engine; only a word that is English from its start leaves romaji.
+- An English word followed by a Japanese particle in romaji (`JA_PARTICLES`:
+  kitchenkara, GitHubde) keeps the English and replays only the particle
+  into the romaji engine at the word's end (`Detector::ja_particle_stem`),
+  also right after English on screen (Kitchen|kara) and from a romaji engine
+  holding both as letters (the English goes in `Action::prefix`). Stems need
+  three letters and their capital at the start; Korean words never split.
+- Switching away from a romaji engine commits what its preedit holds before
+  the current word (`Session::preedit_before_word`: earlier Japanese not yet
+  confirmed) instead of dropping it with the word.
+- Punctuation follows the character before the cursor
+  (`fitting_punctuation`): Japanese punctuation right after Japanese typed in
+  Latin or Hangul mode (から。), plain punctuation right after Korean or
+  English typed in a romaji engine (안녕.), only with Japanese in the group.
+- Jamo chat has no word list; `Detector::jamo_chat` decides by English
+  frequency. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
+  (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
+  common word: two consonants unless the English ranks under 6000 (dr, tv
+  convert; rt, af stay), more unless it ranks under 20000 (test, css
+  convert). A vowel standing alone before consonants is English (naver), and
+  a capital on a key Shift doesn't change in Hangul is English
+  (`latin_capital`: AF, S26U; ㄲㄲ needs Shift). Turning Latin-mode letters
+  into jamo also needs un-English letters past two (`jamo_chat_from_latin`).
+  Ambiguous pairs typed in Hangul mode are held, so the next word decides
+  (fr the win). A word stretched with one repeated jamo (아녀ㅕㅕㅕ, 리로이ㅣㅣㅣ)
+  stays Korean (`stretched_korean`).
+- A token the code protection kept whole (digits, a hyphen, punctuation
+  ending it) is judged part by part at the space (`Detector::token_parts`):
+  parts split at digits, hyphens, and a capital after a small letter
+  (ssS26U → ss|S|26|U); single letters and English case stay English, jamo
+  chat goes with Korean parts, the rarest English that is a listed Korean
+  word counts as Korean inside a token (ss26dla → ㄴㄴ26임), and typing goes on
+  in Korean when any part is Korean. Code punctuation (/ _ : @ # =) or a dot
+  inside keeps the token as typed. Digits typed in Hangul mode land after the
+  syllable the engine flushes (`Session::screen_after`).
 - Typing right after a letter in a fresh session (a click into 단만) takes
   that letter's language from the first key (`Session::seed_context`).
 - Kana is never chosen for letters typed with Shift: a romaji engine keeps

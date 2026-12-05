@@ -45,6 +45,23 @@ const KO: &[(&str, &str)] = &[
         r#"Records keys and actions in {}. It contains what you type; turn it off when done."#,
         r#"키와 동작을 {}에 기록합니다. 입력한 내용이 담기므로 다 쓰면 끄세요."#,
     ),
+    (r#"Recorded log"#, r#"기록된 내용"#),
+    (r#"Empty."#, r#"비어 있습니다."#),
+    (
+        r#"{} KB. Copy adds the version and desktop, for an issue report."#,
+        r#"{} KB. 복사하면 버전과 데스크톱 정보가 함께 담겨 이슈에 바로 붙일 수 있습니다."#,
+    ),
+    (r#"Clear"#, r#"지우기"#),
+    (r#"Debug log copied"#, r#"디버그 기록을 복사했습니다"#),
+    (r#"Debug log cleared"#, r#"디버그 기록을 지웠습니다"#),
+    (
+        r#"Could not clear the debug log: {}"#,
+        r#"디버그 기록을 지우지 못했습니다: {}"#,
+    ),
+    (
+        r#"Could not read the debug log: {}"#,
+        r#"디버그 기록을 읽지 못했습니다: {}"#,
+    ),
     (r#"Reset settings"#, r#"설정 초기화"#),
     (
         r#"Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save."#,
