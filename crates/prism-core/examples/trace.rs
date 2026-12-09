@@ -1,6 +1,7 @@
 //! Prints the actions a session takes for typed keys: trace LANG KEYS...
 //! LANG is latin, hangul, or kana. Each argument is typed in turn; spaces
-//! separate words. English, Korean, and Japanese are all enabled.
+//! separate words; ⌫ is BackSpace. English, Korean, and Japanese are all
+//! enabled.
 
 use prism_core::{ActionKind, Lang, Langs, Learned, Session, Settings};
 
@@ -19,6 +20,10 @@ fn main() {
     let mut s = Session::new();
     for input in args {
         for ch in input.chars() {
+            if ch == '⌫' {
+                s.backspace(lang, true, &settings.layouts);
+                continue;
+            }
             let a = s.key(ch, lang, &settings, &learned);
             if std::env::var_os("TRACE_STATE").is_some() {
                 eprintln!("  {ch:?} keys={:?} [{}]", s.keys(), s.debug_state());

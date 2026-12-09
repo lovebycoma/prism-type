@@ -47,6 +47,15 @@ today; unchecked items are planned or open.
 - [x] Numbers and punctuation before a word stand apart (`100마리`, `#태그`, `@민수`)
 - [x] Held words flip as soon as the next word switches to Korean mid-word
 - [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
+- [x] BackSpace drops deleted keys from the token too, so deleted text doesn't come back in a later phrase or part check
+- [x] A word switched mid-word is judged again after BackSpace (the switch was often a typo)
+- [x] Korean with a typo (one stray jamo among common syllables) stays Korean instead of turning into English that is no word
+- [x] Korean typos that leave only a rare English prefix wait for the word's end instead of switching mid-word (뭐 typed as ㅁㅠㅓ → abj)
+- [ ] Korean typos whose letters are a listed English word still switch mid-word (문 typed as abs, 눈 as sbs); their ranks overlap real words such as curl and fork
+- [x] A particle typed right after English on screen (Magisk|sms → Magisk는), and Hangul mode after English waits while the keys may be a particle
+- [x] A manual 한/영 switch beats the letters next to the cursor
+- [x] 한/영 undoes the previous word's conversion while the next word is typed, and the note stays while it can
+- [ ] LibreOffice Writer: an `off` app rule for `libreoffice-writer` reportedly doesn't apply (fcitx5 reports that name; needs a debug log)
 - [x] Word lists load in the background when the input method group is known
 - [x] Space in mozc types a plain space in Korean or English text, 　 only in Japanese text
 - [x] Japanese with an English word in a romaji engine stays there (世界のKitchenから)

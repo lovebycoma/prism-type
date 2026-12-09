@@ -220,7 +220,21 @@ packaging/           PKGBUILD, Nix package, desktop entry
   converts: a committed syllable's keys (`decompose`, when they end the
   keys) or one kana or pending letter of romaji. Otherwise the word is
   marked dirty. BackSpace into earlier text makes the next word read its
-  context from the field again.
+  context from the field again. The token loses the deleted keys too, and
+  a word switched mid-word is judged again after a BackSpace, since a typo
+  often caused the switch.
+- Broken Hangul with one stray jamo among common syllables (암ㅎ아 for a
+  typo of 않아) is a typo, not English, unless the letters are a listed
+  English word (`Detector::korean_typo`). Mid-word, Hangul mode doesn't
+  switch to English when one neighboring or extra key would make the keys
+  start a Korean word and the letters are no English word and start no
+  common one (`Detector::korean_typo_prefix`, abj for 뭐); the word's end
+  decides.
+- 한/영 undoes the conversion at the end of the previous word while the
+  next word is typed (`Session::late`): the previous word comes back and
+  the current one is typed again in the original mode. The note at the
+  cursor comes back after each key meanwhile (`prism_session_undo_hint`),
+  since the engine's panel redraw hides it.
 - A romaji engine types 　 (U+3000) for Space with nothing to convert. When
   the sentence being written is mostly Korean or English
   (`prism_core::half_width_space`; earlier sentences, then lines above,
@@ -271,7 +285,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   inside keeps the token as typed. Digits typed in Hangul mode land after the
   syllable the engine flushes (`Session::screen_after`).
 - Typing right after a letter in a fresh session (a click into 단만) takes
-  that letter's language from the first key (`Session::seed_context`).
+  that letter's language from the first key (`Session::seed_context`),
+  except after a manual input method switch (`Session::manual`) and in
+  Hangul mode after English while the keys may still be a particle
+  (`joined_wait`, Magisk|ㄴ on the way to 는). In Latin mode, keys after
+  English on screen that make a complete particle switch to Hangul
+  (`Detector::joined_particle`, Magisk|sms → Magisk는) unless the letters
+  together are English (ta|sk).
 - Kana is never chosen for letters typed with Shift: a romaji engine keeps
   them as Latin text, and a Space after them stays in its preedit.
 

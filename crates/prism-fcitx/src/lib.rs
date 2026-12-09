@@ -689,6 +689,27 @@ pub unsafe extern "C" fn prism_session_hint(
     hint.unwrap_or(std::ptr::null())
 }
 
+/// The undo note again while the next word is typed and the conversion
+/// before it can still be undone. NULL otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_undo_hint(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+) -> *const c_char {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    let hint = guard(None, || {
+        let c = &e.config.profiles.get(e.current)?.conversion;
+        if !(c.show_undo_hint && c.undo_with_language_key) {
+            return None;
+        }
+        let hint = s.session.undo_hint()?;
+        s.hint = CString::new(format!("{hint}   ↶ 한/영")).ok()?;
+        Some(s.hint.as_ptr())
+    });
+    hint.unwrap_or(std::ptr::null())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_hotkey_count(engine: *mut PrismEngine) -> u32 {
     // SAFETY: valid engine pointer.

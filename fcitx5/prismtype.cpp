@@ -654,6 +654,11 @@ void PrismType::onKey(KeyEvent &event) {
     prism_session_key(engine_, state->session, physical, lang, &action);
     schedulePause(ic, state);
     if (action.kind == PRISM_NONE) {
+        // The engine redraws the panel at each key, which hides the undo
+        // note; while the language key can still undo, it comes back.
+        if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
+            showHintAfterKey(ic, hint);
+        }
         // Punctuation follows the text right before it: 。 after Japanese,
         // a plain dot after Korean or English in a romaji engine.
         const uint32_t typedChar = Key::keySymToUnicode(key.sym());
@@ -683,16 +688,20 @@ void PrismType::onKey(KeyEvent &event) {
     const Key raw = event.rawKey();
     const bool held = apply(ic, state, action, &raw);
     if (const char *hint = prism_session_hint(engine_, state->session)) {
-        // After the key reaches the engine, which redraws the panel.
-        instance_->eventDispatcher().schedule([this, ref = ic->watch(), text = std::string(hint)]() {
-            if (auto *target = ref.get()) {
-                showInfo(target, text);
-            }
-        });
+        showHintAfterKey(ic, hint);
     }
     if (!action.pass_key || held) {
         event.filterAndAccept();
     }
+}
+
+void PrismType::showHintAfterKey(InputContext *ic, const std::string &text) {
+    // After the key reaches the engine, which redraws the panel.
+    instance_->eventDispatcher().schedule([this, ref = ic->watch(), text]() {
+        if (auto *target = ref.get()) {
+            showInfo(target, text);
+        }
+    });
 }
 
 void PrismType::switchTo(InputContext *ic, uint32_t lang) {

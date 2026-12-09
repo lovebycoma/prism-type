@@ -517,6 +517,24 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a cursor move drops the context", f.text, "안녕 ");
 
+    // 한/영 still undoes a conversion while the next word is typed, and the
+    // word goes on in the original mode.
+    f.reset("keyboard-us");
+    f.type("dkssud gks");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("w ");
+    expect("undo while typing the next word", f.text, "dkssud gksw ");
+
+    // A Korean particle typed in Latin mode right after English on screen.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "Magisk";
+    ic->surroundingText().setText("Magisk 항상", 6, 6);
+    ic->updateSurroundingText();
+    f.type("sms ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("particle after English on screen", f.text, "Magisk는 ");
+
     // A client whose reports change the text after the cursor on every key,
     // like Chromium reporting the cursor in the wrong unit.
     f.reset("keyboard-us");

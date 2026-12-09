@@ -406,6 +406,17 @@ impl Lexicon {
         prefix_count(&self.en().sorted, prefix, cap)
     }
 
+    /// The best rank among English words that start with `prefix`.
+    pub fn en_prefix_best_rank(&self, prefix: &str) -> Option<u32> {
+        let en = self.en();
+        let start = en.sorted.partition_point(|w| *w < prefix);
+        en.sorted[start..]
+            .iter()
+            .take_while(|w| w.starts_with(prefix))
+            .filter_map(|w| en.ranks.get(w).copied())
+            .min()
+    }
+
     /// Number of Japanese readings that start with `prefix`, capped at `cap`.
     pub fn ja_prefix_count(&self, prefix: &str, cap: usize) -> usize {
         prefix_count(&self.ja().sorted, prefix, cap)

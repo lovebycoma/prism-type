@@ -174,6 +174,43 @@ fn particle_keys(layout: KoreanLayout) -> &'static [(&'static str, String)] {
     })
 }
 
+/// Keys next to `key` on a QWERTY keyboard, for typos. Shift stays as typed.
+fn neighbor_keys(key: char) -> impl Iterator<Item = char> {
+    const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+    let lower = key.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for (row, keys) in ROWS.iter().enumerate() {
+        let Some(col) = keys.find(lower) else {
+            continue;
+        };
+        let near = |r: usize, c: isize| {
+            ROWS.get(r)
+                .and_then(|k| k.chars().nth(usize::try_from(c).ok()?))
+        };
+        let col = col as isize;
+        out.extend(
+            [near(row, col - 1), near(row, col + 1)]
+                .into_iter()
+                .flatten(),
+        );
+        if row > 0 {
+            out.extend(
+                [near(row - 1, col), near(row - 1, col + 1)]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        out.extend(
+            [near(row + 1, col - 1), near(row + 1, col)]
+                .into_iter()
+                .flatten(),
+        );
+    }
+    let upper = key.is_ascii_uppercase();
+    out.into_iter()
+        .map(move |c| if upper { c.to_ascii_uppercase() } else { c })
+}
+
 /// True when `particle` fits after a syllable ending in `last`: 이, 을, 은,
 /// 과, 으로 follow a final consonant, and 가, 를, 는, 와, 로 a vowel.
 fn particle_fits(last: char, particle: &str) -> bool {
@@ -1406,10 +1443,26 @@ impl<'a> Detector<'a> {
         if let Some(split) = self.split_particle(keys) {
             return Some(split);
         }
-        if !ko_clean(ko) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN {
+        if !ko_clean(ko) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN && !self.korean_typo(ko)
+        {
             return to_latin();
         }
         None
+    }
+
+    /// True for Korean with one stray jamo among known syllables, which a
+    /// typo leaves (않아 typed as 암ㅎ아), so letters that are no English
+    /// word are no reason to switch.
+    fn korean_typo(&self, ko: &hangul::Composition) -> bool {
+        let syllables: String = ko
+            .text
+            .chars()
+            .filter(|&c| hangul::is_syllable(c))
+            .collect();
+        ko.syllables >= 2
+            && ko.lone_consonants + ko.lone_vowels == 1
+            && self.lex.ko_known_syllables(&syllables)
+            && self.lex.ko_score(&syllables, true) > KO_PLAUSIBLE
     }
 
     /// True when the keys type a Japanese particle in romaji (kara, de).
@@ -1620,6 +1673,35 @@ impl<'a> Detector<'a> {
         })
     }
 
+    /// True when `keys` typed right after `stem`, English letters already on
+    /// screen, make a complete Korean particle (Magisk|sms → Magisk는) and
+    /// the letters together are no English (ta|sk stays task).
+    pub fn joined_particle(&self, stem: &str, keys: &str) -> bool {
+        if !self.can(Lang::Latin, Lang::Hangul)
+            || stem.len() < 2
+            || !stem.chars().all(|c| c.is_ascii_alphabetic())
+            || !keys.chars().all(|c| c.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        let particle = self.layouts.korean.compose(keys);
+        if !ko_clean(&particle) || !PARTICLES.contains(&particle.text.as_str()) {
+            return false;
+        }
+        let whole = format!("{stem}{}", self.layouts.latin.text(keys)).to_ascii_lowercase();
+        !self.en_prefix(&whole)
+    }
+
+    /// True while `keys` typed in Hangul mode right after English on screen
+    /// may still become a particle (ㄴ on the way to Magisk는), or start
+    /// with a complete one (는데).
+    pub fn joined_particle_alive(&self, keys: &str) -> bool {
+        let particles = particle_keys(self.layouts.korean);
+        particles
+            .iter()
+            .any(|(_, k)| k.starts_with(keys) || keys.starts_with(k.as_str()))
+    }
+
     /// Judges an unfinished word. Returns the language to switch to now.
     /// Mid-word, after a clearly English word: English typed in Hangul mode
     /// switches once the keys spell a common English word whose Hangul
@@ -1677,7 +1759,8 @@ impl<'a> Detector<'a> {
                 }
                 let romaji = has(Lang::Kana) && reading.invalid == 0 && reading.rare == 0;
                 (has(Lang::Latin)
-                    && (self.latin_prefix(keys) || !romaji && self.latin_prefix_sure(keys)))
+                    && (self.latin_prefix(keys) || !romaji && self.latin_prefix_sure(keys))
+                    && !self.korean_typo_prefix(keys))
                 .then_some(Lang::Latin)
             }
             Lang::Kana => {
@@ -1705,6 +1788,43 @@ impl<'a> Detector<'a> {
                 (has(Lang::Latin) && english).then_some(Lang::Latin)
             }
         }
+    }
+
+    /// True when keys typed in Hangul mode that no Korean word starts with
+    /// would start one but for a single key, a neighbor typed by mistake or
+    /// one too many (뭐 typed as ㅁㅠㅓ), and the letters are no English word
+    /// and start no common one (abj): the word's end decides instead.
+    fn korean_typo_prefix(&self, keys: &str) -> bool {
+        let r = self.readings(keys);
+        if keys.len() < 3 || !keys.is_ascii() || r.latin_broken {
+            return false;
+        }
+        if self.en_rank(&r).is_some()
+            || self
+                .lex
+                .en_prefix_best_rank(&r.lower)
+                .is_some_and(|rank| rank <= EN_COMMON_RANK)
+            || self.en_prefix_user(&r.lower)
+        {
+            return false;
+        }
+        let alive = |variant: &str| {
+            variant.len() >= 2 && self.lex.ko_keys_alive(self.layouts.korean, variant)
+        };
+        (0..keys.len()).any(|i| {
+            let (head, tail) = (&keys[..i], &keys[i + 1..]);
+            alive(&format!("{head}{tail}"))
+                || neighbor_keys(keys.as_bytes()[i] as char)
+                    .any(|n| alive(&format!("{head}{n}{tail}")))
+        })
+    }
+
+    /// True when a learned English word starts with `lower`.
+    fn en_prefix_user(&self, lower: &str) -> bool {
+        self.user.is_some_and(|u| {
+            u.iter()
+                .any(|(w, &l)| l == Lang::Latin && w.starts_with(lower))
+        })
     }
 
     /// True when the keys start a plausible Korean word. With `english_wins`,
@@ -2121,6 +2241,17 @@ mod tests {
         assert_eq!(ko("Readmedml"), Some("Readme의".into()));
         assert_eq!(ko("githubdp"), Some("github에".into()));
         assert_eq!(ko("readme"), None);
+    }
+
+    #[test]
+    fn korean_typos_wait_for_the_word_end() {
+        let d = Detector::default();
+        // 뭐 typed as ㅁㅠㅓ: abj starts no common English word.
+        assert_eq!(d.judge_prefix("abj", Lang::Hangul), None);
+        // 않아 typed as 암ㅎ아 is no English either.
+        assert_eq!(d.judge_word("dkagdk", Lang::Hangul), None);
+        // English words still switch mid-word (fork, not 래가).
+        assert_eq!(d.judge_prefix("fork", Lang::Hangul), Some(Lang::Latin));
     }
 
     #[test]

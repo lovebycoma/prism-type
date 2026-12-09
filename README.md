@@ -100,7 +100,7 @@ Open the settings with `prism-type-gui`. Turn on a feature in your profile and i
 
 ### Auto-conversion
 
-Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 right away to undo it.
+Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word.
 
 - Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together.
 - Korean and Japanese particles after English words work too, like `keyboard가` and `kitchenから`.
@@ -210,7 +210,7 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 | Problem | What to check |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
-| A word converts wrongly | Press 한/영 right away to undo it. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
+| A word converts wrongly | Press 한/영 to undo it, right away or while you type the next word. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
 | Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Apps. |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
 
