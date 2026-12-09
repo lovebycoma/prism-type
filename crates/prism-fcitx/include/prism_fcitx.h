@@ -106,7 +106,9 @@ bool prism_expect_consistent(const char *before, const char *expect);
 bool prism_hidden_selection(const char *before, const char *after, const char *primary);
 /* The text around the cursor, when a word starts. A session with no context of
    its own (after a click) takes the previous word's language from it, and
-   leaves a word alone when typing next to letters already there. */
+   leaves a word alone when typing next to letters already there. `after` is
+   the rest of the line: it decides an inserted word that reads well in two
+   languages. */
 void prism_session_context(PrismSession *session, const char *before, const char *after);
 void prism_session_committed(PrismSession *session, const char *text);
 void prism_session_backspace(PrismEngine *engine, PrismSession *session, uint32_t lang,

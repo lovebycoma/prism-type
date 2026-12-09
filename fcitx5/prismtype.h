@@ -154,7 +154,8 @@ private:
     void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
     // Both return true when they forwarded keys.
-    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
+    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect,
+                      bool droppedPreedit);
     bool deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
     // Runs `work` once the client has applied the keys just forwarded to
     // delete `before` chars before the cursor and `after` chars after it.

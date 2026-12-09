@@ -195,8 +195,8 @@ std::optional<std::string> textBeforeCursor(InputContext *ic) {
     return std::string(start, end);
 }
 
-// The first char after the cursor, when the client reports it.
-std::string charAfterCursor(InputContext *ic) {
+// The rest of the line after the cursor, as far as the client reports it.
+std::string textAfterCursor(InputContext *ic) {
     const auto &surrounding = ic->surroundingText();
     if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid()) {
         return {};
@@ -208,7 +208,7 @@ std::string charAfterCursor(InputContext *ic) {
         return {};
     }
     const auto start = utf8::nextNChar(text.begin(), cursor);
-    return std::string(start, utf8::nextNChar(start, 1));
+    return std::string(start, std::find(start, text.end(), '\n'));
 }
 
 bool isPrivateField(InputContext *ic) {
@@ -647,7 +647,7 @@ void PrismType::onKey(KeyEvent &event) {
     }
     if (!prism_session_typing(state->session)) {
         if (const auto before = textBeforeCursor(ic)) {
-            prism_session_context(state->session, before->c_str(), charAfterCursor(ic).c_str());
+            prism_session_context(state->session, before->c_str(), textAfterCursor(ic).c_str());
         }
     }
     PrismAction action{};
@@ -725,15 +725,18 @@ void PrismType::debugLog(const std::string &message) {
     }
 }
 
-bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
+bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect,
+                             bool droppedPreedit) {
     // Delete through surrounding text only when the client's report shows the
     // text being deleted right before the cursor. Reports lag behind fast
     // typing, and editors such as VS Code report a hidden buffer instead of
     // the document; BackSpace deletes exactly in both cases.
     // Chromium also turns the byte count Wayland sends into a different count
     // for non-ASCII text, deleting too much, so only ASCII goes this way.
+    // Chromium also drops a deletion that comes in the same batch as the
+    // preedit we just dropped.
     const auto &surrounding = ic->surroundingText();
-    if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
+    if (!droppedPreedit && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
         !expect.empty() && isAscii(expect) && utf8::length(expect) == static_cast<size_t>(chars)) {
         const auto &text = surrounding.text();
         const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
@@ -873,7 +876,8 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     // commit made in the same batch fails on Wayland, where text-input-v3
     // applies deletions before commits. A romaji engine's preedit may also
     // hold earlier Japanese not yet confirmed, which is committed, not lost.
-    if (const std::string preedit = preeditText(ic); !preedit.empty()) {
+    const std::string preedit = preeditText(ic);
+    if (!preedit.empty()) {
         const std::string kept =
             current == PRISM_KANA
                 ? prism_session_preedit_kept(engine_, state->session, preedit.c_str())
@@ -891,7 +895,7 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     if (remove < 0) {
         remove = static_cast<int>(prism_session_on_screen(state->session));
     }
-    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "");
+    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "", !preedit.empty());
     prism_session_applied(engine_, state->session);
     switching_ = false;
     auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,

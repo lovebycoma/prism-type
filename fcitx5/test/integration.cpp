@@ -535,6 +535,18 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("particle after English on screen", f.text, "Magisk는 ");
 
+    // Held words flipped by a word in a Hangul preedit: the preedit is dropped
+    // in the same batch, and Chromium then drops a surrounding-text deletion,
+    // as the test frontend does.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.type("git alc github cli fmf");
+    ic->surroundingText().setText(f.text, utf8::length(f.text), utf8::length(f.text));
+    ic->updateSurroundingText();
+    f.type(" ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("held words flipped from a preedit", f.text, "git 및 github cli 를 ");
+
     // A client whose reports change the text after the cursor on every key,
     // like Chromium reporting the cursor in the wrong unit.
     f.reset("keyboard-us");

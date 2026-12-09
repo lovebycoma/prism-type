@@ -452,6 +452,8 @@ pub struct Session {
     /// Text follows the cursor, so the word being typed is inserted into a
     /// sentence and no space may end it.
     inserting: bool,
+    /// The rest of the line after the cursor when the word started.
+    following: String,
     keys: String,
     start_lang: Option<Lang>,
     /// Text of the current word that is visible in the application.
@@ -761,6 +763,7 @@ impl Session {
         self.joined_word.clear();
         self.joined_wait = false;
         self.manual = false;
+        self.following.clear();
     }
 
     /// Forgets everything, e.g. after a click, focus change, or cursor key.
@@ -785,13 +788,15 @@ impl Session {
     /// Takes the language of the word before the cursor as the previous
     /// word's, when the session has no context of its own, e.g. after a click
     /// into an existing sentence. `before` and `after` are the text around
-    /// the cursor; only `before` is used, since text after the cursor is
-    /// more often stale or a hidden buffer's (VS Code). Typing right after a
-    /// letter edits that word, so it takes the letter's language.
+    /// the cursor; `after` only decides words that read well in two
+    /// languages, since text after the cursor is more often stale or a
+    /// hidden buffer's (VS Code). Typing right after a letter edits that
+    /// word, so it takes the letter's language.
     pub fn seed_context(&mut self, before: &str, after: &str) {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
+            self.following = after.lines().next().unwrap_or("").chars().take(200).collect();
         }
         if self.context_known || !self.keys.is_empty() || self.held.is_some() {
             self.inside_word = None;
@@ -1419,7 +1424,10 @@ impl Session {
         {
             Some(target) => target,
             None => {
-                let j = detector(settings).judge_word(&self.keys, lang)?;
+                let Some(j) = detector(settings).judge_word(&self.keys, lang) else {
+                    let alt = self.following_alternative(lang, settings)?;
+                    return Some(self.midword(None, lang, alt.lang, settings));
+                };
                 // An English stem with a Korean particle (github에) waits for Space.
                 let whole = j.lang != Lang::Hangul
                     || j.text == settings.layouts.korean.compose(&self.keys).text;
@@ -1579,6 +1587,18 @@ impl Session {
             && prev != Lang::Kana
             && let Some(alt) = detector(settings).alternative(&self.keys, lang)
             && alt.lang == prev
+        {
+            judgement = Some((alt.text, alt.lang));
+        }
+        // A word inserted into a sentence follows the words after it.
+        if judgement.is_none()
+            && phrase.is_none()
+            && user.is_none()
+            && convertible
+            && !self.snippet
+            && matches!(ch, ' ' | ',')
+            && !is_excluded(&self.keys, settings, learned)
+            && let Some(alt) = self.following_alternative(lang, settings)
         {
             judgement = Some((alt.text, alt.lang));
         }
@@ -2032,6 +2052,33 @@ impl Session {
                 .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))
             && !detector(settings).sentence_english(&self.keys))
         .then_some(typed)
+    }
+
+    /// The other reading of the current word, when it reads well in two
+    /// languages and the text after the cursor shows the other one: the
+    /// first word there that isn't English Korean sentences borrow decides
+    /// (Rust 및| Unreal Engine 서버를).
+    fn following_alternative(&self, lang: Lang, settings: &Settings) -> Option<Judgement> {
+        let d = detector(settings);
+        let mut next = None;
+        for word in self.following.split_whitespace().take(MAX_BRIDGED as usize + 1) {
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            match text_lang(word) {
+                Some(Lang::Latin)
+                    if !d.sentence_english(&settings.layouts.latin.keys_for(
+                        &word.to_lowercase(),
+                    )) =>
+                {
+                    continue;
+                }
+                found => {
+                    next = found;
+                    break;
+                }
+            }
+        }
+        let next = next.filter(|&l| l != lang && l != Lang::Kana)?;
+        d.alternative(&self.keys, lang).filter(|alt| alt.lang == next)
     }
 
     /// The current word as it would read in `lang`, as an action's text.
@@ -2529,6 +2576,34 @@ mod tests {
             s.key('d', Lang::Latin, &settings, &learned).kind,
             ActionKind::None
         );
+    }
+
+    #[test]
+    fn an_inserted_word_follows_the_text_after_it() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let before = "내 개인 Desktop 에서 Rust ";
+        let typed = |after: &str, end: char| {
+            let mut s = Session::new();
+            s.seed_context(before, after);
+            for ch in "alc".chars() {
+                s.key(ch, Lang::Latin, &settings, &learned);
+            }
+            let a = if end == ' ' {
+                s.key(' ', Lang::Latin, &settings, &learned)
+            } else {
+                s.pause(Lang::Latin, &settings, &learned)
+                    .unwrap_or_else(Action::none)
+            };
+            (a.kind, a.lang)
+        };
+        // Borrowed English after the cursor waits for the Korean word.
+        let korean = "Unreal Engine 서버를 열고 있는데";
+        assert_eq!(typed(korean, ' '), (ActionKind::Commit, Lang::Hangul));
+        assert_eq!(typed(korean, '|'), (ActionKind::Replay, Lang::Hangul));
+        assert_eq!(typed("Unreal Engine server is up", ' ').0, ActionKind::None);
+        assert_eq!(typed("Unreal Engine", ' ').0, ActionKind::None);
+        assert_eq!(typed("\n서버를", ' ').0, ActionKind::None);
     }
 
     #[test]

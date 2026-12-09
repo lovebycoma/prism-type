@@ -137,6 +137,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   cursor moves. Letters joined to kana or kanji on screen that read as
   complete romaji are Japanese (の|kara), and a particle joined to English
   is too (Kitchen|kara). A click can't be seen in time; only the pause helps.
+  The addon passes the rest of the line after the cursor; a word that reads
+  well in two languages (would be held) follows its first word that isn't
+  borrowed English (`Session::following_alternative`, `Rust alc| Unreal
+  Engine 서버를` → 및), at the space or the pause.
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
@@ -153,6 +157,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   moves the cursor back and forth after every key.
 - Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
   byte counts into a different count for multibyte text and deletes too much.
+  A deletion right after the addon dropped a preedit uses BackSpace too:
+  Chromium ignores a surrounding-text deletion in that batch (held words
+  flipped by 를 typed in Hangul mode stayed on screen).
 - GTK (Firefox, Zen) queues forwarded keys but applies commits at once, so a
   commit sent right after BackSpaces lands first. After a BackSpace deletion
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
