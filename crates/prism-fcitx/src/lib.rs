@@ -870,9 +870,9 @@ pub unsafe extern "C" fn prism_session_reset(session: *mut PrismSession) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_session_mode_switched(session: *mut PrismSession) {
+pub unsafe extern "C" fn prism_session_mode_switched(session: *mut PrismSession, by_key: bool) {
     // SAFETY: valid session pointer.
-    unsafe { &mut *session }.session.mode_switched();
+    unsafe { &mut *session }.session.mode_switched(by_key);
 }
 
 #[unsafe(no_mangle)]

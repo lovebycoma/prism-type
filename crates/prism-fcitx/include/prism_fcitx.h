@@ -87,7 +87,7 @@ bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);
-void prism_session_mode_switched(PrismSession *session);
+void prism_session_mode_switched(PrismSession *session, bool by_key);
 /* Whether Space in a romaji engine with nothing to convert should type a
    plain space instead of the engine's ideographic one, because the text
    before the cursor is mostly Korean or English. */

@@ -576,7 +576,7 @@ impl Default for Conversion {
             convert_on_pause: false,
             pause_ms: 800,
             protect_code: true,
-            lock_after_switch: false,
+            lock_after_switch: true,
             skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,

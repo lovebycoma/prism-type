@@ -366,9 +366,17 @@ PrismType::PrismType(Instance *instance)
             if (switching_) {
                 return;
             }
-            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
-            debugLog("manual input method switch");
-            prism_session_mode_switched(ic->propertyFor(&factory_)->session);
+            auto &switched = static_cast<InputContextSwitchInputMethodEvent &>(event);
+            auto *ic = switched.inputContext();
+            // A program (fcitx5-remote, the tray menu) switches with Other.
+            const auto reason = switched.reason();
+            const bool byKey = reason == InputMethodSwitchedReason::Trigger ||
+                               reason == InputMethodSwitchedReason::AltTrigger ||
+                               reason == InputMethodSwitchedReason::Enumerate ||
+                               reason == InputMethodSwitchedReason::Activate ||
+                               reason == InputMethodSwitchedReason::Deactivate;
+            debugLog(byKey ? "manual input method switch" : "input method switched by a program");
+            prism_session_mode_switched(ic->propertyFor(&factory_)->session, byKey);
         }));
 
     aiEvent_ = instance_->eventLoop().addIOEvent(

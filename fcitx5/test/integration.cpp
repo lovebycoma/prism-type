@@ -539,6 +539,13 @@ void run(Instance *instance, const std::string &korean) {
     f.type("w ");
     expect("undo while typing the next word", f.text, "dkssud gksw ");
 
+    // The word typed right after 한/영 stays; the next one is checked again.
+    f.reset("hangul");
+    f.type("dkssud ");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("wlsWk dkssud ");
+    expect("the word after 한/영 stays as typed", f.text, "안녕 wlsWk 안녕 ");
+
     // A Korean particle typed in Latin mode right after English on screen.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);

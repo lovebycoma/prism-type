@@ -66,7 +66,7 @@ today; unchecked items are planned or open.
 - [ ] Clicking away right after typing an inserted word, before the pause
 - [x] A particle after English in no list (`gitlab에서`, `vercel에서`) read the whole word as Korean; the larger English list knows them
 - [x] A letter typed in Hangul mode right before English on screen (c|ode) is English
-- [x] Option: the first letter after a manual input method switch is taken as meant; the word stays, a particle after it still converts (Code를)
+- [x] The word typed right after a switch key (한/영) stays as typed: `lock_after_switch` is on by default; a particle after English still converts (Code를), and a switch by a program doesn't count
 - [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch

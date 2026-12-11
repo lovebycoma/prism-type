@@ -100,7 +100,7 @@ Open the settings with `prism-type-gui`. Turn on a feature in your profile and i
 
 ### Auto-conversion
 
-Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word.
+Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word. The word you type right after pressing 한/영 yourself stays as typed: to write `wlsWk` as it is, press 한/영 and type it; checking starts again with the next word (the "Keep the mode you switch to" setting, on by default).
 
 - Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together.
 - Korean and Japanese particles after English words work too, like `keyboard가` and `kitchenから`.

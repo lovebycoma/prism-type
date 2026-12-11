@@ -248,9 +248,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Keys typed in Hangul mode right before English letters on screen that
   complete a more common English word with them are English
   (`Detector::joins_following`, c|ode; not s|me).
-- With `lock_after_switch`, the first letter typed after a manual input
-  method switch is taken as meant (`Session::fixed`): the word never converts
-  as a whole, but a Korean particle after English still does (Code를).
+- The first letter typed after the user's switch key (한/영) is taken as
+  meant (`Session::fixed`, with `lock_after_switch`, on by default): the word
+  never converts as a whole and held words are dropped, but a Korean
+  particle after English still converts (Code를); the next word is checked
+  again. A switch by a program (fcitx5-remote, the tray: the reason Other)
+  doesn't count (`Session::keyed`).
 - A romaji engine types 　 (U+3000) for Space with nothing to convert. When
   the sentence being written is mostly Korean or English
   (`prism_core::half_width_space`; earlier sentences, then lines above,

@@ -21,7 +21,7 @@ pub struct Settings {
     pub midword_min_keys: usize,
     pub convert_on_enter: bool,
     pub protect_code: bool,
-    /// The first letter typed after a manual input method switch is taken
+    /// The first letter typed after the user's switch key (한/영) is taken
     /// as meant: that word never converts as a whole, though a Korean
     /// particle after English still does (Code를).
     pub lock_after_switch: bool,
@@ -51,7 +51,7 @@ impl Default for Settings {
             midword_min_keys: 3,
             convert_on_enter: true,
             protect_code: true,
-            lock_after_switch: false,
+            lock_after_switch: true,
             learn_after_reverts: 3,
             never_convert: HashSet::new(),
             words: HashMap::new(),
@@ -454,6 +454,8 @@ pub struct Session {
     /// The user switched the input method by hand before this word, so the
     /// letters it joins don't overrule the mode.
     manual: bool,
+    /// That switch came from a key (한/영), not from a program.
+    keyed: bool,
     /// The word started right after a manual switch with `lock_after_switch`:
     /// its first letter is in that mode for sure, so the word never converts
     /// as a whole; a Korean particle after English still does (Code를).
@@ -772,6 +774,7 @@ impl Session {
         self.joined_word.clear();
         self.joined_wait = false;
         self.manual = false;
+        self.keyed = false;
         self.fixed = false;
         self.following.clear();
     }
@@ -919,8 +922,9 @@ impl Session {
         shown[..keep].iter().collect()
     }
 
-    /// Reports a manual input method switch.
-    pub fn mode_switched(&mut self) {
+    /// Reports an input method switch the addon didn't make: `by_key` for
+    /// the user's switch key, false for a program (fcitx5-remote, the tray).
+    pub fn mode_switched(&mut self, by_key: bool) {
         // A snippet name reads the same in any mode, so it still expands.
         if !self.keys.is_empty() && !self.snippet {
             self.dirty = true;
@@ -929,6 +933,7 @@ impl Session {
         self.late = None;
         if self.keys.is_empty() {
             self.manual = true;
+            self.keyed = by_key;
         }
         // Between words, held words still wait: 한/영 then a clear word may
         // decide them (so github, 한/영, 에서).
@@ -1236,7 +1241,7 @@ impl Session {
             self.attached = false;
             // Converting would also discard what the preedit holds before this word.
             self.dirty |= lang == Lang::Kana && self.kana_composing;
-            if self.manual && settings.lock_after_switch {
+            if self.manual && self.keyed && settings.lock_after_switch {
                 self.fixed = true;
                 self.held = None;
             }
@@ -2753,7 +2758,7 @@ mod tests {
         let settings = Settings::default();
         let learned = Learned::default();
         let mut s = Session::new();
-        s.mode_switched();
+        s.mode_switched(true);
         s.seed_context("git", "");
         assert_eq!(
             s.key('h', Lang::Hangul, &settings, &learned).kind,
@@ -2762,14 +2767,25 @@ mod tests {
     }
 
     #[test]
-    fn a_word_after_a_manual_switch_stays_when_locked() {
-        let settings = Settings {
-            lock_after_switch: true,
+    fn a_word_after_a_switch_key_stays() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        // A switch by a program (fcitx5-remote) or with the option off
+        // leaves the word to the detector.
+        let off = Settings {
+            lock_after_switch: false,
             ..Settings::default()
         };
-        let learned = Learned::default();
+        for (by_key, settings) in [(false, &settings), (true, &off)] {
+            let mut s = Session::new();
+            s.mode_switched(by_key);
+            let converted = "wlsWk "
+                .chars()
+                .any(|ch| s.key(ch, Lang::Latin, settings, &learned).kind != ActionKind::None);
+            assert!(converted, "by_key {by_key}");
+        }
         let mut s = Session::new();
-        s.mode_switched();
+        s.mode_switched(true);
         for ch in "dkssud ".chars() {
             let a = s.key(ch, Lang::Latin, &settings, &learned);
             assert_eq!(a.kind, ActionKind::None, "{ch}");
@@ -2786,7 +2802,7 @@ mod tests {
             let mut f = Field::new(Lang::Latin);
             f.settings.lock_after_switch = true;
             f.settings.midword = midword;
-            f.session.mode_switched();
+            f.session.mode_switched(true);
             f.type_latin("Codefmf ");
             assert_eq!(f.text, "Code를 ", "midword {midword}");
         }
@@ -3026,7 +3042,7 @@ mod tests {
         for ch in "!dlapdlf".chars() {
             s.key(ch, Lang::Latin, &settings, &learned);
         }
-        s.mode_switched();
+        s.mode_switched(true);
         let a = s.key(' ', Lang::Hangul, &settings, &learned);
         assert_eq!(
             (a.kind, a.text.as_str(), a.expect.as_str()),
