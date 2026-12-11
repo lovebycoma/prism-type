@@ -330,6 +330,17 @@ void finishInline(Instance *instance) {
     field->press(Key(FcitxKey_Return));
     expect("Enter applies the result", field->text, "I HAS A APPLE");
     expect("panel closes after applying", ic->inputPanel().auxUp().toString(), "");
+
+    // Enter while the preset runs would replace a selection in the
+    // application; it asks for the result as soon as it is done instead.
+    field->text.clear();
+    field->press(Key("Control+Alt+g"));
+    expect("Enter stays out of the application",
+           field->send(Key(FcitxKey_Return)) ? "kept" : "forwarded", "kept");
+    expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
+           "Prism · Grammar · working…");
+    expect("and the panel says so", ic->inputPanel().auxDown().toString(),
+           "Applies when done · Esc cancel");
 }
 
 void run(Instance *instance, const std::string &korean) {
@@ -390,11 +401,8 @@ void run(Instance *instance, const std::string &korean) {
         f.press(Key("Control+Alt+g"));
         expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
                "Prism · Grammar · working…");
-        // Enter while it runs would replace a selection in the application.
-        expect("Enter stays out of the application",
-               f.send(Key("Return")) ? "kept" : "forwarded", "kept");
-        expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
-               "Prism · Grammar · working…");
+        expect("the panel says what Enter does", ic->inputPanel().auxDown().toString(),
+               "Enter apply when done · Esc cancel");
         return;
     }
 
@@ -661,6 +669,13 @@ void run(Instance *instance, const std::string &korean) {
     f.press(Key(FcitxKey_Hangul));
     expect("language key undoes the conversion", f.text, "rkatk ");
     expect("undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
+    // The key again right away: it was meant for the next word, so the
+    // conversion comes back and typing goes on in the mode the key chose.
+    f.press(Key(FcitxKey_Hangul));
+    expect("language key again takes the undo back", f.text, "감사 ");
+    expect("typing goes on in Latin mode", instance->inputMethod(ic), "keyboard-us");
+    f.type("you ");
+    expect("the next word is typed in that mode", f.text, "감사 you ");
 
     f.reset("keyboard-us");
     f.type("GitHubdp ");
@@ -967,8 +982,18 @@ int main(int argc, char **argv) {
                     source->setOneShot();
                     return true;
                 }
-                expect("result shows in the panel", aux, "Prism · Grammar");
-                finishInline(&instance);
+                static bool second = false;
+                if (!second) {
+                    expect("result shows in the panel", aux, "Prism · Grammar");
+                    finishInline(&instance);
+                    second = true;
+                    waited = 0;
+                    source->setNextInterval(100000);
+                    source->setOneShot();
+                    return true;
+                }
+                expect("the result is applied when done", field->text, "I HAS A APPLE");
+                expect("and the panel closes", aux, "");
                 instance.exit();
                 return true;
             });

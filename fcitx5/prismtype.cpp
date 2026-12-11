@@ -621,6 +621,10 @@ void PrismType::onKey(KeyEvent &event) {
             prism_session_undo(engine_, state->session, &action)) {
             debugLog("language key: undo");
             apply(ic, state, action);
+            // The key again brings the conversion back; the note says so.
+            if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
+                showInfo(ic, hint);
+            }
             event.filterAndAccept();
         } else {
             debugLog("language key: nothing to undo");
@@ -1130,7 +1134,7 @@ void PrismType::runInline(InputContext *ic, const std::string &preset) {
     debugLog("ai: " + preset + " runs on " + inline_.pending.source);
     ic->inputPanel().setCandidateList(nullptr);
     ic->inputPanel().setAuxUp(Text("Prism · " + preset + " · working…"));
-    ic->inputPanel().setAuxDown(Text("Esc cancel"));
+    ic->inputPanel().setAuxDown(Text(runningHint()));
     ic->updateUserInterface(UserInterfaceComponent::InputPanel);
 }
 
@@ -1210,7 +1214,7 @@ void PrismType::processInlineUpdates() {
             continue;
         }
         if (kind == PRISM_PROGRESS) {
-            drawLines(ic, inline_.preset + " · working…", "Esc cancel");
+            drawLines(ic, inline_.preset + " · working…", runningHint());
             continue;
         }
         inline_.stage = InlineRun::Stage::Result;
@@ -1221,10 +1225,36 @@ void PrismType::processInlineUpdates() {
             continue;
         }
         inline_.pending.result = text ? text : "";
+        if (inline_.takeWhenDone) {
+            takeInline(ic);
+            continue;
+        }
         const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
         drawLines(ic, inline_.preset,
                   answer ? "Enter copy · Tab window · Esc close"
                          : "Enter apply · Tab window · Esc cancel");
+    }
+}
+
+// What Enter does while the preset still runs, as the panel says it.
+std::string PrismType::runningHint() const {
+    const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
+    if (inline_.takeWhenDone) {
+        return answer ? "Copies when done · Esc cancel" : "Applies when done · Esc cancel";
+    }
+    return answer ? "Enter copy when done · Esc cancel" : "Enter apply when done · Esc cancel";
+}
+
+// Takes the result: an answer is copied, anything else replaces the text.
+void PrismType::takeInline(InputContext *ic) {
+    PendingAi pending = std::move(inline_.pending);
+    const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
+    closeInline();
+    if (answer) {
+        copyToClipboard(pending.result);
+        showInfo(ic, "Prism: copied");
+    } else {
+        applyAi(ic, pending);
     }
 }
 
@@ -1272,15 +1302,7 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     }
     case InlineRun::Stage::Result:
         if (enter && !inline_.failed) {
-            PendingAi pending = std::move(inline_.pending);
-            const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
-            closeInline();
-            if (answer) {
-                copyToClipboard(pending.result);
-                showInfo(ic, "Prism: copied");
-            } else {
-                applyAi(ic, pending);
-            }
+            takeInline(ic);
             event.filterAndAccept();
             return true;
         }
@@ -1298,9 +1320,14 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     }
     // Enter never goes on to the application: the text the preset works on
     // may be selected, and Enter would replace it. While the preset runs it
-    // waits; after an error it closes the panel.
+    // asks for the result as soon as it is done; after an error it closes
+    // the panel.
     if (enter) {
-        if (inline_.stage != InlineRun::Stage::Running) {
+        if (inline_.stage == InlineRun::Stage::Running) {
+            inline_.takeWhenDone = true;
+            ic->inputPanel().setAuxDown(Text(runningHint()));
+            ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        } else {
             closeInline();
         }
         debugLog("ai: Enter kept from the application");

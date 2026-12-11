@@ -4,6 +4,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod panel;
+mod saver;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
@@ -53,6 +54,7 @@ pub struct PrismEngine {
     /// Word pairs for next-word suggestions.
     pairs: WordPairs,
     pairs_saved: Instant,
+    saver: saver::Saver,
     suggestions: Vec<CString>,
     accept_key: CString,
 }
@@ -172,7 +174,7 @@ fn watched_files() -> [PathBuf; 5] {
 const PAIRS_STAMP: usize = 4;
 
 /// Unsaved word pairs are written after this many changes or this long, and
-/// on exit; each save rewrites the whole file on fcitx5's main thread.
+/// on exit; each save rewrites the whole file.
 const PAIRS_SAVE_CHANGES: usize = 100;
 const PAIRS_SAVE_AFTER: Duration = Duration::from_secs(180);
 
@@ -213,6 +215,7 @@ impl PrismEngine {
             gui_path: CString::default(),
             pairs: WordPairs::default(),
             pairs_saved: Instant::now(),
+            saver: saver::Saver::default(),
             suggestions: Vec::new(),
             accept_key: CString::default(),
         };
@@ -307,12 +310,10 @@ impl PrismEngine {
     }
 
     fn save_typed(&mut self) {
-        let _ = prism_config::write_private(
-            &paths::typed_words_file(),
-            self.typed.serialize().as_bytes(),
+        self.saver.save(
+            paths::typed_words_file(),
+            self.typed.serialize().into_bytes(),
         );
-        // Our own write is no reason to reload.
-        self.stamps = stamps();
     }
 
     /// Remembers the reading the user chose for keys that are a word in two
@@ -368,12 +369,7 @@ impl PrismEngine {
                 s.user_words.insert(word.to_string(), lang);
             }
         }
-        let _ = prism_config::write_private(
-            &paths::typed_words_file(),
-            self.typed.serialize().as_bytes(),
-        );
-        // Our own write is no reason to reload.
-        self.stamps = stamps();
+        self.save_typed();
     }
 
     fn save_pairs(&mut self) {
@@ -381,19 +377,16 @@ impl PrismEngine {
         if self.pairs.changes() == 0 {
             return;
         }
-        let _ = prism_config::write_private(
-            &paths::word_pairs_file(),
-            self.pairs.serialize().as_bytes(),
+        self.saver.save(
+            paths::word_pairs_file(),
+            self.pairs.serialize().into_bytes(),
         );
         self.pairs.saved();
-        self.stamps = stamps();
     }
 
-    fn save_learned(&self) {
-        let _ = prism_config::write_private(
-            &paths::learned_file(),
-            self.learned.serialize().as_bytes(),
-        );
+    fn save_learned(&mut self) {
+        self.saver
+            .save(paths::learned_file(), self.learned.serialize().into_bytes());
     }
 }
 
@@ -478,8 +471,24 @@ pub unsafe extern "C" fn prism_engine_reload_if_changed(engine: *mut PrismEngine
     // SAFETY: valid engine pointer from prism_engine_new.
     let e = unsafe { &mut *engine };
     guard((), || {
-        if stamps() != e.stamps {
+        let now = stamps();
+        // Our own writes, done on another thread, are no reason to reload,
+        // and while one is under way the files say nothing yet.
+        if now == e.stamps || e.saver.pending() {
+            return;
+        }
+        let files = watched_files();
+        let foreign = now
+            .iter()
+            .zip(&files)
+            .enumerate()
+            .any(|(i, (stamp, file))| {
+                e.stamps.get(i) != Some(stamp) && !e.saver.wrote(file, *stamp)
+            });
+        if foreign {
             e.reload();
+        } else {
+            e.stamps = now;
         }
     })
 }
@@ -793,8 +802,11 @@ pub unsafe extern "C" fn prism_session_undo_hint(
         if !(c.show_undo_hint && c.undo_with_language_key) {
             return None;
         }
-        let hint = s.session.undo_hint()?;
-        s.hint = CString::new(format!("{hint}   ↶ 한/영")).ok()?;
+        let hint = match s.session.redo_hint() {
+            Some(converted) => format!("{converted}   ↷ 한/영"),
+            None => format!("{}   ↶ 한/영", s.session.undo_hint()?),
+        };
+        s.hint = CString::new(hint).ok()?;
         Some(s.hint.as_ptr())
     });
     hint.unwrap_or(std::ptr::null())
@@ -1049,7 +1061,10 @@ pub unsafe extern "C" fn prism_session_applied(
             e.forget_chosen(&keys);
             e.learned.record(&keys);
             e.save_learned();
-            e.stamps = stamps();
+        }
+        if let Some(keys) = s.session.take_unlearned() {
+            e.learned.unrecord(&keys);
+            e.save_learned();
         }
     })
 }

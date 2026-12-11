@@ -99,6 +99,16 @@ impl Learned {
         self.counts.remove(keys);
     }
 
+    /// Takes back one `record`, for an undo the user took back.
+    pub fn unrecord(&mut self, keys: &str) {
+        if let Some(n) = self.counts.get_mut(keys) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.counts.remove(keys);
+            }
+        }
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&str, u32)> {
         self.counts.iter().map(|(k, &n)| (k.as_str(), n))
     }
@@ -327,6 +337,20 @@ struct LastConversion {
     hint: String,
 }
 
+/// A conversion the language key just undid. The key may have been meant
+/// for the text to come, so pressing it again brings the conversion back.
+#[derive(Debug, Clone)]
+struct Undone {
+    keys: String,
+    /// The converted text, trailing key included.
+    converted: String,
+    /// What the undo put in its place.
+    restored: String,
+    lang: Lang,
+    /// The word typed after it, as the undo typed it again.
+    word: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct Kept {
     word: String,
@@ -450,6 +474,7 @@ enum Pending {
     },
     Undo {
         keys: String,
+        redo: Option<Undone>,
     },
     /// The previous word was restored and the current word typed again in
     /// `lang`.
@@ -457,6 +482,12 @@ enum Pending {
         keys: String,
         lang: Lang,
         screen: String,
+        redo: Option<Undone>,
+    },
+    /// The language key again: the conversion it undid is back.
+    Redo {
+        keys: String,
+        late: bool,
     },
     /// A fix of an earlier word that can't be undone.
     Retro,
@@ -549,6 +580,10 @@ pub struct Session {
     /// the next word is typed: the hint flashes by, and the user notices a
     /// word late.
     late: Option<LastConversion>,
+    /// The conversion the language key undid, until the next key.
+    undone: Option<Undone>,
+    /// Keys of an undo that was taken back, for the caller to unlearn.
+    unlearned: Option<String>,
     pending: Option<Pending>,
     /// `before → after` for the pending conversion.
     pending_hint: Option<String>,
@@ -885,6 +920,7 @@ impl Session {
         self.after_acronym = false;
         self.context_known = false;
         self.last = None;
+        self.undone = None;
         self.late = None;
         self.pending = None;
         self.kept = None;
@@ -1031,6 +1067,7 @@ impl Session {
             self.dirty = true;
         }
         self.last = None;
+        self.undone = None;
         self.late = None;
         if self.keys.is_empty() {
             self.manual = true;
@@ -1078,6 +1115,7 @@ impl Session {
 
     fn backspace_keys(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
         self.last = None;
+        self.undone = None;
         self.late = None;
         if self.keys.is_empty() {
             self.attached = false;
@@ -1146,6 +1184,7 @@ impl Session {
         settings: &Settings,
         learned: &Learned,
     ) -> Action {
+        self.undone = None;
         let action = self.key_inner(physical, lang, settings, learned);
         if action.kind != ActionKind::None {
             self.token_converted = true;
@@ -1196,6 +1235,7 @@ impl Session {
         };
         if matches!(class, KeyClass::Digit) {
             self.last = None;
+            self.undone = None;
             self.late = None;
             // A digit in a snippet name (;rd4) is part of the name.
             self.leave_snippet(physical, settings);
@@ -1238,6 +1278,7 @@ impl Session {
             && settings.snippet_prefix == Some(ch)
         {
             self.last = None;
+            self.undone = None;
             self.late = None;
             self.start_lang = Some(lang);
             self.snippet = true;
@@ -1306,6 +1347,7 @@ impl Session {
             self.late = self.last.take().filter(|l| !l.midword);
         }
         self.last = None;
+        self.undone = None;
         if self.keys.is_empty() && !self.snippet {
             if let Some(k) = self.kept.take_if(|k| !k.held) {
                 self.typed = Some((k.word, k.lang));
@@ -1661,6 +1703,7 @@ impl Session {
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         self.last = None;
+        self.undone = None;
         self.late = None;
         // Inside what may be a phrase with punctuation (몰?루), nothing
         // converts and held words keep waiting for the space.
@@ -2735,14 +2778,32 @@ impl Session {
     /// Reports the language toggle key. Returns an action that reverts the
     /// conversion that just happened, if any.
     pub fn undo(&mut self, settings: &Settings) -> Option<Action> {
+        if let Some(undone) = self.undone.take() {
+            return Some(self.redo(undone));
+        }
         let Some(last) = self.last.take() else {
             return self.late_undo(settings);
         };
         // An undo says the words around it are not a guide.
         self.prev_lang = None;
         self.held = None;
+        let restored = format!("{}{}", last.original_text, last.trailing);
+        // A romaji engine holds its text in a preedit, which can't be put back.
+        let kana = |c: char| ('\u{3040}'..='\u{30ff}').contains(&c);
+        let redo = (!last.midword
+            && last.original_lang != Lang::Kana
+            && !last.screen.is_empty()
+            && !last.screen.chars().any(kana))
+        .then(|| Undone {
+            keys: last.keys.clone(),
+            converted: last.screen.clone(),
+            restored,
+            lang: last.original_lang,
+            word: None,
+        });
         self.pending = Some(Pending::Undo {
             keys: last.keys.clone(),
+            redo,
         });
         let layouts = &settings.layouts;
         let to_kana = last.original_lang == Lang::Kana;
@@ -2822,14 +2883,26 @@ impl Session {
             _ => (
                 ActionKind::Replay,
                 self.keys.clone(),
-                restored,
+                restored.clone(),
                 String::new(),
             ),
         };
+        let kana = |c: char| ('\u{3040}'..='\u{30ff}').contains(&c);
+        // The word typed again goes through the Hangul engine, whose text
+        // on screen isn't known afterwards.
+        let redo =
+            (last.original_lang == Lang::Latin && !last.screen.chars().any(kana)).then(|| Undone {
+                keys: last.keys.clone(),
+                converted: last.screen.clone(),
+                restored: restored.clone(),
+                lang: last.original_lang,
+                word: Some(screen.clone()),
+            });
         self.pending = Some(Pending::LateUndo {
             keys: last.keys,
             lang: last.original_lang,
             screen,
+            redo,
         });
         Some(Action {
             kind,
@@ -2842,6 +2915,40 @@ impl Session {
             strict: false,
             prefix,
         })
+    }
+
+    /// The language key pressed again right after an undo: the key was meant
+    /// for the text to come, so the conversion comes back and typing goes on
+    /// in the mode the undo left.
+    fn redo(&mut self, undone: Undone) -> Action {
+        let word = undone.word.as_deref().unwrap_or("");
+        let expect = format!("{}{word}", undone.restored);
+        self.pending = Some(Pending::Redo {
+            keys: undone.keys,
+            late: undone.word.is_some(),
+        });
+        Action {
+            kind: ActionKind::Commit,
+            lang: undone.lang,
+            text: format!("{}{word}", undone.converted),
+            delete: Some(expect.chars().count()),
+            expect,
+            strict: false,
+            prefix: String::new(),
+            pass_key: false,
+            on_screen_after: None,
+        }
+    }
+
+    /// The converted text the language key brings back when pressed again,
+    /// for a note at the cursor right after an undo.
+    pub fn redo_hint(&self) -> Option<&str> {
+        self.undone.as_ref().map(|u| u.converted.trim_end())
+    }
+
+    /// Keys of an undo the user took back: they were recorded as reverted.
+    pub fn take_unlearned(&mut self) -> Option<String> {
+        self.unlearned.take()
     }
 
     /// Whether words left as typed still wait for a later word to decide them.
@@ -2891,20 +2998,35 @@ impl Session {
                 self.end_word();
                 None
             }
-            Pending::LateUndo { keys, lang, screen } => {
+            Pending::LateUndo {
+                keys,
+                lang,
+                screen,
+                redo,
+            } => {
                 self.start_lang = Some(lang);
                 self.screen = screen;
                 self.dirty = true;
+                self.undone = redo;
                 Some(keys)
             }
-            Pending::Undo { keys } => {
+            Pending::Undo { keys, redo } => {
                 if self.keys.is_empty() {
                     self.end_word();
                 } else {
                     self.dirty = true;
                     self.screen.clear();
                 }
+                self.undone = redo;
                 Some(keys)
+            }
+            Pending::Redo { keys, late } => {
+                if !late {
+                    self.end_word();
+                }
+                self.undone = None;
+                self.unlearned = Some(keys);
+                None
             }
         }
     }
@@ -3324,6 +3446,35 @@ mod tests {
         assert_eq!(f.lang, Lang::Latin);
         f.type_latin("dkssud ");
         assert_eq!(f.text, "dkssud dkssud ");
+    }
+
+    #[test]
+    fn the_language_key_again_takes_the_undo_back() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings.midword = false;
+        f.type_latin("dkssud ");
+        assert_eq!(f.text, "안녕 ");
+        let undo = f.session.undo(&f.settings).expect("undo");
+        f.apply(undo);
+        assert_eq!(f.text, "dkssud ");
+        assert_eq!(f.session.redo_hint(), Some("안녕"));
+        let redo = f.session.undo(&f.settings).expect("redo");
+        f.apply(redo);
+        // The conversion is back, in the mode the key was pressed for.
+        assert_eq!((f.text.as_str(), f.lang), ("안녕 ", Lang::Latin));
+        assert_eq!(f.session.take_unlearned().as_deref(), Some("dkssud"));
+        assert!(f.session.undo(&f.settings).is_none());
+        f.type_latin("hello ");
+        assert_eq!(f.text, "안녕 hello ");
+
+        // Any key in between ends the chance.
+        let mut f = Field::new(Lang::Latin);
+        f.settings.midword = false;
+        f.type_latin("dkssud ");
+        let undo = f.session.undo(&f.settings).expect("undo");
+        f.apply(undo);
+        f.type_latin("a");
+        assert!(f.session.undo(&f.settings).is_none());
     }
 
     #[test]
@@ -4147,6 +4298,14 @@ mod flow_tests {
         );
         assert_eq!(s.applied().as_deref(), Some("dkssud"));
         assert_eq!(s.screen(), "go");
+        let redo = s.undo(&settings).expect("redo");
+        assert_eq!(
+            (redo.lang, redo.text.as_str(), redo.expect.as_str()),
+            (Lang::Latin, "안녕 go", "dkssud go")
+        );
+        assert_eq!(s.applied(), None);
+        assert_eq!(s.take_unlearned().as_deref(), Some("dkssud"));
+        assert_eq!(s.screen(), "go");
         // Once that word ends, the conversion before it stays.
         let mut s = Session::new();
         let mut lang = Lang::Latin;
@@ -4395,16 +4554,16 @@ mod flow_tests {
     fn next_word_decides_an_unknown_word() {
         let mut s = Session::new();
         let settings = Settings::default();
-        // 개빡친 is in no list (개빡침 is now a hand-kept word).
-        let actions = type_keys(&mut s, "roQkrcls dkssud ", Lang::Latin, &settings);
+        // 뽀르토 is in no list and one typo away from no listed word.
+        let actions = type_keys(&mut s, "Qhfmxh dkssud ", Lang::Latin, &settings);
         // It flips as soon as 안녕 switches to Korean mid-word.
         let fix = actions
             .iter()
-            .find(|a| a.expect.starts_with("roQkrcls "))
+            .find(|a| a.expect.starts_with("Qhfmxh "))
             .expect("fix");
         assert_eq!((fix.kind, fix.lang), (ActionKind::Replay, Lang::Hangul));
         assert!(
-            fix.text.starts_with(&crate::hangul::decompose("개빡친 ")),
+            fix.text.starts_with(&crate::hangul::decompose("뽀르토 ")),
             "{actions:?}"
         );
     }

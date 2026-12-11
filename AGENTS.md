@@ -21,6 +21,22 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
    statistics based, never AI, so it is fast and works offline.
 
+## Goal: read the typist's mind
+
+The goal of everything here is to know what the person meant to write: which
+language a word was meant in, what a typo was meant to be, what the key they
+just pressed was for, and, in the word suggestions still to be built
+properly, what they will write next. Judge every change by that.
+
+- For everyone out of the box, not tuned to one person's words or history.
+- English, Korean, and Japanese count the same: test them together.
+- Improve the engine in general (the document, the context, frequencies),
+  never a rule for one word.
+- Text typed the way it was meant must never be damaged; that comes before
+  fixing more of the rest.
+- When the guess is wrong, one obvious key takes it back, and taking that
+  back is as easy.
+
 Targets: Arch, Artix, NixOS, Fedora, Debian 13+/Ubuntu 24.04+ (packaging in
 `packaging/`; Rust 1.88+, fcitx5 5.1+). Input method: fcitx5. fcitx5-hangul and mozc are
 optional: conversion uses whichever input methods are in the fcitx5 group and
@@ -44,6 +60,12 @@ language. Keep languages pluggable.
   source with git into `~/.cache/prism-type/src` (`paths::cache_dir`).
 - **Light and fast.** Rust everywhere except the thin C++ fcitx5 shim. Avoid
   heavy dependencies (no async runtime, no web views). The GUI uses egui/glow.
+  A key is handled in microseconds on fcitx5's main thread, which serves
+  every app: never read or write a file there. The addon's files go through
+  `saver::Saver` (prism-fcitx), a thread that writes them, and
+  `prism_engine_reload_if_changed` tells its writes from other programs'.
+  The READMEs quote the numbers of the `bench` and `loads` examples; update
+  them when they change.
 - **Simple UI.** Expert settings are allowed, but keep screens clear and avoid
   features without a real use.
 
@@ -248,15 +270,29 @@ packaging/           PKGBUILD, Nix package, desktop entry
   start a Korean word and the letters are no English word and start no
   common one (`Detector::korean_typo_prefix`, abj for 뭐); the word's end
   decides.
-- 한/영 undoes the conversion at the end of the previous word while the
+- A word of neither language that is one typo away (two keys swapped, a
+  neighbor, one key missing or one too many: `typo_variants`) from a common
+  word of the other language, and from nothing as common in its own mode,
+  converts with the typo in it (`Detector::typo_of`: thakn, dkdsud → 앙녕),
+  so the typo shows where it will be fixed. The same check keeps a Korean
+  typo in Hangul mode from turning English and an English typo from turning
+  into kana. Only at a word's end, on QWERTY, never for a Japanese word in
+  romaji. `eval --typos` types common words with one typo in each mode;
+  keep its two own-mode rows from falling.
+- The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
   the current one is typed again in the original mode. The note at the
   cursor comes back after each key meanwhile (`prism_session_undo_hint`),
-  since the engine's panel redraw hides it.
+  since the engine's panel redraw hides it. The key again right after an
+  undo, with no key between, takes it back (`Session::undone`, `redo`): the
+  key was meant for the text to come, so the conversion returns, typing
+  goes on in the mode the undo left, and the revert is unlearned
+  (`take_unlearned`, `Learned::unrecord`). Not for Kana, a mid-word undo,
+  or a word typed again through the Hangul engine.
 - Keys typed in Hangul mode right before English letters on screen that
   complete a more common English word with them are English
   (`Detector::joins_following`, c|ode; not s|me).
-- The first letter typed after the user's switch key (한/영) is taken as
+- The first letter typed after the user's switch key is taken as
   meant (`Session::fixed`, with `lock_after_switch`, on by default): the word
   never converts as a whole and held words are dropped, but a Korean
   particle after English still converts (Code를); the next word is checked
@@ -421,8 +457,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   --events` (JSON lines) and draws the lines that `prism-fcitx` lays out.
 - While the panel is open, Enter never goes on to the application: the
   text the preset works on may be selected there, and Enter would replace
-  it. It applies a result, waits while the preset runs, and closes the
-  panel after an error. The debug log says what the panel did (`ai: ...`).
+  it. It applies a result, asks for it as soon as it is done while the
+  preset runs (`InlineRun::takeWhenDone`; the panel's hint says which), and
+  closes the panel after an error. The debug log says what the panel did (`ai: ...`).
 - With `popup = "window"`, or Tab in the panel, the addon opens
   `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
   it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
@@ -540,7 +577,11 @@ Ma가).
 - Comments: natural American English, short and clear. Write a comment only
   when the code can't say it; no comments that restate the code.
 - User-facing text: English, plain and brief. Korean only where it names Korean
-  concepts (한/영, 두벌식).
+  concepts (두벌식).
+- Call the key that changes the input mode the **switch key**, and what it
+  does a switch, in code, comments, and docs for agents: it is 한/영 on a
+  Korean keyboard, 変換 or 半角/全角 on a Japanese one, and other languages
+  will have their own. Only text shown to users may name a keyboard's key.
 - Errors: return `Result<_, String>` with a message a user can act on.
 - FFI: every exported function guards against panics (`catch_unwind`).
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.

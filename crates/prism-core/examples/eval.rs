@@ -595,6 +595,99 @@ fn dict_stress(n: usize, quiet: bool) {
     }
 }
 
+/// One typo in `keys`, chosen by `i`: two keys swapped, a neighbor in the
+/// row, one key missing, or one typed twice.
+fn typo(keys: &str, i: usize) -> Option<String> {
+    const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+    let b = keys.as_bytes();
+    if b.len() < 4 || !b.iter().all(u8::is_ascii_lowercase) {
+        return None;
+    }
+    let at = (i * 7 + 1) % (b.len() - 1);
+    let mut out = b.to_vec();
+    match i % 4 {
+        0 if b[at] != b[at + 1] => out.swap(at, at + 1),
+        1 => {
+            let row = ROWS.iter().find(|r| r.contains(b[at] as char))?;
+            let col = row.find(b[at] as char)?;
+            let near = if col + 1 < row.len() {
+                col + 1
+            } else {
+                col - 1
+            };
+            out[at] = row.as_bytes()[near];
+        }
+        2 => {
+            out.remove(at);
+        }
+        3 => out.insert(at, b[at]),
+        _ => return None,
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Types the most common words with one typo each, in the wrong mode and
+/// in their own: a typo should show in the language it was meant in.
+fn typos(n: usize, quiet: bool) {
+    let layouts = Layouts::default();
+    let settings = Settings {
+        langs: Langs::of(&Lang::ALL),
+        ..Settings::default()
+    };
+    let detector = prism_core::Detector::default();
+    let en: Vec<String> = dict_words(EN_DICT, n)
+        .into_iter()
+        .filter(|w| w.len() >= 4)
+        .map(|w| layouts.latin.keys_for(&w))
+        .collect();
+    let ko: Vec<String> = dict_words(KO_DICT, n)
+        .into_iter()
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|w| layouts.korean.decompose(&w))
+        .collect();
+    let latin = |text: &str| text.trim().is_ascii();
+    let hangul = |text: &str| !text.chars().any(|c| c.is_ascii_alphabetic());
+    for (name, words, mode, meant) in [
+        (
+            "English typo in Hangul mode",
+            &en,
+            Lang::Hangul,
+            Lang::Latin,
+        ),
+        ("Korean typo in Latin mode", &ko, Lang::Latin, Lang::Hangul),
+        ("English typo in Latin mode", &en, Lang::Latin, Lang::Latin),
+        (
+            "Korean typo in Hangul mode",
+            &ko,
+            Lang::Hangul,
+            Lang::Hangul,
+        ),
+    ] {
+        let (mut total, mut right) = (0, 0);
+        for (i, keys) in words.iter().enumerate() {
+            let Some(typed) = typo(keys, i) else { continue };
+            // A typo that is a word itself says nothing.
+            if detector.is_word(&typed, Lang::Latin) || detector.is_word(&typed, Lang::Hangul) {
+                continue;
+            }
+            total += 1;
+            let shown = type_sentence(&format!("{typed} "), mode, &settings);
+            let ok = match meant {
+                Lang::Latin => latin(&shown),
+                _ => hangul(&shown),
+            };
+            right += usize::from(ok);
+            if !ok && !quiet {
+                println!("      {typed} -> {shown}");
+            }
+        }
+        println!(
+            "{name}: {right} of {total} shown in the language meant ({:.1}%)",
+            100.0 * right as f64 / total.max(1) as f64
+        );
+    }
+}
+
 /// Types Korean words the lexicon has never seen in Hangul mode and counts
 /// those that would switch to English mid-word.
 fn held_out_korean(quiet: bool) {
@@ -1019,6 +1112,14 @@ fn main() {
             "{}",
             type_sentence(&sentence_keys(&args[i + 1], &layouts), start, &settings)
         );
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--typos") {
+        let n = args
+            .get(i + 1)
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(5_000);
+        typos(n, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--dict") {

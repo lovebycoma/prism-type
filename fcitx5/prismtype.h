@@ -123,6 +123,8 @@ struct InlineRun {
     std::string preset;
     uint32_t output = 0;
     bool failed = false;
+    // Enter was pressed while the preset ran: its result is taken at once.
+    bool takeWhenDone = false;
     PendingAi pending;
     // Presets the program's profile offers, as the palette lists them.
     std::vector<std::string> presets;
@@ -176,6 +178,8 @@ private:
     void drawPalette(fcitx::InputContext *ic);
     void drawLines(fcitx::InputContext *ic, const std::string &title, const std::string &hint);
     void closeInline();
+    void takeInline(fcitx::InputContext *ic);
+    std::string runningHint() const;
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);

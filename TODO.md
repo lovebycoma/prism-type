@@ -104,6 +104,12 @@ today; unchecked items are planned or open.
 ### Undo and learning
 - [x] Undo the last conversion with the 한/영 key, also right after the space
 - [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
+- [x] 한/영 again right after an undo takes it back (`안녕 ↷ 한/영`): the conversion returns, typing goes on in the mode the key chose, and the undo is not learned
+- [x] Typos show in the language meant: a word of neither language one typo away from a common word of the other one converts with its typo (`thakn`, `dkdsud` → `앙녕`), a Korean typo in Hangul mode no longer turns English, and an English typo is no Japanese; `eval --typos` measures it (Korean typed in Latin mode 45.8% → 94.3%, English in Hangul mode 83.3% → 87.9%)
+- [ ] Typos: other Latin layouts than QWERTY, romaji typos, and switching mid-word before the word ends
+- [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
+- [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
+- [ ] A sure conversion (`dkssud`, no word as typed) could keep 한/영 as a plain mode switch and undo on the second press; today the first press always undoes
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] Learned-from-typing words: turn learning off, set how many uses it takes, add words by hand
 - [x] Learn names and terms in no dictionary from typing (kept twice, confirmed by the next word), shown and removable in settings

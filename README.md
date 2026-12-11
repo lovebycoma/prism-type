@@ -22,7 +22,7 @@ A writing assistant for fcitx5
 - [Usage](#usage)
   - [Auto-conversion](#auto-conversion) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Snippets](#snippets) · [Profiles](#profiles) · [Terminal](#terminal)
 - [How it works](#how-it-works)
-  - [How does auto-conversion work?](#how-does-auto-conversion-work)
+  - [How does auto-conversion work?](#how-does-auto-conversion-work) · [How fast is it?](#how-fast-is-it)
 - [Troubleshooting](#troubleshooting)
 - [Privacy](#privacy)
 - [Uninstall](#uninstall)
@@ -100,12 +100,13 @@ Open the settings with `prism-type-gui`. Turn on a feature in your profile and i
 
 ### Auto-conversion
 
-Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word. The word you type right after pressing 한/영 yourself stays as typed: to write `wlsWk` as it is, press 한/영 and type it; checking starts again with the next word (the "Keep the mode you switch to" setting, on by default).
+Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word. If you pressed 한/영 only to switch modes for what comes next and the word went back by mistake, press it once more: the conversion returns and you keep typing in the mode you asked for. The word you type right after pressing 한/영 yourself stays as typed: to write `wlsWk` as it is, press 한/영 and type it; checking starts again with the next word (the "Keep the mode you switch to" setting, on by default).
 
 - Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together.
 - Korean and Japanese particles after English words work too, like `keyboard가` and `kitchenから`.
 - Korean chat written in jamo, like `ㅇㅇ`, `ㄱㅅ`, `ㅋㅋㅋ`, and stretched words like `아녀ㅕㅕㅕ` stay as typed.
 - Words mixed with digits or symbols, like `100마리`, `#태그`, `K-팝`, `S26U`, are read part by part.
+- A typo still shows in the language you meant: `thakn` typed in Korean mode becomes `thakn`, not `소마ㅜ`, and `dkdsud` typed in English mode becomes `앙녕`, so you see what went wrong and fix it there. If you then type something that isn't that language, it converts back like any other word.
 - When you insert a word in the middle of a sentence, a short pause or an arrow key converts it.
 - In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`.
 - Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
@@ -117,7 +118,7 @@ The details are in [How it works](#how-does-auto-conversion-work).
 
 ### AI
 
-Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the AI's rewrite shows up in the candidate window next to the cursor: Enter applies, Esc cancels. With nothing selected, it works on the current line.
+Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the AI's rewrite shows up in the candidate window next to the cursor: Enter applies, Esc cancels. Enter pressed while the result is still being written applies it as soon as it is done. With nothing selected, it works on the current line.
 
 Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → AI; your text goes where `{{text}}` is in the prompt.
 
@@ -208,14 +209,35 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 
 **7. Japanese:** Text typed in Japanese mode (mozc) converts only when it can't be Japanese. A particle after English (`kitchenkara`) keeps the English and sends only the particle to mozc, and romaji typed right after kana counts as Japanese. When it switches away from mozc, Japanese you haven't confirmed yet is committed, not lost.
 
-**8. Fix safely:** Prism Type counts the characters to delete itself and deletes through the app only when the text the app reports shows them; otherwise it sends BackSpace. A conversion spanning several words doesn't happen at all when the reported text differs from what it expects. After you fix a typo with BackSpace, it drops the deleted keys and keeps going.
+**8. Typos:** A word that is no word in either language is compared with the words one typo away (two keys swapped, a neighboring key, one key missing or one too many). When a common word of the other language is that close and nothing as common in the current mode is, the word is shown in that language with the typo still in it, since that is where you will fix it. A typo made in the right mode stays as typed, and an English typo is never taken for Japanese. This works on QWERTY.
+
+**9. Fix safely:** Prism Type counts the characters to delete itself and deletes through the app only when the text the app reports shows them; otherwise it sends BackSpace. A conversion spanning several words doesn't happen at all when the reported text differs from what it expects. After you fix a typo with BackSpace, it drops the deleted keys and keeps going.
+
+### How fast is it?
+
+Auto-conversion adds nothing you can feel to a key press, and it is measured so it stays that way.
+
+| What | Time |
+| --- | --- |
+| Handling one key | about 3 µs on average, 10 µs for 99% of keys, under 0.5 ms at worst |
+| Reading the text before the cursor when a word starts | about 15 µs |
+| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 41 MB of memory for all three languages |
+| Starting the `prism-type` command | under 1 ms |
+
+Measured on a Ryzen desktop with `cargo run --release -p prism-core --example bench` and `--example loads`; a key on a keyboard takes tens of milliseconds to travel, thousands of times longer.
+
+- **No waiting on the first word.** The word lists load on background threads as soon as fcitx5 starts, one thread per language, and a language you don't use is never loaded.
+- **No disk on the key path.** Learned words and word pairs are saved by a separate thread. A safe write to disk takes about 5 ms on a fast SSD and far longer on a slow or busy disk, and no key waits for it.
+- **No extra processes.** Detection runs inside fcitx5 itself, with no AI and no network. The AI daemon starts only when you run a preset and exits when idle.
+- **Compact data.** Word ranks sit in one flat table of 24 bytes a word with a fast hash, and the lists are part of the program, so nothing is read from disk while you type.
+- **Nothing when off.** In apps where a rule turns Prism Type off, keys pass straight through.
 
 ## Troubleshooting
 
 | Problem | What to check |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
-| A word converts wrongly | Press 한/영 to undo it, right away or while you type the next word. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
+| A word converts wrongly | Press 한/영 to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
 | Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Rules. |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
 

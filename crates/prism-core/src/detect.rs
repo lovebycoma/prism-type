@@ -179,6 +179,53 @@ fn particle_keys(layout: KoreanLayout) -> &'static [(&'static str, String)] {
 }
 
 /// Keys next to `key` on a QWERTY keyboard, for typos. Shift stays as typed.
+/// A word one typo away from an English word this common is English.
+const TYPO_EN_RANK: u32 = 5_000;
+/// The same for Korean.
+const TYPO_KO_RANK: u32 = 10_000;
+/// How much more common the other language's nearest word must be to win
+/// over a nearest word in the mode the keys were typed in.
+const TYPO_RATIO: u32 = 4;
+
+/// Calls `visit` with the keys one typo away from `keys`: two keys swapped,
+/// one too many, a neighbor hit instead, or one missing.
+fn typo_variants(keys: &str, mut visit: impl FnMut(&str)) {
+    let b = keys.as_bytes();
+    let mut v = String::with_capacity(keys.len() + 1);
+    for i in 0..b.len() {
+        if i + 1 < b.len() && b[i] != b[i + 1] {
+            v.clear();
+            v.push_str(&keys[..i]);
+            v.push(b[i + 1] as char);
+            v.push(b[i] as char);
+            v.push_str(&keys[i + 2..]);
+            visit(&v);
+        }
+        v.clear();
+        v.push_str(&keys[..i]);
+        v.push_str(&keys[i + 1..]);
+        visit(&v);
+        for n in neighbor_keys(b[i] as char) {
+            v.clear();
+            v.push_str(&keys[..i]);
+            v.push(n);
+            v.push_str(&keys[i + 1..]);
+            visit(&v);
+        }
+    }
+    // The first key is rarely the one left out, and on other layouts it may
+    // be a punctuation key that the word was split at.
+    for i in 1..=b.len() {
+        for c in 'a'..='z' {
+            v.clear();
+            v.push_str(&keys[..i]);
+            v.push(c);
+            v.push_str(&keys[i..]);
+            visit(&v);
+        }
+    }
+}
+
 fn neighbor_keys(key: char) -> impl Iterator<Item = char> {
     const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
     let lower = key.to_ascii_lowercase();
@@ -1399,7 +1446,18 @@ impl<'a> Detector<'a> {
             }
             // Two kana is too little to tell an unknown word (niri → にり) apart.
             None => {
-                (kana.chars().count() >= 3 || self.lex.ja_rank(&kana).is_some())
+                let known = self.lex.ja_rank(&kana).is_some();
+                // A typo of a common English word that is no Japanese word
+                // (aagin, intto) is still English.
+                let english_typo = !known
+                    && self.lex.ja_segment_score(&kana) <= JA_STRONG
+                    && keys.len() >= 4
+                    && !r.latin_broken
+                    && self
+                        .near_english(&r.lower)
+                        .is_some_and(|rank| rank <= TYPO_EN_RANK);
+                (kana.chars().count() >= 3 || known)
+                    && !english_typo
                     && self.ja_likely(&kana, self.en_score(&r, true))
             }
         };
@@ -1599,7 +1657,13 @@ impl<'a> Detector<'a> {
                     lang: Lang::Hangul,
                 });
             }
-            return self.jamo_chat_from_latin(keys).then(&to_hangul).flatten();
+            if self.jamo_chat_from_latin(keys) {
+                return to_hangul();
+            }
+            return self
+                .typo_of(keys, &r, Lang::Hangul)
+                .then(to_hangul)
+                .flatten();
         }
         if let Some(rank) = ko_rank {
             // A rare one-syllable reading such as 크 (zm) is no evidence alone.
@@ -1617,7 +1681,9 @@ impl<'a> Detector<'a> {
         if self.lex.ko_known_syllables(&ko.text) && en_score < EN_IMPLAUSIBLE && clearly_korean {
             return to_hangul();
         }
-        None
+        self.typo_of(keys, &r, Lang::Hangul)
+            .then(to_hangul)
+            .flatten()
     }
 
     /// Chat jamo before a Korean word (ㄹㅇ임, ㅁㅊ놈), typed in Hangul mode.
@@ -1698,7 +1764,11 @@ impl<'a> Detector<'a> {
         if let Some(split) = self.split_particle(keys) {
             return Some(split);
         }
-        if !ko_clean(ko) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN && !self.korean_typo(ko)
+        if !ko_clean(ko)
+            && (self.typo_of(keys, &r, Lang::Latin)
+                || self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN
+                    && !self.korean_typo(ko)
+                    && !self.typo_of(keys, &r, Lang::Hangul))
         {
             return to_latin();
         }
@@ -1718,6 +1788,58 @@ impl<'a> Detector<'a> {
             && ko.lone_consonants + ko.lone_vowels == 1
             && self.lex.ko_known_syllables(&syllables)
             && self.lex.ko_score(&syllables, true) > KO_PLAUSIBLE
+    }
+
+    /// The rank of the most common English word one typo away from `lower`.
+    fn near_english(&self, lower: &str) -> Option<u32> {
+        let mut best = None;
+        typo_variants(lower, |v| {
+            if let Some(rank) = self.lex.en_main_rank(v) {
+                best = Some(best.map_or(rank, |b: u32| b.min(rank)));
+            }
+        });
+        best
+    }
+
+    /// The rank of the most common Korean word one typo away from `keys`.
+    fn near_korean(&self, keys: &str) -> Option<u32> {
+        let mut best = None;
+        typo_variants(keys, |v| {
+            let ko = self.layouts.korean.compose(v);
+            if ko_clean(&ko)
+                && let Some(rank) = self.ko_rank(&ko.text)
+            {
+                best = Some(best.map_or(rank, |b: u32| b.min(rank)));
+            }
+        });
+        best
+    }
+
+    /// True for a word of neither language that is one typo away from a
+    /// common word of `to` and from nothing as common in the mode it was
+    /// typed in (thakn for thank, dkdsud for 안녕). Shown in the language it
+    /// was meant in, the typo is plain to see and to fix.
+    fn typo_of(&self, keys: &str, r: &Readings, to: Lang) -> bool {
+        // Neighbors are those of QWERTY, and on other Latin layouts a word's
+        // keys may have been split at a punctuation key.
+        if keys.len() < 4 || r.latin_broken || !r.lower.eq_ignore_ascii_case(keys) {
+            return false;
+        }
+        // A Japanese word in romaji is no typo of anything.
+        if self.langs.has(Lang::Kana)
+            && self
+                .kana(keys)
+                .complete()
+                .is_some_and(|k| self.lex.ja_rank(&k).is_some())
+        {
+            return false;
+        }
+        let (en, ko) = (self.near_english(&r.lower), self.near_korean(keys));
+        let (near, limit, other) = match to {
+            Lang::Latin => (en, TYPO_EN_RANK, ko),
+            _ => (ko, TYPO_KO_RANK, en),
+        };
+        near.is_some_and(|rank| rank <= limit && other.is_none_or(|o| o / TYPO_RATIO > rank))
     }
 
     /// True when the keys type a Japanese particle in romaji (kara, de).
@@ -2682,6 +2804,30 @@ mod tests {
         assert_eq!(d.judge_word("dkagdk", Lang::Hangul), None);
         // English words still switch mid-word (fork, not 래가).
         assert_eq!(d.judge_prefix("fork", Lang::Hangul), Some(Lang::Latin));
+    }
+
+    #[test]
+    fn typos_show_in_the_language_meant() {
+        let d = Detector::default();
+        // thank and with, typed in Hangul mode with two keys swapped.
+        assert_eq!(word("thakn", Lang::Hangul).as_deref(), Some("thakn"));
+        assert_eq!(word("wiht", Lang::Hangul).as_deref(), Some("wiht"));
+        // 안녕 and 감사합니다 with a wrong and a missing key, in Latin mode.
+        assert_eq!(word("dkdsud", Lang::Latin).as_deref(), Some("앙녕"));
+        assert_eq!(
+            word("rkatgkqslek", Lang::Latin).as_deref(),
+            Some("감ㅅ합니다")
+        );
+        // Typos in the mode they were meant in stay.
+        assert_eq!(d.judge_word("becuase", Lang::Latin), None);
+        assert_eq!(d.judge_word("dkagdk", Lang::Hangul), None);
+        // Words of neither language near no common word stay too.
+        assert_eq!(d.judge_word("tmux", Lang::Latin), None);
+        assert_eq!(d.judge_word("nginx", Lang::Latin), None);
+        // An English typo is no Japanese (again, into).
+        let all = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        assert_eq!(all.judge_word("aagin", Lang::Latin), None);
+        assert_eq!(all.judge_word("intto", Lang::Latin), None);
     }
 
     #[test]
