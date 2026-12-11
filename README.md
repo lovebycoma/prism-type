@@ -109,6 +109,7 @@ Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`
 - When you insert a word in the middle of a sentence, a short pause or an arrow key converts it.
 - In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`.
 - Names and new words that aren't in the dictionary are learned as you keep typing them, and you can add them yourself in the Auto-conversion menu.
+- Keys that are a word in both modes follow the text: after `cmd` is on the page, `cmd에` stays English instead of turning into `층에`. Switch modes once to type such a word and it is remembered; undo a conversion and it is forgotten.
 - Each language pair (Korean↔English, English↔Japanese, Korean↔Japanese) can be turned on or off.
 - If words that only change at Space or a period bother you, turn on "Convert when you pause". A short pause then counts like Space.
 

@@ -175,6 +175,7 @@ const KO: &[(&str, &str)] = &[
         r#"고른 언어의 단어로 바로 인식합니다"#,
     ),
     (r#"added"#, r#"직접 추가"#),
+    (r#"chosen"#, r#"한/영으로 선택"#),
     (
         r#"What this profile does. Apps can each use a different profile."#,
         r#"이 프로필에서 쓸 기능입니다. 앱마다 다른 프로필을 쓸 수 있습니다."#,

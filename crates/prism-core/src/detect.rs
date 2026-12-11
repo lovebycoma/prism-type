@@ -1262,6 +1262,19 @@ impl<'a> Detector<'a> {
         }
     }
 
+    /// The rank of the word the keys read as in `lang` (not for kana).
+    pub fn word_rank(&self, keys: &str, lang: Lang) -> Option<u32> {
+        if !self.langs.has(lang) {
+            return None;
+        }
+        let r = self.readings(keys);
+        match lang {
+            Lang::Latin => self.en_rank(&r),
+            Lang::Hangul => self.ko_rank(&r.ko.text).filter(|_| ko_clean(&r.ko)),
+            Lang::Kana => None,
+        }
+    }
+
     /// True when the keys read as a dictionary word in `lang`.
     pub fn is_word(&self, keys: &str, lang: Lang) -> bool {
         if !self.langs.has(lang) {

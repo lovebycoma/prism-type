@@ -155,7 +155,8 @@ today; unchecked items are planned or open.
 - [x] The particle's form decides ambiguous short stems (cmd를, dns를 vs 층을, 운이)
 - [x] Rare Korean words with a fitting particle typed in Hangul mode no longer turn English (행을 → god을, 드를 → em를)
 - [x] A word the text before the cursor already uses decides an ambiguous one (cmd, cmd에 after `cmd 창을`; 층에 when 층 is there)
-- [ ] The first ambiguous word of a document has nothing to follow (cmd → 층, cmd에 → 층에, db에 → 유에): count the user's own words (pairs.tsv) per reading, and learn from one undo
+- [x] One use of the switch key teaches the reading of keys that are a word in both modes (cmd over 층), and an undo takes it back
+- [ ] The first ambiguous word of a document, for anyone, with nothing learned (터미널에서 cmd → 층): needs word associations (which words appear near each reading), built from an open corpus for the few hundred ambiguous key sequences only
 - [ ] Two-letter stems (db에) are left out of the document rule; check on the history before allowing them
 - [x] Word pairs are not learned while words are held (agent dp was learned before it flipped to agent 에)
 - [x] `eval --dict` types generated Korean and Japanese (listed word + particle) in their own mode; `eval --history` replays a typing history

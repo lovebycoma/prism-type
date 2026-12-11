@@ -109,6 +109,10 @@ impl Learned {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TypedWords {
     counts: HashMap<String, (Lang, u32)>,
+    /// Words the user chose over another language's reading of the same
+    /// keys (see `Session::take_chosen_word`); they act like
+    /// `Settings::words`.
+    chosen: HashSet<String>,
 }
 
 impl TypedWords {
@@ -119,21 +123,30 @@ impl TypedWords {
     const MAX: usize = 2_000;
 
     pub fn parse(text: &str) -> Self {
-        let counts = text
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split('\t');
-                let word = parts.next()?.trim();
-                let lang = match parts.next()?.trim() {
-                    "en" => Lang::Latin,
-                    "ko" => Lang::Hangul,
-                    _ => return None,
-                };
-                let n = parts.next()?.trim().parse().ok()?;
-                (!word.is_empty()).then(|| (word.to_string(), (lang, n)))
-            })
-            .collect();
-        TypedWords { counts }
+        let mut typed = TypedWords::default();
+        for line in text.lines() {
+            let mut parts = line.split('\t').map(str::trim);
+            let (Some(word), Some(code), Some(n)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let lang = match code {
+                "en" => Lang::Latin,
+                "ko" => Lang::Hangul,
+                _ => continue,
+            };
+            let Ok(n) = n.parse() else {
+                continue;
+            };
+            if word.is_empty() {
+                continue;
+            }
+            typed.counts.insert(word.to_string(), (lang, n));
+            if parts.next() == Some("chosen") {
+                typed.chosen.insert(word.to_string());
+            }
+        }
+        typed
     }
 
     pub fn serialize(&self) -> String {
@@ -143,7 +156,12 @@ impl TypedWords {
             .iter()
             .map(|(w, (lang, n))| {
                 let code = if *lang == Lang::Hangul { "ko" } else { "en" };
-                format!("{w}\t{code}\t{n}\n")
+                let chosen = if self.chosen.contains(*w) {
+                    "\tchosen"
+                } else {
+                    ""
+                };
+                format!("{w}\t{code}\t{n}{chosen}\n")
             })
             .collect()
     }
@@ -156,7 +174,7 @@ impl TypedWords {
             if let Some(rare) = self
                 .counts
                 .iter()
-                .find(|(_, (_, n))| *n < after)
+                .find(|(w, (_, n))| *n < after && !self.chosen.contains(*w))
                 .map(|(w, _)| w.clone())
             {
                 self.counts.remove(&rare);
@@ -167,9 +185,35 @@ impl TypedWords {
         let entry = self.counts.entry(word.to_string()).or_insert((lang, 0));
         if entry.0 != lang {
             *entry = (lang, 0);
+            self.chosen.remove(word);
         }
         entry.1 = entry.1.saturating_add(1);
         entry.1 == after.max(1)
+    }
+
+    /// Marks a word the user chose over another reading of its keys.
+    pub fn choose(&mut self, word: &str, lang: Lang) {
+        self.record(word, lang, 1);
+        if self.counts.get(word).is_some_and(|(l, _)| *l == lang) {
+            self.chosen.insert(word.to_string());
+        }
+    }
+
+    /// Forgets a choice the user took back. Returns whether there was one.
+    pub fn unchoose(&mut self, word: &str) -> bool {
+        self.chosen.remove(word) && self.counts.remove(word).is_some()
+    }
+
+    pub fn is_chosen(&self, word: &str) -> bool {
+        self.chosen.contains(word)
+    }
+
+    /// The chosen words with their language.
+    pub fn chosen(&self) -> HashMap<String, Lang> {
+        self.chosen
+            .iter()
+            .filter_map(|w| Some((w.clone(), self.counts.get(w)?.0)))
+            .collect()
     }
 
     /// How many times `word` was typed and kept.
@@ -196,10 +240,12 @@ impl TypedWords {
 
     pub fn remove(&mut self, word: &str) {
         self.counts.remove(word);
+        self.chosen.remove(word);
     }
 
     pub fn clear(&mut self) {
         self.counts.clear();
+        self.chosen.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -510,6 +556,8 @@ pub struct Session {
     /// starts, or, when it is held for context, once the next word ends
     /// without flipping it.
     kept: Option<Kept>,
+    /// See `take_chosen_word`.
+    chosen: Option<(String, Lang)>,
     /// A kept word the user moved on from, until taken.
     typed: Option<(String, Lang)>,
 }
@@ -627,6 +675,9 @@ fn text_lang(word: &str) -> Option<Lang> {
         None
     }
 }
+
+/// A reading more common than this is not given up for one choice.
+const CHOICE_RANK: u32 = 5000;
 
 /// How much text before the cursor `doc_words` reads.
 const DOC_CHARS: usize = 3000;
@@ -864,6 +915,13 @@ impl Session {
     /// A word in no dictionary that was typed and kept, once.
     pub fn take_typed_word(&mut self) -> Option<(String, Lang)> {
         self.typed.take()
+    }
+
+    /// A word the user switched input modes for although its keys read as
+    /// a word in the other mode too (cmd over 층), once: that reading is the
+    /// one they mean from now on.
+    pub fn take_chosen_word(&mut self) -> Option<(String, Lang)> {
+        self.chosen.take()
     }
 
     /// `before → after` for the conversion just applied, once.
@@ -1608,6 +1666,9 @@ impl Session {
             && !self.locked
             && !self.fixed
             && (ch != '\n' || settings.convert_on_enter);
+        if self.fixed && ch == ' ' && !self.dirty && !self.code && !self.snippet {
+            self.chosen = self.choice(lang, settings);
+        }
         let mut user = None;
         // A hand-kept phrase with letters or jamo (T야) wins as a whole, even
         // after a mid-word switch.
@@ -2128,6 +2189,40 @@ impl Session {
             }
     }
 
+    /// The word typed after the switch key, when its keys are a word in the
+    /// other mode too and that word is not a common one (rm is no reason to
+    /// lose 그).
+    fn choice(&self, lang: Lang, settings: &Settings) -> Option<(String, Lang)> {
+        let other = match lang {
+            Lang::Latin => Lang::Hangul,
+            Lang::Hangul => Lang::Latin,
+            Lang::Kana => return None,
+        };
+        let text = settings.layouts.text(&self.keys, lang);
+        let clean = match lang {
+            Lang::Latin => text.len() >= 2 && text.chars().all(|c| c.is_ascii_alphabetic()),
+            _ => text.chars().all(crate::hangul::is_syllable),
+        };
+        let d = detector(settings);
+        (clean
+            && self.converting(settings)
+            && settings.pairs.allows(other, lang)
+            && d.is_word(&self.keys, lang)
+            && d.word_rank(&self.keys, other)
+                .is_some_and(|rank| rank >= CHOICE_RANK))
+        .then(|| (text.to_lowercase(), lang))
+    }
+
+    /// A learned English word whose Korean reading is no common word: Korean
+    /// around it says nothing, since sentences borrow English (터미널에서
+    /// cmd), while 해 around `go` still does.
+    fn borrowed(&self, wanted: Lang, settings: &Settings) -> bool {
+        wanted == Lang::Latin
+            && detector(settings)
+                .word_rank(&self.keys, Lang::Hangul)
+                .is_none_or(|rank| rank >= CHOICE_RANK)
+    }
+
     /// The language a learned word asks for, unless the previous word clearly
     /// belongs to another language this word also exists in.
     fn user_word(&self, settings: &Settings) -> Option<Lang> {
@@ -2146,7 +2241,13 @@ impl Session {
                     || (l == Lang::Kana && settings.words.get(&typed) == Some(&l))
             })?;
         match self.prev_lang {
-            Some(prev) if prev != wanted && d.is_word(&self.keys, prev) => Some(prev),
+            Some(prev)
+                if prev != wanted
+                    && d.is_word(&self.keys, prev)
+                    && !self.borrowed(wanted, settings) =>
+            {
+                Some(prev)
+            }
             _ => Some(wanted),
         }
     }
@@ -2312,7 +2413,7 @@ impl Session {
         judgement: Option<&(String, Lang)>,
         settings: &Settings,
     ) -> Option<Held> {
-        if shown_lang == Lang::Kana {
+        if shown_lang == Lang::Kana || self.borrowed(shown_lang, settings) {
             return None;
         }
         let d = detector(settings);
@@ -3997,6 +4098,62 @@ mod flow_tests {
         let last = actions.last().expect("fix");
         assert_eq!(last.text, "해 사랑해");
         assert_eq!(last.expect, "go ");
+    }
+
+    #[test]
+    fn korean_around_a_learned_english_word_leaves_it() {
+        // 층 is no common word, unlike 해.
+        let settings = with_word("cmd", Lang::Latin);
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "xjalsjfdptj cmd dufrh ", Lang::Hangul, &settings);
+        // Typing goes on in English mode, so 열고 converts back.
+        let texts: Vec<_> = actions.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(texts, ["cmd", "열고"]);
+    }
+
+    #[test]
+    fn a_word_typed_after_the_switch_key_is_a_choice() {
+        let settings = Settings::default();
+        let chosen = |keys: &str, lang| {
+            let mut s = Session::new();
+            s.seed_context("터미널에서 ", "");
+            s.mode_switched(true);
+            type_keys(&mut s, keys, lang, &settings);
+            s.take_chosen_word()
+        };
+        assert_eq!(
+            chosen("cmd ", Lang::Latin),
+            Some(("cmd".into(), Lang::Latin))
+        );
+        assert_eq!(
+            chosen("cmd ", Lang::Hangul),
+            Some(("층".into(), Lang::Hangul))
+        );
+        // 그 is too common to give up, and wlsWk is no English word.
+        assert_eq!(chosen("rm ", Lang::Latin), None);
+        assert_eq!(chosen("wlsWk ", Lang::Latin), None);
+        // Without the switch key nothing is chosen.
+        let mut s = Session::new();
+        type_keys(&mut s, "cmd ", Lang::Hangul, &settings);
+        assert_eq!(s.take_chosen_word(), None);
+    }
+
+    #[test]
+    fn chosen_words_are_kept_with_the_typed_ones() {
+        let mut typed = TypedWords::default();
+        typed.record("hyprctl", Lang::Latin, 2);
+        typed.choose("cmd", Lang::Latin);
+        let again = TypedWords::parse(&typed.serialize());
+        assert_eq!(again, typed);
+        assert_eq!(
+            again.chosen(),
+            HashMap::from([("cmd".to_string(), Lang::Latin)])
+        );
+        let mut typed = again;
+        assert!(typed.unchoose("cmd"));
+        assert!(!typed.unchoose("hyprctl"));
+        assert!(typed.chosen().is_empty());
+        assert_eq!(typed.count("hyprctl"), 1);
     }
 
     #[test]

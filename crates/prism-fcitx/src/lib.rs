@@ -285,6 +285,10 @@ impl PrismEngine {
                 s.enabled &= !self.paused;
                 if p.conversion.learn_typed_words {
                     s.user_words = typed.known(p.conversion.learn_typed_after);
+                    // The words in the config win.
+                    for (word, lang) in typed.chosen() {
+                        s.words.entry(word).or_insert(lang);
+                    }
                 }
                 s
             })
@@ -293,6 +297,48 @@ impl PrismEngine {
             self.profiles.push(Settings::default());
         }
         self.current = self.current.min(self.profiles.len() - 1);
+    }
+
+    fn learns_typed(&self) -> bool {
+        self.config
+            .profiles
+            .get(self.current)
+            .is_some_and(|p| p.conversion.learn_typed_words)
+    }
+
+    fn save_typed(&mut self) {
+        let _ = prism_config::write_private(
+            &paths::typed_words_file(),
+            self.typed.serialize().as_bytes(),
+        );
+        // Our own write is no reason to reload.
+        self.stamps = stamps();
+    }
+
+    /// Remembers the reading the user chose for keys that are a word in two
+    /// languages.
+    fn record_chosen(&mut self, word: &str, lang: Lang) {
+        if self.learns_typed() {
+            self.typed.choose(word, lang);
+            self.rebuild_settings();
+            self.save_typed();
+        }
+    }
+
+    /// Forgets such a choice when the user undoes a conversion of its keys.
+    fn forget_chosen(&mut self, keys: &str) {
+        let Some(l) = self.profiles.get(self.current).map(|s| s.layouts) else {
+            return;
+        };
+        let words = [
+            l.latin.text(keys).to_lowercase(),
+            l.korean.compose(keys).text,
+        ];
+        let [latin, hangul] = words.map(|w| self.typed.unchoose(&w));
+        if latin || hangul {
+            self.rebuild_settings();
+            self.save_typed();
+        }
     }
 
     /// Counts a word typed and kept; once it is known, every profile that
@@ -955,6 +1001,9 @@ pub unsafe extern "C" fn prism_session_key(
         if let Some((word, lang)) = s.session.take_typed_word() {
             e.record_typed(&word, lang);
         }
+        if let Some((word, lang)) = s.session.take_chosen_word() {
+            e.record_chosen(&word, lang);
+        }
         Some(action)
     });
     let action = action.unwrap_or(Action {
@@ -997,6 +1046,7 @@ pub unsafe extern "C" fn prism_session_applied(
     let (e, s) = unsafe { (&mut *engine, &mut *session) };
     guard((), || {
         if let Some(keys) = s.session.applied() {
+            e.forget_chosen(&keys);
             e.learned.record(&keys);
             e.save_learned();
             e.stamps = stamps();

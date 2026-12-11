@@ -315,6 +315,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   is there too). Mid-word such a word waits instead of switching to Hangul.
   This is the general answer to neutral cases: follow the document, never a
   per-word rule.
+- A word typed right after the switch key whose keys are a word in the other
+  mode too is a choice (`Session::take_chosen_word`, cmd over 층; not when
+  the other reading ranks within 5000, so `rm` never costs 그). Choices live
+  in `typed.tsv` (a fourth column, `chosen`), join `Settings::words` of
+  profiles that learn typed words, and are forgotten when the user undoes a
+  conversion of those keys. Korean around a learned English word decides
+  nothing unless the Korean reading is common (`Session::borrowed`: 터미널에서
+  cmd stays, 안녕 해 stays for `go`).
 - In Kana mode a loanword with rare spellings stays Japanese with more
   romaji after it (`loanword_start`: めでぃあは, せきゅりてぃを).
 - Snippet mode ends when no snippet name starts with the keys so far

@@ -1765,7 +1765,9 @@ impl Settings {
             // Known words act like dictionary words; the others are still
             // being counted.
             let (known, learning): (Vec<_>, Vec<_>) =
-                words.iter().partition(|(_, _, n)| *n >= after);
+                words
+                    .iter()
+                    .partition(|(w, _, n)| *n >= after || typed.is_chosen(w));
             for (title, list, salt) in [
                 (
                     tf("Known words ({})", &known.len().to_string()),
@@ -1789,6 +1791,8 @@ impl Settings {
                                 ui.label(word.as_str());
                                 let uses = if *count >= TypedWords::ADDED {
                                     t("added").to_string()
+                                } else if typed.is_chosen(word) {
+                                    t("chosen").to_string()
                                 } else {
                                     format!("×{count}")
                                 };
