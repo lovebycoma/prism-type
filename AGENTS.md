@@ -279,6 +279,19 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`fitting_punctuation`): Japanese punctuation right after Japanese typed in
   Latin or Hangul mode (から。), plain punctuation right after Korean or
   English typed in a romaji engine (안녕.), only with Japanese in the group.
+- Capitals alone typed in Hangul mode are an acronym when a capital sits
+  on a key Shift doesn't change and no late Shift release explains it
+  (`Detector::acronym`: QNA for 뿜, KTX), or when the letters are English.
+  The letters replace the jamo but typing stays in Hangul, since Korean
+  mostly follows (KTX 탔음), except after an English word (open the CLI so);
+  capitals never switch mid-word. A Korean word joined to an acronym splits
+  off (`acronym_stem`: PC방, CPU온도, SK하이닉스). `&` ends no word: the
+  token is judged at the space, where single capitals are English (Q&A,
+  R&D, AT&T).
+- One letter before punctuation is a label: a capital typed in Hangul
+  mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
+  Capitals with a dot each are an abbreviation (P.S.). A converted token of
+  up to three characters is not `strict`, since reports lag that much.
 - Jamo chat has no word list; `Detector::jamo_chat` decides by English
   frequency. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no

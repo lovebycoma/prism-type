@@ -486,6 +486,20 @@ void run(Instance *instance, const std::string &korean) {
     f.type("dkssudgktpdy React ");
     expect("English after a Korean word keeps the space", f.text, "안녕하세요 React ");
 
+    f.reset("hangul");
+    f.type("QNA rptlvks ");
+    expect("an acronym that reads as a Korean word", f.text, "QNA 게시판 ");
+    expect("typing stays in Hangul after an acronym", instance->inputMethod(ic), "hangul");
+    f.reset("hangul");
+    f.type("KTX xkTdma PCqkd ");
+    expect("acronyms in a Korean sentence", f.text, "KTX 탔음 PC방 ");
+    f.reset("hangul");
+    f.type("Q. dkssud A: sp Q&A ");
+    expect("one-letter labels and capitals joined by &", f.text, "Q. 안녕 A: 네 Q&A ");
+    f.reset("hangul");
+    f.type("r. cjtWo ");
+    expect("a jamo label stays", f.text, "ㄱ. 첫째 ");
+
     f.reset("keyboard-us");
     f.type("roQkrcls dkssud ");
     expect("next Korean word decides an unknown word", f.text, "개빡친 안녕 ");

@@ -145,6 +145,10 @@ today; unchecked items are planned or open.
 - [x] Snippet names in either mode (`;서명`) and multi-line text
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [x] Snippet names with digits (`!rd4`) expand
+- [x] Acronyms typed in Hangul mode: QNA (not 뿜), KTX, Q&A, R&D, QnA, and Korean joined to one (PC방, CPU온도, SK하이닉스); typing stays in Hangul after them
+- [x] One-letter labels typed in Hangul mode (Q. A: Q) and P.S.) are English; jamo labels (ㄱ. ㄴ.) no longer turn into r. s.
+- [x] A converted token no longer leaves its text in the next token's deletion
+- [ ] Flags after English in Hangul mode stay jamo (`rm -rf` → `-ㄱㄹ`)
 - [x] Letters typed inside an English word in Hangul mode stay English even when they could start a particle (te|s|t), and a stray jamo after English becomes a letter at the space (cod|ㄷ)
 - [x] Random text in snippets (`{random}`, `{random:16 lower digits=2 clear}`): length, kinds of characters, minimum digits and symbols, no look-alike characters
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)

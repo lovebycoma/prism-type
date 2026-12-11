@@ -188,6 +188,19 @@ const SENTENCES: &[&str] = &[
     "진짜 GOAT네",
     "내 github, gitlab 에서 무엇을 해야 할까?",
     "내 github gitlab docker 에서 돌려 봐",
+    "QNA 게시판",
+    "이건 Q&A 임",
+    "QnA 는 여기",
+    "R&D 팀",
+    "AT&T 망",
+    "TV 보다가 KTX 탔음",
+    "오늘 PC방 가서 LoL 한판",
+    "LG전자 랑 SK하이닉스",
+    "CPU온도 확인",
+    "KTX is fast",
+    "Q. 안녕하세요? A. 네",
+    "Q: 이거 됨? A: ㅇㅇ 됨",
+    "P.S. 고마워",
     "이건 K-팝 노래야",
     "그 T-스팟 말고",
     "그 e-mail 주소",
@@ -273,7 +286,11 @@ fn type_after(
             Lang::Latin => (text, String::new()),
             Lang::Hangul if !typed.is_empty() => {
                 let mut on: Vec<char> = text.chars().collect();
-                let pre = on.pop().map(String::from).unwrap_or_default();
+                // Only Hangul sits in the preedit; punctuation commits it.
+                let pre = on
+                    .pop_if(|c| !c.is_ascii())
+                    .map(String::from)
+                    .unwrap_or_default();
                 (on.into_iter().collect(), pre)
             }
             _ => (String::new(), text),

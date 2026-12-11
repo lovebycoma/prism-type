@@ -247,6 +247,7 @@ pytest
 pytorch
 qled
 qlora
+qna
 qwen
 rabbitmq
 radix

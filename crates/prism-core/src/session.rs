@@ -1571,8 +1571,10 @@ impl Session {
         }
         // Space converts and Enter commits; other keys join the preedit.
         let composing = lang == Lang::Kana && !matches!(ch, ' ' | '\n' | '\t');
+        // `&` joins words (AT&T, Q&A): the token decides at the space.
         let convertible = !self.keys.is_empty()
             && (self.snippet || self.converting(settings))
+            && (ch != '&' || self.snippet)
             && !self.dirty
             && !self.code
             && !self.locked
@@ -1624,6 +1626,16 @@ impl Session {
                 .filter(|j| !settings.never_convert.contains(&j.text))
                 .map(|j| (j.text, j.lang))
         };
+        // An acronym keeps typing in Hangul (KTX 탔음), except in an
+        // English sentence (open the CLI so).
+        if let Some((text, to)) = &mut judgement
+            && lang == Lang::Hangul
+            && *to == Lang::Hangul
+            && self.prev_lang == Some(Lang::Latin)
+            && *text == settings.layouts.latin.text(&self.keys)
+        {
+            *to = Lang::Latin;
+        }
         // A word that reads well in two languages follows the previous word.
         if judgement.is_none()
             && phrase.is_none()
@@ -2089,6 +2101,9 @@ impl Session {
         };
         self.pending_hint = Some(format!("{original} → {text}"));
         self.pending = Some(Pending::Boundary { last });
+        self.token_screen.clear();
+        self.token_tail.clear();
+        self.attached = false;
         self.held = None;
         self.prev_lang = Some(target);
         self.context_known = true;
@@ -2097,8 +2112,9 @@ impl Session {
             lang: target,
             text,
             delete: Some(on_screen.chars().count()),
+            // A report may lag by as much as a short token is long.
+            strict: on_screen.chars().count() > 3,
             expect: on_screen,
-            strict: true,
             prefix: String::new(),
             pass_key: true,
             on_screen_after: None,
@@ -3245,7 +3261,7 @@ mod flow_tests {
         let settings = Settings::default();
         let learned = Learned::default();
         let mut s = Session::new();
-        let mut key = |s: &mut Session, k: char| s.key(k, Lang::Hangul, &settings, &learned);
+        let key = |s: &mut Session, k: char| s.key(k, Lang::Hangul, &settings, &learned);
         let steps: &[(char, &str)] = &[
             ('w', ""),
             ('w', "ㅈ"),
