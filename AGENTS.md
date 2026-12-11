@@ -59,8 +59,8 @@ crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (egui)
 crates/prism-fcitx   C ABI static library linked into the addon (header in include/)
 fcitx5/              C++ addon shim, CMake, integration test
-data/dict            Frequency word lists (CC BY-SA 4.0, see data/LICENSE)
-scripts/             gen-layouts.py regenerates prism-core/src/layout_tables.rs
+data/dict            Frequency word lists (CC BY-SA 4.0) and context tables (CC BY), see data/LICENSE
+scripts/             gen-layouts.py regenerates prism-core/src/layout_tables.rs; gen-context.py the context tables
 packaging/           PKGBUILD, Nix package, desktop entry
 ```
 
@@ -315,6 +315,21 @@ packaging/           PKGBUILD, Nix package, desktop entry
   is there too). Mid-word such a word waits instead of switching to Hangul.
   This is the general answer to neutral cases: follow the document, never a
   per-word rule.
+- Keys that are an English word and a Korean or Japanese word too follow
+  the text before the cursor (`prism_core::context`, `Session::context_lang`):
+  sns after 블로그, 눈 after 겨울; node after JavaScript, ので otherwise.
+  `data/dict/context-ko.txt` and `context-ja.txt` hold, per pair, how often
+  each is used and the words seen before one more than the other, as log
+  odds (`scripts/gen-context.py`, from Leipzig sentence files; the pairs
+  come from the `ambiguous` example). They describe English inside Korean
+  or Japanese text, so they count only there (`text_in_language`), and
+  turning a word typed in its own mode into English takes the most
+  (`CONTEXT_TO_ENGLISH`). One mechanism serves every language: a new
+  language needs its table, not new rules. `eval --context FILE` types the
+  held-out cases (`gen-context.py cases`) in each mode; keep "native typed
+  in own mode" above 99% and raise the rest.
+- A capital that starts the second word of a compound is English case
+  (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other
   mode too is a choice (`Session::take_chosen_word`, cmd over 층; not when
   the other reading ranks within 5000, so `rm` never costs 그). Choices live

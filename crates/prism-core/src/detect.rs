@@ -1905,10 +1905,17 @@ impl<'a> Detector<'a> {
                 .en_rank(w)
                 .is_some_and(|rank| rank < EN_COMPOUND_RANK)
         };
-        (2..=lower.len() - 2).any(|i| common(&lower[..i]) && common(&lower[i..]))
+        // A capital first letter is English too (Readme), not ㄲ, and so is
+        // one that starts the second word (fastText).
+        let capitals = |i: usize| {
+            !self.korean_shift(&stem[1..])
+                || r.latin.is_char_boundary(i)
+                    && r.latin[1..]
+                        .char_indices()
+                        .all(|(j, c)| !c.is_ascii_uppercase() || j + 1 == i)
+        };
+        (2..=lower.len() - 2).any(|i| common(&lower[..i]) && common(&lower[i..]) && capitals(i))
             && !(ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some())
-            // A capital first letter is English too (Readme), not ㄲ.
-            && !self.korean_shift(&stem[1..])
     }
 
     /// True when the keys are an English word followed by the start of a

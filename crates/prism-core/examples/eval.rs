@@ -128,6 +128,12 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 // mode, for context. Words mix languages the way people write.
 const SENTENCES: &[&str] = &[
     "내 github에서 무엇을 해야 할까",
+    "품질을 위해서 fastText로 가자",
+    "블로그와 인스타그램 같은 sns 계정",
+    "공식 sns에 사진을 올렸다",
+    "겨울 아침에 내린 눈 때문에",
+    "아침에 눈을 떴다",
+    "아니다. Leipzig로 가자. 이게 맞다",
     "그 API를 호출하면 에러가 나요",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
@@ -804,8 +810,68 @@ fn history(path: &str, langs: Langs, quiet: bool) {
     }
 }
 
+/// Types words whose keys are a word in two languages after real text:
+/// `--context FILE` reads `lang label english native text` lines, tab
+/// separated (lang `ko` or `ja`, label `en` or `native`), and types the
+/// English word's keys after the text in each mode. Only the text before the
+/// cursor can tell which reading was meant.
+fn context(path: &str, quiet: bool) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    // (cases, right, misses) by language, label, and mode.
+    type Row = (u64, u64, Vec<String>);
+    let mut rows: std::collections::BTreeMap<(String, String, &str), Row> = Default::default();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [lang, label, english, native, before] = f[..] else {
+            continue;
+        };
+        let (langs, own) = match lang {
+            "ko" => (Langs::of(&[Lang::Latin, Lang::Hangul]), Lang::Hangul),
+            _ => (Langs::of(&[Lang::Latin, Lang::Kana]), Lang::Kana),
+        };
+        let settings = Settings {
+            langs,
+            ..Settings::default()
+        };
+        let want = if label == "en" { english } else { native };
+        let mut before = before.to_string();
+        if lang == "ko" {
+            before.push(' ');
+        }
+        for (mode, name) in [(Lang::Latin, "Latin"), (own, "own")] {
+            let got = type_after(before.clone(), english, "", mode, &settings);
+            let got = got.strip_prefix(before.as_str()).unwrap_or(&got).trim();
+            let row = rows
+                .entry((lang.to_string(), label.to_string(), name))
+                .or_default();
+            row.0 += 1;
+            if got == want {
+                row.1 += 1;
+            } else if row.2.len() < 12 {
+                row.2.push(format!("{english} → {got} (want {want})"));
+            }
+        }
+    }
+    for ((lang, label, mode), (n, right, misses)) in rows {
+        println!(
+            "{lang} {label} typed in {mode} mode: {right} of {n} right ({:.2}%)",
+            100.0 * right as f64 / n.max(1) as f64
+        );
+        if !quiet {
+            println!("  {}", misses.join(", "));
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--context") {
+        context(&args[i + 1], args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--history") {
         let langs = if args.iter().any(|a| a == "ja") {
             Langs::of(&Lang::ALL)

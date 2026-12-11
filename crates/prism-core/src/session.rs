@@ -486,6 +486,8 @@ pub struct Session {
     /// Words in the text before the cursor, in small letters: a word the
     /// text already uses decides a later one that reads well both ways.
     doc_words: HashSet<String>,
+    /// What `context::features` reads from that text.
+    doc_features: Vec<String>,
     /// The previous word was an acronym, which says nothing about language.
     after_acronym: bool,
     /// The next word starts inside a word already on screen (typing into
@@ -675,6 +677,14 @@ fn text_lang(word: &str) -> Option<Lang> {
         None
     }
 }
+
+/// The odds, in quarters of a log unit, at which the text before the cursor
+/// keeps a word in the mode it was typed in, moves it to another language
+/// from English mode, and turns it into English in its own mode, which
+/// must be surest: words typed in their own mode come first.
+const CONTEXT_STAY: i32 = 2;
+const CONTEXT_FROM_ENGLISH: i32 = 4;
+const CONTEXT_TO_ENGLISH: i32 = 8;
 
 /// A reading more common than this is not given up for one choice.
 const CHOICE_RANK: u32 = 5000;
@@ -879,6 +889,7 @@ impl Session {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
             self.doc_words = doc_words(before);
+            self.doc_features = crate::context::features(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
             self.following = after
                 .lines()
@@ -1374,6 +1385,7 @@ impl Session {
                         })
                 && !(target == Lang::Kana && ja_particle())
                 && !(target == Lang::Hangul && self.known_stem_alive(&candidate, settings))
+                && !(lang == Lang::Latin && self.context_alive(&candidate, target, settings))
             {
                 return self.midword(Some(ch), lang, target, settings);
             }
@@ -1670,6 +1682,8 @@ impl Session {
             self.chosen = self.choice(lang, settings);
         }
         let mut user = None;
+        // The text already decided the word: the next word adds nothing.
+        let mut by_context = false;
         // A hand-kept phrase with letters or jamo (T야) wins as a whole, even
         // after a mid-word switch.
         let phrase = (!self.keys.is_empty()
@@ -1709,6 +1723,10 @@ impl Session {
             (target != lang).then(|| (self.text_in(target, settings), target))
         } else if let Some(text) = self.user_stem(lang, settings) {
             Some((text, Lang::Hangul))
+        } else if let Some(target) = self.context_lang(&self.keys, lang, settings) {
+            user = Some(target);
+            by_context = true;
+            (target != lang).then(|| (self.text_in(target, settings), target))
         } else if self.doc_word(lang, settings) {
             user = Some(Lang::Latin);
             (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
@@ -1839,6 +1857,7 @@ impl Session {
         let after_acronym = ch == ' ' && acronym;
         let held = match user {
             // A learned word can still be flipped by the next word.
+            Some(_) if by_context => None,
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
             _ if convertible && !self.snippet && judgement.is_none() && ch == ' ' => {
                 self.hold(lang, settings)
@@ -2154,6 +2173,9 @@ impl Session {
         {
             return true;
         }
+        if self.context_lang(stem, Lang::Hangul, settings) == Some(Lang::Latin) {
+            return true;
+        }
         let hangul = settings.layouts.korean.compose(stem).text;
         stem.len() >= 3
             && self.doc_words.contains(&small)
@@ -2171,6 +2193,77 @@ impl Session {
         let d = detector(settings);
         (2..=keys.len())
             .any(|i| d.particle_starts(&keys[i..]) && self.known_stem(&keys[..i], settings))
+    }
+
+    /// The language the text before the cursor points to for keys that are
+    /// an English word and a word of another language too (`context`): sns
+    /// after 블로그, 눈 after 겨울. Leaving the mode the keys were typed in
+    /// takes more than staying in it.
+    fn context_lang(&self, keys: &str, lang: Lang, settings: &Settings) -> Option<Lang> {
+        if !keys.is_ascii() {
+            return None;
+        }
+        let latin = settings.layouts.latin.text(keys);
+        if latin.len() < 2 || !latin.bytes().all(|b| b.is_ascii_lowercase()) {
+            return None;
+        }
+        let d = detector(settings);
+        let at = |to: Lang| match to {
+            _ if to == lang => CONTEXT_STAY,
+            Lang::Latin => CONTEXT_TO_ENGLISH,
+            _ => CONTEXT_FROM_ENGLISH,
+        };
+        [Lang::Hangul, Lang::Kana]
+            .into_iter()
+            .filter(|&other| {
+                settings.langs.has(other)
+                    && settings.langs.has(Lang::Latin)
+                    && settings.pairs.allows(Lang::Latin, other)
+                    && (lang == Lang::Latin || lang == other)
+                    && self.text_in_language(other)
+            })
+            .find_map(|other| {
+                let native = d.reading(keys, other);
+                let score =
+                    crate::context::table(other)?.score(&latin, &native, &self.doc_features)?;
+                if score >= at(Lang::Latin) {
+                    Some(Lang::Latin)
+                } else if score <= -at(other) {
+                    Some(other)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// The tables describe English inside Korean or Japanese text, so they
+    /// only count there: most of what was read is in `lang`, and the word
+    /// before is not English.
+    fn text_in_language(&self, lang: Lang) -> bool {
+        let of = |f: &&String| match f.chars().next() {
+            Some('가'..='힣') => lang == Lang::Hangul,
+            Some(c) if !c.is_ascii() => lang == Lang::Kana,
+            _ => false,
+        };
+        let own = self.doc_features.iter().filter(of).count();
+        self.prev_lang != Some(Lang::Latin) && own >= 1 && own * 2 > self.doc_features.len()
+    }
+
+    /// True while the keys start an English word the text points to, so a
+    /// switch to `target` mid-word waits (nod on the way to node).
+    fn context_alive(&self, keys: &str, target: Lang, settings: &Settings) -> bool {
+        if !keys.is_ascii() || target == Lang::Latin || !self.text_in_language(target) {
+            return false;
+        }
+        let latin = settings.layouts.latin.text(keys);
+        let Some(table) = crate::context::table(target) else {
+            return false;
+        };
+        table.starting(&latin).any(|(english, native)| {
+            table
+                .score(english, native, &self.doc_features)
+                .is_some_and(|score| score >= CONTEXT_STAY)
+        })
     }
 
     /// An English word the text before the cursor already uses, while it has
@@ -3236,6 +3329,57 @@ mod tests {
                 (ActionKind::Replay, Lang::Hangul)
             );
         }
+    }
+
+    #[test]
+    fn the_text_before_decides_a_word_of_two_languages() {
+        let learned = Learned::default();
+        let typed = |before: &str, keys: &str, lang, langs: &[Lang]| {
+            let settings = Settings {
+                langs: Langs::of(langs),
+                ..Settings::default()
+            };
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            let mut out = None;
+            for ch in keys.chars() {
+                let action = s.key(ch, lang, &settings, &learned);
+                if action.kind != ActionKind::None {
+                    out = Some((action.text, action.lang));
+                }
+            }
+            out
+        };
+        let ko = [Lang::Latin, Lang::Hangul];
+        let ja = [Lang::Latin, Lang::Kana];
+        // Korean text: sns after 블로그, 눈 after 겨울.
+        let social = "블로그와 인스타그램 같은 ";
+        assert_eq!(
+            typed(social, "sns ", Lang::Hangul, &ko),
+            Some(("sns".into(), Lang::Latin))
+        );
+        assert_eq!(typed(social, "sns ", Lang::Latin, &ko), None);
+        let snow = "겨울 아침에 내린 ";
+        assert_eq!(typed(snow, "sns ", Lang::Hangul, &ko), None);
+        assert_eq!(
+            typed(snow, "sns ", Lang::Latin, &ko).map(|a| a.1),
+            Some(Lang::Hangul)
+        );
+        // Japanese text: node after JavaScript, ので after anything else.
+        let code = "JavaScriptのオンライン開発環境で";
+        assert_eq!(
+            typed(code, "node ", Lang::Kana, &ja),
+            Some(("node".into(), Lang::Latin))
+        );
+        assert_eq!(typed(code, "node ", Lang::Latin, &ja), None);
+        let rain = "今日は雨が降った";
+        assert_eq!(typed(rain, "node ", Lang::Kana, &ja), None);
+        assert_eq!(
+            typed(rain, "node ", Lang::Latin, &ja).map(|a| a.1),
+            Some(Lang::Kana)
+        );
+        // English text says nothing: the tables are about Korean and Japanese.
+        assert_eq!(typed("so we went ", "to ", Lang::Latin, &ko), None);
     }
 
     #[test]

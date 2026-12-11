@@ -49,4 +49,21 @@ hand for brand names, technical terms, and slang (밈) the other lists lack
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
 after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 
+`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, node and ので) by the text before the cursor: `english native prior feature:weight ...` lines, built from sentence files of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de) (web and news corpora; not the Wikipedia ones, whose text is CC BY-SA):
+
+```sh
+(cut -d' ' -f1 dict/en.txt; grep -v '^#' dict/en-extra.txt | cut -d' ' -f1; cat dict/en-more.txt) \
+  | cargo run --release -p prism-core --example ambiguous > ambiguous.txt
+for c in kor-kr_web_2015_1M kor_news_2020_1M kor_news_2022_1M jpn-jp_web_2020_1M jpn_newscrawl_2019_1M jpn_news_2011_1M; do
+  curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
+done
+python3 ../scripts/gen-context.py table ko ambiguous.txt kor*/*-sentences.txt > dict/context-ko.txt
+python3 ../scripts/gen-context.py table ja ambiguous.txt jpn*/*-sentences.txt > dict/context-ja.txt
+(python3 ../scripts/gen-context.py cases ko ambiguous.txt kor*/*-sentences.txt
+ python3 ../scripts/gen-context.py cases ja ambiguous.txt jpn*/*-sentences.txt) > cases.tsv
+cargo run --release -p prism-core --example eval -- --context cases.tsv
+```
+
+One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
+
 See `LICENSE` in this directory for the data licenses.
