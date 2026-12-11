@@ -162,6 +162,7 @@ today; unchecked items are planned or open.
 - [ ] English typed in the other mode inside Korean or Japanese text is still right only a third of the time when its keys are a native word too; short contexts give few features
 - [x] Korean words of web and news text (`ko-web.txt`, 150,000 words from Leipzig): Korean typed in its own mode in held-out sentences goes from 14 to 4 wrong words in 40,898, English text unchanged
 - [x] Faster, smaller word lists: a compact rank table, a fast hasher, one buffer for the key index, and a thread per language (loads 275 → 130 ms, 64 → 41 MB with all three languages; `--example loads`)
+- [x] Enter pressed while a preset still runs in the panel, or after it failed, no longer reaches the application, where it replaced the selected text with a line break
 - [x] A word with digits after leading punctuation converts (`;rand32`, `(v2)`, `#tag2` typed in Hangul mode)
 - [x] `eval --text FILE [N]` types real English and Korean sentences straight through in every mode and lists the wrong words
 - [x] English sentences: after an English word only a sure stem takes a particle, and letters that start a rare English word wait for the word's end (58 to 6 wrong words in 42,683, en+ko)

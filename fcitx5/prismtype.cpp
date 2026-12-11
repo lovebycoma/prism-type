@@ -1056,6 +1056,7 @@ void PrismType::processAiReplies() {
 }
 
 void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
+    debugLog("ai: apply over " + pending.source);
     auto *state = ic->propertyFor(&factory_);
     prism_session_reset(state->session);
     const auto &surrounding = ic->surroundingText();
@@ -1126,6 +1127,7 @@ void PrismType::runInline(InputContext *ic, const std::string &preset) {
         return;
     }
     inline_.stage = InlineRun::Stage::Running;
+    debugLog("ai: " + preset + " runs on " + inline_.pending.source);
     ic->inputPanel().setCandidateList(nullptr);
     ic->inputPanel().setAuxUp(Text("Prism · " + preset + " · working…"));
     ic->inputPanel().setAuxDown(Text("Esc cancel"));
@@ -1212,6 +1214,7 @@ void PrismType::processInlineUpdates() {
             continue;
         }
         inline_.stage = InlineRun::Stage::Result;
+        debugLog(kind == PRISM_ERROR ? "ai: the preset failed" : "ai: result shown");
         if (kind == PRISM_ERROR) {
             inline_.failed = true;
             drawLines(ic, inline_.preset + " · error", "Esc close");
@@ -1293,7 +1296,19 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     default:
         break;
     }
+    // Enter never goes on to the application: the text the preset works on
+    // may be selected, and Enter would replace it. While the preset runs it
+    // waits; after an error it closes the panel.
+    if (enter) {
+        if (inline_.stage != InlineRun::Stage::Running) {
+            closeInline();
+        }
+        debugLog("ai: Enter kept from the application");
+        event.filterAndAccept();
+        return true;
+    }
     // Any other key dismisses the panel and goes on to the application.
+    debugLog("ai: panel closed by a key");
     closeInline();
     return false;
 }

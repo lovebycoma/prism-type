@@ -390,6 +390,11 @@ void run(Instance *instance, const std::string &korean) {
         f.press(Key("Control+Alt+g"));
         expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
                "Prism · Grammar · working…");
+        // Enter while it runs would replace a selection in the application.
+        expect("Enter stays out of the application",
+               f.send(Key("Return")) ? "kept" : "forwarded", "kept");
+        expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
+               "Prism · Grammar · working…");
         return;
     }
 

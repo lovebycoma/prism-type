@@ -419,6 +419,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   progress, and result in the input method's candidate window, so they appear
   at the cursor on any compositor. The addon runs `prism-type run PRESET
   --events` (JSON lines) and draws the lines that `prism-fcitx` lays out.
+- While the panel is open, Enter never goes on to the application: the
+  text the preset works on may be selected there, and Enter would replace
+  it. It applies a result, waits while the preset runs, and closes the
+  panel after an error. The debug log says what the panel did (`ai: ...`).
 - With `popup = "window"`, or Tab in the panel, the addon opens
   `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
   it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
