@@ -270,6 +270,8 @@ today; unchecked items are planned or open.
 - [x] English and Korean READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
+- [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)
+- [x] Recently used programs and fields on the Rules page (kept in the runtime folder until logout), with a rule from one click
 - [x] Sidebar and pages styled after shadcn/ui: one page title, sections of title and card, rows with lines between them, one type scale
 - [x] Settings menu: the profile name opens its page, one AI page for presets and models, pages of features that are off hidden
 - [x] No system settings changed; per-user install under `~/.local`

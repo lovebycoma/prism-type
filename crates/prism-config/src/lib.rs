@@ -1,6 +1,7 @@
 //! Configuration shared by the fcitx5 addon, daemon, CLI, and GUI.
 
 pub mod paths;
+pub mod recent;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -24,6 +25,9 @@ pub struct Config {
     /// Logs keys and actions to `debug.log` in the runtime directory, for
     /// reporting problems. It records what you type, so it is off by default.
     pub debug_log: bool,
+    /// Keeps the last programs and fields typed in (`recent`) for the
+    /// Rules page, until logout. Off by default.
+    pub recent_fields: bool,
     /// The models presets can use, shared by every profile: local GGUF
     /// files, CLI tools, and APIs.
     pub models: Vec<Model>,
@@ -193,6 +197,9 @@ pub struct Conversion {
     pub undo_with_language_key: bool,
     /// Shows `dkssud → 안녕 ↶ 한/영` at the cursor after a conversion.
     pub show_undo_hint: bool,
+    /// Counts the conversions you undo, and leaves a word alone once it was
+    /// undone `learn_after_reverts` times. The counts stay on this computer.
+    pub learn_reverts: bool,
     pub learn_after_reverts: u32,
     /// Learns words in no dictionary that you type and keep, such as names,
     /// and treats them as known words. They stay on this computer.
@@ -233,6 +240,9 @@ pub struct Prediction {
     /// Inserts the first suggestion, in fcitx5 key syntax. Alt+1 to Alt+9
     /// pick any suggestion.
     pub accept_key: String,
+    /// Learns which word you type after which. With this off, suggestions
+    /// come only from pairs learned before.
+    pub learn: bool,
 }
 
 impl Default for Prediction {
@@ -242,6 +252,7 @@ impl Default for Prediction {
             delay_ms: 700,
             count: 3,
             accept_key: "Tab".into(),
+            learn: true,
         }
     }
 }
@@ -580,6 +591,7 @@ impl Default for Conversion {
             skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,
+            learn_reverts: true,
             learn_after_reverts: 3,
             learn_typed_words: true,
             learn_typed_after: 2,
@@ -727,6 +739,7 @@ impl Default for Config {
             profile: "Default".into(),
             idle_exit_minutes: 30,
             debug_log: false,
+            recent_fields: false,
             models: Vec::new(),
             providers: Providers::default(),
             profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
@@ -1393,7 +1406,11 @@ impl Config {
             convert_on_enter: c.convert_on_enter,
             protect_code: c.protect_code,
             lock_after_switch: c.lock_after_switch,
-            learn_after_reverts: c.learn_after_reverts.max(1),
+            learn_after_reverts: if c.learn_reverts {
+                c.learn_after_reverts.max(1)
+            } else {
+                u32::MAX
+            },
             never_convert: c.never_convert.iter().cloned().collect(),
             words: c
                 .words

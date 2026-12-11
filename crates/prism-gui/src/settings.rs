@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, RichText, Sense};
 use prism_ai::{catalog, download};
+use prism_config::recent::Recent;
 use prism_config::{
     Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile, Rule,
     lang_code, lang_from_code, paths,
@@ -52,7 +53,10 @@ impl Part {
 enum Page {
     General,
     Profile(Part),
+    /// Shared by every profile: the models, the rules, and what was learned.
+    Models,
     Rules,
+    Data,
     About,
 }
 
@@ -87,6 +91,8 @@ pub struct Settings {
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count), read when shown.
     pairs: Option<Vec<(String, String, u32)>>,
+    /// The addon's list of recent programs and fields, and when it was read.
+    recent: Option<(std::time::Instant, Recent)>,
     /// A model link being typed, and why the last one didn't work.
     model_link: String,
     link_error: Option<String>,
@@ -155,13 +161,24 @@ fn clean_lines(list: &mut Vec<String>) {
     }
 }
 
+/// A program's name for lists; some Wayland apps report none.
+fn recent_name(f: &prism_config::recent::RecentField) -> String {
+    if f.program.is_empty() {
+        t("(no name)").to_string()
+    } else {
+        f.program.clone()
+    }
+}
+
 fn initial_page() -> Page {
     let wanted = std::env::var("PRISM_GUI_TAB")
         .unwrap_or_default()
         .to_lowercase();
     match wanted.as_str() {
         "features" | "profile" | "profiles" => Page::Profile(Part::Overview),
-        "ai" | "presets" | "models" => Page::Profile(Part::Ai),
+        "ai" | "presets" => Page::Profile(Part::Ai),
+        "models" => Page::Models,
+        "data" | "learned" | "privacy" => Page::Data,
         "conversion" | "auto" => Page::Profile(Part::Conversion),
         "snippets" => Page::Profile(Part::Snippets),
         "suggestions" | "prediction" => Page::Profile(Part::Prediction),
@@ -269,6 +286,7 @@ impl Settings {
             confirm_delete: None,
             purge_confirm: false,
             pairs: None,
+            recent: None,
             model_link: String::new(),
             link_error: None,
         }
@@ -395,10 +413,17 @@ impl Settings {
         if nav_item(ui, &format!("+  {}", t("Add profile")), false, 0.0, false) {
             self.add_profile(None);
         }
-        ui.add_space(18.0);
-        if nav_item(ui, t("Rules"), self.page == Page::Rules, 0.0, false) {
-            self.page = Page::Rules;
+        nav_group(ui, t("All profiles"));
+        for (page, label) in [
+            (Page::Models, "Models"),
+            (Page::Rules, "Rules"),
+            (Page::Data, "Learned data"),
+        ] {
+            if nav_item(ui, t(label), self.page == page, 0.0, false) {
+                self.page = page;
+            }
         }
+        ui.add_space(18.0);
         if nav_item(ui, t("About"), self.page == Page::About, 0.0, false) {
             self.page = Page::About;
         }
@@ -411,7 +436,9 @@ impl Settings {
             for (page, label) in [
                 (Page::General, "General"),
                 (Page::Profile(Part::Overview), "Profiles"),
+                (Page::Models, "Models"),
                 (Page::Rules, "Rules"),
+                (Page::Data, "Learned data"),
                 (Page::About, "About"),
             ] {
                 let selected = match page {
@@ -720,6 +747,13 @@ impl Settings {
                     ui.radio_value(&mut a.popup, Popup::Panel, t("Next to the cursor"));
                 },
             );
+            row_for(
+                ui,
+                "assistant.default_route",
+                t("Default model for presets"),
+                Some(t("A preset can pick its own model")),
+                |ui| model_picker(ui, "default-route", &mut a.default_route, false, &names),
+            );
         });
 
         let presets = &mut p.presets;
@@ -863,11 +897,41 @@ impl Settings {
                 t("One per line, such as product names"),
             );
         });
-        egui::CollapsingHeader::new(t("Advanced")).show(ui, |ui| {
-            card(ui, None, |ui| {
-                ui.label(t(
-                    "Explain changes ({{original}} is the text before the change)",
-                ));
+        theme::advanced(ui, |ui| {
+            card(ui, Some(t("Generation")), |ui| {
+                row_for(
+                    ui,
+                    "assistant.structured_output",
+                    t("Strict reply format"),
+                    Some(t(
+                        "Models must answer as JSON, so a confused model can't add chatter. Turn off for models that reject it.",
+                    )),
+                    |ui| toggle(ui, &mut a.structured_output),
+                );
+                row_for(ui, "assistant.temperature", t("Temperature"), None, |ui| {
+                    ui.add(egui::Slider::new(&mut a.temperature, 0.0..=1.5));
+                });
+                row_for(
+                    ui,
+                    "assistant.max_output_tokens",
+                    t("Max output tokens"),
+                    None,
+                    |ui| {
+                        ui.add(egui::DragValue::new(&mut a.max_output_tokens).range(64..=32768));
+                    },
+                );
+                row_for(
+                    ui,
+                    "assistant.max_input_chars",
+                    t("Max input characters"),
+                    None,
+                    |ui| {
+                        ui.add(egui::DragValue::new(&mut a.max_input_chars).range(100..=200_000));
+                    },
+                );
+            });
+            card(ui, Some(t("Explain changes")), |ui| {
+                theme::note(ui, t("{{original}} is the text before the change."));
                 theme::own_mark(ui, "assistant.explain_changes_prompt");
                 ui.add(
                     egui::TextEdit::multiline(&mut a.explain_changes_prompt)
@@ -880,50 +944,11 @@ impl Settings {
     }
 
     fn models_page(&mut self, ui: &mut egui::Ui) {
-        let names = model_names(&self.config);
-        let a = &mut self.config.profiles[self.profile].assistant;
-        card(ui, None, |ui| {
-            row_for(
-                ui,
-                "assistant.default_route",
-                t("Default model for presets"),
-                Some(t("A preset can pick its own model")),
-                |ui| model_picker(ui, "default-route", &mut a.default_route, false, &names),
-            );
-        });
-        card(ui, Some(t("Generation")), |ui| {
-            row_for(
-                ui,
-                "assistant.structured_output",
-                t("Strict reply format"),
-                Some(t(
-                    "Models must answer as JSON, so a confused model can't add chatter. Turn off for models that reject it.",
-                )),
-                |ui| toggle(ui, &mut a.structured_output),
-            );
-            row_for(ui, "assistant.temperature", t("Temperature"), None, |ui| {
-                ui.add(egui::Slider::new(&mut a.temperature, 0.0..=1.5));
-            });
-            row_for(
-                ui,
-                "assistant.max_output_tokens",
-                t("Max output tokens"),
-                None,
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut a.max_output_tokens).range(64..=32768));
-                },
-            );
-            row_for(
-                ui,
-                "assistant.max_input_chars",
-                t("Max input characters"),
-                None,
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut a.max_input_chars).range(100..=200_000));
-                },
-            );
-        });
-
+        theme::page_title(
+            ui,
+            t("Models"),
+            t("The models presets run on. Every profile shares them."),
+        );
         self.models_card(ui);
 
         card(ui, Some(t("Model files")), |ui| {
@@ -935,55 +960,58 @@ impl Settings {
                 ),
             );
             self.local_models(ui);
-            let local = &mut self.config.providers.local;
-            egui::CollapsingHeader::new(t("llama.cpp server")).show(ui, |ui| {
-                egui::Grid::new("local")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        ui.label(t("Server program"));
-                        ui.text_edit_singleline(&mut local.server);
-                        ui.end_row();
-                        ui.label(t("Context size"));
-                        ui.add(
-                            egui::DragValue::new(&mut local.context)
-                                .range(512..=131072)
-                                .speed(256),
-                        );
-                        ui.end_row();
-                        ui.label(t("GPU layers"));
-                        ui.add(egui::DragValue::new(&mut local.gpu_layers).range(0..=999));
-                        ui.end_row();
-                        ui.label(t("Threads (0 = automatic)"));
-                        ui.add(egui::DragValue::new(&mut local.threads).range(0..=256));
-                        ui.end_row();
-                        ui.label(t("Unload after idle (minutes)"));
+        });
+
+        let local = &mut self.config.providers.local;
+        let idle = &mut self.config.idle_exit_minutes;
+        theme::advanced(ui, |ui| {
+            card(ui, Some(t("llama.cpp server")), |ui| {
+                row(ui, t("Server program"), None, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut local.server).desired_width(220.0));
+                });
+                row(ui, t("Context size"), None, |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut local.context)
+                            .range(512..=131072)
+                            .speed(256),
+                    );
+                });
+                row(ui, t("GPU layers"), None, |ui| {
+                    ui.add(egui::DragValue::new(&mut local.gpu_layers).range(0..=999));
+                });
+                row(ui, t("Threads"), Some(t("0 is automatic")), |ui| {
+                    ui.add(egui::DragValue::new(&mut local.threads).range(0..=256));
+                });
+                row(
+                    ui,
+                    t("Unload after idle (minutes)"),
+                    Some(t("0 keeps the model loaded")),
+                    |ui| {
                         ui.add(
                             egui::DragValue::new(&mut local.unload_after_minutes).range(0..=1440),
                         );
-                        ui.end_row();
-                        ui.label(t("Extra arguments"));
-                        let mut args = local.extra_args.join(" ");
-                        if ui.text_edit_singleline(&mut args).changed() {
-                            local.extra_args =
-                                args.split_whitespace().map(str::to_string).collect();
-                        }
-                        ui.end_row();
-                    });
+                    },
+                );
+                row(ui, t("Extra arguments"), None, |ui| {
+                    let mut args = local.extra_args.join(" ");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut args).desired_width(220.0))
+                        .changed()
+                    {
+                        local.extra_args = args.split_whitespace().map(str::to_string).collect();
+                    }
+                });
             });
-        });
-
-        card(ui, Some(t("Background service")), |ui| {
-            row(
-                ui,
-                t("Stop the background service after idle (minutes)"),
-                Some(t("0 keeps it running")),
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut self.config.idle_exit_minutes).range(0..=1440),
-                    );
-                },
-            );
+            card(ui, Some(t("Background service")), |ui| {
+                row(
+                    ui,
+                    t("Stop the background service after idle (minutes)"),
+                    Some(t("0 keeps it running")),
+                    |ui| {
+                        ui.add(egui::DragValue::new(idle).range(0..=1440));
+                    },
+                );
+            });
         });
     }
 
@@ -1325,7 +1353,7 @@ impl Settings {
                             .strong(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button(t("Remove")).clicked() {
+                        if theme::remove_button(ui) {
                             remove = Some(name.clone());
                         }
                     });
@@ -1458,6 +1486,7 @@ impl Settings {
     fn conversion_page(&mut self, ui: &mut egui::Ui) {
         let p = &mut self.config.profiles[self.profile];
         let c = &mut p.conversion;
+        let mut open_data = false;
         card(ui, None, |ui| {
             row_for(
                 ui,
@@ -1465,86 +1494,6 @@ impl Settings {
                 t("Pause/resume shortcut"),
                 None,
                 |ui| keys::field(ui, "toggle", &mut c.toggle_hotkey),
-            );
-            row_for(
-                ui,
-                "conversion.midword",
-                t("Convert while typing"),
-                Some(t("Before the word ends, once the other language is clear")),
-                |ui| toggle(ui, &mut c.midword),
-            );
-            if c.midword {
-                row_for(
-                    ui,
-                    "conversion.midword_min_keys",
-                    t("Keys before converting mid-word"),
-                    None,
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
-                    },
-                );
-            }
-            row_for(
-                ui,
-                "conversion.convert_on_enter",
-                t("Convert when pressing Enter"),
-                None,
-                |ui| toggle(ui, &mut c.convert_on_enter),
-            );
-            row_for(
-                ui,
-                "conversion.convert_on_pause",
-                t("Convert when you pause"),
-                Some(t("A pause in typing counts like Space or a period")),
-                |ui| toggle(ui, &mut c.convert_on_pause),
-            );
-            if c.convert_on_pause {
-                row_for(ui, "conversion.pause_ms", t("Pause (ms)"), None, |ui| {
-                    ui.add(egui::Slider::new(&mut c.pause_ms, 200..=3000).step_by(100.0));
-                });
-            }
-            row_for(
-                ui,
-                "conversion.protect_code",
-                t("Leave code alone"),
-                Some(t("build.sh, v2, URLs")),
-                |ui| toggle(ui, &mut c.protect_code),
-            );
-            row_for(
-                ui,
-                "conversion.undo_with_language_key",
-                t("Undo with the language key"),
-                Some(t(
-                    "한/영 or your fcitx5 trigger key right after a conversion",
-                )),
-                |ui| toggle(ui, &mut c.undo_with_language_key),
-            );
-            if c.undo_with_language_key {
-                row_for(
-                    ui,
-                    "conversion.show_undo_hint",
-                    t("Show what changed"),
-                    Some(t("A brief note at the cursor after each conversion")),
-                    |ui| toggle(ui, &mut c.show_undo_hint),
-                );
-            }
-            row_for(
-                ui,
-                "conversion.lock_after_switch",
-                t("Keep the mode you switch to"),
-                Some(t(
-                    "The first letter typed after 한/영 or another switch key is taken as meant, so that word stays in its mode; a Korean particle after it still converts (Code를)",
-                )),
-                |ui| toggle(ui, &mut c.lock_after_switch),
-            );
-            row_for(
-                ui,
-                "conversion.learn_after_reverts",
-                t("Undos before a word is left alone"),
-                None,
-                |ui| {
-                    ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
-                },
             );
         });
         card(ui, Some(t("Languages")), |ui| {
@@ -1577,39 +1526,60 @@ impl Settings {
                 |ui| toggle(ui, &mut c.korean_japanese),
             );
         });
-        card(ui, Some(t("Keyboard layouts")), |ui| {
+        card(ui, Some(t("When to convert")), |ui| {
             row_for(
                 ui,
-                "conversion.latin_layout",
-                t("English layout"),
-                None,
-                |ui| {
-                    layout_combo(
-                        ui,
-                        "latin",
-                        &mut c.latin_layout,
-                        LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                    )
-                },
+                "conversion.midword",
+                t("Convert while typing"),
+                Some(t("Before the word ends, once the other language is clear")),
+                |ui| toggle(ui, &mut c.midword),
             );
             row_for(
                 ui,
-                "conversion.korean_layout",
-                t("Korean layout"),
+                "conversion.convert_on_enter",
+                t("Convert when pressing Enter"),
                 None,
-                |ui| {
-                    layout_combo(
-                        ui,
-                        "korean",
-                        &mut c.korean_layout,
-                        KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                    )
-                },
+                |ui| toggle(ui, &mut c.convert_on_enter),
             );
-            theme::note(ui, t("Japanese uses romaji on the English layout."));
+            row_for(
+                ui,
+                "conversion.convert_on_pause",
+                t("Convert when you pause"),
+                Some(t("A pause in typing counts like Space or a period")),
+                |ui| toggle(ui, &mut c.convert_on_pause),
+            );
+        });
+        card(ui, Some(t("Undo")), |ui| {
+            row_for(
+                ui,
+                "conversion.undo_with_language_key",
+                t("Undo with the language key"),
+                Some(t(
+                    "한/영 or your fcitx5 trigger key right after a conversion",
+                )),
+                |ui| toggle(ui, &mut c.undo_with_language_key),
+            );
+            if c.undo_with_language_key {
+                row_for(
+                    ui,
+                    "conversion.show_undo_hint",
+                    t("Show what changed"),
+                    Some(t("A brief note at the cursor after each conversion")),
+                    |ui| toggle(ui, &mut c.show_undo_hint),
+                );
+            }
+            row_for(
+                ui,
+                "conversion.lock_after_switch",
+                t("Keep the mode you switch to"),
+                Some(t(
+                    "The first letter typed after 한/영 or another switch key is taken as meant, so that word stays in its mode; a Korean particle after it still converts (Code를)",
+                )),
+                |ui| toggle(ui, &mut c.lock_after_switch),
+            );
         });
 
-        card(ui, Some(t("Learned words")), |ui| {
+        card(ui, Some(t("Your words")), |ui| {
             theme::note(
                 ui,
                 t(
@@ -1620,9 +1590,9 @@ impl Settings {
             ui.add_space(4.0);
             let mut remove = None;
             for (word, lang) in c.words.iter_mut() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(word.as_str()).strong());
-                    ui.label("→");
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(word.as_str()).size(theme::BODY));
+                    ui.label(RichText::new("→").weak());
                     let mut chosen = lang_from_code(lang).unwrap_or(Lang::Latin);
                     egui::ComboBox::from_id_salt(("word", word.as_str()))
                         .selected_text(lang_label(chosen))
@@ -1633,14 +1603,17 @@ impl Settings {
                             }
                         });
                     *lang = lang_code(chosen).to_string();
-                    if ui.small_button(t("Remove")).clicked() {
-                        remove = Some(word.clone());
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::remove_button(ui) {
+                            remove = Some(word.clone());
+                        }
+                    });
                 });
             }
             if let Some(word) = remove {
                 c.words.remove(&word);
             }
+            ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_word.0)
@@ -1668,159 +1641,51 @@ impl Settings {
                 ui,
                 t("Write the word the way it should end up: 뜸, github, ありがとう."),
             );
-            ui.add_space(8.0);
-            let threshold = c.learn_after_reverts;
-            let mut undone: Vec<(String, u32)> = self
-                .learned
-                .iter()
-                .filter(|(_, n)| *n >= threshold)
-                .map(|(k, n)| (k.to_string(), n))
-                .collect();
-            undone.sort();
-            let mut forget = None;
-            egui::CollapsingHeader::new(tf(
-                "Left alone after undos ({})",
-                &undone.len().to_string(),
-            ))
-            .show(ui, |ui| {
-                for (keys, count) in undone {
-                    ui.horizontal(|ui| {
-                        let hangul = KoreanLayout::Dubeolsik.compose(&keys).text;
-                        ui.label(RichText::new(&keys).monospace());
-                        ui.label(RichText::new(format!("{hangul}  ×{count}")).weak());
-                        if ui.small_button(t("Remove")).clicked() {
-                            forget = Some(keys.clone());
-                        }
-                    });
-                }
-            });
-            if let Some(keys) = forget {
-                self.learned.remove(&keys);
-                let _ = prism_config::write_private(
-                    &paths::learned_file(),
-                    self.learned.serialize().as_bytes(),
-                );
-            }
-            ui.add_space(4.0);
+            divider(ui);
             ui.horizontal_wrapped(|ui| {
-                ui.label(t("Never convert these words"));
+                ui.label(RichText::new(t("Never convert these words")).size(theme::BODY));
                 theme::own_mark(ui, "conversion.never_convert");
             });
+            ui.add_space(4.0);
             lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
         });
 
-        let typed = &mut self.typed;
-        card(ui, Some(t("Learned from typing")), |ui| {
+        card(ui, Some(t("Learning")), |ui| {
+            theme::note(
+                ui,
+                t("What is learned from your typing stays in files on this computer."),
+            );
             row_for(
                 ui,
                 "conversion.learn_typed_words",
                 t("Learn words I type"),
                 Some(t(
-                    "Names and terms in no dictionary that you keep typing. Stored only on this computer.",
+                    "Names and terms in no dictionary that you keep typing, and the reading you choose with the switch key for keys that are a word in two languages.",
                 )),
                 |ui| toggle(ui, &mut c.learn_typed_words),
             );
-            if c.learn_typed_words {
-                row_for(
-                    ui,
-                    "conversion.learn_typed_after",
-                    t("Learn after this many uses"),
-                    None,
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
-                    },
-                );
-            }
-            let mut add = None;
+            row_for(
+                ui,
+                "conversion.learn_reverts",
+                t("Learn from conversions I undo"),
+                Some(t(
+                    "A word you undo several times is left alone from then on.",
+                )),
+                |ui| toggle(ui, &mut c.learn_reverts),
+            );
             row(
                 ui,
-                t("Add a word"),
-                Some(t("Known at once, in the language you pick")),
+                t("Learned data"),
+                Some(t("See and remove what was learned")),
                 |ui| {
-                    if ui.button(t("Add")).clicked() && !self.new_typed.0.trim().is_empty() {
-                        add = Some(self.new_typed.clone());
-                    }
-                    for lang in [Lang::Hangul, Lang::Latin] {
-                        ui.selectable_value(&mut self.new_typed.1, lang, lang_label(lang));
-                    }
-                    ui.add(egui::TextEdit::singleline(&mut self.new_typed.0).desired_width(140.0));
+                    open_data = ui.button(t("Open")).clicked();
                 },
             );
-            if let Some((word, lang)) = add {
-                typed.add(&word, lang);
-                self.new_typed.0.clear();
-                let _ = prism_config::write_private(
-                    &paths::typed_words_file(),
-                    typed.serialize().as_bytes(),
-                );
-            }
-            let after = c.learn_typed_after.max(1);
-            let words: Vec<(String, Lang, u32)> = typed
-                .sorted()
-                .into_iter()
-                .map(|(w, l, n)| (w.to_string(), l, n))
-                .collect();
-            let mut forget = None;
-            let mut forget_all = false;
-            // Known words act like dictionary words; the others are still
-            // being counted.
-            let (known, learning): (Vec<_>, Vec<_>) = words
-                .iter()
-                .partition(|(w, _, n)| *n >= after || typed.is_chosen(w));
-            for (title, list, salt) in [
-                (
-                    tf("Known words ({})", &known.len().to_string()),
-                    &known,
-                    "typed-known",
-                ),
-                (
-                    tf("Learning ({})", &learning.len().to_string()),
-                    &learning,
-                    "typed-learning",
-                ),
-            ] {
-                egui::CollapsingHeader::new(title)
-                    .id_salt(salt)
-                    .show(ui, |ui| {
-                        if list.is_empty() {
-                            ui.label(RichText::new(t("None yet.")).weak());
-                        }
-                        for (word, lang, count) in list.iter() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(word.as_str());
-                                let uses = if *count >= TypedWords::ADDED {
-                                    t("added").to_string()
-                                } else if typed.is_chosen(word) {
-                                    t("chosen").to_string()
-                                } else {
-                                    format!("×{count}")
-                                };
-                                ui.label(
-                                    RichText::new(format!("{} {uses}", lang_label(*lang)))
-                                        .weak()
-                                        .small(),
-                                );
-                                if ui.small_button(t("Remove")).clicked() {
-                                    forget = Some(word.clone());
-                                }
-                            });
-                        }
-                    });
-            }
-            if !words.is_empty() && ui.button(t("Forget all")).clicked() {
-                forget_all = true;
-            }
-            if forget.is_some() || forget_all {
-                match forget {
-                    Some(word) => typed.remove(&word),
-                    None => typed.clear(),
-                }
-                let _ = prism_config::write_private(
-                    &paths::typed_words_file(),
-                    typed.serialize().as_bytes(),
-                );
-            }
         });
+
+        if open_data {
+            self.page = Page::Data;
+        }
 
         let profile = self.config.profiles[self.profile].clone();
         card(ui, Some(t("Try it")), |ui| {
@@ -1852,6 +1717,85 @@ impl Settings {
                     .collect();
                 ui.label(RichText::new(out.join(" ")).strong().size(17.0));
             }
+        });
+
+        let c = &mut self.config.profiles[self.profile].conversion;
+        theme::advanced(ui, |ui| {
+            card(ui, Some(t("Detection")), |ui| {
+                row_for(
+                    ui,
+                    "conversion.midword_min_keys",
+                    t("Keys before converting mid-word"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
+                    },
+                );
+                row_for(
+                    ui,
+                    "conversion.pause_ms",
+                    t("Pause (ms)"),
+                    Some(t("For \"Convert when you pause\"")),
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.pause_ms, 200..=3000).step_by(100.0));
+                    },
+                );
+                row_for(
+                    ui,
+                    "conversion.protect_code",
+                    t("Leave code alone"),
+                    Some(t("build.sh, v2, URLs")),
+                    |ui| toggle(ui, &mut c.protect_code),
+                );
+                row_for(
+                    ui,
+                    "conversion.learn_typed_after",
+                    t("Learn after this many uses"),
+                    Some(t("For words you type")),
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
+                    },
+                );
+                row_for(
+                    ui,
+                    "conversion.learn_after_reverts",
+                    t("Undos before a word is left alone"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
+                    },
+                );
+            });
+            card(ui, Some(t("Keyboard layouts")), |ui| {
+                row_for(
+                    ui,
+                    "conversion.latin_layout",
+                    t("English layout"),
+                    None,
+                    |ui| {
+                        layout_combo(
+                            ui,
+                            "latin",
+                            &mut c.latin_layout,
+                            LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                        )
+                    },
+                );
+                row_for(
+                    ui,
+                    "conversion.korean_layout",
+                    t("Korean layout"),
+                    Some(t("Japanese uses romaji on the English layout.")),
+                    |ui| {
+                        layout_combo(
+                            ui,
+                            "korean",
+                            &mut c.korean_layout,
+                            KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                        )
+                    },
+                );
+            });
         });
     }
 
@@ -1976,20 +1920,89 @@ impl Settings {
                 self.config.rules.push(Rule::default());
             }
         });
+        let recent = self.recent();
+        card(ui, Some(t("Recently used")), |ui| {
+            row(
+                ui,
+                t("Remember where you typed last"),
+                Some(t(
+                    "The last 8 programs and fields, as fcitx5 reports them, with the profile each gets now. Names only, gone when you log out; turning this off clears the list.",
+                )),
+                |ui| toggle(ui, &mut self.config.recent_fields),
+            );
+            if !self.config.recent_fields {
+                return;
+            }
+            divider(ui);
+            if recent.fields.is_empty() {
+                ui.label(RichText::new(t("Nothing yet. Type somewhere and come back.")).weak());
+                return;
+            }
+            let matcher = prism_config::RuleMatcher::new(&self.config.rules);
+            let mut add = None;
+            theme::list(ui, "recent-fields", |ui| {
+                for (i, f) in recent.fields.iter().enumerate() {
+                    let kinds: Vec<&str> = f.kinds.iter().map(String::as_str).collect();
+                    let detail = format!(
+                        "{} → {}",
+                        kinds.join(", "),
+                        self.profile_label(&matcher, &f.program, &kinds)
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(recent_name(f));
+                        ui.label(RichText::new(detail).weak().size(theme::SMALL));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button(t("Add rule")).clicked() {
+                                add = Some(i);
+                            }
+                        });
+                    });
+                }
+            });
+            if let Some(f) = add.and_then(|i| recent.fields.get(i)) {
+                let (program, field) = f.patterns();
+                self.config.rules.push(Rule {
+                    program,
+                    field,
+                    profile: self.config.profile.clone(),
+                    ..Rule::default()
+                });
+            }
+        });
+    }
+
+    /// The addon's list, read again at most once a second.
+    fn recent(&mut self) -> Recent {
+        let now = std::time::Instant::now();
+        match &self.recent {
+            Some((read, recent)) if now.duration_since(*read).as_secs() < 1 => recent.clone(),
+            _ => {
+                let recent = Recent::parse(
+                    &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
+                );
+                self.recent = Some((now, recent.clone()));
+                recent
+            }
+        }
+    }
+
+    /// The profile the rules pick for a program's field, as shown to users.
+    fn profile_label(
+        &self,
+        matcher: &prism_config::RuleMatcher,
+        program: &str,
+        kinds: &[&str],
+    ) -> String {
+        match self.config.profile_for(&matcher.matched(program, kinds)) {
+            Some(i) => self.config.profiles[i].name.clone(),
+            None => t("Off").to_string(),
+        }
     }
 
     fn prediction_page(&mut self, ui: &mut egui::Ui) {
         let w = &mut self.config.profiles[self.profile].prediction;
+        let mut open_data = false;
         card(ui, None, |ui| {
-            row_for(
-                ui,
-                "prediction.delay_ms",
-                t("Wait before suggesting (ms)"),
-                None,
-                |ui| {
-                    ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
-                },
-            );
             row_for(ui, "prediction.count", t("Suggestions"), None, |ui| {
                 ui.add(egui::Slider::new(&mut w.count, 1..=5));
             });
@@ -2001,61 +2014,341 @@ impl Settings {
                 |ui| keys::field(ui, "accept", &mut w.accept_key),
             );
         });
-        let pairs = self.pairs.get_or_insert_with(read_pairs);
-        let mut remove = None;
-        let mut forget = false;
-        card(ui, Some(t("Learned word pairs")), |ui| {
+        card(ui, Some(t("Learning")), |ui| {
             theme::note(
                 ui,
-                &tf(
-                    "Learned from your typing and kept only in {}.",
-                    &paths::word_pairs_file().display().to_string(),
-                ),
+                t("What is learned from your typing stays in files on this computer."),
             );
-            if pairs.is_empty() {
-                ui.label(RichText::new(t("Nothing learned yet.")).weak());
-                return;
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("pairs")
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    egui::Grid::new("pairs-grid")
-                        .num_columns(3)
-                        .striped(true)
-                        .spacing([16.0, 4.0])
-                        .show(ui, |ui| {
-                            for (i, (prev, next, count)) in pairs.iter().enumerate() {
-                                let prev = if prev == "^" {
-                                    t("(sentence start)").to_string()
-                                } else {
-                                    prev.clone()
-                                };
-                                ui.label(format!("{prev} → {next}"));
-                                ui.label(RichText::new(count.to_string()).weak());
-                                if ui.small_button("×").on_hover_text(t("Forget")).clicked() {
-                                    remove = Some(i);
-                                }
-                                ui.end_row();
-                            }
-                        });
+            row_for(
+                ui,
+                "prediction.learn",
+                t("Learn word pairs I type"),
+                Some(t(
+                    "Which word you type after which. With this off, suggestions come only from pairs learned before.",
+                )),
+                |ui| toggle(ui, &mut w.learn),
+            );
+            row(
+                ui,
+                t("Learned data"),
+                Some(t("See and remove what was learned")),
+                |ui| {
+                    open_data = ui.button(t("Open")).clicked();
+                },
+            );
+        });
+        theme::advanced(ui, |ui| {
+            card(ui, None, |ui| {
+                row_for(
+                    ui,
+                    "prediction.delay_ms",
+                    t("Wait before suggesting (ms)"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
+                    },
+                );
+            });
+        });
+        if open_data {
+            self.page = Page::Data;
+        }
+    }
+
+    /// The names of the profiles that learn something, for the data page.
+    fn learning_in(&self, learns: impl Fn(&Profile) -> bool) -> String {
+        let names: Vec<&str> = self
+            .config
+            .profiles
+            .iter()
+            .filter(|p| learns(p))
+            .map(|p| p.name.as_str())
+            .collect();
+        if names.is_empty() {
+            t("Learning is off in every profile.").to_string()
+        } else {
+            tf("Learning is on in: {}", &names.join(", "))
+        }
+    }
+
+    /// Everything learned from typing, one card per file, all alike: what
+    /// it is, who learns it, where it is kept, its entries, and a way to
+    /// forget one or all of them.
+    fn data_page(&mut self, ui: &mut egui::Ui) {
+        theme::page_title(
+            ui,
+            t("Learned data"),
+            t(
+                "What Prism Type learned from your typing. It stays in files on this computer and is never sent anywhere.",
+            ),
+        );
+        let base = &self.config.profiles[self.config.base_index()].conversion;
+        let (typed_after, undo_after) = (base.learn_typed_after.max(1), base.learn_after_reverts);
+
+        // Words typed and kept.
+        let status = self.learning_in(|p| p.conversion.enabled && p.conversion.learn_typed_words);
+        let typed = &mut self.typed;
+        let mut words: Vec<(String, Lang, u32)> = typed
+            .sorted()
+            .into_iter()
+            .map(|(w, l, n)| (w.to_string(), l, n))
+            .collect();
+        let known = |typed: &TypedWords, w: &str, n: u32| n >= typed_after || typed.is_chosen(w);
+        words.sort_by_key(|(w, _, n)| !known(typed, w, *n));
+        let mut forget = None;
+        let mut forget_all = false;
+        let mut add = None;
+        card(ui, Some(t("Words you type")), |ui| {
+            row(
+                ui,
+                &tf("{} words", &words.len().to_string()),
+                Some(&format!(
+                    "{} {status}",
+                    t(
+                        "Words in no dictionary that you typed and kept; once known, they count as dictionary words."
+                    ),
+                )),
+                |ui| {
+                    forget_all = ui
+                        .add_enabled(!words.is_empty(), egui::Button::new(t("Forget all")))
+                        .clicked();
+                },
+            );
+            theme::path(ui, &paths::typed_words_file());
+            if !words.is_empty() {
+                divider(ui);
+                theme::list(ui, "typed", |ui| {
+                    for (word, lang, count) in &words {
+                        let state = if *count >= TypedWords::ADDED {
+                            t("added").to_string()
+                        } else if typed.is_chosen(word) {
+                            t("chosen").to_string()
+                        } else if *count >= typed_after {
+                            format!("{} ×{count}", t("known"))
+                        } else {
+                            format!("{} ×{count}", t("learning"))
+                        };
+                        let detail = format!("{} · {state}", lang_label(*lang));
+                        if theme::list_row(ui, word, &detail) {
+                            forget = Some(word.clone());
+                        }
+                    }
                 });
-            ui.add_space(6.0);
+            }
+            divider(ui);
             ui.horizontal_wrapped(|ui| {
-                forget = ui.button(t("Forget all")).clicked();
-                if ui.button(t("Refresh")).clicked() {
-                    *pairs = read_pairs();
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_typed.0)
+                        .hint_text(t("Word"))
+                        .desired_width(180.0),
+                );
+                for lang in [Lang::Latin, Lang::Hangul] {
+                    ui.selectable_value(&mut self.new_typed.1, lang, lang_label(lang));
+                }
+                let filled = !self.new_typed.0.trim().is_empty();
+                if ui
+                    .add_enabled(filled, egui::Button::new(t("Add")))
+                    .clicked()
+                {
+                    add = Some(self.new_typed.clone());
                 }
             });
+            theme::note(ui, t("A word you add is known at once."));
+        });
+        if forget.is_some() || forget_all || add.is_some() {
+            if let Some((word, lang)) = add {
+                typed.add(word.trim(), lang);
+                self.new_typed.0.clear();
+            }
+            match forget {
+                Some(word) => typed.remove(&word),
+                None if forget_all => typed.clear(),
+                None => {}
+            }
+            let _ = prism_config::write_private(
+                &paths::typed_words_file(),
+                typed.serialize().as_bytes(),
+            );
+        }
+
+        // Conversions undone.
+        let status = self.learning_in(|p| p.conversion.enabled && p.conversion.learn_reverts);
+        let mut undone: Vec<(String, u32)> = self
+            .learned
+            .iter()
+            .map(|(k, n)| (k.to_string(), n))
+            .collect();
+        undone.sort();
+        let mut forget = None;
+        let mut forget_all = false;
+        card(ui, Some(t("Conversions you undid")), |ui| {
+            row(
+                ui,
+                &tf("{} words", &undone.len().to_string()),
+                Some(&format!(
+                    "{} {status}",
+                    t(
+                        "How often you undid the conversion of a word; undone often enough, it is left alone."
+                    ),
+                )),
+                |ui| {
+                    forget_all = ui
+                        .add_enabled(!undone.is_empty(), egui::Button::new(t("Forget all")))
+                        .clicked();
+                },
+            );
+            theme::path(ui, &paths::learned_file());
+            if !undone.is_empty() {
+                divider(ui);
+                theme::list(ui, "undone", |ui| {
+                    for (keys, count) in &undone {
+                        let hangul = KoreanLayout::Dubeolsik.compose(keys).text;
+                        let state = if *count >= undo_after {
+                            t("left alone")
+                        } else {
+                            t("counting")
+                        };
+                        let detail = format!("{hangul} · {state} ×{count}");
+                        if theme::list_row(ui, keys, &detail) {
+                            forget = Some(keys.clone());
+                        }
+                    }
+                });
+            }
+        });
+        if forget.is_some() || forget_all {
+            match forget {
+                Some(keys) => self.learned.remove(&keys),
+                None => self.learned = Learned::default(),
+            }
+            let _ = prism_config::write_private(
+                &paths::learned_file(),
+                self.learned.serialize().as_bytes(),
+            );
+        }
+
+        // Word pairs.
+        let status = self.learning_in(|p| p.prediction.enabled && p.prediction.learn);
+        let pairs = self.pairs.get_or_insert_with(read_pairs);
+        let mut remove = None;
+        let mut forget_all = false;
+        card(ui, Some(t("Word pairs")), |ui| {
+            row(
+                ui,
+                &tf("{} pairs", &pairs.len().to_string()),
+                Some(&format!(
+                    "{} {status}",
+                    t("Which word you typed after which, for word suggestions."),
+                )),
+                |ui| {
+                    forget_all = ui
+                        .add_enabled(!pairs.is_empty(), egui::Button::new(t("Forget all")))
+                        .clicked();
+                    if ui.button(t("Refresh")).clicked() {
+                        *pairs = read_pairs();
+                    }
+                },
+            );
+            theme::path(ui, &paths::word_pairs_file());
+            if !pairs.is_empty() {
+                divider(ui);
+                theme::list(ui, "pairs", |ui| {
+                    for (i, (prev, next, count)) in pairs.iter().enumerate() {
+                        let prev = if prev == "^" {
+                            t("(sentence start)")
+                        } else {
+                            prev.as_str()
+                        };
+                        if theme::list_row(ui, &format!("{prev} → {next}"), &format!("×{count}"))
+                        {
+                            remove = Some(i);
+                        }
+                    }
+                });
+            }
         });
         if let Some(i) = remove {
             pairs.remove(i);
             write_pairs(pairs);
         }
-        if forget {
+        if forget_all {
             let _ = std::fs::remove_file(paths::word_pairs_file());
             pairs.clear();
         }
+
+        let recent = self.recent();
+        card(ui, Some(t("Programs you used")), |ui| {
+            let mut forget_all = false;
+            row(
+                ui,
+                &tf("{} programs and fields", &recent.fields.len().to_string()),
+                Some(if self.config.recent_fields {
+                    t(
+                        "Where you typed last, shown with the rules so one can be written for it. Names only, never text, and gone when you log out. Turned off in Rules.",
+                    )
+                } else {
+                    t("Not recorded; it is turned on in Rules.")
+                }),
+                |ui| {
+                    forget_all = ui
+                        .add_enabled(
+                            !recent.fields.is_empty(),
+                            egui::Button::new(t("Forget all")),
+                        )
+                        .clicked();
+                },
+            );
+            theme::path(ui, &paths::recent_fields_file());
+            if !recent.fields.is_empty() {
+                divider(ui);
+                theme::list(ui, "recent-data", |ui| {
+                    for f in &recent.fields {
+                        ui.horizontal(|ui| {
+                            ui.label(recent_name(f));
+                            ui.label(RichText::new(f.kinds.join(", ")).weak().size(theme::SMALL));
+                        });
+                    }
+                });
+            }
+            if forget_all {
+                // An empty file, not a missing one: the addon sees it change.
+                let _ = prism_config::write_private(&paths::recent_fields_file(), b"");
+                self.recent = None;
+            }
+        });
+
+        // The debug log holds typed text too, while it is on.
+        let log = paths::runtime_dir().join("debug.log");
+        let size = std::fs::metadata(&log).map_or(0, |m| m.len());
+        card(ui, Some(t("Debug log")), |ui| {
+            let state = if self.config.debug_log {
+                t("Recording is on; turn it off in About when done.")
+            } else {
+                t("Recording is off; it is turned on in About.")
+            };
+            row(
+                ui,
+                &tf("{} KB", &size.div_ceil(1024).to_string()),
+                Some(&format!(
+                    "{} {state}",
+                    t(
+                        "Keys and actions recorded to find a bug. It contains what you typed and is removed when you log out."
+                    ),
+                )),
+                |ui| {
+                    if ui
+                        .add_enabled(size > 0, egui::Button::new(t("Forget all")))
+                        .clicked()
+                    {
+                        self.status = match std::fs::write(&log, "") {
+                            Ok(()) => t("Debug log cleared").into(),
+                            Err(e) => tf("Could not clear the debug log: {}", &e.to_string()),
+                        };
+                    }
+                },
+            );
+            theme::path(ui, &log);
+        });
     }
 
     fn about_page(&mut self, ui: &mut egui::Ui) {
@@ -2068,25 +2361,14 @@ impl Settings {
             ));
         });
         card(ui, Some(t("Files")), |ui| {
-            egui::Grid::new("paths")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    for (label, path) in [
-                        (t("Settings"), paths::config_file()),
-                        (t("Data"), paths::data_dir()),
-                        (t("Models"), paths::models_dir()),
-                        (t("Runtime"), paths::runtime_dir()),
-                    ] {
-                        ui.label(label);
-                        ui.label(
-                            RichText::new(path.display().to_string())
-                                .monospace()
-                                .small(),
-                        );
-                        ui.end_row();
-                    }
-                });
+            for (label, path) in [
+                (t("Settings"), paths::config_file()),
+                (t("Data"), paths::data_dir()),
+                (t("Models"), paths::models_dir()),
+                (t("Runtime"), paths::runtime_dir()),
+            ] {
+                row(ui, label, None, |ui| theme::path(ui, &path));
+            }
         });
         card(ui, Some(t("Troubleshooting")), |ui| {
             row(
@@ -2136,25 +2418,45 @@ impl Settings {
                 },
             );
         });
-        card(ui, Some(t("Reset settings")), |ui| {
-            ui.label(t("Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save."));
-            if ui.button(t("Reset settings")).clicked() {
-                self.config = Config {
-                    models: std::mem::take(&mut self.config.models),
-                    providers: self.config.providers.clone(),
-                    ..Config::default()
-                };
-                self.profile = 0;
-            }
+        let mut reset = false;
+        let mut purge = false;
+        card(ui, Some(t("Start over")), |ui| {
+            row(
+                ui,
+                t("Reset settings"),
+                Some(t(
+                    "Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save.",
+                )),
+                |ui| {
+                    reset = ui.button(t("Reset settings")).clicked();
+                },
+            );
+            row(
+                ui,
+                t("Remove everything"),
+                Some(t(
+                    "Deletes settings, learned words, and downloaded models. Program files are removed by your package manager or `prism-type uninstall`.",
+                )),
+                |ui| {
+                    let button = egui::Button::new(
+                        RichText::new(t("Delete all Prism Type data")).color(Color32::WHITE),
+                    )
+                    .fill(theme::error(ui));
+                    purge = ui.add_enabled(self.purge_confirm, button).clicked();
+                    ui.checkbox(&mut self.purge_confirm, t("I understand"));
+                },
+            );
         });
-        card(ui, Some(t("Remove everything")), |ui| {
-            ui.label(t("Deletes settings, learned words, and downloaded models. Program files are removed by your package manager or `prism-type uninstall`."));
-            ui.checkbox(&mut self.purge_confirm, t("I understand"));
-            let button = egui::Button::new(
-                RichText::new(t("Delete all Prism Type data")).color(Color32::WHITE),
-            )
-            .fill(theme::error(ui));
-            if ui.add_enabled(self.purge_confirm, button).clicked() {
+        if reset {
+            self.config = Config {
+                models: std::mem::take(&mut self.config.models),
+                providers: self.config.providers.clone(),
+                ..Config::default()
+            };
+            self.profile = 0;
+        }
+        {
+            if purge {
                 if let Some(mut s) = prism_ipc::connect_existing() {
                     let _ = prism_ipc::send(&mut s, &prism_ipc::Request::Shutdown);
                 }
@@ -2177,8 +2479,9 @@ impl Settings {
                 self.typed = TypedWords::default();
                 self.profile = 0;
                 self.purge_confirm = false;
+                self.pairs = None;
             }
-        });
+        }
     }
 }
 
@@ -2439,21 +2742,15 @@ impl eframe::App for Settings {
                             self.profile_header(ui, narrow, part);
                             match part {
                                 Part::Overview => self.overview_page(ui),
-                                Part::Ai => {
-                                    self.presets_page(ui);
-                                    theme::group_title(
-                                        ui,
-                                        t("Models"),
-                                        t("Models, model files, and the background service, shared by all profiles."),
-                                    );
-                                    self.models_page(ui);
-                                }
+                                Part::Ai => self.presets_page(ui),
                                 Part::Conversion => self.conversion_page(ui),
                                 Part::Snippets => self.snippets_page(ui),
                                 Part::Prediction => self.prediction_page(ui),
                             }
                         }
+                        Page::Models => self.models_page(ui),
                         Page::Rules => self.rules_page(ui),
+                        Page::Data => self.data_page(ui),
                         Page::About => self.about_page(ui),
                     }
                     theme::set_own(None);

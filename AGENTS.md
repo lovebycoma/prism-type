@@ -474,6 +474,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   flags) pick a profile or `off`, and a starting input method
   (`prism_engine_start_lang`, applied at focus-in when focus comes from another
   program or rule). Each comes from the first matching rule that sets it.
+  With the global `recent_fields` switch (Rules page, off by default) the
+  addon keeps the last 8 programs and field kinds typed in
+  (`prism_config::recent`, `recent.tsv` in the runtime folder, so gone at
+  logout; names only), which the Rules page lists with the profile each
+  gets and a button that writes a rule; Learned data clears it.
   `prism_engine_select(program, caps)`
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Profiles other than the default one inherit from it: `Profile::overrides`
@@ -599,7 +604,20 @@ Ma가).
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (AI = presets and models, Auto-conversion,
-  Snippets), and pages of features that are off are hidden.
+  on gets a page under it (AI, Auto-conversion, Snippets, Word suggestions),
+  and pages of features that are off are hidden. What every profile shares
+  has pages of its own: Models, Rules, Learned data. Every feature page
+  runs in one order: the main card, the feature's sections, Learning, and
+  last `theme::advanced` (folded) for what few people change.
+- Learning is handled the same way everywhere. Each kind has a switch in
+  the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
+  `prediction.learn`), shown in the feature page's Learning section, and
+  its entries are seen and removed only on the Learned data page
+  (`Settings::data_page`): one card per file with what it is, which
+  profiles learn it, the file's path, a `theme::list`, and Forget all. A
+  new kind of learned data gets a switch and a card there, never a list of
+  its own on a feature page.
+- Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),
+  and paths `theme::path`.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
   from about 360 px wide: rows stack and split views use `theme::split_layout`.

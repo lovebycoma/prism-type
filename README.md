@@ -256,7 +256,7 @@ The log holds the keys you typed and the text around them, so check it for priva
 
 ## Privacy
 
-Auto-conversion and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service. Learned words are kept in `~/.local/share/prism-type`.
+Auto-conversion and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service. What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the feature's page. To help you write rules, you can turn on a list of where you typed last in Settings → Rules (`recent_fields = true`, off by default): the last 8 programs and field kinds you typed in (names only, never text) are then listed there with the profile each gets; that list lives in `$XDG_RUNTIME_DIR/prism-type`, is gone when you log out, and can be cleared in Learned data.
 
 ## Uninstall
 

@@ -15,6 +15,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use prism_config::recent::Recent;
 use prism_config::{Config, paths};
 use prism_core::lexicon::Lexicon;
 use prism_core::predict::{Context, WordPairs};
@@ -55,6 +56,8 @@ pub struct PrismEngine {
     pairs: WordPairs,
     pairs_saved: Instant,
     saver: saver::Saver,
+    /// The programs and fields typed in lately, shown with the rules.
+    recent: Recent,
     suggestions: Vec<CString>,
     accept_key: CString,
 }
@@ -160,18 +163,20 @@ fn hangul_conf() -> PathBuf {
     base.join("fcitx5/conf/hangul.conf")
 }
 
-fn watched_files() -> [PathBuf; 5] {
+fn watched_files() -> [PathBuf; 6] {
     [
         paths::config_file(),
         paths::learned_file(),
         paths::typed_words_file(),
         hangul_conf(),
         paths::word_pairs_file(),
+        paths::recent_fields_file(),
     ]
 }
 
-/// Position of the word pairs file in `watched_files`.
+/// Positions of the word pairs and recent fields files in `watched_files`.
 const PAIRS_STAMP: usize = 4;
+const RECENT_STAMP: usize = 5;
 
 /// Unsaved word pairs are written after this many changes or this long, and
 /// on exit; each save rewrites the whole file.
@@ -216,6 +221,7 @@ impl PrismEngine {
             pairs: WordPairs::default(),
             pairs_saved: Instant::now(),
             saver: saver::Saver::default(),
+            recent: Recent::default(),
             suggestions: Vec::new(),
             accept_key: CString::default(),
         };
@@ -232,7 +238,17 @@ impl PrismEngine {
                 &std::fs::read_to_string(paths::word_pairs_file()).unwrap_or_default(),
             );
         }
+        // The settings window may have cleared the list.
+        if old.get(RECENT_STAMP) != self.stamps.get(RECENT_STAMP) || old.is_empty() {
+            self.recent = Recent::parse(
+                &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
+            );
+        }
         self.config = Config::load_or_default();
+        if !self.config.recent_fields && !self.recent.fields.is_empty() {
+            self.recent = Recent::default();
+            self.saver.save(paths::recent_fields_file(), Vec::new());
+        }
         self.learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
         self.typed = TypedWords::parse(
@@ -541,7 +557,17 @@ impl PrismEngine {
         {
             return *target;
         }
-        let matched = self.rules.matched(program, &field_kinds(caps));
+        let kinds = field_kinds(caps);
+        // Our own windows are no place for a rule.
+        let ours = program.starts_with("prism-type");
+        let on = self.config.enabled && self.config.recent_fields;
+        if on && !ours && self.recent.note(program, &kinds) {
+            self.saver.save(
+                paths::recent_fields_file(),
+                self.recent.serialize().into_bytes(),
+            );
+        }
+        let matched = self.rules.matched(program, &kinds);
         let target = Target {
             profile: self.config.profile_for(&matched),
             input_method: matched.input_method,
@@ -1057,12 +1083,21 @@ pub unsafe extern "C" fn prism_session_applied(
     // SAFETY: valid pointers from the addon.
     let (e, s) = unsafe { (&mut *engine, &mut *session) };
     guard((), || {
+        let learns = e
+            .config
+            .profiles
+            .get(e.current)
+            .is_some_and(|p| p.conversion.learn_reverts);
         if let Some(keys) = s.session.applied() {
             e.forget_chosen(&keys);
-            e.learned.record(&keys);
-            e.save_learned();
+            if learns {
+                e.learned.record(&keys);
+                e.save_learned();
+            }
         }
-        if let Some(keys) = s.session.take_unlearned() {
+        if let Some(keys) = s.session.take_unlearned()
+            && learns
+        {
             e.learned.unrecord(&keys);
             e.save_learned();
         }
@@ -1237,7 +1272,8 @@ pub unsafe extern "C" fn prism_predict_learn(
     // SAFETY: valid pointers from the addon.
     let (e, program, before) = unsafe { (&mut *engine, str_arg(program), str_arg(before)) };
     guard((), || {
-        if !profile_of(e, program, caps).is_some_and(|p| p.prediction.enabled) {
+        let prediction = profile_of(e, program, caps).map(|p| &p.prediction);
+        if !prediction.is_some_and(|p| p.enabled && p.learn) {
             return;
         }
         let Some(context) = Context::parse(before) else {

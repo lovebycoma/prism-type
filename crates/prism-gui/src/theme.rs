@@ -169,11 +169,10 @@ fn apply(style: &mut egui::Style, dark: bool) {
     .into();
 }
 
-// Type scale: descriptions, body text, section titles, group titles, page titles.
+// Type scale: descriptions, body text, section titles, page titles.
 pub const SMALL: f32 = 12.5;
 pub const BODY: f32 = 14.0;
 const SECTION: f32 = 15.0;
-const GROUP: f32 = 18.0;
 const TITLE: f32 = 22.0;
 // Spacing: around the page, between sections, and inside cards and rows.
 const SECTION_GAP: f32 = 24.0;
@@ -206,16 +205,6 @@ pub fn page_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     ui.add_space(14.0);
     line(ui);
     ui.add_space(SECTION_GAP - 6.0);
-}
-
-/// A title over a group of sections within a page, such as Models.
-pub fn group_title(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    ui.add_space(SECTION_GAP);
-    ui.label(RichText::new(title).strong().size(GROUP));
-    if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).weak().size(BODY));
-    }
-    ui.add_space(12.0);
 }
 
 /// A section: an optional title over a bordered card. Rows inside it get a
@@ -425,4 +414,67 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
             .circle_filled(egui::pos2(x, rect.center().y), radius - 3.0, Color32::WHITE);
     }
     response
+}
+
+/// The settings few people change, folded away at the end of a page under
+/// the same heading everywhere.
+pub fn advanced(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let title = RichText::new(crate::i18n::t("Advanced"))
+        .strong()
+        .size(SECTION);
+    // PRISM_GUI_ADVANCED opens it, for screenshots.
+    let open = cfg!(feature = "screenshot") && std::env::var_os("PRISM_GUI_ADVANCED").is_some();
+    egui::CollapsingHeader::new(title)
+        .id_salt("advanced")
+        .default_open(open)
+        .show_unindented(ui, |ui| {
+            ui.add_space(8.0);
+            add(ui);
+        });
+    ui.add_space(SECTION_GAP);
+}
+
+/// A scrolling list of things kept for the user, such as learned words.
+/// `add` draws the entries with `list_row`.
+pub fn list(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(220.0)
+        .auto_shrink([false, true])
+        .show(ui, add);
+}
+
+/// One entry of a `list`: the text, a muted detail, and a button that
+/// removes it. True when the button was clicked.
+pub fn list_row(ui: &mut egui::Ui, text: &str, detail: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(text).size(BODY));
+        ui.label(RichText::new(detail).weak().size(SMALL));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(8.0);
+            remove_button(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The button that removes one entry, the same in every list.
+pub fn remove_button(ui: &mut egui::Ui) -> bool {
+    ui.small_button("×")
+        .on_hover_text(crate::i18n::t("Remove"))
+        .clicked()
+}
+
+/// A file or folder path, small and wrapped so it never widens a card.
+pub fn path(ui: &mut egui::Ui, path: &std::path::Path) {
+    ui.add(
+        egui::Label::new(
+            RichText::new(path.display().to_string())
+                .monospace()
+                .weak()
+                .size(SMALL),
+        )
+        .wrap(),
+    );
 }

@@ -142,12 +142,29 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Add"#, r#"추가"#),
     (r#"Local"#, r#"로컬"#),
-    (
-        r#"Learned from your typing and kept only in {}."#,
-        r#"입력한 글에서 배우며 {}에만 저장됩니다."#,
-    ),
     (r#"(sentence start)"#, r#"(문장 시작)"#),
     (r#"Forget all"#, r#"모두 지우기"#),
+    (r#"Recently used"#, r#"최근 사용"#),
+    (r#"Remember where you typed last"#, r#"최근 입력한 곳 기억"#),
+    (
+        r#"The last 8 programs and fields, as fcitx5 reports them, with the profile each gets now. Names only, gone when you log out; turning this off clears the list."#,
+        r#"마지막으로 입력한 프로그램과 입력란 8개를 fcitx5가 알려 주는 이름 그대로, 지금 적용되는 프로필과 함께 보여 줍니다. 이름만 기록하고 로그아웃하면 사라지며, 끄면 목록도 지워집니다."#,
+    ),
+    (
+        r#"Not recorded; it is turned on in Rules."#,
+        r#"기록하지 않습니다. 규칙 화면에서 켭니다."#,
+    ),
+    (
+        r#"Nothing yet. Type somewhere and come back."#,
+        r#"아직 없습니다. 다른 곳에 입력한 뒤 다시 보세요."#,
+    ),
+    (r#"Programs you used"#, r#"사용한 프로그램"#),
+    (r#"{} programs and fields"#, r#"프로그램과 입력란 {}개"#),
+    (
+        r#"Where you typed last, shown with the rules so one can be written for it. Names only, never text, and gone when you log out. Turned off in Rules."#,
+        r#"마지막으로 입력한 곳입니다. 규칙을 쉽게 만들 수 있도록 규칙 화면에 보여 줍니다. 이름만 기록하고 입력한 글은 기록하지 않으며, 로그아웃하면 사라집니다. 규칙 화면에서 끌 수 있습니다."#,
+    ),
+    (r#"(no name)"#, r#"(이름 없음)"#),
     (r#"Refresh"#, r#"새로 고침"#),
     (r#"Convert when you pause"#, r#"기다리면 변환"#),
     (
@@ -164,16 +181,7 @@ const KO: &[(&str, &str)] = &[
         r#"Paused. Download it again to resume."#,
         r#"멈췄습니다. 다시 내려받으면 이어 받습니다."#,
     ),
-    (
-        r#"Names and terms in no dictionary that you keep typing. Stored only on this computer."#,
-        r#"사전에 없는 이름이나 용어를 계속 쓰면 배웁니다. 이 컴퓨터에만 저장됩니다."#,
-    ),
     (r#"Learn after this many uses"#, r#"이만큼 쓰면 배우기"#),
-    (r#"Add a word"#, r#"단어 추가"#),
-    (
-        r#"Known at once, in the language you pick"#,
-        r#"고른 언어의 단어로 바로 인식합니다"#,
-    ),
     (r#"added"#, r#"직접 추가"#),
     (r#"chosen"#, r#"한/영으로 선택"#),
     (
@@ -181,12 +189,6 @@ const KO: &[(&str, &str)] = &[
         r#"이 프로필에서 쓸 기능입니다. 앱마다 다른 프로필을 쓸 수 있습니다."#,
     ),
     (r#"In the {} profile"#, r#"{} 프로필"#),
-    (
-        r#"Models, model files, and the background service, shared by all profiles."#,
-        r#"모델, 모델 파일, 백그라운드 서비스입니다. 모든 프로필이 함께 씁니다."#,
-    ),
-    (r#"Learning ({})"#, r#"배우는 중 ({})"#),
-    (r#"None yet."#, r#"아직 없습니다."#),
     (r#"CLI tool"#, r#"CLI 도구"#),
     (
         r#"Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input."#,
@@ -207,12 +209,10 @@ const KO: &[(&str, &str)] = &[
         r#"Alt+1 to Alt+9 pick any suggestion"#,
         r#"Alt+1~Alt+9로 원하는 추천을 고릅니다"#,
     ),
-    (r#"Learned word pairs"#, r#"학습한 단어 쌍"#),
     (
         r#"Learned from your typing; they stay on this computer"#,
         r#"입력에서 배우며, 이 컴퓨터에만 저장됩니다"#,
     ),
-    (r#"Forget"#, r#"지우기"#),
     (
         r#"Pairs conversion switches between, in both directions. A pair needs both input methods in your fcitx5 group."#,
         r#"서로 바꿔 줄 언어 쌍입니다(양방향). 두 입력기가 모두 fcitx5 그룹에 있어야 합니다."#,
@@ -243,10 +243,7 @@ const KO: &[(&str, &str)] = &[
         r#"변환 직후 한/영 키나 fcitx5 전환 키"#,
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
-    (r#"Learned from typing"#, r#"입력에서 배운 단어"#),
     (r#"Learn words I type"#, r#"입력한 단어 배우기"#),
-    (r#"Known words ({})"#, r#"아는 단어 ({})"#),
-    (r#"Nothing learned yet."#, r#"아직 배운 단어가 없습니다."#),
     (r#"Show what changed"#, r#"바뀐 내용 보여 주기"#),
     (
         r#"A brief note at the cursor after each conversion"#,
@@ -327,10 +324,6 @@ const KO: &[(&str, &str)] = &[
         r#"Sent with every preset, before the preset's own prompt."#,
         r#"모든 프리셋에 프리셋 프롬프트보다 먼저 함께 보냅니다."#,
     ),
-    (
-        r#"Explain changes ({{original}} is the text before the change)"#,
-        r#"변경 설명 ({{original}}은 바뀌기 전 글)"#,
-    ),
     (r#"Models"#, r#"모델"#),
     (r#"Model files"#, r#"모델 파일"#),
     (r#"Type"#, r#"종류"#),
@@ -357,7 +350,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Server program"#, r#"서버 프로그램"#),
     (r#"Context size"#, r#"컨텍스트 크기"#),
     (r#"GPU layers"#, r#"GPU 레이어"#),
-    (r#"Threads (0 = automatic)"#, r#"스레드 (0 = 자동)"#),
     (r#"Unload after idle (minutes)"#, r#"쉬면 내리기 (분)"#),
     (r#"Extra arguments"#, r#"추가 인자"#),
     (r#"None"#, r#"없음"#),
@@ -412,7 +404,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Snippets"#, r#"스니펫"#),
     (r#"Prefix"#, r#"접두사"#),
-    (r#"Learned words"#, r#"학습한 단어"#),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
         r#"두 언어로 모두 읽히는 단어는 여기 추가한 언어를 우선합니다. 다만 앞뒤 단어가 분명히 다른 언어라면 그쪽을 따릅니다."#,
@@ -420,10 +411,6 @@ const KO: &[(&str, &str)] = &[
     (
         r#"Write the word the way it should end up: 뜸, github, ありがとう."#,
         r#"최종적으로 보일 모습대로 쓰세요: 뜸, github, ありがとう."#,
-    ),
-    (
-        r#"Left alone after undos ({})"#,
-        r#"되돌려서 변환하지 않는 단어 ({})"#,
     ),
     (r#"Never convert these words"#, r#"변환하지 않을 단어"#),
     (r#"One per line"#, r#"한 줄에 하나씩"#),
@@ -561,6 +548,103 @@ const KO: &[(&str, &str)] = &[
         r#"모호한 문자 사용 안 함"#,
     ),
     (r#"Add to the new snippet"#, r#"새 스니펫에 넣기"#),
+    (r#"0 is automatic"#, r#"0이면 자동"#),
+    (r#"0 keeps the model loaded"#, r#"0이면 계속 올려 둡니다"#),
+    (
+        r#"A word you add is known at once."#,
+        r#"직접 추가한 단어는 바로 아는 단어가 됩니다."#,
+    ),
+    (
+        r#"A word you undo several times is left alone from then on."#,
+        r#"여러 번 되돌린 단어는 그 뒤로 바꾸지 않습니다."#,
+    ),
+    (r#"All profiles"#, r#"모든 프로필"#),
+    (r#"Conversions you undid"#, r#"되돌린 변환"#),
+    (r#"Detection"#, r#"판단"#),
+    (
+        r#"For "Convert when you pause""#,
+        r#""기다리면 변환"에 쓰는 시간"#,
+    ),
+    (r#"For words you type"#, r#"입력한 단어 배우기에 적용"#),
+    (
+        r#"How often you undid the conversion of a word; undone often enough, it is left alone."#,
+        r#"단어마다 변환을 되돌린 횟수입니다. 충분히 되돌리면 그 단어는 바꾸지 않습니다."#,
+    ),
+    (
+        r#"Keys and actions recorded to find a bug. It contains what you typed and is removed when you log out."#,
+        r#"버그를 찾으려고 기록한 키와 동작입니다. 입력한 내용이 담겨 있고, 로그아웃하면 사라집니다."#,
+    ),
+    (
+        r#"Learn from conversions I undo"#,
+        r#"되돌린 변환에서 배우기"#,
+    ),
+    (r#"Learn word pairs I type"#, r#"입력한 단어 쌍 배우기"#),
+    (r#"Learned data"#, r#"학습 데이터"#),
+    (r#"Learning"#, r#"학습"#),
+    (
+        r#"Learning is off in every profile."#,
+        r#"모든 프로필에서 학습이 꺼져 있습니다."#,
+    ),
+    (r#"Learning is on in: {}"#, r#"학습이 켜진 프로필: {}"#),
+    (
+        r#"Names and terms in no dictionary that you keep typing, and the reading you choose with the switch key for keys that are a word in two languages."#,
+        r#"사전에 없는 이름이나 용어를 계속 쓰면 배웁니다. 두 언어 모두 단어가 되는 키를 한/영 등 전환 키로 골라 쓴 쪽도 기억합니다."#,
+    ),
+    (r#"Open"#, r#"열기"#),
+    (
+        r#"Recording is off; it is turned on in About."#,
+        r#"지금은 기록하지 않습니다. 정보 페이지에서 켭니다."#,
+    ),
+    (
+        r#"Recording is on; turn it off in About when done."#,
+        r#"지금 기록 중입니다. 다 쓰면 정보 페이지에서 끄세요."#,
+    ),
+    (
+        r#"See and remove what was learned"#,
+        r#"배운 내용을 보고 지웁니다"#,
+    ),
+    (
+        r#"The models presets run on. Every profile shares them."#,
+        r#"프리셋을 실행하는 모델입니다. 모든 프로필이 함께 씁니다."#,
+    ),
+    (r#"Threads"#, r#"스레드"#),
+    (r#"Undo"#, r#"되돌리기"#),
+    (
+        r#"What Prism Type learned from your typing. It stays in files on this computer and is never sent anywhere."#,
+        r#"Prism Type이 입력에서 배운 내용입니다. 이 컴퓨터의 파일에만 있고 어디로도 보내지 않습니다."#,
+    ),
+    (
+        r#"What is learned from your typing stays in files on this computer."#,
+        r#"입력에서 배운 내용은 이 컴퓨터의 파일에만 저장됩니다."#,
+    ),
+    (r#"When to convert"#, r#"변환 시점"#),
+    (
+        r#"Which word you type after which. With this off, suggestions come only from pairs learned before."#,
+        r#"어떤 단어 뒤에 어떤 단어를 쓰는지 배웁니다. 끄면 이미 배운 쌍으로만 추천합니다."#,
+    ),
+    (
+        r#"Which word you typed after which, for word suggestions."#,
+        r#"어떤 단어 뒤에 어떤 단어를 썼는지입니다. 단어 추천에 씁니다."#,
+    ),
+    (r#"Word pairs"#, r#"단어 쌍"#),
+    (
+        r#"Words in no dictionary that you typed and kept; once known, they count as dictionary words."#,
+        r#"사전에 없지만 입력하고 그대로 둔 단어입니다. 아는 단어가 되면 사전 단어처럼 다룹니다."#,
+    ),
+    (r#"Words you type"#, r#"입력한 단어"#),
+    (r#"Your words"#, r#"내 단어"#),
+    (r#"counting"#, r#"세는 중"#),
+    (r#"known"#, r#"아는 단어"#),
+    (r#"learning"#, r#"배우는 중"#),
+    (r#"left alone"#, r#"바꾸지 않음"#),
+    (
+        r#"{{original}} is the text before the change."#,
+        r#"{{original}}은 바뀌기 전의 글입니다."#,
+    ),
+    (r#"{} KB"#, r#"{} KB"#),
+    (r#"{} pairs"#, r#"{}쌍"#),
+    (r#"{} words"#, r#"단어 {}개"#),
+    (r#"Start over"#, r#"처음으로"#),
 ];
 
 #[cfg(test)]
