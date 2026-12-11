@@ -883,7 +883,16 @@ impl<'a> Detector<'a> {
         let ampersand = keys[..end].iter().any(|&k| latin.output(k) == '&');
         let separator =
             |k: char| latin.output(k).is_ascii_digit() || matches!(latin.output(k), '-' | '&');
-        if keys[..end].iter().any(|&k| !letter(k) && !separator(k)) {
+        // Punctuation that leads the token stands apart from it (;rand32,
+        // (v2), like the punctuation that ends it.
+        let start = keys[..end]
+            .iter()
+            .take_while(|&&k| !letter(k) && !separator(k))
+            .count();
+        if keys[start..end]
+            .iter()
+            .any(|&k| !letter(k) && !separator(k))
+        {
             return None;
         }
         // In romaji `-` is the long vowel mark (ko-hi-, こーひー).

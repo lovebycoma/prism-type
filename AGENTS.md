@@ -224,7 +224,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A number or punctuation that leads a word stands apart from it: `100마리`,
   `3時`, `#태그`, `@민수`, `-안녕` judge the letters alone. Punctuation joins
   code (`a.b`, `x_y`) only after a letter or digit, and digits after letters
-  (`v2`, `mp3`) still protect the word.
+  (`v2`, `mp3`) still protect the word. Punctuation that leads such a
+  protected token stands apart too (`;rand32`, `(v2)`: `token_parts` skips
+  it, and `finish_token` leaves it on screen when it was typed before the
+  word began).
 - A word switching to Korean mid-word flips held words meant in Korean at
   once, in the same replay (`rm tkf` → `그 살`), instead of at its end; held
   words with bridged English still wait for the word's end.

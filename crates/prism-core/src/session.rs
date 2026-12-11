@@ -2457,13 +2457,26 @@ impl Session {
             None if latin_token => (layouts.latin.text(&self.token), Lang::Latin, false),
             None => parts?,
         };
-        let phrase = phrase.as_str();
+        let mut phrase = phrase.as_str();
         let shown = token_text(&self.token, lang, layouts);
+        let mut shown = shown.as_str();
         if shown == phrase {
             return None;
         }
         // What the engine committed; the preedit is dropped before deleting.
         let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
+        // Punctuation typed before the word began (;rand32) is not counted
+        // on screen, so it stays where it is.
+        let lead: usize = shown
+            .chars()
+            .zip(phrase.chars())
+            .take_while(|(a, b)| a == b && !a.is_alphanumeric())
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        if lead > 0 && !on_screen.starts_with(&shown[..lead]) {
+            phrase = &phrase[lead..];
+            shown = &shown[lead..];
+        }
         // The phrase is clearly Korean, so a held word meant in Korean flips
         // with it (그 G-스팟).
         let token_held = self.token_held.take();

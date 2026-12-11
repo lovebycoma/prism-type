@@ -140,6 +140,8 @@ const SENTENCES: &[&str] = &[
     "이 뫼비우스 띠의 돌고 도는 흐름은",
     "하체가 냉해 어혈이 정체된 경우로",
     "the flavor of the month",
+    ";rand32 라고 입력하면 된다",
+    "함수 (rand32) 를 호출",
     "그 API를 호출하면 에러가 나요",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
