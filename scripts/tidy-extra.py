@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Tidies data/dict/*-extra.txt: sorts entries (가나다 order for Korean, ABC
 for English, gojūon for Japanese readings), drops duplicates, and drops
-entries the main word lists already have. Comment lines at the top stay.
+entries the main word list already ranks within 5000. Comment lines at the
+top stay.
 
 Usage: tidy-extra.py [--check]
   --check   change nothing; exit 1 if a file would change (for CI or hooks)
@@ -23,9 +24,17 @@ MAIN = {
 }
 
 
-def words_of(path):
+# Hand-kept words rank here (EXTRA_RANK in lexicon.rs). A rarer entry of a
+# main list may stay in an extra list, which lifts it to this rank.
+EXTRA_RANK = 5000
+
+
+def common_words_of(path):
+    """The words a main list ranks within EXTRA_RANK (one word per line,
+    most common first)."""
     with open(path, encoding="utf-8") as f:
-        return {line.split(" ", 1)[0].strip() for line in f if line.strip()}
+        words = [line.split(" ", 1)[0].strip() for line in f if line.strip()]
+    return set(words[:EXTRA_RANK])
 
 
 def tidy(lang):
@@ -36,8 +45,8 @@ def tidy(lang):
     while lines and lines[0].startswith("#"):
         header.append(lines.pop(0))
     main = set()
-    for name in MAIN[lang]:
-        main |= words_of(os.path.join(DICT, name))
+    # Only the first list is ranked from the top; a `-more` list ranks last.
+    main |= common_words_of(os.path.join(DICT, MAIN[lang][0]))
     entries = []
     seen = set()
     dropped = []
@@ -52,7 +61,7 @@ def tidy(lang):
             continue
         seen.add(word)
         if word in main:
-            dropped.append(f"{word} (already in {', '.join(MAIN[lang])})")
+            dropped.append(f"{word} (already common in {MAIN[lang][0]})")
             continue
         entries.append(word)
     entries.sort()

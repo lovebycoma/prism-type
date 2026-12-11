@@ -2249,7 +2249,13 @@ impl Session {
             words: 1,
             bridged: 0,
             before_nouns: !detector(settings).phrase_english(&self.keys)
-                && !(lang == Lang::Hangul && detector(settings).rare_reading(&self.keys)),
+                && !(lang == Lang::Hangul && detector(settings).rare_reading(&self.keys))
+                // Jamo with no Korean before them (ㅁㄴㅇㄹ hello): any
+                // English word shows they were letters.
+                && !(lang == Lang::Hangul
+                    && self.prev_lang != Some(Lang::Hangul)
+                    && self.doc_lang != Some(Lang::Hangul)
+                    && detector(settings).mashed_jamo(&self.keys)),
         })
     }
 

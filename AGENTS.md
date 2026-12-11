@@ -291,6 +291,23 @@ packaging/           PKGBUILD, Nix package, desktop entry
   off (`acronym_stem`: PC방, CPU온도, SK하이닉스). `&` ends no word: the
   token is judged at the space, where single capitals are English (Q&A,
   R&D, AT&T).
+- A short English stem (three letters or fewer) takes a particle when it
+  is common, or when the whole word's Hangul reading is no plausible Korean
+  and the stem is no jamo chat (`stem_rank_ok`: dev에, git에 as 햣에; cmd에
+  stays 층에). Rare consonant-only terms (src, csv) are lifted by
+  `en-extra.txt`. Chat jamo before a Korean word typed in Hangul mode stay
+  (`chat_then_korean`: ㄹㅇ임, ㅁㅊ놈), and two of one doubled consonant are
+  chat (ㅉㅉ는), while three capitals that are a listed word are an acronym
+  (QQQ는).
+- The particle's form decides between letters and the Hangul they type:
+  를 can't follow 층, but follows cmd read aloud (`particle_misfit`, only
+  for stems without a vowel letter, read by letter names: cmd를, dns를). In
+  Hangul mode any listed word with a particle that fits it stays, however
+  rare (`ko_word_with_particle`: 행을, not god을). With a neutral particle
+  (에, 도) such a word stays Korean (층에); only context could tell.
+- Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
+  are held: common English after them shows they were letters, and with no
+  Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
 - One letter before punctuation is a label: a capital typed in Hangul
   mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
   Capitals with a dot each are an abbreviation (P.S.). A converted token of
@@ -432,7 +449,8 @@ regressions such as 소다 typed as `the`.
 
 - Run `make tidy` (scripts/tidy-extra.py) before every commit: it sorts the
   hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
-  drops words the main lists already have.
+  drops words the main list already ranks within 5000 (a rarer one may
+  stay: the extra list lifts it to rank 5000, like `src` or `csv`).
 - Work on the `dev` branch; merge it into `main` at each major version.
 - Commit messages follow Conventional Commits: `type(optional scope):
   summary`, with the types `feat`, `fix`, `docs`, `refactor`, `test`, `perf`,

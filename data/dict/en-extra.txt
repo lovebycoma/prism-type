@@ -27,9 +27,11 @@ bazel
 bigquery
 bitbucket
 bithumb
+btn
 cachyos
 canva
 centos
+cfg
 changelog
 chatbot
 chatgpt
@@ -56,6 +58,8 @@ coupang
 cron
 crontab
 csrf
+csv
+ctx
 cuda
 dalle
 databricks
@@ -224,6 +228,7 @@ openvpn
 perplexity
 pipewire
 pipx
+pkg
 pkgbuild
 planetscale
 pnpm
@@ -248,6 +253,7 @@ pytorch
 qled
 qlora
 qna
+qqq
 qwen
 rabbitmq
 radix
@@ -286,7 +292,9 @@ solidjs
 sqlalchemy
 sqlite
 squarespace
+src
 sre
+ssd
 stablecoin
 stackoverflow
 stacktrace
@@ -302,6 +310,7 @@ sudo
 supabase
 svelte
 sveltekit
+svg
 swiftui
 symfony
 systemctl

@@ -148,6 +148,16 @@ today; unchecked items are planned or open.
 - [x] Acronyms typed in Hangul mode: QNA (not 뿜), KTX, Q&A, R&D, QnA, and Korean joined to one (PC방, CPU온도, SK하이닉스); typing stays in Hangul after them
 - [x] One-letter labels typed in Hangul mode (Q. A: Q) and P.S.) are English; jamo labels (ㄱ. ㄴ.) no longer turn into r. s.
 - [x] A converted token no longer leaves its text in the next token's deletion
+- [x] Short lowercase English with a particle (dev에, git에, css를, src에) and endings after acronyms (ETF다, PC였다, QQQ는)
+- [x] Chat jamo before a Korean word typed in Hangul mode no longer turn into letters (ㄹㅇ임, ㅁㅊ놈)
+- [x] Mashed jamo before English at the start are letters (ㅁㄴㅇㄹ hello → asdf hello)
+- [x] Layouts with jamo on digit keys (세벌식): words with such keys typed in Latin mode convert again
+- [x] The particle's form decides ambiguous short stems (cmd를, dns를 vs 층을, 운이)
+- [x] Rare Korean words with a fitting particle typed in Hangul mode no longer turn English (행을 → god을, 드를 → em를)
+- [ ] Ambiguous short stems with a neutral particle stay Korean (cmd에 → 층에, db에 → 유에); needs context (words of the document, tech terms nearby)
+- [ ] Add generated grammatical Korean (listed word + fitting particle) to `eval --dict` as an own-mode check
+- [ ] In Latin mode `dnsfmf` becomes 운를: the mid-word switch to Hangul comes before the particle rule
+- [ ] Lowercase stems don't take 다 (dev다)
 - [ ] Flags after English in Hangul mode stay jamo (`rm -rf` → `-ㄱㄹ`)
 - [x] Letters typed inside an English word in Hangul mode stay English even when they could start a particle (te|s|t), and a stray jamo after English becomes a letter at the space (cod|ㄷ)
 - [x] Random text in snippets (`{random}`, `{random:16 lower digits=2 clear}`): length, kinds of characters, minimum digits and symbols, no look-alike characters

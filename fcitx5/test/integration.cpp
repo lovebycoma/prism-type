@@ -497,6 +497,18 @@ void run(Instance *instance, const std::string &korean) {
     f.type("Q. dkssud A: sp Q&A ");
     expect("one-letter labels and capitals joined by &", f.text, "Q. 안녕 A: 네 Q&A ");
     f.reset("hangul");
+    f.type("devdp QQQsms ETFek ");
+    expect("short stems and acronyms with Korean after them", f.text, "dev에 QQQ는 ETF다 ");
+    f.reset("hangul");
+    f.type("asdf hello ");
+    expect("mashed jamo before English are letters", f.text, "asdf hello ");
+    f.reset("hangul");
+    f.type("fddla asdf dkssud ");
+    expect("chat jamo stay in Korean", f.text, "ㄹㅇ임 ㅁㄴㅇㄹ 안녕 ");
+    f.reset("hangul");
+    f.type("rand32 fkrh v2 ");
+    expect("English with digits typed in Hangul mode", f.text, "rand32 라고 v2 ");
+    f.reset("hangul");
     f.type("r. cjtWo ");
     expect("a jamo label stays", f.text, "ㄱ. 첫째 ");
 
