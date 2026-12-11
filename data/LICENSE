@@ -32,8 +32,11 @@ Akademie der Wissenschaften / InfAI). Its terms of usage
 (https://wortschatz.uni-leipzig.de/en/usage) put the corpora offered for
 download under the Creative Commons Attribution license (CC BY), without
 naming a version:
-kor-kr_web_2015_1M, kor_news_2020_1M, kor_news_2022_1M, jpn-jp_web_2020_1M,
-jpn_newscrawl_2019_1M, jpn_news_2011_1M. Changes: for pairs of an English
+kor-kr_web_2015_1M, kor-kr_web_2020_1M, kor_news_2007_1M, kor_news_2019_1M,
+kor_news_2020_1M, kor_news_2022_1M, kor_newscrawl_2015_1M,
+kor_newscrawl_2016_1M, jpn-jp_web_2020_1M, jpn_news_2011_1M,
+jpn_newscrawl_2015_1M, jpn_newscrawl_2016_1M, jpn_newscrawl_2018_1M,
+jpn_newscrawl_2019_1M. Changes: for pairs of an English
 word and a Korean or Japanese word typed with the same keys, counts of the
 words before each were turned into weights. See scripts/gen-context.py.
 

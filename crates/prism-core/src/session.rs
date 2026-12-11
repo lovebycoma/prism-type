@@ -684,7 +684,9 @@ fn text_lang(word: &str) -> Option<Lang> {
 /// must be surest: words typed in their own mode come first.
 const CONTEXT_STAY: i32 = 2;
 const CONTEXT_FROM_ENGLISH: i32 = 4;
-const CONTEXT_TO_ENGLISH: i32 = 8;
+const CONTEXT_TO_ENGLISH: i32 = 6;
+/// English this much more common than the other word needs no evidence.
+const CONTEXT_COMMON: i32 = 20;
 
 /// A reading more common than this is not given up for one choice.
 const CHOICE_RANK: u32 = 5000;
@@ -1723,13 +1725,14 @@ impl Session {
             (target != lang).then(|| (self.text_in(target, settings), target))
         } else if let Some(text) = self.user_stem(lang, settings) {
             Some((text, Lang::Hangul))
+        } else if self.doc_word(lang, settings) {
+            user = Some(Lang::Latin);
+            by_context = true;
+            (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
         } else if let Some(target) = self.context_lang(&self.keys, lang, settings) {
             user = Some(target);
             by_context = true;
             (target != lang).then(|| (self.text_in(target, settings), target))
-        } else if self.doc_word(lang, settings) {
-            user = Some(Lang::Latin);
-            (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
         } else if is_excluded(&self.keys, settings, learned) {
             None
         } else {
@@ -2173,14 +2176,13 @@ impl Session {
         {
             return true;
         }
-        if self.context_lang(stem, Lang::Hangul, settings) == Some(Lang::Latin) {
-            return true;
-        }
         let hangul = settings.layouts.korean.compose(stem).text;
+        // The word itself on the page says more than the words around it.
         stem.len() >= 3
             && self.doc_words.contains(&small)
             && detector(settings).is_word(stem, Lang::Latin)
             && !self.doc_words.iter().any(|w| w.contains(&hangul))
+            || self.context_lang(stem, Lang::Hangul, settings) == Some(Lang::Latin)
     }
 
     /// Such a word, alone or followed by the start of a particle (cmdd on
@@ -2224,11 +2226,20 @@ impl Session {
             })
             .find_map(|other| {
                 let native = d.reading(keys, other);
-                let score =
-                    crate::context::table(other)?.score(&latin, &native, &self.doc_features)?;
-                if score >= at(Lang::Latin) {
+                let (prior, evidence) =
+                    crate::context::table(other)?.odds(&latin, &native, &self.doc_features)?;
+                let score = prior + evidence;
+                // How often a word is used is no reason alone to leave the
+                // mode it was typed in (흐 is rarer than GM, but it was typed).
+                let said = |to: Lang| {
+                    to != Lang::Latin
+                        || to == lang
+                        || evidence >= CONTEXT_STAY
+                        || prior >= CONTEXT_COMMON
+                };
+                if score >= at(Lang::Latin) && said(Lang::Latin) {
                     Some(Lang::Latin)
-                } else if score <= -at(other) {
+                } else if score <= -at(other) && said(other) {
                     Some(other)
                 } else {
                     None
@@ -3365,17 +3376,17 @@ mod tests {
             typed(snow, "sns ", Lang::Latin, &ko).map(|a| a.1),
             Some(Lang::Hangul)
         );
-        // Japanese text: node after JavaScript, ので after anything else.
-        let code = "JavaScriptのオンライン開発環境で";
+        // Japanese text: ai after 人工知能, あい after 映画.
+        let tech = "人工知能の技術を活用した";
         assert_eq!(
-            typed(code, "node ", Lang::Kana, &ja),
-            Some(("node".into(), Lang::Latin))
+            typed(tech, "ai ", Lang::Kana, &ja),
+            Some(("ai".into(), Lang::Latin))
         );
-        assert_eq!(typed(code, "node ", Lang::Latin, &ja), None);
-        let rain = "今日は雨が降った";
-        assert_eq!(typed(rain, "node ", Lang::Kana, &ja), None);
+        assert_eq!(typed(tech, "ai ", Lang::Latin, &ja), None);
+        let film = "映画の舞台で主演の俳優が";
+        assert_eq!(typed(film, "ai ", Lang::Kana, &ja), None);
         assert_eq!(
-            typed(rain, "node ", Lang::Latin, &ja).map(|a| a.1),
+            typed(film, "ai ", Lang::Latin, &ja).map(|a| a.1),
             Some(Lang::Kana)
         );
         // English text says nothing: the tables are about Korean and Japanese.

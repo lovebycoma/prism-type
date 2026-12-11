@@ -1,6 +1,5 @@
 //! Which reading the text before the cursor points to, for keys that are an
-//! English word and a Korean or Japanese word too (cmd and 층, node and
-//! ので). The tables come from scripts/gen-context.py: per pair, how often
+//! English word and a Korean or Japanese word too (sns and 눈, ai and あい). The tables come from scripts/gen-context.py: per pair, how often
 //! each is used and the words seen before one more than before the other.
 
 use std::collections::HashMap;
@@ -71,6 +70,13 @@ impl Table {
     /// features, in quarters: positive for English. `None` for a pair the
     /// table doesn't know.
     pub fn score(&self, english: &str, native: &str, features: &[String]) -> Option<i32> {
+        self.odds(english, native, features)
+            .map(|(prior, evidence)| prior + evidence)
+    }
+
+    /// The two parts of `score`: how often each word is used, and what the
+    /// text adds.
+    pub fn odds(&self, english: &str, native: &str, features: &[String]) -> Option<(i32, i32)> {
         let entry = self.entries.get(english).filter(|e| e.native == native)?;
         let evidence: i32 = features
             .iter()
@@ -82,7 +88,7 @@ impl Table {
                 Some(entry.weights[i].1)
             })
             .sum();
-        Some(entry.prior + evidence)
+        Some((entry.prior, evidence))
     }
 
     /// English words of the table that start with `prefix`, with the other
@@ -192,12 +198,12 @@ mod tests {
         assert_eq!(ko.score("sns", "는", &[]), None);
         assert_eq!(ko.score("hello", "ㅗ디ㅣㅐ", &[]), None);
         let ja = table(Lang::Kana).unwrap();
-        let plain = ja
-            .score("node", "ので", &features("今日は雨が降った"))
+        let film = ja
+            .score("ai", "あい", &features("映画の舞台で主演の"))
             .unwrap();
-        let code = ja
-            .score("node", "ので", &features("JavaScriptの開発環境で"))
+        let tech = ja
+            .score("ai", "あい", &features("人工知能の技術を活用した"))
             .unwrap();
-        assert!(plain < 0 && code > plain, "{plain} {code}");
+        assert!(film < 0 && tech > 0, "{film} {tech}");
     }
 }

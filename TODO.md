@@ -157,8 +157,8 @@ today; unchecked items are planned or open.
 - [x] A word the text before the cursor already uses decides an ambiguous one (cmd, cmd에 after `cmd 창을`; 층에 when 층 is there)
 - [x] One use of the switch key teaches the reading of keys that are a word in both modes (cmd over 층), and an undo takes it back
 - [x] Keys that are a word in two languages follow the text before the cursor, Korean and Japanese (sns/눈, node/ので): tables from Leipzig sentences, `eval --context`
-- [ ] The context tables know 125 Korean and 185 Japanese pairs; rare terms (cmd, git) have too few sentences in 3M. Add more Leipzig corpora (CC BY, not Wikipedia) and rebuild
-- [ ] Context: held-out English inside Korean text typed in Hangul mode is right 28% of the time (1% before), inside Japanese in Kana mode 36% (5% before); raise without losing own-mode words (99.6% / 99.4%)
+- [ ] The context tables know 163 Korean and 263 Japanese pairs from every Korean (8M) and Japanese (6M) web and news corpus Leipzig offers at 1M; technical terms (cmd, git) are still too rare in news text to learn. Needs text closer to chat and developer writing under a free license
+- [ ] Context: held-out English inside Korean text typed in Hangul mode is right 26% of the time (2% before), inside Japanese in Kana mode 20% (5% before); raise without losing own-mode words (99.6% / 99.6%)
 - [ ] Context for a stem with a Japanese particle (nodeで) and for capitals (the tables are lowercase only)
 - [ ] Replace the CC BY-SA word lists (wordfreq, FrequencyWords) with lists built from Leipzig corpora (CC BY), then retune the rank thresholds in detect.rs
 - [ ] `Leipzigfh` stayed as typed once in the VS Code chat box although the engine converts it in every simulation; needs a debug log

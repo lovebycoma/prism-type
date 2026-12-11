@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds data/dict/context-ko.txt and context-ja.txt: for keys that are an
-English word and a Korean or Japanese word too (cmd and 층, node and ので),
+English word and a Korean or Japanese word too (sns and 눈, ai and あい),
 which words before the cursor point to which reading.
 
   gen-context.py table ko|ja ambiguous.txt FILE... > context-ko.txt
@@ -32,6 +32,8 @@ TOKEN = re.compile(r"[A-Za-z]+|[가-힣]+|[ァ-ヶー]+|[一-龥]+|[ぁ-ん]+")
 # Sentences seen with the English word before its line is worth keeping.
 MIN_ENGLISH = 8
 MAX_FEATURES = 80
+# Sentences a feature must share with the word it speaks for.
+MIN_SUPPORT = 3
 # How many standard errors a weight is pulled toward zero.
 SHRINK = 1.5
 CONTEXT = 40
@@ -139,9 +141,13 @@ def main():
         weights = []
         for f in set(ce) | set(cn):
             w = round(4 * max(-3.0, min(3.0, weight(ce[f], ne, cn[f], nn, background[f] / sentences))))
-            if w:
-                weights.append((f, w))
-        weights.sort(key=lambda fw: (-abs(fw[1]), fw[0]))
+            # Every word of a sentence is seen once with its target: only a
+            # word that comes back says something.
+            support = ce[f] if w > 0 else cn[f]
+            if w and support >= MIN_SUPPORT:
+                weights.append((f, w, support))
+        weights.sort(key=lambda fw: (-abs(fw[1]) * math.log(fw[2]), fw[0]))
+        weights = [(f, w) for f, w, _ in weights]
         prior = round(4 * math.log((ne + 1) / (nn + 1)))
         row = " ".join(f"{f}:{w}" for f, w in sorted(weights[:MAX_FEATURES]))
         print(f"{english} {native} {prior} {row}".rstrip())

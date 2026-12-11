@@ -317,14 +317,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   per-word rule.
 - Keys that are an English word and a Korean or Japanese word too follow
   the text before the cursor (`prism_core::context`, `Session::context_lang`):
-  sns after 블로그, 눈 after 겨울; node after JavaScript, ので otherwise.
+  sns after 블로그, 눈 after 겨울; ai after 人工知能, あい after 映画.
   `data/dict/context-ko.txt` and `context-ja.txt` hold, per pair, how often
   each is used and the words seen before one more than the other, as log
   odds (`scripts/gen-context.py`, from Leipzig sentence files; the pairs
   come from the `ambiguous` example). They describe English inside Korean
   or Japanese text, so they count only there (`text_in_language`), and
   turning a word typed in its own mode into English takes the most
-  (`CONTEXT_TO_ENGLISH`). One mechanism serves every language: a new
+  (`CONTEXT_TO_ENGLISH`, and words of the text that say so, unless English
+  is far more common, `CONTEXT_COMMON`: frequency alone would lose 흐 to GM). A feature
+  counts only when it shares three sentences with a word (`MIN_SUPPORT`),
+  since every word of a sentence is seen once with its target. One mechanism serves every language: a new
   language needs its table, not new rules. `eval --context FILE` types the
   held-out cases (`gen-context.py cases`) in each mode; keep "native typed
   in own mode" above 99% and raise the rest.
