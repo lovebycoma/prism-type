@@ -66,13 +66,17 @@ for c in kor-kr_web_2015_1M kor-kr_web_2020_1M kor_news_2007_1M kor_news_2019_1M
     jpn-jp_web_2020_1M jpn_news_2011_1M jpn_newscrawl_2015_1M jpn_newscrawl_2016_1M jpn_newscrawl_2018_1M jpn_newscrawl_2019_1M; do
   curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
 done
-python3 ../scripts/gen-context.py table ko ambiguous.txt kor*/*-sentences.txt > dict/context-ko.txt
-python3 ../scripts/gen-context.py table ja ambiguous.txt jpn*/*-sentences.txt > dict/context-ja.txt
+python3 ../scripts/gen-context.py table ko ambiguous.txt kor*/*-sentences.txt > corpus-ko.txt
+python3 ../scripts/gen-context.py table ja ambiguous.txt jpn*/*-sentences.txt > corpus-ja.txt
+for l in ko ja; do
+  curl -sL https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.$l.300.vec.gz | gunzip | head -400001 > cc.$l.vec
+  python3 ../scripts/gen-context.py vectors $l ambiguous.txt cc.$l.vec corpus-$l.txt > dict/context-$l.txt
+done
 (python3 ../scripts/gen-context.py cases ko ambiguous.txt kor*/*-sentences.txt
  python3 ../scripts/gen-context.py cases ja ambiguous.txt jpn*/*-sentences.txt) > cases.tsv
 cargo run --release -p prism-core --example eval -- --context cases.tsv
 ```
 
-One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
+The `vectors` step (needs numpy) adds what news and web text rarely show: for each pair, the words nearest to each of the two in [fastText's word vectors](https://fasttext.cc/docs/en/crawl-vectors.html) (CC BY-SA 3.0) become features (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line. `CONTEXT_KO=FILE` and `CONTEXT_JA=FILE` make the eval use another table, to compare settings without a rebuild. One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
 
 See `LICENSE` in this directory for the data licenses.

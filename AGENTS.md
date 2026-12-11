@@ -268,8 +268,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   that is no Japanese word (えじゃ), from either Hangul or Latin mode.
 - The addon loads the word lists of the group's languages in a background
   thread when conversion is on (`Lexicon::warm`), so the first word after
-  fcitx5 starts doesn't wait ~50 ms. `cargo run --release -p prism-core
-  --example bench` times keys (one-time loads and the steady cost), and
+  fcitx5 starts doesn't wait ~50 ms; the languages load on threads of
+  their own. Ranks live in a compact table (`WordTable`: 24 bytes a word
+  instead of a map's 50) with a fast hasher, since the lists are fixed data.
+  `cargo run --release -p prism-core --example loads` prints each load's
+  time and memory (about 130 ms and 41 MB for all three languages; keep
+  them there), `--example bench` times keys (one-time loads and the steady cost), and
   `--example trace LANG KEYS...` prints the actions for raw keys (romaji
   included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
 - In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
@@ -332,7 +336,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`CONTEXT_TO_ENGLISH`, and words of the text that say so, unless English
   is far more common, `CONTEXT_COMMON`: frequency alone would lose 흐 to GM). A feature
   counts only when it shares three sentences with a word (`MIN_SUPPORT`),
-  since every word of a sentence is seen once with its target. One mechanism serves every language: a new
+  since every word of a sentence is seen once with its target. The
+  `vectors` step adds the nearest words of each pair in fastText's vectors
+  as features of at most 5, so that one of them alone never leaves a
+  word's own mode, and lines for pairs the sentences never showed. One mechanism serves every language: a new
   language needs its table, not new rules. `eval --context FILE` types the
   held-out cases (`gen-context.py cases`) in each mode; keep "native typed
   in own mode" above 99% and raise the rest.

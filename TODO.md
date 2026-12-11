@@ -157,8 +157,11 @@ today; unchecked items are planned or open.
 - [x] A word the text before the cursor already uses decides an ambiguous one (cmd, cmd에 after `cmd 창을`; 층에 when 층 is there)
 - [x] One use of the switch key teaches the reading of keys that are a word in both modes (cmd over 층), and an undo takes it back
 - [x] Keys that are a word in two languages follow the text before the cursor, Korean and Japanese (sns/눈, node/ので): tables from Leipzig sentences, `eval --context`
-- [ ] The context tables know 163 Korean and 263 Japanese pairs from every Korean (8M) and Japanese (6M) web and news corpus Leipzig offers at 1M; technical terms (cmd, git) are still too rare in news text to learn. Needs text closer to chat and developer writing under a free license
+- [x] Context tables with fastText neighbors (`gen-context.py vectors`): technical words get features news text lacks (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line (186 Korean, 588 Japanese pairs). Held-out cases: Korean typed in Latin mode 76.4 → 81.1%, Japanese 82.7 → 89.2%; English typed in Hangul mode 25.9 → 31.1%, in Kana mode 20.3 → 30.1%
+- [ ] A technical word against a very common native word (cmd/층: the news prior is 2300 to 1) still needs more than three related words before it, or the word on the page, or a choice with 한/영; a prior from broader text than news would help
+- [ ] English typed in the other mode inside Korean or Japanese text is still right only a third of the time when its keys are a native word too; short contexts give few features
 - [x] Korean words of web and news text (`ko-web.txt`, 150,000 words from Leipzig): Korean typed in its own mode in held-out sentences goes from 14 to 4 wrong words in 40,898, English text unchanged
+- [x] Faster, smaller word lists: a compact rank table, a fast hasher, one buffer for the key index, and a thread per language (loads 275 → 130 ms, 64 → 41 MB with all three languages; `--example loads`)
 - [x] `eval --text FILE [N]` types real English and Korean sentences straight through in every mode and lists the wrong words
 - [x] English sentences: after an English word only a sure stem takes a particle, and letters that start a rare English word wait for the word's end (58 to 6 wrong words in 42,683, en+ko)
 - [ ] English text typed in Hangul or Kana mode: the first word of a sentence has no context (`A` → ㅁ, あ; `man` → まん)

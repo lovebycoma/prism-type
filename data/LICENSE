@@ -38,7 +38,13 @@ kor_newscrawl_2016_1M, jpn-jp_web_2020_1M, jpn_news_2011_1M,
 jpn_newscrawl_2015_1M, jpn_newscrawl_2016_1M, jpn_newscrawl_2018_1M,
 jpn_newscrawl_2019_1M. Changes: for pairs of an English
 word and a Korean or Japanese word typed with the same keys, counts of the
-words before each were turned into weights (scripts/gen-context.py); for
+words before each were turned into weights (scripts/gen-context.py), and
+words near each of the two in fastText's word vectors for Korean and
+Japanese (https://fasttext.cc/docs/en/crawl-vectors.html; E. Grave,
+P. Bojanowski, P. Gupta, A. Joulin, T. Mikolov: Learning Word Vectors for 157
+Languages, LREC 2018; Creative Commons Attribution-ShareAlike 3.0,
+https://creativecommons.org/licenses/by-sa/3.0/) were added as further
+weights, which puts the two context tables under CC BY-SA; for
 ko-web, the words of the Korean corpora made of Hangul syllables were counted
 and those seen 20 times or more that ko.txt and ko-more.txt lack were kept
 (scripts/gen-ko-web.py).

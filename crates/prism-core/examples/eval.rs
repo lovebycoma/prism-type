@@ -967,6 +967,16 @@ fn text(path: &str, limit: usize, quiet: bool) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // CONTEXT_KO and CONTEXT_JA name context tables to try in place of the
+    // bundled ones.
+    for (var, lang) in [("CONTEXT_KO", Lang::Hangul), ("CONTEXT_JA", Lang::Kana)] {
+        if let Ok(path) = std::env::var(var) {
+            match std::fs::read_to_string(&path) {
+                Ok(data) => prism_core::context::set_table(lang, data.leak()),
+                Err(e) => eprintln!("{path}: {e}"),
+            }
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--text") {
         let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
         text(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));

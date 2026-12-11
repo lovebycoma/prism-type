@@ -5,6 +5,7 @@ which words before the cursor point to which reading.
 
   gen-context.py table ko|ja ambiguous.txt FILE... > context-ko.txt
   gen-context.py cases ko|ja ambiguous.txt FILE... >> cases.tsv
+  gen-context.py vectors ko|ja ambiguous.txt cc.LANG.300.vec TABLE > context-ko.txt
 
 FILE is a `*-sentences.txt` of the Leipzig Corpora Collection
 (https://wortschatz.uni-leipzig.de, CC BY; no Wikipedia corpora, whose text
@@ -17,6 +18,14 @@ odds of English against the other word, times four, shrunk by their
 uncertainty so that a feature seen once says nothing. Features are the
 words `prism_core::context::features` reads from the text; keep the two in
 step.
+
+News and web text rarely use technical words (cmd, git), so `vectors` adds
+to a table built by `table`: for each pair, the words nearest to each of
+the two in fastText's word vectors (https://fasttext.cc/docs/en/crawl-vectors.html,
+CC BY-SA 3.0; the text format, of which the first VECTOR_WORDS lines are
+read) become features where the table has none, and pairs the sentences
+never showed get a line of their own, with the vectors' frequency order
+for a prior. This step needs numpy.
 """
 import collections
 import math
@@ -37,6 +46,15 @@ MIN_SUPPORT = 3
 # How many standard errors a weight is pulled toward zero.
 SHRINK = 1.5
 CONTEXT = 40
+# Words of the vector file that are read, most frequent first.
+VECTOR_WORDS = 200_000
+# The cosine a neighbor needs, how fast its weight grows past that, and the
+# most one neighbor weighs: under what leaves a word's own mode, so that it
+# takes two.
+MIN_COSINE = 0.3
+COSINE_SCALE = 30
+MAX_VECTOR_WEIGHT = 5
+MAX_NEIGHBORS = 60
 
 
 def features(token):
@@ -55,8 +73,89 @@ def features(token):
     return []
 
 
+def vector_feature(word):
+    """The feature a word of the vector file stands for, if it is one."""
+    found = TOKEN.fullmatch(word)
+    if not found or (word[0].isascii() and len(word) < 2):
+        return None
+    if "一" <= word[0] <= "龥" and len(word) > 2:
+        return None
+    return (features(word) or [None])[0]
+
+
+def vectors(lang, ambiguous, vec_path, table_path):
+    import numpy as np
+
+    words, rows = [], []
+    with open(vec_path, encoding="utf-8", errors="ignore") as f:
+        next(f)
+        for line in f:
+            if len(words) >= VECTOR_WORDS:
+                break
+            parts = line.rstrip().split(" ")
+            if len(parts) == 301:
+                words.append(parts[0])
+                rows.append(np.asarray(parts[1:], dtype=np.float32))
+    m = np.vstack(rows)
+    # Without the mean and the two strongest directions, which mostly hold
+    # frequency, cosines tell related words apart much better.
+    m -= m[:50000].mean(0)
+    for direction in np.linalg.svd(m[:50000], full_matrices=False)[2][:2]:
+        m -= np.outer(m @ direction, direction)
+    m /= np.linalg.norm(m, axis=1, keepdims=True) + 1e-9
+    rank = {}
+    for i, word in enumerate(words):
+        rank.setdefault(word, i)
+        rank.setdefault(word.lower(), i)
+    feats = [vector_feature(w) for w in words]
+
+    def neighbors(i, sign, skip):
+        out = {}
+        cosine = m @ m[i]
+        for j in np.argsort(-cosine)[:300]:
+            if cosine[j] < MIN_COSINE or len(out) >= MAX_NEIGHBORS:
+                break
+            f = feats[j]
+            if f is None or f in skip or f in out:
+                continue
+            weight = round((float(cosine[j]) - MIN_COSINE) * COSINE_SCALE) + 1
+            out[f] = sign * min(MAX_VECTOR_WEIGHT, weight)
+        return out
+
+    table = {}
+    for line in open(table_path, encoding="utf-8"):
+        parts = line.split()
+        weights = dict((f.rsplit(":", 1)[0], int(f.rsplit(":", 1)[1])) for f in parts[3:])
+        table[parts[0]] = (int(parts[2]), weights)
+    column = 1 if lang == "ko" else 2
+    for line in open(ambiguous, encoding="utf-8"):
+        fields = line.split()
+        english, native = fields[0], fields[column]
+        if native == "-":
+            continue
+        en, na = rank.get(english), rank.get(native)
+        if english in table:
+            prior, weights = table[english]
+        elif en is not None and na is not None:
+            prior = max(-40, min(40, round(4 * math.log((na + 50) / (en + 50)))))
+            weights = {}
+        else:
+            continue
+        if en is not None:
+            for_english = neighbors(en, 1, {native[:2]})
+            for_native = neighbors(na, -1, {english}) if na is not None else {}
+            for f, weight in list(for_english.items()) + list(for_native.items()):
+                if not (f in for_english and f in for_native):
+                    weights.setdefault(f, weight)
+        row = " ".join(f"{f}:{w}" for f, w in sorted(weights.items()))
+        print(f"{english} {native} {prior} {row}".rstrip())
+
+
 def main():
     mode, lang, ambiguous = sys.argv[1:4]
+    if mode == "vectors":
+        vectors(lang, ambiguous, sys.argv[4], sys.argv[5])
+        return
     column = 1 if lang == "ko" else 2
     native_of = {}
     for line in open(ambiguous, encoding="utf-8"):

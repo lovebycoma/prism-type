@@ -256,4 +256,4 @@ make test
 
 ## 라이선스
 
-코드는 MIT, 단어 목록은 CC BY-SA 4.0, 문맥 표와 한국어 웹 단어 목록은 CC BY입니다. 자세한 내용은 [data/LICENSE](data/LICENSE)에 있습니다.
+코드는 MIT, 단어 목록은 CC BY-SA 4.0, 문맥 표는 CC BY-SA 3.0, 한국어 웹 단어 목록은 CC BY입니다. 자세한 내용은 [data/LICENSE](data/LICENSE)에 있습니다.

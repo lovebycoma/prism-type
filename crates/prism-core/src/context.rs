@@ -26,15 +26,26 @@ pub struct Table {
     entries: HashMap<&'static str, Entry>,
 }
 
+static TABLES: [OnceLock<Table>; 2] = [const { OnceLock::new() }; 2];
+
 /// The table for English against `lang`, loaded on first use.
 pub fn table(lang: Lang) -> Option<&'static Table> {
-    static TABLES: [OnceLock<Table>; 2] = [const { OnceLock::new() }; 2];
     let (slot, data) = match lang {
         Lang::Hangul => (0, KO),
         Lang::Kana => (1, JA),
         Lang::Latin => return None,
     };
     Some(TABLES[slot].get_or_init(|| Table::parse(data)))
+}
+
+/// Uses `data` as the table for `lang`, when called before its first use,
+/// so the eval can compare tables without a rebuild.
+#[doc(hidden)]
+pub fn set_table(lang: Lang, data: &'static str) {
+    let slot = usize::from(lang == Lang::Kana);
+    if lang != Lang::Latin {
+        TABLES[slot].get_or_init(|| Table::parse(data));
+    }
 }
 
 impl Table {
