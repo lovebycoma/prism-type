@@ -134,6 +134,12 @@ const SENTENCES: &[&str] = &[
     "겨울 아침에 내린 눈 때문에",
     "아침에 눈을 떴다",
     "아니다. Leipzig로 가자. 이게 맞다",
+    "사실 저 또한 편하게 맘 먹자 해놓고도",
+    "모서리 흠 조금씩 있으나 상태 깨끗 합니다",
+    "관계자는 이렇게 밝혔다",
+    "이 뫼비우스 띠의 돌고 도는 흐름은",
+    "하체가 냉해 어혈이 정체된 경우로",
+    "the flavor of the month",
     "그 API를 호출하면 에러가 나요",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
@@ -866,8 +872,106 @@ fn context(path: &str, quiet: bool) {
     }
 }
 
+/// Types real sentences straight through: `--text FILE [N]` reads sentence
+/// lines (a Leipzig `*-sentences.txt` or plain lines), keeps up to N that are
+/// only English letters or only Hangul, and types each from every mode with
+/// each set of languages. Nothing may change text typed in its own mode, and
+/// text typed in another mode should come out as written.
+fn text(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let plain = |s: &str, own: fn(char) -> bool| {
+        s.split(' ').count() >= 4 && s.chars().all(|c| c == ' ' || own(c)) && !s.contains("  ")
+    };
+    let mut english = Vec::new();
+    let mut korean = Vec::new();
+    // Spread over the file: Leipzig files are sorted.
+    let lines: Vec<&str> = data.lines().collect();
+    let step = (lines.len() / (limit * 40).max(1)).max(1);
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s);
+        let s = s.trim().trim_end_matches('.');
+        if plain(s, |c| c.is_ascii_alphabetic()) && english.len() < limit {
+            english.push(s);
+        } else if plain(s, prism_core::hangul::is_syllable) && korean.len() < limit {
+            korean.push(s);
+        }
+    }
+    let sets = [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ja", Langs::of(&[Lang::Latin, Lang::Kana])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ];
+    for (name, sentences) in [("English", &english), ("Korean", &korean)] {
+        if sentences.is_empty() {
+            continue;
+        }
+        for (set, langs) in sets {
+            if name == "Korean" && !langs.has(Lang::Hangul) {
+                continue;
+            }
+            let settings = Settings {
+                layouts,
+                langs,
+                ..Settings::default()
+            };
+            for mode in Lang::ALL.into_iter().filter(|&m| langs.has(m)) {
+                let (mut words, mut right, mut whole) = (0u64, 0u64, 0u64);
+                let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+                for s in sentences.iter() {
+                    let got = type_sentence(&sentence_keys(s, &layouts), mode, &settings);
+                    let got: Vec<&str> = got.split_whitespace().collect();
+                    let want: Vec<&str> = s.split_whitespace().collect();
+                    words += want.len() as u64;
+                    whole += (got == want) as u64;
+                    if trace && got != want {
+                        println!("  [{mode:?} {set}] {s}\n    → {}", got.join(" "));
+                    }
+                    if got.len() != want.len() {
+                        *wrong
+                            .entry(format!("({} words for {})", got.len(), want.len()))
+                            .or_default() += 1;
+                        continue;
+                    }
+                    for (g, w) in got.iter().zip(&want) {
+                        if g == w {
+                            right += 1;
+                        } else {
+                            *wrong.entry(format!("{w} → {g}")).or_default() += 1;
+                        }
+                    }
+                }
+                println!(
+                    "{name} text typed in {mode:?} mode, {set}: {right} of {words} words right ({:.3}%), {whole} of {} sentences",
+                    100.0 * right as f64 / words.max(1) as f64,
+                    sentences.len()
+                );
+                if !quiet {
+                    let mut wrong: Vec<_> = wrong.into_iter().collect();
+                    wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+                    let list: Vec<String> = wrong
+                        .iter()
+                        .take(25)
+                        .map(|(w, n)| format!("{w} ×{n}"))
+                        .collect();
+                    println!("  {}", list.join(", "));
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--text") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
+        text(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--context") {
         context(&args[i + 1], args.iter().any(|a| a == "--quiet"));
         return;

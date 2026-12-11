@@ -25,6 +25,15 @@ fn main() {
     }
     let text = "dkssudgktpdy so github, gitlab dptj anjtdmf gO wnfRk? the build is green now \
 rm T-tmvkt akfrh www.naver.com wjqthrgktpdy arigatou gozaimasu dkssud qksrkqtmqslek ";
+    // Whatever the text loads late is loaded here, as the addon's warm-up does.
+    let once = Instant::now();
+    for mode in [Lang::Latin, Lang::Hangul] {
+        let mut s = Session::new();
+        for ch in text.chars() {
+            s.key(ch, mode, &settings, &learned);
+        }
+    }
+    println!("first pass over the text: {:?}", once.elapsed());
     let mut n = 0;
     let mut worst = std::time::Duration::ZERO;
     let start = Instant::now();

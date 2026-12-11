@@ -158,6 +158,11 @@ today; unchecked items are planned or open.
 - [x] One use of the switch key teaches the reading of keys that are a word in both modes (cmd over 층), and an undo takes it back
 - [x] Keys that are a word in two languages follow the text before the cursor, Korean and Japanese (sns/눈, node/ので): tables from Leipzig sentences, `eval --context`
 - [ ] The context tables know 163 Korean and 263 Japanese pairs from every Korean (8M) and Japanese (6M) web and news corpus Leipzig offers at 1M; technical terms (cmd, git) are still too rare in news text to learn. Needs text closer to chat and developer writing under a free license
+- [x] Korean words of web and news text (`ko-web.txt`, 150,000 words from Leipzig): Korean typed in its own mode in held-out sentences goes from 14 to 4 wrong words in 40,898, English text unchanged
+- [x] `eval --text FILE [N]` types real English and Korean sentences straight through in every mode and lists the wrong words
+- [x] English sentences: after an English word only a sure stem takes a particle, and letters that start a rare English word wait for the word's end (58 to 6 wrong words in 42,683, en+ko)
+- [ ] English text typed in Hangul or Kana mode: the first word of a sentence has no context (`A` → ㅁ, あ; `man` → まん)
+- [ ] Single Korean syllables that are English letters typed in Latin mode (윤/dbs, 현/gus, 모/ah) need context
 - [ ] Context: held-out English inside Korean text typed in Hangul mode is right 26% of the time (2% before), inside Japanese in Kana mode 20% (5% before); raise without losing own-mode words (99.6% / 99.6%)
 - [ ] Context for a stem with a Japanese particle (nodeで) and for capitals (the tables are lowercase only)
 - [ ] Replace the CC BY-SA word lists (wordfreq, FrequencyWords) with lists built from Leipzig corpora (CC BY), then retune the rank thresholds in detect.rs

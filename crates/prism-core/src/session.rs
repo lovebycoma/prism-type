@@ -691,6 +691,16 @@ const CONTEXT_COMMON: i32 = 20;
 /// A reading more common than this is not given up for one choice.
 const CHOICE_RANK: u32 = 5000;
 
+/// True while the letters typed in English mode start a rare English word
+/// (dismantlem, watersp): switching away mid-word would be a guess, and the
+/// word's end still converts what is no English.
+fn rare_english_ahead(keys: &str, settings: &Settings) -> bool {
+    let latin = settings.layouts.latin.text(keys);
+    latin.len() >= 4
+        && latin.bytes().all(|b| b.is_ascii_alphabetic())
+        && Lexicon::global().en_more_starts(&latin.to_lowercase())
+}
+
 /// How much text before the cursor `doc_words` reads.
 const DOC_CHARS: usize = 3000;
 
@@ -1386,6 +1396,9 @@ impl Session {
                             detector(settings).context_prefix(&candidate, lang, prev)
                         })
                 && !(target == Lang::Kana && ja_particle())
+                // In an English sentence romaji waits for the word's end.
+                && !(target == Lang::Kana && self.after_english(lang))
+                && !(lang == Lang::Latin && rare_english_ahead(&candidate, settings))
                 && !(target == Lang::Hangul && self.known_stem_alive(&candidate, settings))
                 && !(lang == Lang::Latin && self.context_alive(&candidate, target, settings))
             {
@@ -1438,6 +1451,8 @@ impl Session {
             && !(self.dirty || self.code || self.snippet)
             && !is_excluded(&candidate, settings, learned)
             && let Some(stem) = detector(settings).particle_prefix(&candidate)
+            && (!self.after_english(lang) || self.sure_stem(&candidate[..stem], settings))
+            && !rare_english_ahead(&candidate, settings)
         {
             return self.particle(ch, stem, settings);
         }
@@ -1741,6 +1756,33 @@ impl Session {
                 .filter(|j| !settings.never_convert.contains(&j.text))
                 .map(|j| (j.text, j.lang))
         };
+        // In an English sentence a word leaves English only when it must: an
+        // ending of another language needs a sure stem (Code를, not Sau야
+        // for Saudi), and romaji must be no English word or name (bonsai).
+        if self.after_english(lang)
+            && user.is_none()
+            && let Some((text, to)) = &judgement
+        {
+            let stem = text.chars().take_while(char::is_ascii_alphabetic).count();
+            let latin = settings.layouts.latin.text(&self.keys);
+            let stays = match to {
+                // Letters as jamo chat belong to Korean sentences.
+                Lang::Hangul if !text.chars().any(crate::hangul::is_syllable) => true,
+                Lang::Hangul => {
+                    stem > 0
+                        && stem < self.keys.len()
+                        && !self.sure_stem(&self.keys[..stem], settings)
+                }
+                Lang::Kana => {
+                    detector(settings).is_word(&self.keys, Lang::Latin)
+                        || latin.chars().any(|c| c.is_ascii_uppercase())
+                }
+                Lang::Latin => false,
+            };
+            if stays {
+                judgement = None;
+            }
+        }
         // An acronym keeps typing in Hangul (KTX 탔음), except in an
         // English sentence (open the CLI so).
         if let Some((text, to)) = &mut judgement
@@ -2022,6 +2064,12 @@ impl Session {
                 } else {
                     d.ja_particle_stem(&self.keys)?
                 };
+                if stem > 0
+                    && self.after_english(lang)
+                    && !self.sure_stem(&self.keys[..stem], settings)
+                {
+                    return None;
+                }
                 let tail = &self.keys[stem..];
                 (String::new(), latin.text(tail), latin.text(tail))
             }
@@ -2195,6 +2243,25 @@ impl Session {
         let d = detector(settings);
         (2..=keys.len())
             .any(|i| d.particle_starts(&keys[i..]) && self.known_stem(&keys[..i], settings))
+    }
+
+    /// True for a word typed in English mode after an English word: the
+    /// sentence is English, so names and rare words are too.
+    fn after_english(&self, lang: Lang) -> bool {
+        lang == Lang::Latin && self.prev_lang == Some(Lang::Latin)
+    }
+
+    /// Keys of a stem sure enough to take an ending of another language in
+    /// an English sentence: a listed word of four letters or more, or an
+    /// acronym.
+    fn sure_stem(&self, stem: &str, settings: &Settings) -> bool {
+        let latin = settings.layouts.latin.text(stem);
+        let acronym = latin.len() >= 2 && latin.chars().all(|c| c.is_ascii_uppercase());
+        acronym
+            || latin.len() >= 4
+                && Lexicon::global()
+                    .en_main_rank(&latin.to_lowercase())
+                    .is_some()
     }
 
     /// The language the text before the cursor points to for keys that are

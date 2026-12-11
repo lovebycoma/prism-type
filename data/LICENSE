@@ -22,8 +22,8 @@ from OpenSubtitles 2018 (http://opus.nlpl.eu/OpenSubtitles2018.php).
 Licensed under CC BY-SA 4.0 as above. Changes: kept only words made of Hangul
 syllables, the 100,000 most frequent of the full list.
 
-data/dict/context-ko.txt, data/dict/context-ja.txt
---------------------------------------------------
+data/dict/context-ko.txt, data/dict/context-ja.txt, data/dict/ko-web.txt
+----------------------------------------------------------------------
 Statistics derived from corpora of the Leipzig Corpora Collection
 (https://wortschatz.uni-leipzig.de; D. Goldhahn, T. Eckart, U. Quasthoff:
 Building Large Monolingual Dictionaries at the Leipzig Corpora Collection:
@@ -38,7 +38,10 @@ kor_newscrawl_2016_1M, jpn-jp_web_2020_1M, jpn_news_2011_1M,
 jpn_newscrawl_2015_1M, jpn_newscrawl_2016_1M, jpn_newscrawl_2018_1M,
 jpn_newscrawl_2019_1M. Changes: for pairs of an English
 word and a Korean or Japanese word typed with the same keys, counts of the
-words before each were turned into weights. See scripts/gen-context.py.
+words before each were turned into weights (scripts/gen-context.py); for
+ko-web, the words of the Korean corpora made of Hangul syllables were counted
+and those seen 20 times or more that ko.txt and ko-more.txt lack were kept
+(scripts/gen-ko-web.py).
 
 data/dict/en-extra.txt, data/dict/ko-extra.txt, data/dict/ja-extra.txt
 ----------------------------------------------------------------------

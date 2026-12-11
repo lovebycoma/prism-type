@@ -1764,10 +1764,9 @@ impl Settings {
             let mut forget_all = false;
             // Known words act like dictionary words; the others are still
             // being counted.
-            let (known, learning): (Vec<_>, Vec<_>) =
-                words
-                    .iter()
-                    .partition(|(w, _, n)| *n >= after || typed.is_chosen(w));
+            let (known, learning): (Vec<_>, Vec<_>) = words
+                .iter()
+                .partition(|(w, _, n)| *n >= after || typed.is_chosen(w));
             for (title, list, salt) in [
                 (
                     tf("Known words ({})", &known.len().to_string()),

@@ -105,6 +105,8 @@ const KO_MARGIN: f32 = 0.4;
 const KO_PREFIX_FLOOR: f32 = -3.2;
 const EN_COMMON_RANK: u32 = 2_000;
 const KO_RARE_RANK: u32 = 30_000;
+/// English this common beats a Korean word web text rarely uses (flavor over 림팩).
+const EN_OVER_SCARCE_RANK: u32 = 10_000;
 const EN_PREFIX_IMPLAUSIBLE: f32 = -2.2;
 const EN_RARE_RANK: u32 = 20_000;
 const EN_RAREST_RANK: u32 = 25_000;
@@ -437,8 +439,12 @@ impl<'a> Detector<'a> {
 
     /// True when some Korean word, learned ones included, starts with these keys.
     fn ko_keys_alive(&self, keys: &str) -> bool {
+        self.lex.ko_keys_alive(self.layouts.korean, keys) || self.ko_keys_alive_common(keys)
+    }
+
+    fn ko_keys_alive_common(&self, keys: &str) -> bool {
         let korean = self.layouts.korean;
-        self.lex.ko_keys_alive(korean, keys)
+        self.lex.ko_keys_alive_common(korean, keys)
             || self.user.is_some_and(|u| {
                 let typed = korean.decompose(&korean.compose(keys).text);
                 u.iter()
@@ -1130,12 +1136,10 @@ impl<'a> Detector<'a> {
                 {
                     return None;
                 }
-                if let Some(ko_rank) = ko_clean(&r.ko).then(|| self.ko_rank(&r.ko.text)).flatten() {
-                    // A very common English word beats a rare Korean one (for, not 랙).
-                    let common_english = self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK);
-                    if !(common_english && ko_rank > KO_RARE_RANK) {
-                        return None;
-                    }
+                if let Some(ko_rank) = ko_clean(&r.ko).then(|| self.ko_rank(&r.ko.text)).flatten()
+                    && !self.english_over(&r, ko_rank)
+                {
+                    return None;
                 }
                 let rare_english = self.en_rank(&r).is_some_and(|rank| rank > EN_RARE_RANK);
                 // One real syllable (덤, not in the list alone) only gives way
@@ -1536,10 +1540,16 @@ impl<'a> Detector<'a> {
     }
 
     fn latin_to_hangul(&self, keys: &str) -> Option<Judgement> {
-        if self.has_english_case(keys) {
-            return self.split_particle(keys);
-        }
         let r = self.readings(keys);
+        if self.has_english_case(keys) {
+            // A whole English word with a capital (Mark, York) is no stem
+            // with a Korean ending.
+            return self
+                .en_rank(&r)
+                .is_none()
+                .then(|| self.split_particle(keys))
+                .flatten();
+        }
         let ko = &r.ko;
         let to_hangul = || {
             Some(Judgement {
@@ -1625,6 +1635,16 @@ impl<'a> Detector<'a> {
             && self.ko_rank(&rest).is_some()
     }
 
+    /// A very common English word beats a rare Korean one typed with the
+    /// same keys (for, not 랙), and a common one beats a word that web text
+    /// uses only now and then (flavor, not 림팩).
+    fn english_over(&self, r: &Readings, ko_rank: u32) -> bool {
+        self.en_rank(r).is_some_and(|e| {
+            e < EN_COMMON_RANK && ko_rank > KO_RARE_RANK
+                || e < EN_OVER_SCARCE_RANK && self.lex.ko_scarce(ko_rank)
+        })
+    }
+
     fn hangul_to_latin(&self, keys: &str) -> Option<Judgement> {
         let r = self.readings(keys);
         let ko = &r.ko;
@@ -1635,7 +1655,7 @@ impl<'a> Detector<'a> {
             return None;
         }
         if let Some(ko_rank) = ko_clean(ko).then(|| self.ko_rank(&ko.text)).flatten()
-            && !(self.en_rank(&r).is_some_and(|e| e < EN_COMMON_RANK) && ko_rank > KO_RARE_RANK)
+            && !self.english_over(&r, ko_rank)
         {
             return None;
         }
@@ -1649,6 +1669,13 @@ impl<'a> Detector<'a> {
         let ko_plausible =
             ko_clean(ko) && self.lex.ko_known_syllables(&ko.text) && ko_score >= KO_IMPLAUSIBLE;
         if let Some(en_rank) = self.en_rank(&r) {
+            if en_rank < EN_OVER_SCARCE_RANK
+                && self
+                    .ko_rank(&ko.text)
+                    .is_some_and(|k| self.lex.ko_scarce(k))
+            {
+                return to_latin();
+            }
             // Shift for a Korean double consonant (ㄸ in 뜸) beats a rare
             // English word that happens to share the keys (Ema).
             if en_rank > EN_RARE_RANK && ko_clean(ko) && self.korean_shift(keys) {
@@ -2213,7 +2240,16 @@ impl<'a> Detector<'a> {
         }
         let english = self.en_rank(&r).is_some_and(|rank| rank < EN_SURE_RANK)
             || (self.en_prefix(&r.lower) && self.en_score(&r, false) > EN_SURE_PREFIX);
-        english && !self.ko_keys_alive(keys)
+        // A common English word doesn't wait for scarce Korean words.
+        let common = self
+            .en_rank(&r)
+            .is_some_and(|rank| rank < EN_OVER_SCARCE_RANK);
+        english
+            && if common {
+                !self.ko_keys_alive_common(keys)
+            } else {
+                !self.ko_keys_alive(keys)
+            }
     }
 
     /// True when the keys start plausible romaji. With `english_wins`, any

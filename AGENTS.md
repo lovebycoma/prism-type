@@ -195,7 +195,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   and the letter model, and `Lexicon::en_main_rank` leaves it out.
 - `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
   eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
-  adds wordfreq's Korean words that it lacks, ranked last. Each language
+  adds wordfreq's Korean words that it lacks, ranked last. `ko-web.txt`
+  (`scripts/gen-ko-web.py`, Leipzig web and news text) adds the words both
+  lack (밝혔다, 맘), ranked after them by count; those seen under 100 times
+  are scarce (`Lexicon::ko_scarce`): English within rank 10000 beats them
+  at a word's end and doesn't wait for them mid-word (`english_over`,
+  `ko_keys_alive_common`: flavor over 림팩, torn over 새구장). Each language
   then loads the hand-kept `-extra.txt` (ranked at 5000). Rank thresholds in
   `detect.rs` were tuned on these lists; recheck them when a list changes.
 - The Korean list holds whole words (밥을), so a known word followed by a
@@ -490,6 +495,17 @@ Judge changes by its en+ko+ja rows, with all three languages on; the English
 list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
 "changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
+`eval --text FILE [N]` types real sentences (a Leipzig sentence file: its
+all-English and all-Hangul lines) straight through in every mode and lists
+the wrong words (`EVAL_TRACE=1` prints the sentences). Use English news and
+the held-out Korean sentences of `gen-ko-web.py heldout`; text typed in its
+own mode is the number to protect (English 99.98%, Korean 99.99%).
+In an English sentence (Latin mode after an English word,
+`Session::after_english`) only a sure stem (`sure_stem`: an acronym or a
+listed word of four letters or more) takes a Korean or Japanese particle,
+letters that start a rare English word (`rare_english_ahead`, en-more) wait
+for the word's end, and a capitalized English word never splits (Mark, not
+Ma가).
 
 ## Conventions
 

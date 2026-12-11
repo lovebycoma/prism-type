@@ -12,6 +12,11 @@ static EN_DATA: &str = include_str!("../../../data/dict/en.txt");
 static EN_MORE: &str = include_str!("../../../data/dict/en-more.txt");
 // Korean words from wordfreq that ko.txt lacks (`scripts/gen-wordfreq.py`).
 static KO_MORE: &str = include_str!("../../../data/dict/ko-more.txt");
+// Korean words of web and news text that the lists above lack, with their
+// counts (`scripts/gen-ko-web.py`).
+static KO_WEB: &str = include_str!("../../../data/dict/ko-web.txt");
+/// Web words seen fewer times than this are scarce: common English wins.
+const KO_SCARCE_COUNT: u32 = 100;
 // Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
 static EN_EXTRA: &str = include_str!("../../../data/dict/en-extra.txt");
 static KO_EXTRA: &str = include_str!("../../../data/dict/ko-extra.txt");
@@ -99,7 +104,8 @@ pub struct Lexicon {
     ko: OnceLock<Korean>,
     ja: OnceLock<Japanese>,
     /// Korean words as the keys that type them, one index per layout.
-    ko_keys: [OnceLock<KeyIndex>; KoreanLayout::ALL.len()],
+    /// Scarce web words have an index of their own.
+    ko_keys: [OnceLock<(KeyIndex, KeyIndex)>; KoreanLayout::ALL.len()],
     /// Use only this many Korean words, to test with words the lists lack.
     ko_limit: Option<usize>,
 }
@@ -157,6 +163,8 @@ struct Korean {
     ranks: HashMap<&'static str, u32>,
     words: Vec<&'static str>,
     model: CharModel,
+    /// Ranks from here on belong to scarce web words.
+    scarce: u32,
 }
 
 struct Japanese {
@@ -208,8 +216,8 @@ impl English {
 
 impl Korean {
     fn build(limit: Option<usize>) -> Self {
-        let mut ranks = HashMap::with_capacity(100_000);
-        let mut words = Vec::with_capacity(100_000);
+        let mut ranks = HashMap::with_capacity(240_000);
+        let mut words = Vec::with_capacity(240_000);
         let mut model = CharModel::new(0.1, 11172.0, 0.6);
         for (rank, (word, count)) in parse(KO_DATA).take(limit.unwrap_or(usize::MAX)).enumerate() {
             ranks.insert(word, rank as u32 + 1);
@@ -220,10 +228,25 @@ impl Korean {
         if limit.is_none() {
             add_more(&mut ranks, &mut words, KO_MORE, ko_extra_words(), |_, _| {});
         }
+        let mut scarce = u32::MAX;
+        if limit.is_none() {
+            let mut rank = words.len() as u32;
+            for (word, count) in parse(KO_WEB) {
+                if !ranks.contains_key(word) {
+                    rank += 1;
+                    if count < KO_SCARCE_COUNT {
+                        scarce = scarce.min(rank);
+                    }
+                    ranks.insert(word, rank);
+                    words.push(word);
+                }
+            }
+        }
         Korean {
             ranks,
             words,
             model,
+            scarce,
         }
     }
 }
@@ -380,6 +403,7 @@ impl Lexicon {
     pub fn warm(&self, english: bool, korean: &[KoreanLayout], japanese: bool) {
         if english {
             self.en();
+            self.en_more_starts("");
         }
         for &layout in korean {
             self.ko_keys_alive(layout, "");
@@ -411,9 +435,28 @@ impl Lexicon {
         en.ranks.get(word).copied().filter(|&r| r <= en.main)
     }
 
+    /// True when a rare English word (en-more.txt) starts with `prefix`.
+    /// Only a reason to wait for a word's end, never one to convert.
+    pub fn en_more_starts(&self, prefix: &str) -> bool {
+        static SORTED: OnceLock<Vec<&'static str>> = OnceLock::new();
+        let sorted = SORTED.get_or_init(|| {
+            let mut words: Vec<&str> = EN_MORE.lines().collect();
+            words.sort_unstable();
+            words
+        });
+        let i = sorted.partition_point(|w| *w < prefix);
+        sorted.get(i).is_some_and(|w| w.starts_with(prefix))
+    }
+
     /// Frequency rank of a Korean word (1 is most common).
     pub fn ko_rank(&self, word: &str) -> Option<u32> {
         self.ko().ranks.get(word).copied()
+    }
+
+    /// True for the rank of a Korean word that web text uses only now and
+    /// then (림팩): a common English word typed with the same keys wins.
+    pub fn ko_scarce(&self, rank: u32) -> bool {
+        rank >= self.ko().scarce
     }
 
     /// Frequency rank of a Japanese reading in hiragana (1 is most common).
@@ -473,14 +516,34 @@ impl Lexicon {
     /// may still become Korean. A final consonant may still move to the next
     /// syllable: `the` (솓) can become 소다.
     pub fn ko_keys_alive(&self, layout: KoreanLayout, keys: &str) -> bool {
+        self.ko_keys_alive_in(layout, keys, true)
+    }
+
+    /// The same without the words web text uses only now and then: a common
+    /// English word doesn't wait for those (torn, not 새구장).
+    pub fn ko_keys_alive_common(&self, layout: KoreanLayout, keys: &str) -> bool {
+        self.ko_keys_alive_in(layout, keys, false)
+    }
+
+    fn ko_keys_alive_in(&self, layout: KoreanLayout, keys: &str, scarce: bool) -> bool {
         let slot = KoreanLayout::ALL
             .iter()
             .position(|&l| l == layout)
             .unwrap_or(0);
-        let index = self.ko_keys[slot]
-            .get_or_init(|| KeyIndex::build(self.ko().words.iter().copied(), layout));
+        let (common, rest) = self.ko_keys[slot].get_or_init(|| {
+            let ko = self.ko();
+            let part = |scarce: bool| {
+                let words = ko.words.iter().copied();
+                KeyIndex::build(
+                    words.filter(|w| (ko.ranks[w] >= ko.scarce) == scarce),
+                    layout,
+                )
+            };
+            (part(false), part(true))
+        });
         // Normalize alternative keys and a late Shift release.
-        index.has_prefix(&layout.decompose(&layout.compose(keys).text))
+        let typed = layout.decompose(&layout.compose(keys).text);
+        common.has_prefix(&typed) || scarce && rest.has_prefix(&typed)
     }
 
     pub fn ko_known_syllables(&self, text: &str) -> bool {

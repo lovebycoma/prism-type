@@ -43,6 +43,14 @@ LC_ALL=C.UTF-8 awk '$1 ~ /^[가-힣]+$/ {print $1" "$2}' ko_full.txt | head -100
 python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dict/ko.txt > dict/ko-more.txt
 ```
 
+`dict/ko-web.txt` adds the Korean words of web and news text that both lack (밝혔다, 맘, 뫼비우스), with their counts in eight Leipzig corpora (the Korean ones listed below). Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
+
+```sh
+python3 ../scripts/gen-ko-web.py list dict/ko.txt dict/ko-more.txt kor*/*-sentences.txt > dict/ko-web.txt
+python3 ../scripts/gen-ko-web.py heldout kor*/*-sentences.txt > ko-heldout.txt
+cargo run --release -p prism-core --example eval -- --text ko-heldout.txt 3000
+```
+
 `dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
 hand for brand names, technical terms, and slang (밈) the other lists lack
 (or, for English, that `en-more.txt` has but should rank as common words);
