@@ -437,6 +437,9 @@ pub struct Session {
     /// The language most recent words before the cursor are in (lines above
     /// included), for words the previous word can't decide (CLI 모드).
     doc_lang: Option<Lang>,
+    /// Words in the text before the cursor, in small letters: a word the
+    /// text already uses decides a later one that reads well both ways.
+    doc_words: HashSet<String>,
     /// The previous word was an acronym, which says nothing about language.
     after_acronym: bool,
     /// The next word starts inside a word already on screen (typing into
@@ -625,6 +628,22 @@ fn text_lang(word: &str) -> Option<Lang> {
     }
 }
 
+/// How much text before the cursor `doc_words` reads.
+const DOC_CHARS: usize = 3000;
+
+fn doc_words(before: &str) -> HashSet<String> {
+    let start = before
+        .char_indices()
+        .rev()
+        .nth(DOC_CHARS - 1)
+        .map_or(0, |(i, _)| i);
+    before[start..]
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().nth(1).is_some())
+        .map(str::to_lowercase)
+        .collect()
+}
+
 /// True when a space typed in a romaji engine with nothing to convert should
 /// be a plain space rather than the engine's ideographic one (　), because
 /// the sentence being written is mostly Korean or English (彼女 라고).
@@ -808,6 +827,7 @@ impl Session {
     pub fn seed_context(&mut self, before: &str, after: &str) {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
+            self.doc_words = doc_words(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
             self.following = after
                 .lines()
@@ -1097,6 +1117,7 @@ impl Session {
             self.last = None;
             self.late = None;
             // A digit in a snippet name (;rd4) is part of the name.
+            self.leave_snippet(physical, settings);
             if self.snippet {
                 self.keys.push(physical);
                 if lang == Lang::Hangul {
@@ -1199,6 +1220,7 @@ impl Session {
             Lang::Hangul => !settings.layouts.korean.is_jamo_key(ch),
             Lang::Kana => false,
         };
+        self.leave_snippet(ch, settings);
         if self.keys.is_empty() {
             self.late = self.last.take().filter(|l| !l.midword);
         }
@@ -1293,6 +1315,7 @@ impl Session {
                             detector(settings).context_prefix(&candidate, lang, prev)
                         })
                 && !(target == Lang::Kana && ja_particle())
+                && !(target == Lang::Hangul && self.known_stem_alive(&candidate, settings))
             {
                 return self.midword(Some(ch), lang, target, settings);
             }
@@ -1623,6 +1646,11 @@ impl Session {
         {
             user = Some(target);
             (target != lang).then(|| (self.text_in(target, settings), target))
+        } else if let Some(text) = self.user_stem(lang, settings) {
+            Some((text, Lang::Hangul))
+        } else if self.doc_word(lang, settings) {
+            user = Some(Lang::Latin);
+            (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
         } else if is_excluded(&self.keys, settings, learned) {
             None
         } else {
@@ -1999,6 +2027,33 @@ impl Session {
 
     /// The expansion of the snippet name typed so far, with its variables
     /// filled. Names match as typed in Latin or Hangul mode.
+    /// Ends snippet mode when no snippet name starts with the keys so far
+    /// and `key`: the word is an ordinary one after punctuation (!rand32),
+    /// judged like any other.
+    fn leave_snippet(&mut self, key: char, settings: &Settings) {
+        if !self.snippet {
+            return;
+        }
+        let l = settings.layouts;
+        let mut keys = self.keys.clone();
+        keys.push(key);
+        let latin = l.latin.text(&keys);
+        let alive = settings
+            .snippets
+            .keys()
+            .any(|name| name.starts_with(&latin) || l.korean.decompose(name).starts_with(&keys));
+        if alive {
+            return;
+        }
+        self.snippet = false;
+        if settings
+            .snippet_prefix
+            .is_some_and(|p| self.screen.starts_with(p))
+        {
+            self.screen.remove(0);
+        }
+    }
+
     fn snippet_text(&self, settings: &Settings) -> Option<String> {
         let l = settings.layouts;
         let template = settings
@@ -2006,6 +2061,71 @@ impl Session {
             .get(&l.latin.text(&self.keys))
             .or_else(|| settings.snippets.get(&l.korean.compose(&self.keys).text))?;
         Some(snippet::render(template, &(settings.clock)()))
+    }
+
+    /// A word the user registered as English, or an English word the text
+    /// before the cursor uses while it has no word with the Hangul the same
+    /// keys type, followed by a Korean particle (cmd에, even though
+    /// 층에 is Korean): the letters and the particle.
+    fn user_stem(&self, lang: Lang, settings: &Settings) -> Option<String> {
+        if (settings.words.is_empty() && self.doc_words.is_empty())
+            || lang == Lang::Kana
+            || !self.keys.is_ascii()
+            || !(lang == Lang::Hangul || settings.pairs.allows(lang, Lang::Hangul))
+        {
+            return None;
+        }
+        let d = detector(settings);
+        (2..=self.keys.len().saturating_sub(2)).rev().find_map(|i| {
+            let particle = d.particle_text(&self.keys[i..])?;
+            self.known_stem(&self.keys[..i], settings)
+                .then(|| format!("{}{particle}", settings.layouts.latin.text(&self.keys[..i])))
+        })
+    }
+
+    /// Keys of an English word the user registered, or one the text before
+    /// the cursor uses while no word there has their Hangul.
+    fn known_stem(&self, stem: &str, settings: &Settings) -> bool {
+        let latin = settings.layouts.latin.text(stem);
+        let small = latin.to_lowercase();
+        if settings.words.get(&latin) == Some(&Lang::Latin)
+            || settings.words.get(&small) == Some(&Lang::Latin)
+        {
+            return true;
+        }
+        let hangul = settings.layouts.korean.compose(stem).text;
+        stem.len() >= 3
+            && self.doc_words.contains(&small)
+            && detector(settings).is_word(stem, Lang::Latin)
+            && !self.doc_words.iter().any(|w| w.contains(&hangul))
+    }
+
+    /// Such a word, alone or followed by the start of a particle (cmdd on
+    /// the way to cmd에), waits for the word's end instead of switching to
+    /// Hangul.
+    fn known_stem_alive(&self, keys: &str, settings: &Settings) -> bool {
+        if (settings.words.is_empty() && self.doc_words.is_empty()) || !keys.is_ascii() {
+            return false;
+        }
+        let d = detector(settings);
+        (2..=keys.len())
+            .any(|i| d.particle_starts(&keys[i..]) && self.known_stem(&keys[..i], settings))
+    }
+
+    /// An English word the text before the cursor already uses, while it has
+    /// no word with the Hangul the same keys type (cmd again, not 층).
+    /// Only against the Korean reading: romaji is not its business.
+    fn doc_word(&self, lang: Lang, settings: &Settings) -> bool {
+        !self.doc_words.is_empty()
+            && self.keys.is_ascii()
+            && self.known_stem(&self.keys, settings)
+            && match lang {
+                Lang::Hangul => settings.pairs.allows(lang, Lang::Latin),
+                Lang::Latin => detector(settings)
+                    .judge_word(&self.keys, lang)
+                    .is_none_or(|j| j.lang == Lang::Hangul),
+                Lang::Kana => false,
+            }
     }
 
     /// The language a learned word asks for, unless the previous word clearly
@@ -2437,6 +2557,11 @@ impl Session {
             strict: false,
             prefix,
         })
+    }
+
+    /// Whether words left as typed still wait for a later word to decide them.
+    pub fn holding(&self) -> bool {
+        self.held.is_some() || self.token_held.is_some()
     }
 
     /// `before → after` for a conversion the language key can still undo,
@@ -2931,6 +3056,109 @@ mod tests {
             .insert("sig".into(), "Best regards".into());
         f.type_latin(";sig ");
         assert_eq!(f.text, "Best regards ");
+    }
+
+    #[test]
+    fn a_registered_english_word_takes_a_particle() {
+        let learned = Learned::default();
+        let mut settings = Settings::default();
+        settings.words.insert("cmd".into(), Lang::Latin);
+        for (keys, text) in [
+            ("cmddp ", "cmd에"),
+            ("cmddptj ", "cmd에서"),
+            ("cmddmf ", "cmd을"),
+        ] {
+            for lang in [Lang::Hangul, Lang::Latin] {
+                let mut s = Session::new();
+                s.seed_context("창을 열고 ", "");
+                let mut action = Action::none();
+                for ch in keys.chars() {
+                    action = s.key(ch, lang, &settings, &learned);
+                }
+                assert_eq!((action.text.as_str(), action.lang), (text, Lang::Hangul));
+            }
+        }
+        // Without the word, 층에 is Korean.
+        let mut s = Session::new();
+        let plain = Settings::default();
+        for ch in "cmddp ".chars() {
+            assert_eq!(
+                s.key(ch, Lang::Hangul, &plain, &learned).kind,
+                ActionKind::None
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_the_text_uses_decides_a_stem_with_a_particle() {
+        let learned = Learned::default();
+        let settings = Settings::default();
+        let typed = |before: &str, lang| {
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            let mut action = Action::none();
+            for ch in "cmddp ".chars() {
+                let next = s.key(ch, lang, &settings, &learned);
+                if next.kind != ActionKind::None || ch != ' ' {
+                    action = next;
+                }
+            }
+            action
+        };
+        for lang in [Lang::Hangul, Lang::Latin] {
+            let action = typed("터미널에서 cmd 창을 열고 ", lang);
+            assert_eq!((action.text.as_str(), action.lang), ("cmd에", Lang::Hangul));
+        }
+        // The word alone follows the text too.
+        let mut s = Session::new();
+        s.seed_context("cmd 창을 열고 ", "");
+        let mut action = Action::none();
+        for ch in "cmd ".chars() {
+            action = s.key(ch, Lang::Hangul, &settings, &learned);
+        }
+        assert_eq!((action.text.as_str(), action.lang), ("cmd", Lang::Latin));
+        let mut s = Session::new();
+        s.seed_context("cmd 창을 열고 ", "");
+        for ch in "cmd ".chars() {
+            assert_eq!(
+                s.key(ch, Lang::Latin, &settings, &learned).kind,
+                ActionKind::None
+            );
+        }
+        // The Korean word is in the text too, or the English one is not.
+        for before in ["cmd 창은 3층 사무실 ", "엘리베이터를 타고 "] {
+            assert_eq!(typed(before, Lang::Hangul).kind, ActionKind::None);
+            // Latin mode switches to Hangul mid-word and types the keys again.
+            let action = typed(before, Lang::Latin);
+            assert_eq!(
+                (action.kind, action.lang),
+                (ActionKind::Replay, Lang::Hangul)
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_after_the_prefix_that_is_no_snippet_converts() {
+        let learned = Learned::default();
+        let mut settings = Settings {
+            snippet_prefix: Some('!'),
+            ..Settings::default()
+        };
+        settings.snippets.insert("rd4".into(), "four".into());
+        let mut s = Session::new();
+        // r may start rd4; ra can't, so the word is judged again.
+        for ch in "!ra".chars() {
+            assert_eq!(
+                s.key(ch, Lang::Hangul, &settings, &learned).kind,
+                ActionKind::None
+            );
+        }
+        s.committed("ㄱ");
+        let a = s.key('n', Lang::Hangul, &settings, &learned);
+        assert_eq!(
+            (a.lang, a.text.as_str(), a.expect.as_str()),
+            (Lang::Latin, "ran", "ㄱ")
+        );
     }
 
     #[test]

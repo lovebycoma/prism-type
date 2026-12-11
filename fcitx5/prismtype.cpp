@@ -1337,6 +1337,10 @@ void PrismType::learnPair(InputContext *ic, State *state) {
     }
     state->learnPending = false;
     state->lastLearned = *before;
+    // A held word may still flip (agent dp → agent 에).
+    if (prism_session_holding(state->session)) {
+        return;
+    }
     prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before->c_str());
 }
 

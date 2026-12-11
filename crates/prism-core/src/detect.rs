@@ -1406,6 +1406,23 @@ impl<'a> Detector<'a> {
     }
 
     /// English or Korean typed while a romaji input method was active.
+    /// True when the romaji starts with a dictionary word that holds all
+    /// its rare spellings, and plain romaji follows (めでぃあは,
+    /// せきゅりてぃを): a loanword with a particle or more after it.
+    fn loanword_start(&self, keys: &str, reading: &romaji::Reading) -> bool {
+        if reading.rare == 0 || reading.complete().is_none() || !keys.is_ascii() {
+            return false;
+        }
+        (3..keys.len()).rev().any(|i| {
+            let head = self.kana(&keys[..i]);
+            head.rare == reading.rare
+                && head.pending.is_empty()
+                && head.invalid == 0
+                && head.kana.chars().count() >= 3
+                && self.lex.ja_rank(&head.kana).is_some()
+        })
+    }
+
     fn kana_to_other(&self, keys: &str) -> Option<Judgement> {
         let has = |l| self.can(Lang::Kana, l);
         let r = self.readings(keys);
@@ -1445,7 +1462,7 @@ impl<'a> Detector<'a> {
             .and_then(|k| self.lex.ja_rank(&k));
         // Loanwords use rare spellings (ぱーてぃー, じぇっと) but are still
         // words, unless the letters are common English (the, not てぇ).
-        let loanword = ja_rank.is_some()
+        let loanword = (ja_rank.is_some() || self.loanword_start(keys, &reading))
             && en_rank.is_none_or(|rank| rank >= KA_ENGLISH_RANK)
             && !odd_spelling(&r.lower);
         if reading.is_clean() || loanword {
@@ -1798,6 +1815,20 @@ impl<'a> Detector<'a> {
                 && r.latin.len() <= 3
                 && self.lex.en_main_rank(&r.lower).is_some()
                 && !self.jamo_chat(stem)
+    }
+
+    /// True when some particle's keys start with these.
+    pub fn particle_starts(&self, keys: &str) -> bool {
+        particle_keys(self.layouts.korean)
+            .iter()
+            .any(|(_, k)| k.starts_with(keys))
+    }
+
+    /// The particle these keys type (에, 에서는), if they type one.
+    pub fn particle_text(&self, keys: &str) -> Option<String> {
+        let particle = self.layouts.korean.compose(keys);
+        (ko_clean(&particle) && PARTICLES.contains(&particle.text.as_str()))
+            .then_some(particle.text)
     }
 
     /// True when the particle's form shows the stem is letters, not the

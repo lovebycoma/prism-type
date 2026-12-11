@@ -724,6 +724,15 @@ pub unsafe extern "C" fn prism_session_hint(
     hint.unwrap_or(std::ptr::null())
 }
 
+/// Whether the last words may still change with the next word, so they are
+/// too early to learn from.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_holding(session: *const PrismSession) -> bool {
+    // SAFETY: a valid pointer from the addon.
+    let s = unsafe { &*session };
+    guard(false, || s.session.holding())
+}
+
 /// The undo note again while the next word is typed and the conversion
 /// before it can still be undone. NULL otherwise.
 #[unsafe(no_mangle)]

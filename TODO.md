@@ -154,8 +154,16 @@ today; unchecked items are planned or open.
 - [x] Layouts with jamo on digit keys (세벌식): words with such keys typed in Latin mode convert again
 - [x] The particle's form decides ambiguous short stems (cmd를, dns를 vs 층을, 운이)
 - [x] Rare Korean words with a fitting particle typed in Hangul mode no longer turn English (행을 → god을, 드를 → em를)
-- [ ] Ambiguous short stems with a neutral particle stay Korean (cmd에 → 층에, db에 → 유에); needs context (words of the document, tech terms nearby)
-- [ ] Add generated grammatical Korean (listed word + fitting particle) to `eval --dict` as an own-mode check
+- [x] A word the text before the cursor already uses decides an ambiguous one (cmd, cmd에 after `cmd 창을`; 층에 when 층 is there)
+- [ ] The first ambiguous word of a document has nothing to follow (cmd → 층, cmd에 → 층에, db에 → 유에): count the user's own words (pairs.tsv) per reading, and learn from one undo
+- [ ] Two-letter stems (db에) are left out of the document rule; check on the history before allowing them
+- [x] Word pairs are not learned while words are held (agent dp was learned before it flipped to agent 에)
+- [x] `eval --dict` types generated Korean and Japanese (listed word + particle) in their own mode; `eval --history` replays a typing history
+- [x] Loanwords with a particle in Kana mode stay Japanese (めでぃあは)
+- [x] A word after the snippet prefix that is no snippet converts (`!rand32`)
+- [x] A registered English word takes a particle (cmd에)
+- [ ] A particle or short word typed alone in Latin mode after English stays letters (agent dp for agent 에, re alc for re 및): the most common miss in a real typing history
+- [ ] One model for a guest stem with a host language's affix (Korean particles and Japanese particles after English are separate code today)
 - [ ] In Latin mode `dnsfmf` becomes 운를: the mid-word switch to Hangul comes before the particle rule
 - [ ] Lowercase stems don't take 다 (dev다)
 - [ ] Flags after English in Hangul mode stay jamo (`rm -rf` → `-ㄱㄹ`)

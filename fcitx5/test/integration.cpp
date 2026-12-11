@@ -793,6 +793,18 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";rd4 ");
     expect("a snippet name with a digit expands in Hangul mode", f.text, "four ");
+
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n";
+    }
+    f.reset("hangul");
+    f.type(";rand32 fkrh ");
+    expect("a word after the prefix that is no snippet converts", f.text, ";rand32 라고 ");
+    f.reset("hangul");
+    f.type(";sig ");
+    expect("a snippet still expands with conversion on", f.text, "Best regards ");
 }
 
 std::string candidates(InputContext *ic) {

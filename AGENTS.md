@@ -305,6 +305,20 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Hangul mode any listed word with a particle that fits it stays, however
   rare (`ko_word_with_particle`: 행을, not god을). With a neutral particle
   (에, 도) such a word stays Korean (층에); only context could tell.
+- A word the user registered as English takes a particle even when the
+  keys type a Korean word (`Session::user_stem`: cmd에 with `cmd = "en"`).
+- The text before the cursor decides words that read well both ways
+  (`Session::doc_words`, the last 3000 characters, read at each word's
+  start): an English word of three letters or more that the text uses,
+  while no word there has the Hangul its keys type, stays English, alone or
+  with a particle (`known_stem`: cmd, cmd에 after `cmd 창을`; 층에 once 층
+  is there too). Mid-word such a word waits instead of switching to Hangul.
+  This is the general answer to neutral cases: follow the document, never a
+  per-word rule.
+- In Kana mode a loanword with rare spellings stays Japanese with more
+  romaji after it (`loanword_start`: めでぃあは, せきゅりてぃを).
+- Snippet mode ends when no snippet name starts with the keys so far
+  (`Session::leave_snippet`), so `!rand32` converts like `rand32`.
 - Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
   are held: common English after them shows they were letters, and with no
   Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
@@ -355,7 +369,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Space key, deduplicated by the reported text, and kept in `pairs.tsv`
   (saved every 100 changes or 3 minutes, and on exit). Words are space-separated,
   so Korean pairs are eojeol. A word in no dictionary needs two uses before
-  it is suggested.
+  it is suggested. Nothing is learned while the session holds
+  words (`prism_session_holding`): they may still flip (agent dp → agent 에).
 
 ### How AI works
 
@@ -437,8 +452,13 @@ passing and add a sentence for every context bug.
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
 mode must never convert (the eval prints this count; keep it at 0).
-`eval --dict 100000` types every dictionary word in each mode and Korean words
-the lexicon has never seen; mid-word rules must not raise the "changed"
+`eval --dict 100000` types every dictionary word in each mode, Korean words
+the lexicon has never seen, and generated words (a listed word with a
+particle that fits it, Korean and Japanese) in their own mode, which must not
+change; `eval --history FILE` replays a typing history (`pairs.tsv`) in each
+mode as a benchmark on real text (its short Latin entries include words that
+failed to convert when they were typed, so read its misses before trusting
+them); mid-word rules must not raise the "changed"
 counts (a few rare entries predate this check) and keep the unseen count low.
 Judge changes by its en+ko+ja rows, with all three languages on; the English
 list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
