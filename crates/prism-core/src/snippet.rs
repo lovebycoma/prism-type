@@ -1,4 +1,14 @@
-//! Snippet text with variables: `{date}`, `{time}`, and `{date:yyyy-mm-dd}`.
+//! Snippet text with variables: `{date}`, `{time}`, `{date:yyyy-mm-dd}`, and
+//! `{random}`.
+//!
+//! `{random}` is random text, new at each use, such as a password: 32
+//! characters from capitals, small letters, digits, and symbols, with at
+//! least one digit and one symbol. Options follow a colon, separated by
+//! spaces: a length, the kinds to use (`upper`, `lower`, `digits`, `symbols`;
+//! all four when none is named), `digits=2` or `symbols=2` for how many at
+//! least (which never drops the other kinds), and `clear` to leave out
+//! characters that look alike (0 O o 1 l I). `{random:16 lower digits}` and
+//! `{random:20 clear symbols=3}` both work.
 //!
 //! Formats follow spreadsheet conventions: `yyyy`, `yy`, `M`/`MM`, `d`/`dd`,
 //! `MMM`/`MMMM` (Mar, March), `H`/`HH` (24-hour), `h`/`hh` (12-hour), `m`/`mm`, `s`/`ss`, `AM/PM`,
@@ -83,8 +93,186 @@ const MONTHS: [&str; 12] = [
 ];
 const WEEKDAYS_KO: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
+const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+const DIGITS: &str = "0123456789";
+const SYMBOLS: &str = "!@#$%^&*()-_=+[];:,.?";
+/// Characters that look alike in many fonts.
+const AMBIGUOUS: &str = "0Oo1lI";
+
+/// What `{random}` makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Random {
+    pub length: usize,
+    pub upper: bool,
+    pub lower: bool,
+    pub digits: bool,
+    pub symbols: bool,
+    /// At least this many digits and symbols, when their kind is used.
+    pub min_digits: usize,
+    pub min_symbols: usize,
+    /// Leaves out characters that look alike (0 O o 1 l I).
+    pub clear: bool,
+}
+
+impl Default for Random {
+    fn default() -> Self {
+        Random {
+            length: 32,
+            upper: true,
+            lower: true,
+            digits: true,
+            symbols: true,
+            min_digits: 1,
+            min_symbols: 1,
+            clear: false,
+        }
+    }
+}
+
+impl Random {
+    pub const MAX_LENGTH: usize = 256;
+
+    /// Reads the options after `random:`. `None` when one is unknown.
+    pub fn parse(options: &str) -> Option<Random> {
+        let mut r = Random::default();
+        // Kinds named alone pick the kinds; one with a count only sets it.
+        let mut named = [false; 4];
+        let mut minimum = [None; 4];
+        for word in options.split([' ', ',']).filter(|w| !w.is_empty()) {
+            let (name, count) = match word.split_once('=') {
+                Some((name, count)) => (name, Some(count.parse::<usize>().ok()?)),
+                None => (word, None),
+            };
+            let kind = ["upper", "lower", "digits", "symbols"]
+                .iter()
+                .position(|k| name.eq_ignore_ascii_case(k));
+            match (kind, count) {
+                (Some(i), None) => named[i] = true,
+                (Some(i), Some(_)) if i >= 2 => minimum[i] = count,
+                (None, None) if name.eq_ignore_ascii_case("clear") => r.clear = true,
+                (None, None) => r.length = name.parse().ok()?,
+                _ => return None,
+            }
+        }
+        if named.contains(&true) {
+            r.upper = named[0];
+            r.lower = named[1];
+            r.digits = named[2] || minimum[2].is_some();
+            r.symbols = named[3] || minimum[3].is_some();
+        }
+        r.min_digits = minimum[2].unwrap_or(1);
+        r.min_symbols = minimum[3].unwrap_or(1);
+        r.length = r.length.clamp(1, Self::MAX_LENGTH);
+        Some(r)
+    }
+
+    /// The variable that makes this, as snippet text: `{random:16 lower digits}`.
+    pub fn variable(&self) -> String {
+        let default = Random::default();
+        let mut words = Vec::new();
+        if self.length != default.length {
+            words.push(self.length.to_string());
+        }
+        let all = self.upper && self.lower && self.digits && self.symbols;
+        // A count alone keeps every kind, so when some kind is off, one of
+        // the others is also named alone (`digits digits=3`).
+        let mut named = all;
+        for (on, name, min) in [
+            (self.upper, "upper", 1),
+            (self.lower, "lower", 1),
+            (self.digits, "digits", self.min_digits),
+            (self.symbols, "symbols", self.min_symbols),
+        ] {
+            if on && (min == 1 || !named) && !all {
+                words.push(name.to_string());
+                named = true;
+            }
+            if on && min != 1 {
+                words.push(format!("{name}={min}"));
+            }
+        }
+        if self.clear {
+            words.push("clear".into());
+        }
+        if words.is_empty() {
+            "{random}".into()
+        } else {
+            format!("{{random:{}}}", words.join(" "))
+        }
+    }
+
+    /// Random text from bytes of `source`, which must be unpredictable.
+    pub fn generate(&self, source: &mut dyn FnMut(&mut [u8])) -> String {
+        let usable = |on: bool, set: &str| -> Vec<char> {
+            set.chars()
+                .filter(|c| on && !(self.clear && AMBIGUOUS.contains(*c)))
+                .collect()
+        };
+        let digits = usable(self.digits, DIGITS);
+        let symbols = usable(self.symbols, SYMBOLS);
+        let mut pool = usable(self.upper, UPPER);
+        pool.extend(usable(self.lower, LOWER));
+        pool.extend(&digits);
+        pool.extend(&symbols);
+        // No kind at all: letters, so something still comes out.
+        if pool.is_empty() {
+            pool = LOWER.chars().collect();
+        }
+        let length = self.length.clamp(1, Self::MAX_LENGTH);
+        // Without bias: a draw past the last full multiple is thrown away.
+        let mut below = |n: usize| -> usize {
+            let limit = (u16::MAX as usize + 1) / n * n;
+            loop {
+                let mut bytes = [0u8; 2];
+                source(&mut bytes);
+                let draw = u16::from_le_bytes(bytes) as usize;
+                if draw < limit {
+                    return draw % n;
+                }
+            }
+        };
+        let mut out = Vec::with_capacity(length);
+        for (set, min) in [(&digits, self.min_digits), (&symbols, self.min_symbols)] {
+            for _ in 0..min {
+                if !set.is_empty() && out.len() < length {
+                    out.push(set[below(set.len())]);
+                }
+            }
+        }
+        while out.len() < length {
+            out.push(pool[below(pool.len())]);
+        }
+        for i in (1..out.len()).rev() {
+            out.swap(i, below(i + 1));
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// Unpredictable bytes from the system.
+pub fn system_random(bytes: &mut [u8]) {
+    use std::hash::{BuildHasher, Hasher};
+    use std::io::Read;
+    let read = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(bytes));
+    if read.is_err() {
+        // The standard library seeds each hasher from the system as well.
+        for chunk in bytes.chunks_mut(8) {
+            let value = std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish();
+            chunk.copy_from_slice(&value.to_le_bytes()[..chunk.len()]);
+        }
+    }
+}
+
 /// Fills the variables in a snippet. Unknown `{...}` stays as written.
 pub fn render(template: &str, now: &LocalTime) -> String {
+    render_with(template, now, &mut system_random)
+}
+
+/// Like `render`, with the bytes `{random}` draws from.
+pub fn render_with(template: &str, now: &LocalTime, source: &mut dyn FnMut(&mut [u8])) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -99,7 +287,13 @@ pub fn render(template: &str, now: &LocalTime) -> String {
             Some((name, fmt)) => (name.trim(), Some(fmt)),
             None => (inner.trim(), None),
         };
+        let random = (name == "random")
+            .then(|| Random::parse(fmt.unwrap_or("")))
+            .flatten();
         match name {
+            _ if random.is_some() => {
+                out.push_str(&random.unwrap_or_default().generate(source));
+            }
             "date" => out.push_str(&format(fmt.unwrap_or("yyyy-MM-dd"), now)),
             "time" => out.push_str(&format(fmt.unwrap_or("HH:mm"), now)),
             _ => {
@@ -308,5 +502,107 @@ mod tests {
             }
         );
         assert_eq!(LocalTime::from_unix(0).weekday, 4);
+    }
+
+    /// A fixed stream of bytes, so tests repeat.
+    fn stream() -> impl FnMut(&mut [u8]) {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        move |bytes: &mut [u8]| {
+            for b in bytes {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *b = (state >> 24) as u8;
+            }
+        }
+    }
+
+    #[test]
+    fn random_text_follows_its_options() {
+        let count = |text: &str, set: &str| text.chars().filter(|c| set.contains(*c)).count();
+        let mut source = stream();
+        for _ in 0..200 {
+            let text = render_with("{random}", &NOW, &mut source);
+            assert_eq!(text.chars().count(), 32, "{text}");
+            assert!(
+                count(&text, DIGITS) >= 1 && count(&text, SYMBOLS) >= 1,
+                "{text}"
+            );
+            let all = [UPPER, LOWER, DIGITS, SYMBOLS].concat();
+            assert_eq!(count(&text, &all), 32, "{text}");
+
+            let text = render_with("{random:12 lower digits=4 clear}", &NOW, &mut source);
+            assert!(count(&text, LOWER) >= 1, "{text}");
+            assert_eq!(text.chars().count(), 12, "{text}");
+            assert!(count(&text, DIGITS) >= 4, "{text}");
+            assert_eq!(count(&text, UPPER) + count(&text, SYMBOLS), 0, "{text}");
+            assert_eq!(count(&text, AMBIGUOUS), 0, "{text}");
+
+            // More required than fits: the length wins.
+            let text = render_with("{random:3 digits=5 symbols=5}", &NOW, &mut source);
+            assert_eq!(text.chars().count(), 3, "{text}");
+        }
+        // Each use is new, and every kind shows up over time.
+        let a = render_with("pw: {random:20}", &NOW, &mut source);
+        let b = render_with("pw: {random:20}", &NOW, &mut source);
+        assert!(a.starts_with("pw: ") && a != b);
+        let many: String = (0..50)
+            .map(|_| render_with("{random}", &NOW, &mut source))
+            .collect();
+        for set in [UPPER, LOWER, DIGITS, SYMBOLS] {
+            assert!(set.chars().all(|c| many.contains(c)), "{set}");
+        }
+        // Unknown options stay as written.
+        assert_eq!(render("{random:big}", &NOW), "{random:big}");
+        assert_eq!(render("{random:upper=2}", &NOW), "{random:upper=2}");
+        assert_eq!(render("{random:8 digits}", &NOW).len(), 8);
+    }
+
+    #[test]
+    fn random_options_round_trip() {
+        assert_eq!(Random::default().variable(), "{random}");
+        for text in [
+            "{random:16}",
+            "{random:upper lower}",
+            "{random:20 digits=3 symbols=2 clear}",
+            "{random:8 lower digits=0}",
+            "{random:digits}",
+            "{random:clear}",
+        ] {
+            let options = text.trim_matches(['{', '}']).trim_start_matches("random:");
+            let r = Random::parse(options).unwrap();
+            assert_eq!(r.variable(), text);
+            assert_eq!(
+                Random::parse(&r.variable()[8..r.variable().len() - 1]),
+                Some(r)
+            );
+        }
+        // A count alone keeps every kind.
+        let r = Random::parse("digits=3").unwrap();
+        assert!(r.upper && r.lower && r.symbols && r.min_digits == 3);
+        // Every value the settings can make reads back the same.
+        for bits in 0..64u32 {
+            let on = |i: u32| bits & (1 << i) != 0;
+            let r = Random {
+                length: 10,
+                upper: on(0),
+                lower: on(1),
+                digits: on(2),
+                symbols: on(3),
+                min_digits: if on(4) { 1 } else { 3 },
+                min_symbols: if on(5) { 1 } else { 0 },
+                clear: false,
+            };
+            if !(r.upper || r.lower || r.digits || r.symbols) {
+                continue;
+            }
+            let text = r.variable();
+            let back = Random::parse(&text[8..text.len() - 1]).unwrap();
+            let same = (back.upper, back.lower, back.digits, back.symbols)
+                == (r.upper, r.lower, r.digits, r.symbols)
+                && (!r.digits || back.min_digits == r.min_digits)
+                && (!r.symbols || back.min_symbols == r.min_symbols);
+            assert!(same, "{text}: {r:?} {back:?}");
+        }
     }
 }

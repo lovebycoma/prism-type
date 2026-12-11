@@ -394,7 +394,13 @@ fn sentences(quiet: bool) -> usize {
         }
     }
     // Typed into a word already there: its letters decide the language.
-    for (before, typed, after) in [("단", "어", "만"), ("회의", "가", "")] {
+    // Typed between words: a word that reads well in two languages follows
+    // the text after it.
+    for (before, typed, after) in [
+        ("단", "어", "만"),
+        ("회의", "가", ""),
+        ("내 개인 Desktop 에서 Rust ", "및", "Unreal Engine 서버를 열고 있는데"),
+    ] {
         for start in [Lang::Latin, Lang::Hangul] {
             total += 1;
             let keys = sentence_keys(typed, &layouts);

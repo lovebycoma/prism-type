@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{self, Color32, RichText, Sense};
 use prism_ai::{catalog, download};
 use prism_config::{
-    AppRule, Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile,
+    Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile, Rule,
     lang_code, lang_from_code, paths,
 };
 use prism_core::{
@@ -16,7 +16,7 @@ use prism_core::{
 
 use crate::i18n::{t, tf};
 use crate::keys;
-use crate::theme::{self, card, divider, row, toggle};
+use crate::theme::{self, card, divider, row, row_for, toggle};
 
 /// A part of a profile. The overview is the profile's own page.
 #[derive(PartialEq, Clone, Copy)]
@@ -52,7 +52,7 @@ impl Part {
 enum Page {
     General,
     Profile(Part),
-    Apps,
+    Rules,
     About,
 }
 
@@ -80,6 +80,8 @@ pub struct Settings {
     confirm_delete: Option<String>,
     try_keys: String,
     new_snippet: (String, String),
+    /// The `{random}` variable being put together on the snippets page.
+    random: prism_core::snippet::Random,
     new_word: (String, Lang),
     new_typed: (String, Lang),
     purge_confirm: bool,
@@ -116,6 +118,24 @@ fn write_pairs(pairs: &[(String, String, u32)]) {
     let _ = prism_config::write_private(&paths::word_pairs_file(), text.as_bytes());
 }
 
+/// The same bytes every time, so a `{random}` preview holds still.
+fn example_bytes() -> impl FnMut(&mut [u8]) {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    move |bytes: &mut [u8]| {
+        for b in bytes {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *b = (state >> 24) as u8;
+        }
+    }
+}
+
+/// A snippet's text with its variables filled in, as an example.
+fn snippet_example(text: &str, now: &prism_core::snippet::LocalTime) -> String {
+    prism_core::snippet::render_with(text, now, &mut example_bytes())
+}
+
 /// A multi-line list editor. Empty lines are kept while typing and dropped on save.
 fn lines_editor(ui: &mut egui::Ui, list: &mut Vec<String>, rows: usize, hint: &str) {
     let mut text = list.join("\n");
@@ -145,7 +165,7 @@ fn initial_page() -> Page {
         "conversion" | "auto" => Page::Profile(Part::Conversion),
         "snippets" => Page::Profile(Part::Snippets),
         "suggestions" | "prediction" => Page::Profile(Part::Prediction),
-        "apps" => Page::Apps,
+        "rules" | "apps" => Page::Rules,
         "about" => Page::About,
         _ => Page::General,
     }
@@ -227,7 +247,11 @@ impl Settings {
         );
         Settings {
             page: initial_page(),
-            profile: config.profile_index(&config.profile).unwrap_or(0),
+            // PRISM_GUI_PROFILE opens another profile, for screenshots.
+            profile: std::env::var("PRISM_GUI_PROFILE")
+                .ok()
+                .and_then(|name| config.profiles.iter().position(|p| p.name == name))
+                .unwrap_or_else(|| config.base_index()),
             saved: config.clone(),
             config,
             status,
@@ -238,6 +262,7 @@ impl Settings {
             selected_model: 0,
             try_keys: String::new(),
             new_snippet: Default::default(),
+            random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             new_typed: (String::new(), Lang::Hangul),
             downloads: Vec::new(),
@@ -310,13 +335,9 @@ impl Settings {
         ]
     }
 
-    fn add_profile(&mut self) {
-        let base = self
-            .config
-            .profiles
-            .get(self.profile)
-            .cloned()
-            .unwrap_or_default();
+    /// Adds a profile: a copy of `from`, or one that follows the default
+    /// profile in everything.
+    fn add_profile(&mut self, from: Option<usize>) {
         let mut n = self.config.profiles.len() + 1;
         let name = loop {
             let candidate = tf("Profile {}", &n.to_string());
@@ -325,7 +346,13 @@ impl Settings {
             }
             n += 1;
         };
-        self.config.profiles.push(Profile { name, ..base });
+        let profile = match from.and_then(|i| self.config.profiles.get(i)) {
+            // A copy of the default profile follows it; any other copy keeps
+            // what its original set itself.
+            Some(p) if from != Some(self.config.base_index()) => Profile { name, ..p.clone() },
+            _ => self.config.new_profile(&name),
+        };
+        self.config.profiles.push(profile);
         self.profile = self.config.profiles.len() - 1;
         self.page = Page::Profile(Part::Overview);
     }
@@ -366,11 +393,11 @@ impl Settings {
             }
         }
         if nav_item(ui, &format!("+  {}", t("Add profile")), false, 0.0, false) {
-            self.add_profile();
+            self.add_profile(None);
         }
         ui.add_space(18.0);
-        if nav_item(ui, t("Apps"), self.page == Page::Apps, 0.0, false) {
-            self.page = Page::Apps;
+        if nav_item(ui, t("Rules"), self.page == Page::Rules, 0.0, false) {
+            self.page = Page::Rules;
         }
         if nav_item(ui, t("About"), self.page == Page::About, 0.0, false) {
             self.page = Page::About;
@@ -384,7 +411,7 @@ impl Settings {
             for (page, label) in [
                 (Page::General, "General"),
                 (Page::Profile(Part::Overview), "Profiles"),
-                (Page::Apps, "Apps"),
+                (Page::Rules, "Rules"),
                 (Page::About, "About"),
             ] {
                 let selected = match page {
@@ -427,6 +454,21 @@ impl Settings {
             }
         };
         theme::page_title(ui, &title, &subtitle);
+        let base = self.config.base_index();
+        if self.profile != base {
+            let default = self.config.profiles[base].name.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tf(
+                        "Follows {}. Settings marked ● are changed here; click a mark to follow again.",
+                        &default,
+                    ))
+                    .weak()
+                    .small(),
+                );
+            });
+            ui.add_space(10.0);
+        }
     }
 
     /// The profile and its pages as a row, on narrow windows without a sidebar.
@@ -450,7 +492,7 @@ impl Settings {
                 .on_hover_text(t("Add profile"))
                 .clicked()
             {
-                self.add_profile();
+                self.add_profile(None);
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -563,7 +605,9 @@ impl Settings {
                 row(
                     ui,
                     t("Default profile"),
-                    Some(t("Used everywhere, unless an app has its own")),
+                    Some(t(
+                        "Used where no rule picks another. The other profiles follow its settings.",
+                    )),
                     |ui| {
                         let mut on = is_default;
                         ui.add_enabled_ui(!is_default, |ui| {
@@ -575,26 +619,30 @@ impl Settings {
                 );
             });
             card(ui, Some(t("Features")), |ui| {
-                row(
+                row_for(
                     ui,
+                    "assistant.enabled",
                     t("Writing assistant"),
                     Some(t("Presets on selected text, with hotkeys")),
                     |ui| toggle(ui, &mut p.assistant.enabled),
                 );
-                row(
+                row_for(
                     ui,
+                    "conversion.enabled",
                     t("Auto-conversion"),
                     Some(t("Fix words typed in the wrong input mode")),
                     |ui| toggle(ui, &mut p.conversion.enabled),
                 );
-                row(
+                row_for(
                     ui,
+                    "snippets.enabled",
                     t("Snippets"),
                     Some(t("Short names that expand to saved text")),
                     |ui| toggle(ui, &mut p.snippets.enabled),
                 );
-                row(
+                row_for(
                     ui,
+                    "prediction.enabled",
                     t("Word suggestions"),
                     Some(t(
                         "After a space and a pause, the words you often type next",
@@ -609,35 +657,42 @@ impl Settings {
                         .add_enabled(count > 1, egui::Button::new(t("Delete profile")))
                         .clicked();
                 });
-                theme::note(ui, t("Apps use profiles in Apps."));
+                theme::note(ui, t("Rules decide where each profile is used."));
             });
         }
         let name = self.config.profiles[self.profile].name.clone();
         if make_default {
-            self.config.profile = name.clone();
+            self.config.set_default_profile(&name);
         }
         if let Some((old, new)) = renamed {
             if self.config.profile.eq_ignore_ascii_case(&old) {
                 self.config.profile = new.clone();
             }
-            for r in &mut self.config.apps {
+            for r in &mut self.config.rules {
                 if r.profile.eq_ignore_ascii_case(&old) {
                     r.profile = new.clone();
                 }
             }
         }
         if duplicate {
-            self.add_profile();
+            self.add_profile(Some(self.profile));
         }
         if remove {
             let old = self.config.profiles.remove(self.profile).name;
             self.profile = self.profile.saturating_sub(1);
             if self.config.profile.eq_ignore_ascii_case(&old) {
-                self.config.profile = self.config.profiles[0].name.clone();
+                let first = self.config.profiles[0].name.clone();
+                self.config.set_default_profile(&first);
+            }
+            // Rules that only picked this profile go; others keep the rest.
+            for r in &mut self.config.rules {
+                if r.profile.eq_ignore_ascii_case(&old) {
+                    r.profile.clear();
+                }
             }
             self.config
-                .apps
-                .retain(|r| !r.profile.eq_ignore_ascii_case(&old));
+                .rules
+                .retain(|r| !(r.profile.is_empty() && r.input_method.is_empty()));
         }
     }
 
@@ -646,14 +701,16 @@ impl Settings {
         let p = &mut self.config.profiles[self.profile];
         let a = &mut p.assistant;
         card(ui, None, |ui| {
-            row(
+            row_for(
                 ui,
+                "assistant.palette_hotkey",
                 t("Palette shortcut"),
                 Some(t("Lists this profile's presets")),
                 |ui| keys::field(ui, "palette", &mut a.palette_hotkey),
             );
-            row(
+            row_for(
                 ui,
+                "assistant.popup",
                 t("Show results"),
                 Some(t(
                     "Next to the cursor uses the input method's candidate window",
@@ -670,6 +727,7 @@ impl Settings {
             self.selected_preset = presets.len().saturating_sub(1);
         }
         card(ui, Some(t("Presets")), |ui| {
+            theme::own_mark(ui, "presets");
             ui.with_layout(theme::split_layout(ui, 620.0), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(180.0);
@@ -784,6 +842,7 @@ impl Settings {
                 ui,
                 t("Sent with every preset, before the preset's own prompt."),
             );
+            theme::own_mark(ui, "assistant.system_prompt");
             ui.add(
                 egui::TextEdit::multiline(&mut a.system_prompt)
                     .desired_width(f32::INFINITY)
@@ -796,6 +855,7 @@ impl Settings {
             }
         });
         card(ui, Some(t("Never change these terms")), |ui| {
+            theme::own_mark(ui, "assistant.dictionary");
             lines_editor(
                 ui,
                 &mut a.dictionary,
@@ -808,6 +868,7 @@ impl Settings {
                 ui.label(t(
                     "Explain changes ({{original}} is the text before the change)",
                 ));
+                theme::own_mark(ui, "assistant.explain_changes_prompt");
                 ui.add(
                     egui::TextEdit::multiline(&mut a.explain_changes_prompt)
                         .code_editor()
@@ -822,31 +883,45 @@ impl Settings {
         let names = model_names(&self.config);
         let a = &mut self.config.profiles[self.profile].assistant;
         card(ui, None, |ui| {
-            row(
+            row_for(
                 ui,
+                "assistant.default_route",
                 t("Default model for presets"),
                 Some(t("A preset can pick its own model")),
                 |ui| model_picker(ui, "default-route", &mut a.default_route, false, &names),
             );
         });
         card(ui, Some(t("Generation")), |ui| {
-            row(
+            row_for(
                 ui,
+                "assistant.structured_output",
                 t("Strict reply format"),
                 Some(t(
                     "Models must answer as JSON, so a confused model can't add chatter. Turn off for models that reject it.",
                 )),
                 |ui| toggle(ui, &mut a.structured_output),
             );
-            row(ui, t("Temperature"), None, |ui| {
+            row_for(ui, "assistant.temperature", t("Temperature"), None, |ui| {
                 ui.add(egui::Slider::new(&mut a.temperature, 0.0..=1.5));
             });
-            row(ui, t("Max output tokens"), None, |ui| {
-                ui.add(egui::DragValue::new(&mut a.max_output_tokens).range(64..=32768));
-            });
-            row(ui, t("Max input characters"), None, |ui| {
-                ui.add(egui::DragValue::new(&mut a.max_input_chars).range(100..=200_000));
-            });
+            row_for(
+                ui,
+                "assistant.max_output_tokens",
+                t("Max output tokens"),
+                None,
+                |ui| {
+                    ui.add(egui::DragValue::new(&mut a.max_output_tokens).range(64..=32768));
+                },
+            );
+            row_for(
+                ui,
+                "assistant.max_input_chars",
+                t("Max input characters"),
+                None,
+                |ui| {
+                    ui.add(egui::DragValue::new(&mut a.max_input_chars).range(100..=200_000));
+                },
+            );
         });
 
         self.models_card(ui);
@@ -1204,14 +1279,16 @@ impl Settings {
         let now = prism_config::local_time();
         let s = &mut self.config.profiles[self.profile].snippets;
         card(ui, None, |ui| {
-            row(
+            row_for(
                 ui,
+                "snippets.enabled",
                 t("Expand snippets"),
                 Some(&tf("Type {}name, then Space or Enter", &s.prefix)),
                 |ui| toggle(ui, &mut s.enabled),
             );
-            row(
+            row_for(
                 ui,
+                "snippets.prefix",
                 t("Prefix"),
                 Some(t("One character typed before the name")),
                 |ui| {
@@ -1227,11 +1304,12 @@ impl Settings {
             .unwrap_or_default();
         let preview = |ui: &mut egui::Ui, text: &str| {
             if text.contains('{') {
-                let filled = prism_core::snippet::render(text, &now);
+                let filled = snippet_example(text, &now);
                 ui.label(RichText::new(format!("→ {filled}")).weak().small());
             }
         };
         card(ui, Some(t("Your snippets")), |ui| {
+            theme::own_mark(ui, "snippets.items");
             if s.items.is_empty() {
                 ui.label(RichText::new(t("No snippets yet.")).weak());
             }
@@ -1307,7 +1385,7 @@ impl Settings {
             ] {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(example).monospace());
-                    ui.label(format!("→ {}", prism_core::snippet::render(example, &now)));
+                    ui.label(format!("→ {}", snippet_example(example, &now)));
                 });
             }
             ui.add_space(4.0);
@@ -1321,48 +1399,120 @@ impl Settings {
                 ),
             );
         });
+        let r = &mut self.random;
+        card(ui, Some(t("Random text")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "New at every use, such as a password. Pick the options, then put the variable in a snippet's text.",
+                ),
+            );
+            row(ui, t("Length"), None, |ui| {
+                ui.add(egui::Slider::new(&mut r.length, 4..=64));
+            });
+            row(ui, t("Characters"), None, |ui| {
+                ui.checkbox(&mut r.symbols, t("Symbols"));
+                ui.checkbox(&mut r.digits, t("Digits"));
+                ui.checkbox(&mut r.lower, t("Small letters"));
+                ui.checkbox(&mut r.upper, t("Capitals"));
+            });
+            if r.digits {
+                row(ui, t("Digits at least"), None, |ui| {
+                    ui.add(egui::DragValue::new(&mut r.min_digits).range(0..=16));
+                });
+            }
+            if r.symbols {
+                row(ui, t("Symbols at least"), None, |ui| {
+                    ui.add(egui::DragValue::new(&mut r.min_symbols).range(0..=16));
+                });
+            }
+            row(
+                ui,
+                t("Leave out look-alike characters"),
+                Some("0 O o 1 l I"),
+                |ui| toggle(ui, &mut r.clear),
+            );
+            // Something must be left to draw from.
+            if !(r.upper || r.lower || r.digits || r.symbols) {
+                r.lower = true;
+            }
+            divider(ui);
+            let variable = r.variable();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&variable).monospace().strong());
+                if ui.button(t("Copy")).clicked() {
+                    ui.ctx().copy_text(variable.clone());
+                }
+                if ui.button(t("Add to the new snippet")).clicked() {
+                    self.new_snippet.1.push_str(&variable);
+                }
+            });
+            ui.label(
+                RichText::new(format!("→ {}", snippet_example(&variable, &now)))
+                    .monospace()
+                    .weak(),
+            );
+        });
     }
 
     fn conversion_page(&mut self, ui: &mut egui::Ui) {
         let p = &mut self.config.profiles[self.profile];
         let c = &mut p.conversion;
         card(ui, None, |ui| {
-            row(ui, t("Pause/resume shortcut"), None, |ui| {
-                keys::field(ui, "toggle", &mut c.toggle_hotkey)
-            });
-            row(
+            row_for(
                 ui,
+                "conversion.toggle_hotkey",
+                t("Pause/resume shortcut"),
+                None,
+                |ui| keys::field(ui, "toggle", &mut c.toggle_hotkey),
+            );
+            row_for(
+                ui,
+                "conversion.midword",
                 t("Convert while typing"),
                 Some(t("Before the word ends, once the other language is clear")),
                 |ui| toggle(ui, &mut c.midword),
             );
             if c.midword {
-                row(ui, t("Keys before converting mid-word"), None, |ui| {
-                    ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
-                });
+                row_for(
+                    ui,
+                    "conversion.midword_min_keys",
+                    t("Keys before converting mid-word"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
+                    },
+                );
             }
-            row(ui, t("Convert when pressing Enter"), None, |ui| {
-                toggle(ui, &mut c.convert_on_enter)
-            });
-            row(
+            row_for(
                 ui,
+                "conversion.convert_on_enter",
+                t("Convert when pressing Enter"),
+                None,
+                |ui| toggle(ui, &mut c.convert_on_enter),
+            );
+            row_for(
+                ui,
+                "conversion.convert_on_pause",
                 t("Convert when you pause"),
                 Some(t("A pause in typing counts like Space or a period")),
                 |ui| toggle(ui, &mut c.convert_on_pause),
             );
             if c.convert_on_pause {
-                row(ui, t("Pause (ms)"), None, |ui| {
+                row_for(ui, "conversion.pause_ms", t("Pause (ms)"), None, |ui| {
                     ui.add(egui::Slider::new(&mut c.pause_ms, 200..=3000).step_by(100.0));
                 });
             }
-            row(
+            row_for(
                 ui,
+                "conversion.protect_code",
                 t("Leave code alone"),
                 Some(t("build.sh, v2, URLs")),
                 |ui| toggle(ui, &mut c.protect_code),
             );
-            row(
+            row_for(
                 ui,
+                "conversion.undo_with_language_key",
                 t("Undo with the language key"),
                 Some(t(
                     "한/영 or your fcitx5 trigger key right after a conversion",
@@ -1370,16 +1520,32 @@ impl Settings {
                 |ui| toggle(ui, &mut c.undo_with_language_key),
             );
             if c.undo_with_language_key {
-                row(
+                row_for(
                     ui,
+                    "conversion.show_undo_hint",
                     t("Show what changed"),
                     Some(t("A brief note at the cursor after each conversion")),
                     |ui| toggle(ui, &mut c.show_undo_hint),
                 );
             }
-            row(ui, t("Undos before a word is left alone"), None, |ui| {
-                ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
-            });
+            row_for(
+                ui,
+                "conversion.lock_after_switch",
+                t("Keep the mode you switch to"),
+                Some(t(
+                    "The first letter typed after 한/영 or another switch key is taken as meant, so that word stays in its mode; a Korean particle after it still converts (Code를)",
+                )),
+                |ui| toggle(ui, &mut c.lock_after_switch),
+            );
+            row_for(
+                ui,
+                "conversion.learn_after_reverts",
+                t("Undos before a word is left alone"),
+                None,
+                |ui| {
+                    ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
+                },
+            );
         });
         card(ui, Some(t("Languages")), |ui| {
             theme::note(
@@ -1389,57 +1555,57 @@ impl Settings {
                      needs both input methods in your fcitx5 group.",
                 ),
             );
-            row(ui, t("English ↔ Korean"), None, |ui| {
-                toggle(ui, &mut c.english_korean)
-            });
-            row(ui, t("English ↔ Japanese"), None, |ui| {
-                toggle(ui, &mut c.english_japanese)
-            });
-            row(ui, t("Korean ↔ Japanese"), None, |ui| {
-                toggle(ui, &mut c.korean_japanese)
-            });
-        });
-        card(ui, Some(t("Fields")), |ui| {
-            theme::note(
+            row_for(
                 ui,
-                t(
-                    "Turn conversion off in these fields. Apps say what a field is for; \
-                     snippets still work.",
-                ),
+                "conversion.english_korean",
+                t("English ↔ Korean"),
+                None,
+                |ui| toggle(ui, &mut c.english_korean),
             );
-            for (kind, label) in prism_config::FIELD_KINDS.iter().zip([
-                t("Email addresses"),
-                t("Numbers, phone numbers, dates, and times"),
-                t("Web addresses"),
-                t("Terminals"),
-                t("Names"),
-            ]) {
-                let mut on = c.skip_fields.iter().any(|k| k == kind);
-                if ui.checkbox(&mut on, label).changed() {
-                    c.skip_fields.retain(|k| k != kind);
-                    if on {
-                        c.skip_fields.push(kind.to_string());
-                    }
-                }
-            }
+            row_for(
+                ui,
+                "conversion.english_japanese",
+                t("English ↔ Japanese"),
+                None,
+                |ui| toggle(ui, &mut c.english_japanese),
+            );
+            row_for(
+                ui,
+                "conversion.korean_japanese",
+                t("Korean ↔ Japanese"),
+                None,
+                |ui| toggle(ui, &mut c.korean_japanese),
+            );
         });
         card(ui, Some(t("Keyboard layouts")), |ui| {
-            row(ui, t("English layout"), None, |ui| {
-                layout_combo(
-                    ui,
-                    "latin",
-                    &mut c.latin_layout,
-                    LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                )
-            });
-            row(ui, t("Korean layout"), None, |ui| {
-                layout_combo(
-                    ui,
-                    "korean",
-                    &mut c.korean_layout,
-                    KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                )
-            });
+            row_for(
+                ui,
+                "conversion.latin_layout",
+                t("English layout"),
+                None,
+                |ui| {
+                    layout_combo(
+                        ui,
+                        "latin",
+                        &mut c.latin_layout,
+                        LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                    )
+                },
+            );
+            row_for(
+                ui,
+                "conversion.korean_layout",
+                t("Korean layout"),
+                None,
+                |ui| {
+                    layout_combo(
+                        ui,
+                        "korean",
+                        &mut c.korean_layout,
+                        KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                    )
+                },
+            );
             theme::note(ui, t("Japanese uses romaji on the English layout."));
         });
 
@@ -1450,6 +1616,7 @@ impl Settings {
                     "Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise.",
                 ),
             );
+            theme::own_mark(ui, "conversion.words");
             ui.add_space(4.0);
             let mut remove = None;
             for (word, lang) in c.words.iter_mut() {
@@ -1535,14 +1702,18 @@ impl Settings {
                 );
             }
             ui.add_space(4.0);
-            ui.label(t("Never convert these words"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("Never convert these words"));
+                theme::own_mark(ui, "conversion.never_convert");
+            });
             lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
         });
 
         let typed = &mut self.typed;
         card(ui, Some(t("Learned from typing")), |ui| {
-            row(
+            row_for(
                 ui,
+                "conversion.learn_typed_words",
                 t("Learn words I type"),
                 Some(t(
                     "Names and terms in no dictionary that you keep typing. Stored only on this computer.",
@@ -1550,9 +1721,15 @@ impl Settings {
                 |ui| toggle(ui, &mut c.learn_typed_words),
             );
             if c.learn_typed_words {
-                row(ui, t("Learn after this many uses"), None, |ui| {
-                    ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
-                });
+                row_for(
+                    ui,
+                    "conversion.learn_typed_after",
+                    t("Learn after this many uses"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
+                    },
+                );
             }
             let mut add = None;
             row(
@@ -1675,11 +1852,11 @@ impl Settings {
         });
     }
 
-    fn apps_page(&mut self, ui: &mut egui::Ui) {
+    fn rules_page(&mut self, ui: &mut egui::Ui) {
         theme::page_title(
             ui,
-            t("Apps"),
-            t("Matching programs use their own profile, or nothing at all."),
+            t("Rules"),
+            t("Which profile and input method each program and field starts with."),
         );
         let names: Vec<String> = self
             .config
@@ -1687,59 +1864,113 @@ impl Settings {
             .iter()
             .map(|p| p.name.clone())
             .collect();
+        let langs: Vec<Lang> = self
+            .active_langs()
+            .into_iter()
+            .filter(|(_, on, _)| *on)
+            .map(|(lang, _, _)| lang)
+            .collect();
+        let mut default = self.config.profile.clone();
         card(ui, None, |ui| {
+            row(
+                ui,
+                t("Default profile"),
+                Some(t(
+                    "Used where no rule picks another. The other profiles follow its settings.",
+                )),
+                |ui| profile_combo(ui, "default-profile", &mut default, &names, false, false),
+            );
+        });
+        if !default.eq_ignore_ascii_case(&self.config.profile) {
+            self.config.set_default_profile(&default);
+        }
+        card(ui, Some(t("Programs and fields")), |ui| {
             theme::note(
                 ui,
                 t(
-                    "Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\\.gnome\\..*, code|codium. Some Wayland apps report no name; for those, the default profile applies.",
+                    "A rule applies where its program and field both match; an empty one matches all. Both are regular expressions over the whole name, ignoring case. Programs go by the name fcitx5 reports: firefox, org\\.gnome\\..*, code|codium. Some Wayland apps report none.",
+                ),
+            );
+            theme::note(
+                ui,
+                &tf(
+                    "Fields go by what the app says they are for: {}. number also covers phone numbers, dates, and times; text is any other field.",
+                    &prism_config::FIELD_KINDS.join(", "),
+                ),
+            );
+            theme::note(
+                ui,
+                t(
+                    "The first matching rule that sets a profile decides the profile, and likewise for the input method, which is selected when focus arrives from another program or field kind.",
                 ),
             );
             ui.add_space(6.0);
             let mut remove = None;
+            let mut swap = None;
+            let count = self.config.rules.len();
+            let pattern = |ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32| {
+                ui.vertical(|ui| {
+                    ui.add_sized(
+                        [width, 24.0],
+                        egui::TextEdit::singleline(value).hint_text(hint),
+                    );
+                    if let Some(e) = prism_config::rule_pattern_error(value) {
+                        ui.colored_label(
+                            theme::error(ui),
+                            t("Not a valid pattern; matching the exact name"),
+                        )
+                        .on_hover_text(e);
+                    }
+                });
+            };
             egui::ScrollArea::horizontal()
-                .id_salt("apps-scroll")
+                .id_salt("rules-scroll")
                 .max_width(ui.available_width())
                 .show(ui, |ui| {
-                    egui::Grid::new("apps")
-                        .num_columns(3)
+                    egui::Grid::new("rules")
+                        .num_columns(5)
                         .spacing([12.0, 8.0])
                         .show(ui, |ui| {
-                            ui.label(RichText::new(t("Program")).strong());
-                            ui.label(RichText::new(t("Profile")).strong());
+                            for title in ["Program", "Field", "Profile", "Starts in"] {
+                                ui.label(RichText::new(t(title)).strong());
+                            }
                             ui.label("");
                             ui.end_row();
-                            for (i, rule) in self.config.apps.iter_mut().enumerate() {
-                                ui.vertical(|ui| {
-                                    ui.add_sized(
-                                        [240.0, 24.0],
-                                        egui::TextEdit::singleline(&mut rule.program)
-                                            .hint_text(t("program or pattern")),
-                                    );
-                                    if let Some(e) = prism_config::app_pattern_error(&rule.program)
-                                    {
-                                        ui.colored_label(
-                                            theme::error(ui),
-                                            t("Not a valid pattern; matching the exact name"),
-                                        )
-                                        .on_hover_text(e);
+                            for (i, rule) in self.config.rules.iter_mut().enumerate() {
+                                pattern(ui, &mut rule.program, t("any program"), 190.0);
+                                pattern(ui, &mut rule.field, t("any field"), 130.0);
+                                profile_combo(
+                                    ui,
+                                    ("rule", i),
+                                    &mut rule.profile,
+                                    &names,
+                                    true,
+                                    true,
+                                );
+                                lang_combo(ui, ("rule-im", i), &mut rule.input_method, &langs);
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("↑").clicked() && i > 0 {
+                                        swap = Some((i, i - 1));
+                                    }
+                                    if ui.small_button("↓").clicked() && i + 1 < count {
+                                        swap = Some((i, i + 1));
+                                    }
+                                    if ui.small_button("×").on_hover_text(t("Remove")).clicked() {
+                                        remove = Some(i);
                                     }
                                 });
-                                profile_combo(ui, ("app", i), &mut rule.profile, &names, true);
-                                if ui.small_button(t("Remove")).clicked() {
-                                    remove = Some(i);
-                                }
                                 ui.end_row();
                             }
                         });
                 });
-            if let Some(i) = remove {
-                self.config.apps.remove(i);
+            if let Some((a, b)) = swap {
+                self.config.rules.swap(a, b);
             }
-            if ui.button(t("Add program")).clicked() {
-                self.config.apps.push(AppRule {
-                    program: String::new(),
-                    profile: PROFILE_OFF.into(),
-                });
+            if let Some(i) = remove {
+                self.config.rules.remove(i);
+            }
+            if ui.button(t("Add rule")).clicked() {
+                self.config.rules.push(Rule::default());
             }
         });
     }
@@ -1747,14 +1978,21 @@ impl Settings {
     fn prediction_page(&mut self, ui: &mut egui::Ui) {
         let w = &mut self.config.profiles[self.profile].prediction;
         card(ui, None, |ui| {
-            row(ui, t("Wait before suggesting (ms)"), None, |ui| {
-                ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
-            });
-            row(ui, t("Suggestions"), None, |ui| {
+            row_for(
+                ui,
+                "prediction.delay_ms",
+                t("Wait before suggesting (ms)"),
+                None,
+                |ui| {
+                    ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
+                },
+            );
+            row_for(ui, "prediction.count", t("Suggestions"), None, |ui| {
                 ui.add(egui::Slider::new(&mut w.count, 1..=5));
             });
-            row(
+            row_for(
                 ui,
+                "prediction.accept_key",
                 t("Insert the first suggestion"),
                 Some(t("Alt+1 to Alt+9 pick any suggestion")),
                 |ui| keys::field(ui, "accept", &mut w.accept_key),
@@ -1941,28 +2179,62 @@ impl Settings {
     }
 }
 
+/// Picks a profile. `allow_unset` adds an empty choice that leaves the
+/// profile to other rules, and `allow_off` one that turns Prism Type off.
 fn profile_combo(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     value: &mut String,
     names: &[String],
+    allow_unset: bool,
     allow_off: bool,
 ) {
     let off = value.eq_ignore_ascii_case(PROFILE_OFF);
     let shown = if off {
         t("Off").to_string()
-    } else {
+    } else if value.trim().is_empty() {
+        t("No change").to_string()
+    } else if names.iter().any(|n| n.eq_ignore_ascii_case(value.trim())) {
         value.clone()
+    } else {
+        tf("{} (missing)", value)
     };
     egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
-        .width(160.0)
+        .width(150.0)
         .show_ui(ui, |ui| {
+            if allow_unset {
+                ui.selectable_value(value, String::new(), t("No change"));
+            }
             if allow_off {
                 ui.selectable_value(value, PROFILE_OFF.to_string(), t("Off"));
             }
             for name in names {
                 ui.selectable_value(value, name.clone(), name);
+            }
+        });
+}
+
+/// Picks the language a rule's fields start in, among the group's; empty
+/// leaves the input method alone.
+fn lang_combo(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    langs: &[Lang],
+) {
+    let current = lang_from_code(value);
+    let shown = current.map_or(t("No change"), lang_label);
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(110.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, String::new(), t("No change"));
+            // A language no longer in the group stays listed while picked.
+            for lang in Lang::ALL {
+                if langs.contains(&lang) || current == Some(lang) {
+                    ui.selectable_value(value, lang_code(lang).to_string(), lang_label(lang));
+                }
             }
         });
 }
@@ -2144,6 +2416,13 @@ impl eframe::App for Settings {
                 }
                 scroll.show(ui, |ui| {
                     ui.set_max_width(ui.available_width().min(880.0));
+                    // Profiles other than the default one mark what they set
+                    // themselves, and edits keep that up to date.
+                    let before = self.config.clone();
+                    let own = (self.profile != self.config.base_index())
+                        .then(|| self.config.profiles[self.profile].overrides.clone());
+                    theme::set_own(own.filter(|_| matches!(self.page, Page::Profile(_))));
+                    let shown = self.profile;
                     match self.page {
                         Page::General => self.general_page(ui),
                         Page::Profile(part) => {
@@ -2171,8 +2450,13 @@ impl eframe::App for Settings {
                                 Part::Prediction => self.prediction_page(ui),
                             }
                         }
-                        Page::Apps => self.apps_page(ui),
+                        Page::Rules => self.rules_page(ui),
                         Page::About => self.about_page(ui),
+                    }
+                    theme::set_own(None);
+                    self.config.track_overrides(&before);
+                    if let Some(key) = theme::take_reset() {
+                        self.config.reset_override(shown, &key);
                     }
                 });
             });

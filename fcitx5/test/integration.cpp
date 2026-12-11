@@ -517,6 +517,36 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a cursor move drops the context", f.text, "안녕 ");
 
+    // 한/영 still undoes a conversion while the next word is typed, and the
+    // word goes on in the original mode.
+    f.reset("keyboard-us");
+    f.type("dkssud gks");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("w ");
+    expect("undo while typing the next word", f.text, "dkssud gksw ");
+
+    // A Korean particle typed in Latin mode right after English on screen.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "Magisk";
+    ic->surroundingText().setText("Magisk 항상", 6, 6);
+    ic->updateSurroundingText();
+    f.type("sms ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("particle after English on screen", f.text, "Magisk는 ");
+
+    // Held words flipped by a word in a Hangul preedit: the preedit is dropped
+    // in the same batch, and Chromium then drops a surrounding-text deletion,
+    // as the test frontend does.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.type("git alc github cli fmf");
+    ic->surroundingText().setText(f.text, utf8::length(f.text), utf8::length(f.text));
+    ic->updateSurroundingText();
+    f.type(" ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("held words flipped from a preedit", f.text, "git 및 github cli 를 ");
+
     // A client whose reports change the text after the cursor on every key,
     // like Chromium reporting the cursor in the wrong unit.
     f.reset("keyboard-us");
@@ -716,7 +746,7 @@ void run(Instance *instance, const std::string &korean) {
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
         std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
             << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = false\n"
-               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\n";
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n\"서명\" = \"감사합니다\"\nrd4 = \"four\"\n";
     }
     f.reset("keyboard-us");
     f.type(";sig dkssud ");
@@ -724,6 +754,12 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";tjaud ");
     expect("a snippet named in Korean expands", f.text, "감사합니다 ");
+    f.reset("keyboard-us");
+    f.type(";rd4 ");
+    expect("a snippet name with a digit expands", f.text, "four ");
+    f.reset("hangul");
+    f.type(";rd4 ");
+    expect("a snippet name with a digit expands in Hangul mode", f.text, "four ");
 }
 
 std::string candidates(InputContext *ic) {
@@ -805,6 +841,51 @@ int main(int argc, char **argv) {
                            "hangul");
                     f.type("w ");
                     expect("typing goes on in the new mode", f.text, "갖 ");
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "rules") {
+            Field &f = *field;
+            // Rules by field: a profile (or off) and a starting input method.
+            if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+                std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+                    << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+                       "[[rules]]\nfield = \"name\"\nprofile = \"off\"\n"
+                       "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n";
+            }
+            f.reset("keyboard-us");
+            f.type("dkssud ");
+            expect("a plain field converts under the rules", f.text, "안녕 ");
+            f.ic->setCapabilityFlags(f.ic->capabilityFlags() | CapabilityFlag::Name);
+            f.reset("keyboard-us");
+            f.type("dkssud ");
+            expect("a rule turns Prism Type off in name fields", f.text, "dkssud ");
+            f.ic->setCapabilityFlags(f.ic->capabilityFlags().unset(CapabilityFlag::Name) |
+                                     CapabilityFlag::Url);
+            f.reset("keyboard-us");
+            // The starting input method applies once the focus change settled.
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 20000, 0,
+                [&instance, &waited](EventSourceTime *source, uint64_t) {
+                    Field &f = *field;
+                    if (instance.inputMethod(f.ic) != "hangul" && ++waited < 50) {
+                        source->setNextInterval(20000);
+                        source->setOneShot();
+                        return true;
+                    }
+                    expect("a rule starts a field in Korean", instance.inputMethod(f.ic),
+                           "hangul");
+                    f.type("dkssud ");
+                    expect("typing goes on in that input method", f.text, "안녕 ");
+                    // Switching by hand stays until focus comes from elsewhere.
+                    instance.setCurrentInputMethod(f.ic, "keyboard-us", false);
+                    f.ic->setCapabilityFlags(f.ic->capabilityFlags().unset(CapabilityFlag::Url));
+                    f.ic->focusOut();
+                    f.ic->focusIn();
+                    expect("a field without a rule keeps the input method",
+                           instance.inputMethod(f.ic), "keyboard-us");
                     instance.exit();
                     return true;
                 });

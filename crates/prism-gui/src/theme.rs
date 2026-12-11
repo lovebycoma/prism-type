@@ -3,7 +3,8 @@
 //! toggle switches, in light and dark variants that follow the system theme.
 //! Pages use only these, so spacing and type stay the same everywhere.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Response, RichText, Sense, Stroke,
@@ -262,6 +263,66 @@ pub fn split_layout(ui: &egui::Ui, min_width: f32) -> egui::Layout {
     }
 }
 
+thread_local! {
+    /// Settings the profile on screen sets itself instead of following the
+    /// default profile; `None` when the page shows the default profile.
+    static OWN: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
+    /// The setting the next row edits.
+    static ROW_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The setting whose mark was clicked, to follow the default again.
+    static RESET: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Says which settings the profile on screen sets itself, for `own_mark`.
+pub fn set_own(keys: Option<BTreeSet<String>>) {
+    OWN.with(|o| *o.borrow_mut() = keys);
+}
+
+/// The setting whose mark was clicked since the last call.
+pub fn take_reset() -> Option<String> {
+    RESET.with(|r| r.borrow_mut().take())
+}
+
+/// A mark next to a setting this profile sets itself (`section.key`, or
+/// `section.` for any key of a section). Clicking it follows the default
+/// profile again.
+pub fn own_mark(ui: &mut egui::Ui, key: &str) {
+    let own = OWN.with(|o| {
+        o.borrow().as_ref().is_some_and(|keys| {
+            keys.contains(key) || (key.ends_with('.') && keys.iter().any(|k| k.starts_with(key)))
+        })
+    });
+    if !own {
+        return;
+    }
+    let text = RichText::new(format!("● {}", crate::i18n::t("Changed here")))
+        .size(SMALL)
+        .color(accent(ui));
+    let clicked = ui
+        .add(egui::Button::new(text).frame(false))
+        .on_hover_text(crate::i18n::t(
+            "This profile sets this itself. Click to follow the default profile again.",
+        ))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
+    if clicked {
+        RESET.with(|r| *r.borrow_mut() = Some(key.to_string()));
+    }
+}
+
+/// A row for a profile setting (`section.key`), marked when the profile
+/// sets it itself.
+pub fn row_for<R>(
+    ui: &mut egui::Ui,
+    key: &str,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ROW_KEY.with(|k| *k.borrow_mut() = Some(key.to_string()));
+    row(ui, label, description, control)
+}
+
 /// A setting: label and description on the left, the control on the right.
 /// On narrow screens the control goes below the label. Rows after the first
 /// in a card get a line above them.
@@ -281,8 +342,14 @@ pub fn row<R>(
         line(ui);
         ui.add_space(ROW_PAD);
     }
+    let key = ROW_KEY.with(|k| k.borrow_mut().take());
     let text = |ui: &mut egui::Ui| {
-        ui.label(RichText::new(label).size(BODY));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(label).size(BODY));
+            if let Some(key) = &key {
+                own_mark(ui, key);
+            }
+        });
         if let Some(d) = description {
             ui.label(RichText::new(d).weak().size(SMALL));
         }

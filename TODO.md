@@ -47,6 +47,15 @@ today; unchecked items are planned or open.
 - [x] Numbers and punctuation before a word stand apart (`100마리`, `#태그`, `@민수`)
 - [x] Held words flip as soon as the next word switches to Korean mid-word
 - [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
+- [x] BackSpace drops deleted keys from the token too, so deleted text doesn't come back in a later phrase or part check
+- [x] A word switched mid-word is judged again after BackSpace (the switch was often a typo)
+- [x] Korean with a typo (one stray jamo among common syllables) stays Korean instead of turning into English that is no word
+- [x] Korean typos that leave only a rare English prefix wait for the word's end instead of switching mid-word (뭐 typed as ㅁㅠㅓ → abj)
+- [ ] Korean typos whose letters are a listed English word still switch mid-word (문 typed as abs, 눈 as sbs); their ranks overlap real words such as curl and fork
+- [x] A particle typed right after English on screen (Magisk|sms → Magisk는), and Hangul mode after English waits while the keys may be a particle
+- [x] A manual 한/영 switch beats the letters next to the cursor
+- [x] 한/영 undoes the previous word's conversion while the next word is typed, and the note stays while it can
+- [ ] LibreOffice Writer: an `off` app rule for `libreoffice-writer` reportedly doesn't apply (fcitx5 reports that name; needs a debug log)
 - [x] Word lists load in the background when the input method group is known
 - [x] Space in mozc types a plain space in Korean or English text, 　 only in Japanese text
 - [x] Japanese with an English word in a romaji engine stays there (世界のKitchenから)
@@ -55,7 +64,9 @@ today; unchecked items are planned or open.
 - [x] Japanese punctuation after Japanese, plain punctuation after Korean or English in mozc
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
 - [ ] Clicking away right after typing an inserted word, before the pause
-- [ ] A particle after English in no list (`gitlab에서`, `vercel에서`) reads the whole word as Korean
+- [x] A particle after English in no list (`gitlab에서`, `vercel에서`) read the whole word as Korean; the larger English list knows them
+- [x] A letter typed in Hangul mode right before English on screen (c|ode) is English
+- [x] Option: the first letter after a manual input method switch is taken as meant; the word stays, a particle after it still converts (Code를)
 - [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
@@ -112,7 +123,11 @@ today; unchecked items are planned or open.
 - [x] Reset the word when the cursor moves (text after the cursor changes)
 - [ ] Korean auto-correct: fix common spelling mistakes as you type (됬다 → 됐다, 할께요 → 할게요), with undo
 - [ ] English auto-correct: proper noun capitals (korean → Korean), contractions (ive → I've, dont → don't), `i` → `I`, and common typos (teh → the), with undo
-- [x] Per-app rules with regular expressions: a profile or Off for matching programs
+- [x] Rules with regular expressions over the program and the field kind: a profile or Off
+- [x] Starting input method per rule: one of the group's languages (Korean, English, Japanese)
+- [x] An Input fields profile for email and number fields in a new setup, instead of the Fields list in Auto-conversion
+- [x] Profiles follow the default profile; settings changed in a profile are marked and can follow again
+- [ ] Rules by window title or web address (needs more than fcitx5 reports)
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [x] Turn each language pair on or off (English ↔ Korean, English ↔ Japanese, Korean ↔ Japanese)
 - [x] Every feature starts off; the user turns on what they want
@@ -129,7 +144,8 @@ today; unchecked items are planned or open.
 - [x] Snippets (`;name` + space expands), on their own page, independent of auto-conversion
 - [x] Snippet names in either mode (`;서명`) and multi-line text
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
-- [ ] Hanja and symbol input: provided by fcitx5-hangul, nothing to add
+- [x] Snippet names with digits (`!rd4`) expand
+- [x] Random text in snippets (`{random}`, `{random:16 lower digits=2 clear}`): length, kinds of characters, minimum digits and symbols, no look-alike characters
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
 - [x] Learned word pairs listed in settings, each removable
@@ -139,7 +155,6 @@ today; unchecked items are planned or open.
 - [x] Translation as one preset per language (To English, To Korean) instead of a separate target setting
 - [ ] Built-in word pairs from an open corpus, so suggestions work before anything is learned
 - [ ] Suggestions in apps without surrounding text
-- [ ] Suggestions for Japanese (mozc has its own)
 
 ## Writing assistant
 

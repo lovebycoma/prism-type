@@ -153,8 +153,10 @@ private:
     // input method takes it.
     void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
+    void startInputMethod(fcitx::InputContext *ic);
     // Both return true when they forwarded keys.
-    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect);
+    bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect,
+                      bool droppedPreedit);
     bool deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
     // Runs `work` once the client has applied the keys just forwarded to
     // delete `before` chars before the cursor and `after` chars after it.
@@ -177,6 +179,7 @@ private:
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
+    void showHintAfterKey(fcitx::InputContext *ic, const std::string &text);
     void debugLog(const std::string &message);
     void copyToClipboard(const std::string &text);
     void loadHotkeys();

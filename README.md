@@ -100,7 +100,7 @@ Open the settings with `prism-type-gui`. Turn on a feature in your profile and i
 
 ### Auto-conversion
 
-Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 right away to undo it.
+Words typed in the wrong input mode get fixed for you. `dkssud` becomes `안녕`, `ㅗ디ㅣㅐ` becomes `hello`, and `arigatou` becomes `ありがとう`. If it gets one wrong, press 한/영 to undo it, right away or while you type the next word.
 
 - Words that work in both languages, like `to` and `새`, wait for the next word and get fixed together.
 - Korean and Japanese particles after English words work too, like `keyboard가` and `kitchenから`.
@@ -141,11 +141,15 @@ Pause for a moment after a space and the words you often type next show up. Pres
 
 ### Snippets
 
-Type the prefix and a name, like `;sig`, then Space, and it turns into your saved text. `{date}` and `{time}` insert the date and time.
+Type the prefix and a name, like `;sig`, then Space, and it turns into your saved text. `{date}` and `{time}` insert the date and time, and `{random}` inserts random text that is new each time, such as a password: 32 characters with capitals, small letters, digits, and symbols by default. The Snippets page builds variants such as `{random:16 lower digits}` or `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
 
 ### Profiles
 
-Use these when you want different settings per app, for example turning auto-conversion off in your code editor only. Set them by program name in Settings → Apps.
+Use these when you want different settings per app, for example turning auto-conversion off in your code editor only. Every profile follows the default profile and keeps only what you change in it; changed settings are marked, and a click on the mark follows the default again.
+
+### Rules
+
+Settings → Rules decides where each profile is used: by program name, by what a field is for (`email`, `number`, `url`, `terminal`, `name`, or `text` for the rest), or both, as regular expressions. A rule can also set the input method a program or field starts in (English, Korean, or Japanese), or turn Prism Type off there. A new setup has an Input fields profile, without auto-conversion, for email and number fields.
 
 ### Terminal
 
@@ -179,7 +183,7 @@ flowchart LR
 | `hello` | **hello** | ㅗ디ㅣㅐ | (no word) |
 | `arigatou` | arigatou | (no word) | **ありがとう** |
 
-**2. Look up and compare:** Each reading is looked up in a word list per language (50,000 English, about 110,000 Korean, and about 60,000 Japanese words), and how common each word is decides. If the reading in the current mode is a word, it stays; it converts only when just the other language makes sense. The Korean list holds whole words with particles (`밥을`), so a listed word followed by a fitting particle (이/가, 을/를, ...) counts as Korean too.
+**2. Look up and compare:** Each reading is looked up in a word list per language (about 250,000 English, about 110,000 Korean, and about 60,000 Japanese words), and how common each word is decides. If the reading in the current mode is a word, it stays; it converts only when just the other language makes sense. The Korean list holds whole words with particles (`밥을`), so a listed word followed by a fitting particle (이/가, 을/를, ...) counts as Korean too.
 
 Korean chat written in jamo is told apart without a list, by how common the English reading is. One jamo repeated (`ㅋㅋㅋ`, `ㅠㅠ`) or consonants whose English reading is no common word (`ㄱㅅ` is rt, `ㅇㅋㅇㅋ`) stay as chat; keys that read as common English, like `test` or `css`, become English. A capital on a key that Shift doesn't change in Korean (ㅁ, ㄴ) means English (`AF`, `S26U`).
 
@@ -210,8 +214,8 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 | Problem | What to check |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
-| A word converts wrongly | Press 한/영 right away to undo it. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
-| Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Apps. |
+| A word converts wrongly | Press 한/영 to undo it, right away or while you type the next word. A word you undo several times stops converting, and you can also add words in the Auto-conversion menu. |
+| Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Rules. |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
 
 ### Why apps behave differently

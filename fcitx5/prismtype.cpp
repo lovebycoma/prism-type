@@ -195,8 +195,8 @@ std::optional<std::string> textBeforeCursor(InputContext *ic) {
     return std::string(start, end);
 }
 
-// The first char after the cursor, when the client reports it.
-std::string charAfterCursor(InputContext *ic) {
+// The rest of the line after the cursor, as far as the client reports it.
+std::string textAfterCursor(InputContext *ic) {
     const auto &surrounding = ic->surroundingText();
     if (!ic->capabilityFlags().test(CapabilityFlag::SurroundingText) || !surrounding.isValid()) {
         return {};
@@ -208,8 +208,11 @@ std::string charAfterCursor(InputContext *ic) {
         return {};
     }
     const auto start = utf8::nextNChar(text.begin(), cursor);
-    return std::string(start, utf8::nextNChar(start, 1));
+    return std::string(start, std::find(start, text.end(), '\n'));
 }
+
+// What the field is for, as rules match it.
+uint64_t capsOf(InputContext *ic) { return ic->capabilityFlags().toInteger(); }
 
 bool isPrivateField(InputContext *ic) {
     const auto caps = ic->capabilityFlags();
@@ -335,6 +338,7 @@ PrismType::PrismType(Instance *instance)
             prism_session_reset(ic->propertyFor(&factory_)->session);
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
+            startInputMethod(ic);
             if (waiting_.empty()) {
                 return;
             }
@@ -451,7 +455,7 @@ int PrismType::modeOf(InputContext *ic) {
     if (caps.test(CapabilityFlag::Password) || caps.test(CapabilityFlag::Sensitive)) {
         return kInactive;
     }
-    if (!prism_engine_active(engine_, ic->program().c_str())) {
+    if (!prism_engine_active(engine_, ic->program().c_str(), capsOf(ic))) {
         return kInactive;
     }
     const auto *entry = instance_->inputMethodEntry(ic);
@@ -516,11 +520,11 @@ bool PrismType::handleHotkey(KeyEvent &event, int profile) {
             return false;
         }
         if (action != "toggle_conversion" &&
-            !prism_engine_assistant_active(engine_, ic->program().c_str())) {
+            !prism_engine_assistant_active(engine_, ic->program().c_str(), capsOf(ic))) {
             return false;
         }
         if (action.rfind("preset:", 0) == 0 &&
-            !prism_engine_preset_allowed(engine_, ic->program().c_str(), action.c_str() + 7)) {
+            !prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), action.c_str() + 7)) {
             return false;
         }
         prism_session_reset(ic->propertyFor(&factory_)->session);
@@ -578,7 +582,7 @@ void PrismType::onKey(KeyEvent &event) {
             KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper})) {
         scheduleSuggestions(ic, state);
     }
-    const int profile = prism_engine_select(engine_, ic->program().c_str());
+    const int profile = prism_engine_select(engine_, ic->program().c_str(), capsOf(ic));
     if (handleHotkey(event, profile) || handleInlineKey(event)) {
         return;
     }
@@ -602,7 +606,6 @@ void PrismType::onKey(KeyEvent &event) {
         snprintf(hex, sizeof hex, "%llx", static_cast<unsigned long long>(caps));
         debugLog(std::string("field flags=") + hex + " program=\"" + ic->program() + "\"");
     }
-    prism_session_set_field(engine_, state->session, caps);
 
     if (isLanguageKey(key)) {
         PrismAction action{};
@@ -647,13 +650,18 @@ void PrismType::onKey(KeyEvent &event) {
     }
     if (!prism_session_typing(state->session)) {
         if (const auto before = textBeforeCursor(ic)) {
-            prism_session_context(state->session, before->c_str(), charAfterCursor(ic).c_str());
+            prism_session_context(state->session, before->c_str(), textAfterCursor(ic).c_str());
         }
     }
     PrismAction action{};
     prism_session_key(engine_, state->session, physical, lang, &action);
     schedulePause(ic, state);
     if (action.kind == PRISM_NONE) {
+        // The engine redraws the panel at each key, which hides the undo
+        // note; while the language key can still undo, it comes back.
+        if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
+            showHintAfterKey(ic, hint);
+        }
         // Punctuation follows the text right before it: 。 after Japanese,
         // a plain dot after Korean or English in a romaji engine.
         const uint32_t typedChar = Key::keySymToUnicode(key.sym());
@@ -683,16 +691,56 @@ void PrismType::onKey(KeyEvent &event) {
     const Key raw = event.rawKey();
     const bool held = apply(ic, state, action, &raw);
     if (const char *hint = prism_session_hint(engine_, state->session)) {
-        // After the key reaches the engine, which redraws the panel.
-        instance_->eventDispatcher().schedule([this, ref = ic->watch(), text = std::string(hint)]() {
-            if (auto *target = ref.get()) {
-                showInfo(target, text);
-            }
-        });
+        showHintAfterKey(ic, hint);
     }
     if (!action.pass_key || held) {
         event.filterAndAccept();
     }
+}
+
+void PrismType::showHintAfterKey(InputContext *ic, const std::string &text) {
+    // After the key reaches the engine, which redraws the panel.
+    instance_->eventDispatcher().schedule([this, ref = ic->watch(), text]() {
+        if (auto *target = ref.get()) {
+            showInfo(target, text);
+        }
+    });
+}
+
+// A rule's starting input method, once the focus change has settled:
+// fcitx5 may still restore the input method the field had. It works without
+// conversion, so the group is read here.
+void PrismType::startInputMethod(InputContext *ic) {
+    if (isPrivateField(ic)) {
+        return;
+    }
+    const int lang = prism_engine_start_lang(engine_, ic->program().c_str(), capsOf(ic));
+    if (lang < 0) {
+        return;
+    }
+    instance_->eventDispatcher().schedule([this, ref = ic->watch(), lang]() {
+        auto *target = ref.get();
+        if (!target || !target->hasFocus()) {
+            return;
+        }
+        auto &manager = instance_->inputMethodManager();
+        for (const auto &item : manager.currentGroup().inputMethodList()) {
+            const auto *e = manager.entry(item.name());
+            if (!e || prism_engine_lang_of_im(engine_, e->uniqueName().c_str(),
+                                              e->isKeyboard()) != lang) {
+                continue;
+            }
+            const auto *now = instance_->inputMethodEntry(target);
+            if (!now || now->uniqueName() != e->uniqueName()) {
+                debugLog("starting input method " + e->uniqueName() + " for program=\"" +
+                         target->program() + "\"");
+                switching_ = true;
+                instance_->setCurrentInputMethod(target, e->uniqueName(), false);
+                switching_ = false;
+            }
+            return;
+        }
+    });
 }
 
 void PrismType::switchTo(InputContext *ic, uint32_t lang) {
@@ -716,15 +764,18 @@ void PrismType::debugLog(const std::string &message) {
     }
 }
 
-bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect) {
+bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &expect,
+                             bool droppedPreedit) {
     // Delete through surrounding text only when the client's report shows the
     // text being deleted right before the cursor. Reports lag behind fast
     // typing, and editors such as VS Code report a hidden buffer instead of
     // the document; BackSpace deletes exactly in both cases.
     // Chromium also turns the byte count Wayland sends into a different count
     // for non-ASCII text, deleting too much, so only ASCII goes this way.
+    // Chromium also drops a deletion that comes in the same batch as the
+    // preedit we just dropped.
     const auto &surrounding = ic->surroundingText();
-    if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
+    if (!droppedPreedit && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
         !expect.empty() && isAscii(expect) && utf8::length(expect) == static_cast<size_t>(chars)) {
         const auto &text = surrounding.text();
         const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
@@ -864,7 +915,8 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     // commit made in the same batch fails on Wayland, where text-input-v3
     // applies deletions before commits. A romaji engine's preedit may also
     // hold earlier Japanese not yet confirmed, which is committed, not lost.
-    if (const std::string preedit = preeditText(ic); !preedit.empty()) {
+    const std::string preedit = preeditText(ic);
+    if (!preedit.empty()) {
         const std::string kept =
             current == PRISM_KANA
                 ? prism_session_preedit_kept(engine_, state->session, preedit.c_str())
@@ -882,7 +934,7 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     if (remove < 0) {
         remove = static_cast<int>(prism_session_on_screen(state->session));
     }
-    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "");
+    const bool keys = remove > 0 && deleteBefore(ic, remove, action.expect ? action.expect : "", !preedit.empty());
     prism_session_applied(engine_, state->session);
     switching_ = false;
     auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,
@@ -1044,7 +1096,7 @@ void PrismType::startPanel(InputContext *ic, const std::string &preset) {
     const uint32_t count = prism_engine_preset_count(engine_);
     for (uint32_t i = 0; i < count; i++) {
         const char *name = prism_engine_preset_name(engine_, i);
-        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), name)) {
+        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), name)) {
             inline_.presets.emplace_back(name);
         }
     }
@@ -1277,14 +1329,14 @@ void PrismType::learnPair(InputContext *ic, State *state) {
     }
     state->learnPending = false;
     state->lastLearned = *before;
-    prism_predict_learn(engine_, ic->program().c_str(), before->c_str());
+    prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before->c_str());
 }
 
 void PrismType::scheduleSuggestions(InputContext *ic, State *state) {
     uint32_t delay = 0;
     const char *accept = nullptr;
     if (isPrivateField(ic) ||
-        !prism_predict_settings(engine_, ic->program().c_str(), &delay, &accept)) {
+        !prism_predict_settings(engine_, ic->program().c_str(), capsOf(ic), &delay, &accept)) {
         return;
     }
     // Romaji input methods use Space to convert, not to end a word.
@@ -1319,7 +1371,7 @@ void PrismType::scheduleSuggestions(InputContext *ic, State *state) {
 }
 
 void PrismType::showSuggestions(InputContext *ic, const std::string &before) {
-    const uint32_t count = prism_predict(engine_, ic->program().c_str(), before.c_str());
+    const uint32_t count = prism_predict(engine_, ic->program().c_str(), capsOf(ic), before.c_str());
     if (count == 0) {
         return;
     }
@@ -1400,7 +1452,7 @@ void PrismType::insertSuggestion(InputContext *ic, size_t index) {
     commit(ic, state, word + " ");
     state->learnPending = false;
     state->lastLearned = before;
-    prism_predict_learn(engine_, ic->program().c_str(), before.c_str());
+    prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before.c_str());
     debugLog("suggestion " + std::to_string(index + 1) + " inserted");
     // Like a phone keyboard, offer what may follow right away.
     showSuggestions(ic, before);

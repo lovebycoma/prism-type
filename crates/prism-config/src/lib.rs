@@ -2,7 +2,7 @@
 
 pub mod paths;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -16,7 +16,8 @@ pub struct Config {
     pub enabled: bool,
     /// Language of the settings window: `auto` follows the locale, or `en`, `ko`.
     pub ui_language: String,
-    /// The profile used everywhere unless an app rule picks another.
+    /// The profile used everywhere unless a rule picks another. The other
+    /// profiles take every setting they don't change from it.
     pub profile: String,
     /// The background service exits after this many idle minutes. 0 keeps it running.
     pub idle_exit_minutes: u64,
@@ -30,8 +31,10 @@ pub struct Config {
     pub providers: Providers,
     /// Everything Prism Type does lives in a profile. Apps can each use a different one.
     pub profiles: Vec<Profile>,
-    /// Programs that use another profile, or none.
-    pub apps: Vec<AppRule>,
+    /// Programs and fields that use another profile, none, or a starting
+    /// input method. Older configs call them `apps`.
+    #[serde(alias = "apps")]
+    pub rules: Vec<Rule>,
 }
 
 /// What Prism Type does in a program, and how.
@@ -47,6 +50,11 @@ pub struct Profile {
     pub snippets: Snippets,
     /// Next-word suggestions after a space and a pause.
     pub prediction: Prediction,
+    /// Settings this profile sets itself, as `section.key` or `presets`; the
+    /// rest follow the default profile. The file holds only these, so this
+    /// is read from the keys it has. Unused in the default profile.
+    #[serde(skip)]
+    pub overrides: BTreeSet<String>,
 }
 
 impl Default for Profile {
@@ -58,6 +66,7 @@ impl Default for Profile {
             presets: default_presets(),
             snippets: Snippets::default(),
             prediction: Prediction::default(),
+            overrides: BTreeSet::new(),
         }
     }
 }
@@ -79,20 +88,45 @@ impl Profile {
     }
 }
 
-/// Field types `Conversion::skip_fields` can name.
-pub const FIELD_KINDS: [&str; 5] = ["email", "number", "url", "terminal", "name"];
+/// What a field is for, as the app reports it; rules match these names.
+/// `number` covers phone numbers, dates, and times, and `text` is a field
+/// that says nothing.
+pub const FIELD_KINDS: [&str; 6] = ["text", "email", "number", "url", "terminal", "name"];
 
-/// The profile name app rules use to turn Prism Type off.
+/// The profile name rules use to turn Prism Type off.
 pub const PROFILE_OFF: &str = "off";
 
-/// A profile for matching programs.
+/// The profile a new config has for fields that take no prose.
+pub const FIELDS_PROFILE: &str = "Input fields";
+
+/// What matching programs and fields use: a profile, a starting input
+/// method, or both. Each comes from the first matching rule that sets it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct AppRule {
-    /// A regular expression over the program name fcitx5 reports.
+#[serde(default)]
+pub struct Rule {
+    /// A regular expression over the program name fcitx5 reports. Empty
+    /// matches every program.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub program: String,
-    /// A profile name, or `off`.
-    #[serde(default)]
+    /// A regular expression over the field's kind (`FIELD_KINDS`). Empty
+    /// matches every field.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub field: String,
+    /// A profile name, or `off`. Empty leaves the profile to other rules.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub profile: String,
+    /// The language whose input method is selected when focus arrives:
+    /// `en`, `ko`, or `ja`. Empty leaves the input method alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub input_method: String,
+}
+
+/// What the rules say about a program's field.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Matched<'a> {
+    pub profile: Option<&'a str>,
+    /// The starting language and the rule it comes from.
+    pub input_method: Option<(prism_core::Lang, usize)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -148,9 +182,14 @@ pub struct Conversion {
     /// How long a pause is, in milliseconds.
     pub pause_ms: u64,
     pub protect_code: bool,
-    /// Field types where conversion stays off, as the app reports them:
-    /// `email`, `number` (also phone, date, time), `url`, `terminal`, `name`.
-    pub skip_fields: Vec<String>,
+    /// The first letter typed after you switch the input method yourself is
+    /// taken as meant: that word never converts as a whole, though a Korean
+    /// particle after English still does (Code를).
+    pub lock_after_switch: bool,
+    /// Field kinds where conversion stayed off before rules could match
+    /// fields; read only, and turned into a rule.
+    #[serde(skip_serializing)]
+    pub skip_fields: Option<Vec<String>>,
     pub undo_with_language_key: bool,
     /// Shows `dkssud → 안녕 ↶ 한/영` at the cursor after a conversion.
     pub show_undo_hint: bool,
@@ -176,7 +215,7 @@ pub struct Snippets {
     pub enabled: bool,
     /// Typed before a name, such as `;` in `;sig`.
     pub prefix: String,
-    /// Names and their text. Text can hold `{date}`, `{time}`, and
+    /// Names and their text. Text can hold `{date}`, `{time}`, `{random}`, and
     /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`).
     pub items: BTreeMap<String, String>,
 }
@@ -413,49 +452,87 @@ pub struct Preset {
     pub route: String,
 }
 
-/// App rules with their patterns compiled. A pattern is a regular expression
-/// matched against the whole program name, ignoring case. A pattern that
-/// doesn't compile matches the name literally.
-pub struct AppMatcher {
-    rules: Vec<(regex_lite::Regex, String)>,
+/// Rules with their patterns compiled. A pattern is a regular expression
+/// matched against the whole name, ignoring case. A pattern that doesn't
+/// compile matches the name literally.
+pub struct RuleMatcher {
+    rules: Vec<CompiledRule>,
 }
 
-impl AppMatcher {
-    pub fn new(rules: &[AppRule]) -> Self {
+struct CompiledRule {
+    index: usize,
+    program: Option<regex_lite::Regex>,
+    field: Option<regex_lite::Regex>,
+    profile: String,
+    input_method: Option<prism_core::Lang>,
+}
+
+impl RuleMatcher {
+    pub fn new(rules: &[Rule]) -> Self {
+        let compile = |pattern: &str| {
+            let pattern = pattern.trim();
+            if pattern.is_empty() {
+                return Some(None);
+            }
+            rule_pattern(pattern)
+                .or_else(|_| rule_pattern(&regex_lite::escape(pattern)))
+                .ok()
+                .map(Some)
+        };
         let rules = rules
             .iter()
-            .filter(|r| !r.program.trim().is_empty())
-            .filter_map(|r| {
-                let pattern = r.program.trim();
-                let regex = app_pattern(pattern)
-                    .or_else(|_| app_pattern(&regex_lite::escape(pattern)))
-                    .ok()?;
-                Some((regex, r.profile.trim().to_string()))
+            .enumerate()
+            .filter(|(_, r)| !(r.program.trim().is_empty() && r.field.trim().is_empty()))
+            .filter_map(|(index, r)| {
+                Some(CompiledRule {
+                    index,
+                    program: compile(&r.program)?,
+                    field: compile(&r.field)?,
+                    profile: r.profile.trim().to_string(),
+                    input_method: lang_from_code(&r.input_method),
+                })
             })
             .collect();
-        AppMatcher { rules }
+        RuleMatcher { rules }
     }
 
-    /// The profile name a rule picks for `program`, if any rule matches.
-    pub fn profile(&self, program: &str) -> Option<&str> {
+    /// What the rules pick for `program` in a field of these kinds.
+    pub fn matched(&self, program: &str, kinds: &[&str]) -> Matched<'_> {
         let program = program.trim();
-        if program.is_empty() {
-            return None;
+        let mut out = Matched::default();
+        for r in &self.rules {
+            // A program rule needs a name; some Wayland apps report none.
+            let program_fits = r
+                .program
+                .as_ref()
+                .is_none_or(|re| !program.is_empty() && re.is_match(program));
+            let field_fits = r
+                .field
+                .as_ref()
+                .is_none_or(|re| kinds.iter().any(|k| re.is_match(k)));
+            if !program_fits || !field_fits {
+                continue;
+            }
+            if out.profile.is_none() && !r.profile.is_empty() {
+                out.profile = Some(&r.profile);
+            }
+            if out.input_method.is_none()
+                && let Some(lang) = r.input_method
+            {
+                out.input_method = Some((lang, r.index));
+            }
         }
-        self.rules
-            .iter()
-            .find(|(re, _)| re.is_match(program))
-            .map(|(_, profile)| profile.as_str())
+        out
     }
 }
 
-fn app_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
+fn rule_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
     regex_lite::Regex::new(&format!("(?i)^(?:{pattern})$"))
 }
 
-/// The error for an app pattern that isn't a valid regular expression.
-pub fn app_pattern_error(pattern: &str) -> Option<String> {
-    app_pattern(pattern.trim()).err().map(|e| e.to_string())
+/// The error for a rule pattern that isn't a valid regular expression.
+pub fn rule_pattern_error(pattern: &str) -> Option<String> {
+    rule_pattern(pattern.trim()).err().map(|e| e.to_string())
 }
 
 impl Default for Assistant {
@@ -499,7 +576,8 @@ impl Default for Conversion {
             convert_on_pause: false,
             pause_ms: 800,
             protect_code: true,
-            skip_fields: vec!["email".into(), "number".into()],
+            lock_after_switch: false,
+            skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,
             learn_after_reverts: 3,
@@ -651,10 +729,152 @@ impl Default for Config {
             debug_log: false,
             models: Vec::new(),
             providers: Providers::default(),
-            profiles: vec![Profile::default()],
-            apps: Vec::new(),
+            profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
+            rules: vec![Rule {
+                field: "email|number".into(),
+                profile: FIELDS_PROFILE.into(),
+                ..Rule::default()
+            }],
         }
     }
+}
+
+/// A profile for fields that take no prose, such as email addresses and
+/// numbers: no conversion and no suggestions, the rest as in the default
+/// profile.
+fn fields_profile(name: &str) -> Profile {
+    let mut p = Profile {
+        name: name.into(),
+        ..Profile::default()
+    };
+    p.conversion.enabled = false;
+    p.prediction.enabled = false;
+    p.overrides = ["conversion.enabled", "prediction.enabled"]
+        .map(String::from)
+        .into();
+    p
+}
+
+/// Sections of a profile whose keys other profiles inherit one by one.
+const SECTIONS: [&str; 4] = ["conversion", "assistant", "snippets", "prediction"];
+/// The preset list is inherited as a whole.
+const PRESETS: &str = "presets";
+
+/// A profile's settings as `section.key` (and `presets`) with their values.
+fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
+    let mut out = BTreeMap::new();
+    let Ok(toml::Value::Table(table)) = toml::Value::try_from(p) else {
+        return out;
+    };
+    for (name, value) in table {
+        match value {
+            toml::Value::Table(section) if SECTIONS.contains(&name.as_str()) => {
+                for (key, v) in section {
+                    out.insert(format!("{name}.{key}"), v);
+                }
+            }
+            v if name == PRESETS => {
+                out.insert(name, v);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Sets `section.key` (and `presets`) values in a profile.
+fn set_profile_values(p: &mut Profile, values: Vec<(String, toml::Value)>) {
+    if values.is_empty() {
+        return;
+    }
+    let Ok(toml::Value::Table(mut table)) = toml::Value::try_from(&*p) else {
+        return;
+    };
+    for (key, value) in values {
+        match key.split_once('.') {
+            Some((section, k)) => {
+                if let Some(toml::Value::Table(t)) = table.get_mut(section) {
+                    t.insert(k.to_string(), value);
+                }
+            }
+            None => {
+                table.insert(key, value);
+            }
+        }
+    }
+    if let Ok(mut new) = toml::Value::Table(table).try_into::<Profile>() {
+        new.overrides = std::mem::take(&mut p.overrides);
+        *p = new;
+    }
+}
+
+/// Fills what the profiles of a parsed config don't set from the default
+/// profile, and returns each profile's own keys. `legacy` files were written
+/// in full, so only what differs from the default profile is a profile's own.
+fn inherit(doc: &mut toml::Table, legacy: bool) -> Vec<BTreeSet<String>> {
+    let default_name = doc
+        .get("profile")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Default")
+        .trim()
+        .to_lowercase();
+    let Some(toml::Value::Array(profiles)) = doc.get_mut("profiles") else {
+        return Vec::new();
+    };
+    let name_of = |p: &toml::Value| {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("Default");
+        name.trim().to_lowercase()
+    };
+    let base_index = profiles
+        .iter()
+        .position(|p| name_of(p) == default_name)
+        .unwrap_or(0);
+    let base = profiles.get(base_index).cloned();
+    let mut all = Vec::new();
+    for (i, p) in profiles.iter_mut().enumerate() {
+        let mut own = BTreeSet::new();
+        let (Some(base), Some(table)) =
+            (base.as_ref().filter(|_| i != base_index), p.as_table_mut())
+        else {
+            all.push(own);
+            continue;
+        };
+        for section in SECTIONS {
+            let inherited = base.get(section).and_then(|v| v.as_table());
+            if let Some(toml::Value::Table(t)) = table.get(section) {
+                for (key, value) in t {
+                    // A file written in full: only what differs is its own.
+                    if !legacy || inherited.and_then(|b| b.get(key)) != Some(value) {
+                        own.insert(format!("{section}.{key}"));
+                    }
+                }
+            }
+            let Some(inherited) = inherited else { continue };
+            let entry = table
+                .entry(section.to_string())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if let toml::Value::Table(t) = entry {
+                for (key, value) in inherited {
+                    if !t.contains_key(key) {
+                        t.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        match (table.get(PRESETS), base.get(PRESETS)) {
+            (Some(mine), theirs) => {
+                if !legacy || theirs != Some(mine) {
+                    own.insert(PRESETS.into());
+                }
+            }
+            (None, Some(theirs)) => {
+                table.insert(PRESETS.into(), theirs.clone());
+            }
+            (None, None) => {}
+        }
+        all.push(own);
+    }
+    all
 }
 
 /// Splits a `provider[:model]` route. An empty model means the provider's own.
@@ -743,12 +963,12 @@ impl Config {
         )
     }
 
-    /// The profile `program` uses, or `None` when Prism Type is off there.
-    pub fn profile_for(&self, apps: &AppMatcher, program: &str) -> Option<usize> {
+    /// The profile a rule match uses, or `None` when Prism Type is off there.
+    pub fn profile_for(&self, matched: &Matched) -> Option<usize> {
         if !self.enabled {
             return None;
         }
-        match apps.profile(program) {
+        match matched.profile {
             Some(name) if name.eq_ignore_ascii_case(PROFILE_OFF) => None,
             Some(name) if !name.is_empty() => self.profile_index(name),
             _ => self.profile_index(&self.profile),
@@ -758,7 +978,7 @@ impl Config {
     /// Profiles some program can end up with.
     fn reachable_profiles(&self) -> impl Iterator<Item = &Profile> {
         let mut names = vec![self.profile.as_str()];
-        names.extend(self.apps.iter().map(|r| r.profile.as_str()));
+        names.extend(self.rules.iter().map(|r| r.profile.as_str()));
         self.profiles.iter().enumerate().filter_map(move |(i, p)| {
             let used = names
                 .iter()
@@ -819,10 +1039,149 @@ impl Config {
         }
     }
 
-    /// Parses config text, moving settings from older layouts.
+    /// Index of the default profile, which the others inherit from.
+    pub fn base_index(&self) -> usize {
+        self.profile_index(&self.profile).unwrap_or(0)
+    }
+
+    /// A new profile that follows the default profile in everything.
+    pub fn new_profile(&self, name: &str) -> Profile {
+        Profile {
+            name: name.into(),
+            overrides: BTreeSet::new(),
+            ..self.global_profile()
+        }
+    }
+
+    /// Makes `name` the default profile. Every other profile keeps its
+    /// settings; what differs from the new default becomes its own.
+    pub fn set_default_profile(&mut self, name: &str) {
+        self.profile = name.to_string();
+        let base = self.base_index();
+        let Some(values) = self.profiles.get(base).map(profile_values) else {
+            return;
+        };
+        for (i, p) in self.profiles.iter_mut().enumerate() {
+            p.overrides = if i == base {
+                BTreeSet::new()
+            } else {
+                profile_values(p)
+                    .into_iter()
+                    .filter(|(k, v)| values.get(k) != Some(v))
+                    .map(|(k, _)| k)
+                    .collect()
+            };
+        }
+    }
+
+    /// Keeps inheritance up to date after an edit: `before` is the config
+    /// as it was. What changed in a profile becomes its own setting, and
+    /// what changed in the default profile reaches the profiles that
+    /// don't set it themselves.
+    pub fn track_overrides(&mut self, before: &Config) {
+        let base = self.base_index();
+        if before.profiles.len() != self.profiles.len() || before.base_index() != base {
+            return;
+        }
+        for (i, (old, new)) in before.profiles.iter().zip(&mut self.profiles).enumerate() {
+            if i == base || old == new {
+                continue;
+            }
+            let was = profile_values(old);
+            for (key, value) in profile_values(new) {
+                if was.get(&key) != Some(&value) {
+                    new.overrides.insert(key);
+                }
+            }
+        }
+        if before.profiles[base] == self.profiles[base] {
+            return;
+        }
+        let was = profile_values(&before.profiles[base]);
+        let changed: Vec<(String, toml::Value)> = profile_values(&self.profiles[base])
+            .into_iter()
+            .filter(|(k, v)| was.get(k) != Some(v))
+            .collect();
+        for (i, p) in self.profiles.iter_mut().enumerate() {
+            if i != base {
+                let follows = changed
+                    .iter()
+                    .filter(|(k, _)| !p.overrides.contains(k))
+                    .cloned()
+                    .collect();
+                set_profile_values(p, follows);
+            }
+        }
+    }
+
+    /// Makes a profile follow the default profile again in `key`
+    /// (`section.key` or `presets`), or in everything under a `section.`.
+    pub fn reset_override(&mut self, profile: usize, key: &str) {
+        let base = self.base_index();
+        if profile == base || profile >= self.profiles.len() {
+            return;
+        }
+        let fits = |k: &str| k == key || (key.ends_with('.') && k.starts_with(key));
+        let values = profile_values(&self.profiles[base])
+            .into_iter()
+            .filter(|(k, _)| fits(k))
+            .collect();
+        let p = &mut self.profiles[profile];
+        p.overrides.retain(|k| !fits(k));
+        set_profile_values(p, values);
+    }
+
+    /// Parses config text, filling what profiles inherit and moving
+    /// settings from older layouts.
     pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
-        let mut config: Config = toml::from_str(text)?;
+        let mut doc: toml::Table = toml::from_str(text)?;
+        // Files from before rules could match fields call them `apps`, or
+        // have none.
+        let legacy = !doc.contains_key("rules");
+        let own_profiles = doc.contains_key("profiles");
+        let no_rules = legacy && own_profiles && !doc.contains_key("apps");
+        let overrides = inherit(&mut doc, legacy);
+        let mut config: Config = doc.try_into()?;
+        if no_rules {
+            config.rules.clear();
+        }
+        let known = profile_values(&Profile::default());
+        for (p, mut own) in config.profiles.iter_mut().zip(overrides) {
+            own.retain(|k| known.contains_key(k));
+            p.overrides = own;
+        }
+        // Fields where conversion stayed off (email and number fields
+        // unless the file said otherwise) become a rule and a profile.
+        let kinds = config
+            .global_profile()
+            .conversion
+            .skip_fields
+            .unwrap_or_else(|| vec!["email".into(), "number".into()]);
+        if legacy
+            && own_profiles
+            && !kinds.is_empty()
+            && config.rules.iter().all(|r| r.field.trim().is_empty())
+        {
+            let name = unique_name(
+                FIELDS_PROFILE,
+                config.profiles.iter().map(|p| p.name.as_str()),
+            );
+            let mut profile = config.new_profile(&name);
+            profile.conversion.enabled = false;
+            profile.prediction.enabled = false;
+            profile.overrides = fields_profile(&name).overrides;
+            config.profiles.push(profile);
+            config.rules.insert(
+                0,
+                Rule {
+                    field: kinds.join("|"),
+                    profile: name,
+                    ..Rule::default()
+                },
+            );
+        }
         for p in &mut config.profiles {
+            p.conversion.skip_fields = None;
             if let Some(old) = p.conversion.snippets.take()
                 && p.snippets == Snippets::default()
             {
@@ -973,10 +1332,39 @@ impl Config {
         Self::load().unwrap_or_default()
     }
 
-    /// Writes the config atomically, readable only by the user because it may hold API keys.
+    /// The config as the file holds it: profiles other than the default one
+    /// keep only the settings that are their own.
+    pub fn to_toml(&self) -> Result<String, String> {
+        let mut doc = toml::Table::try_from(self).map_err(|e| e.to_string())?;
+        let base = self.base_index();
+        if let Some(toml::Value::Array(profiles)) = doc.get_mut("profiles") {
+            for (i, p) in profiles.iter_mut().enumerate() {
+                let (Some(table), Some(own)) = (
+                    p.as_table_mut().filter(|_| i != base),
+                    self.profiles.get(i).map(|p| &p.overrides),
+                ) else {
+                    continue;
+                };
+                for section in SECTIONS {
+                    if let Some(toml::Value::Table(t)) = table.get_mut(section) {
+                        t.retain(|key, _| own.contains(&format!("{section}.{key}")));
+                        if t.is_empty() {
+                            table.remove(section);
+                        }
+                    }
+                }
+                if !own.contains(PRESETS) {
+                    table.remove(PRESETS);
+                }
+            }
+        }
+        toml::to_string_pretty(&doc).map_err(|e| e.to_string())
+    }
+
+    /// Writes the config atomically, readable only by the user.
     pub fn save(&self) -> Result<(), String> {
         let path = paths::config_file();
-        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let text = self.to_toml()?;
         write_private(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -1004,6 +1392,7 @@ impl Config {
             midword_min_keys: c.midword_min_keys.max(2),
             convert_on_enter: c.convert_on_enter,
             protect_code: c.protect_code,
+            lock_after_switch: c.lock_after_switch,
             learn_after_reverts: c.learn_after_reverts.max(1),
             never_convert: c.never_convert.iter().cloned().collect(),
             words: c
@@ -1141,9 +1530,94 @@ mod tests {
     #[test]
     fn default_round_trips_through_toml() {
         let config = Config::default();
-        let text = toml::to_string_pretty(&config).unwrap();
-        let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(config, back);
+        let text = config.to_toml().unwrap();
+        assert_eq!(Config::parse(&text).unwrap(), config);
+        // The fields profile holds only what it sets itself.
+        let fields = text.split("[[profiles]]").nth(2).unwrap();
+        assert_eq!(fields.matches("enabled = false").count(), 2, "{fields}");
+        assert!(!fields.contains("midword"), "{fields}");
+    }
+
+    #[test]
+    fn profiles_inherit_from_the_default_profile() {
+        let text = "profile = \"Main\"\n\
+             [[profiles]]\nname = \"Other\"\n[profiles.conversion]\nenabled = true\n\
+             [[profiles]]\nname = \"Main\"\n[profiles.conversion]\nmidword = false\npause_ms = 500\n\
+             [[profiles.presets]]\nname = \"Only\"\nprompt = \"x\"\n";
+        let mut config = Config::parse(text).unwrap();
+        let other = &config.profiles[0];
+        assert!(other.conversion.enabled && !other.conversion.midword);
+        assert_eq!(other.presets.len(), 1);
+        assert_eq!(
+            other.overrides.iter().collect::<Vec<_>>(),
+            ["conversion.enabled"]
+        );
+        assert!(config.profiles[1].overrides.is_empty());
+
+        // An edit in the default profile reaches the others; an edit in
+        // another profile becomes its own.
+        let before = config.clone();
+        config.profiles[1].conversion.pause_ms = 900;
+        config.profiles[1].presets.clear();
+        config.profiles[0].conversion.midword = true;
+        config.track_overrides(&before);
+        let other = &config.profiles[0];
+        assert_eq!(other.conversion.pause_ms, 900);
+        assert!(other.presets.is_empty());
+        assert!(other.overrides.contains("conversion.midword"));
+        let before = config.clone();
+        config.profiles[1].conversion.midword = true;
+        config.profiles[1].conversion.midword = false;
+        config.track_overrides(&before);
+        assert!(config.profiles[0].conversion.midword);
+
+        let saved = config.to_toml().unwrap();
+        assert_eq!(Config::parse(&saved).unwrap(), config);
+        let first = saved.split("[[profiles]]").nth(1).unwrap();
+        assert!(!first.contains("pause_ms") && first.contains("midword = true"));
+
+        config.reset_override(0, "conversion.midword");
+        assert!(!config.profiles[0].conversion.midword);
+        assert!(!config.profiles[0].overrides.contains("conversion.midword"));
+
+        // Another default: nothing changes but who follows whom.
+        let values = config.clone();
+        config.set_default_profile("Other");
+        assert!(config.profiles[0].overrides.is_empty());
+        assert!(config.profiles[1].overrides.contains("conversion.enabled"));
+        assert_eq!(config.profiles[1].conversion, values.profiles[1].conversion);
+        assert_eq!(Config::parse(&config.to_toml().unwrap()).unwrap(), config);
+    }
+
+    #[test]
+    fn older_configs_keep_their_settings() {
+        // Written in full, with fields where conversion stayed off.
+        let mut old = Config {
+            profiles: vec![Profile::default(), Profile::default()],
+            rules: Vec::new(),
+            ..Config::default()
+        };
+        old.profiles[1].name = "Code".into();
+        old.profiles[1].conversion.midword = false;
+        let text = toml::to_string_pretty(&old)
+            .unwrap()
+            .replace("rules = []", "apps = []")
+            .replace(
+                "midword_min_keys",
+                "skip_fields = [\"email\", \"url\"]\nmidword_min_keys",
+            );
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(
+            config.profiles[1].overrides.iter().collect::<Vec<_>>(),
+            ["conversion.midword"]
+        );
+        let names: Vec<&str> = config.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Default", "Code", FIELDS_PROFILE]);
+        assert_eq!(config.rules[0].field, "email|url");
+        assert_eq!(config.rules[0].profile, FIELDS_PROFILE);
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("skip_fields"), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap(), config);
     }
 
     #[test]
@@ -1159,7 +1633,7 @@ mod tests {
             p.snippets.items.get("sig").map(String::as_str),
             Some("Best")
         );
-        let text = toml::to_string_pretty(&config).unwrap();
+        let text = config.to_toml().unwrap();
         assert!(!text.contains("conversion.snippets"), "{text}");
     }
 
@@ -1276,7 +1750,7 @@ route = "openai"
         let routes: Vec<&str> = p.presets.iter().map(|x| x.route.as_str()).collect();
         assert_eq!(routes, ["", "claude", ""]);
         // The old sections are not written back, and a second read keeps the models.
-        let saved = toml::to_string_pretty(&config).unwrap();
+        let saved = config.to_toml().unwrap();
         assert!(!saved.contains("[providers.openai]"), "{saved}");
         assert_eq!(Config::parse(&saved).unwrap(), config);
     }
@@ -1337,7 +1811,7 @@ route = "Fast"
         assert_eq!(names, ["Vibe"]);
         assert_eq!(config.profiles[0].assistant.default_route, "");
         assert_eq!(config.profiles[0].presets[0].route, "");
-        assert!(!toml::to_string_pretty(&config).unwrap().contains("sk-1"));
+        assert!(!config.to_toml().unwrap().contains("sk-1"));
     }
 
     #[test]
@@ -1369,25 +1843,41 @@ route = "Fast"
     }
 
     #[test]
-    fn apps_pick_profiles() {
-        let config: Config = toml::from_str(
+    fn rules_pick_profiles_and_input_methods() {
+        let config = Config::parse(
             "profile = \"Writing\"\n\
              [[profiles]]\nname = \"Writing\"\n[profiles.conversion]\nenabled = true\n\
              [[profiles]]\nname = \"Code\"\n[profiles.conversion]\nenabled = false\n\
+             [[apps]]\nfield = \"email|number\"\nprofile = \"off\"\n\
              [[apps]]\nprogram = \"code|codium\"\nprofile = \"Code\"\n\
              [[apps]]\nprogram = \"org\\\\.gnome\\\\..*\"\nprofile = \"off\"\n\
-             [[apps]]\nprogram = \"c++(\"\nprofile = \"Code\"\n",
+             [[apps]]\nprogram = \"c++(\"\nprofile = \"Code\"\n\
+             [[apps]]\nprogram = \"kitty|codium\"\ninput_method = \"en\"\n\
+             [[apps]]\nfield = \"terminal\"\ninput_method = \"ko\"\n",
         )
         .unwrap();
-        let apps = AppMatcher::new(&config.apps);
-        assert_eq!(config.profile_for(&apps, "Codium"), Some(1));
-        assert_eq!(config.profile_for(&apps, "firefox"), Some(0));
-        assert_eq!(config.profile_for(&apps, ""), Some(0));
-        assert_eq!(config.profile_for(&apps, "org.gnome.TextEditor"), None);
-        assert_eq!(config.profile_for(&apps, "c++("), Some(1));
+        let rules = RuleMatcher::new(&config.rules);
+        let profile =
+            |program: &str, kinds: &[&str]| config.profile_for(&rules.matched(program, kinds));
+        assert_eq!(profile("Codium", &["text"]), Some(1));
+        assert_eq!(profile("Codium", &["email"]), None);
+        assert_eq!(profile("firefox", &["text"]), Some(0));
+        assert_eq!(profile("", &["text"]), Some(0));
+        assert_eq!(profile("org.gnome.TextEditor", &["text"]), None);
+        assert_eq!(profile("c++(", &["text"]), Some(1));
         assert!(!config.profiles[1].conversion.enabled);
         assert!(config.conversion_anywhere());
-        assert!(app_pattern_error("c++(").is_some());
+        assert!(rule_pattern_error("c++(").is_some());
+        // The profile and the input method each come from the first rule
+        // that sets them.
+        let m = rules.matched("codium", &["text"]);
+        assert_eq!(m.profile, Some("Code"));
+        assert_eq!(m.input_method, Some((prism_core::Lang::Latin, 4)));
+        let m = rules.matched("kitty", &["terminal"]);
+        assert_eq!(m.input_method, Some((prism_core::Lang::Latin, 4)));
+        let m = rules.matched("foot", &["terminal", "text"]);
+        assert_eq!(m.input_method, Some((prism_core::Lang::Hangul, 5)));
+        assert_eq!(rules.matched("firefox", &["text"]).input_method, None);
     }
 
     #[test]
@@ -1399,9 +1889,10 @@ route = "Fast"
         };
         code.presets.truncate(2);
         code.conversion.words.insert("뜸".into(), "ko".into());
+        code.overrides = ["presets", "conversion.words"].map(String::from).into();
         config.profiles.push(code);
-        let text = toml::to_string_pretty(&config).unwrap();
-        let back: Config = toml::from_str(&text).unwrap();
+        let text = config.to_toml().unwrap();
+        let back = Config::parse(&text).unwrap();
         assert_eq!(config, back);
         assert_eq!(config.profile_named(Some("code")).presets.len(), 2);
     }
