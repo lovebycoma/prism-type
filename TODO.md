@@ -145,6 +145,7 @@ today; unchecked items are planned or open.
 - [x] Snippet names in either mode (`;서명`) and multi-line text
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [x] Snippet names with digits (`!rd4`) expand
+- [x] Letters typed inside an English word in Hangul mode stay English even when they could start a particle (te|s|t), and a stray jamo after English becomes a letter at the space (cod|ㄷ)
 - [x] Random text in snippets (`{random}`, `{random:16 lower digits=2 clear}`): length, kinds of characters, minimum digits and symbols, no look-alike characters
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile

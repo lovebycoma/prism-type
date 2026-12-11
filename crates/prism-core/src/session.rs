@@ -1211,10 +1211,14 @@ impl Session {
             let neighbor = self.inside_word.take();
             self.joined = neighbor.flatten();
             // A Korean particle often joins an English word (Magisk|는), so
-            // Hangul mode after English waits while the keys may be one.
+            // Hangul mode after English waits while the keys may be one,
+            // unless letters follow (te|s|t).
             self.joined_wait = self.joined == Some(Lang::Latin)
                 && lang == Lang::Hangul
                 && !self.manual
+                && !self
+                    .following
+                    .starts_with(|c: char| c.is_ascii_alphabetic())
                 && detector(settings).joined_particle_alive(&ch.to_string());
             if let Some(Some(target)) = neighbor
                 && !self.manual
@@ -1636,6 +1640,20 @@ impl Session {
             && alt.lang == prev
         {
             judgement = Some((alt.text, alt.lang));
+        }
+        // Keys after English on screen that never became a particle were
+        // English letters (cod|ㄷ).
+        if judgement.is_none()
+            && phrase.is_none()
+            && user.is_none()
+            && convertible
+            && self.joined_wait
+            && lang == Lang::Hangul
+            && settings.pairs.allows(lang, Lang::Latin)
+            && !is_excluded(&self.keys, settings, learned)
+            && !detector(settings).joined_particle_complete(&self.keys)
+        {
+            judgement = Some((self.text_in(Lang::Latin, settings), Lang::Latin));
         }
         // A word inserted into a sentence follows the words after it.
         if judgement.is_none()
@@ -2768,6 +2786,32 @@ mod tests {
         assert_eq!(
             (a.kind, a.lang, a.text.as_str()),
             (ActionKind::Commit, Lang::Latin, "c")
+        );
+        // Inside an English word, even keys that could start a particle.
+        for (before, key, after) in [("c", 'o', "de"), ("co", 'd', "e"), ("te", 's', "t")] {
+            let mut s = Session::new();
+            s.seed_context(before, after);
+            let a = s.key(key, Lang::Hangul, &settings, &learned);
+            assert_eq!(
+                (a.kind, a.lang, a.text),
+                (ActionKind::Commit, Lang::Latin, key.to_string()),
+                "{before}|{key}|{after}"
+            );
+        }
+        // At the end of one, a particle may follow.
+        let mut s = Session::new();
+        s.seed_context("Magisk", "");
+        let a = s.key('s', Lang::Hangul, &settings, &learned);
+        assert_eq!(a.kind, ActionKind::None);
+        // One that never came was a letter.
+        let mut s = Session::new();
+        s.seed_context("cod", "");
+        s.key('e', Lang::Hangul, &settings, &learned);
+        s.committed("ㄷ");
+        let a = s.key(' ', Lang::Hangul, &settings, &learned);
+        assert_eq!(
+            (a.lang, a.text.as_str(), a.expect.as_str()),
+            (Lang::Latin, "e", "ㄷ")
         );
         // A Korean word typed before English stays.
         let mut s = Session::new();

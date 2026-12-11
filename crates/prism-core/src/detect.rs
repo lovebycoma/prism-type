@@ -1729,6 +1729,13 @@ impl<'a> Detector<'a> {
             .any(|(_, k)| k.starts_with(keys) || keys.starts_with(k.as_str()))
     }
 
+    /// True when `keys` start with a complete particle (는, 에서도).
+    pub fn joined_particle_complete(&self, keys: &str) -> bool {
+        particle_keys(self.layouts.korean)
+            .iter()
+            .any(|(_, k)| keys.starts_with(k.as_str()))
+    }
+
     /// Judges an unfinished word. Returns the language to switch to now.
     /// Mid-word, after a clearly English word: English typed in Hangul mode
     /// switches once the keys spell a common English word whose Hangul
