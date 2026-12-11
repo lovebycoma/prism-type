@@ -1,3 +1,12 @@
+prism-type (0.3.0) unstable; urgency=medium
+
+  * Rules over the program and the field kind with a starting input method,
+    profiles that inherit from the default one, a much larger English list,
+    random text in snippets, and an option to keep the first letter after a
+    manual switch.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 11 Dec 2026 00:00:00 +0000
+
 prism-type (0.2.3) unstable; urgency=medium
 
   * AI through local models and CLI tools only (cloud API models removed),
