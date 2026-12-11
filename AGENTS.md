@@ -190,6 +190,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A particle stem that is in no list but joins two common English words
   (`readme`, `username`) counts as English (`en_compound`), but only for
   splitting off a complete particle, not for making romaji wait.
+- `en-more.txt` (the rest of wordfreq's English, filtered by the `en-more`
+  example) only counts for complete words: it stays out of the prefix index
+  and the letter model, and `Lexicon::en_main_rank` leaves it out.
 - `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
   eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
   adds wordfreq's Korean words that it lacks, ranked last. Each language
@@ -242,6 +245,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the current one is typed again in the original mode. The note at the
   cursor comes back after each key meanwhile (`prism_session_undo_hint`),
   since the engine's panel redraw hides it.
+- Keys typed in Hangul mode right before English letters on screen that
+  complete a more common English word with them are English
+  (`Detector::joins_following`, c|ode; not s|me).
+- With `lock_after_switch`, the first letter typed after a manual input
+  method switch is taken as meant (`Session::fixed`): the word never converts
+  as a whole, but a Korean particle after English still does (Code를).
 - A romaji engine types 　 (U+3000) for Space with nothing to convert. When
   the sentence being written is mostly Korean or English
   (`prism_core::half_width_space`; earlier sentences, then lines above,
@@ -330,9 +339,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
   `conversion`, `assistant`, `snippets`, and its own `presets`). Only the master switch, UI
   language, default `profile`, `idle_exit_minutes`, `models`, `providers`
-  (the llama.cpp server), and `[[apps]]` are global. App rules (regular expressions over
-  the program name) pick a profile or `off`. `prism_engine_select(program)`
+  (the llama.cpp server), and `[[rules]]` are global. Rules (regular expressions over
+  the program name and the field kind, `FIELD_KINDS`, from fcitx5's capability
+  flags) pick a profile or `off`, and a starting input method
+  (`prism_engine_start_lang`, applied at focus-in when focus comes from another
+  program or rule). Each comes from the first matching rule that sets it.
+  `prism_engine_select(program, caps)`
   selects the profile for the calls that follow; hotkeys belong to profiles.
+  Profiles other than the default one inherit from it: `Profile::overrides`
+  lists the keys a profile sets itself, the file holds only those
+  (`Config::to_toml`, never `toml::to_string` on a `Config`), and
+  `Config::parse` fills in the rest. A file without a `rules` key is an older
+  one, written in full. The GUI calls `Config::track_overrides` after each frame.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
 - A preset's `route` (and `assistant.default_route`) names a model; empty
@@ -375,7 +393,7 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=ai` to pick a page, `PRISM_GUI_SIZE=420x900` to check a narrow
+`PRISM_GUI_TAB=ai` to pick a page, `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
 layout, `PRISM_GUI_SCROLL=1200` to scroll down, and a scratch `XDG_CONFIG_HOME`).
 
 The eval also types mixed sentences straight through one session without
@@ -400,9 +418,11 @@ regressions such as 소다 typed as `the`.
   hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
   drops words the main lists already have.
 - Work on the `dev` branch; merge it into `main` at each major version.
-- Commit messages start with a type prefix: `feat:`, `fix:`, `add:`,
-  `chore:`, `docs:`, `refactor:`, `test:` (for example `fix: keep AI typed
-  with Shift out of mozc`).
+- Commit messages follow Conventional Commits: `type(optional scope):
+  summary`, with the types `feat`, `fix`, `docs`, `refactor`, `test`, `perf`,
+  `build`, `ci`, `chore` (for example `fix: keep AI typed with Shift out of
+  mozc`), and `!` or a `BREAKING CHANGE:` footer for breaking changes. Never
+  add `Co-Authored-By` or other attribution trailers.
 - The version lives in `Cargo.toml` (workspace), `fcitx5/CMakeLists.txt`, and
   `packaging/` (PKGBUILD, Fedora spec, Debian changelog, Nix). When a change
   adds features or fixes worth a release, suggest bumping it.

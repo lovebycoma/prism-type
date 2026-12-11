@@ -29,8 +29,6 @@ pub struct PrismEngine {
     langs: Langs,
     /// Engine settings per profile, in config order.
     profiles: Vec<Settings>,
-    /// Capability bits of fields where each profile skips conversion.
-    skip_masks: Vec<u64>,
     /// The profile of the program that sent the last key.
     current: usize,
     learned: Learned,
@@ -44,15 +42,26 @@ pub struct PrismEngine {
     /// Preset names per profile, for the palette.
     preset_names: Vec<Vec<CString>>,
     display: panel::Display,
-    apps: prism_config::AppMatcher,
-    /// The last program and its profile, since rules are regular expressions.
-    last_program: Option<(String, Option<usize>)>,
+    rules: prism_config::RuleMatcher,
+    /// The last program and field with what the rules pick for them, since
+    /// rules are regular expressions.
+    last_target: Option<(String, u64, Target)>,
+    /// The program and input method rule of the last focused field. The
+    /// starting input method applies when focus arrives from elsewhere.
+    last_start: Option<(String, Option<usize>)>,
     gui_path: CString,
     /// Word pairs for next-word suggestions.
     pairs: WordPairs,
     pairs_saved: Instant,
     suggestions: Vec<CString>,
     accept_key: CString,
+}
+
+/// What the rules pick for a program's field.
+#[derive(Clone, Copy)]
+struct Target {
+    profile: Option<usize>,
+    input_method: Option<(Lang, usize)>,
 }
 
 /// A hotkey of one profile: `toggle_conversion`, `palette`, or `preset:NAME`.
@@ -184,7 +193,6 @@ impl PrismEngine {
             latin: LatinLayout::Qwerty,
             langs: Langs::default(),
             profiles: vec![Settings::default()],
-            skip_masks: Vec::new(),
             current: 0,
             learned: Learned::default(),
             typed: TypedWords::default(),
@@ -199,8 +207,9 @@ impl PrismEngine {
             reply_text: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
-            apps: prism_config::AppMatcher::new(&[]),
-            last_program: None,
+            rules: prism_config::RuleMatcher::new(&[]),
+            last_target: None,
+            last_start: None,
             gui_path: CString::default(),
             pairs: WordPairs::default(),
             pairs_saved: Instant::now(),
@@ -226,8 +235,8 @@ impl PrismEngine {
         self.typed = TypedWords::parse(
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
-        self.apps = prism_config::AppMatcher::new(&self.config.apps);
-        self.last_program = None;
+        self.rules = prism_config::RuleMatcher::new(&self.config.rules);
+        self.last_target = None;
         let c = &self.config;
         let cstr = |s: &str| CString::new(s).unwrap_or_default();
         let mut hotkeys = Vec::new();
@@ -278,18 +287,6 @@ impl PrismEngine {
                     s.user_words = typed.known(p.conversion.learn_typed_after);
                 }
                 s
-            })
-            .collect();
-        self.skip_masks = self
-            .config
-            .profiles
-            .iter()
-            .map(|p| {
-                p.conversion
-                    .skip_fields
-                    .iter()
-                    .map(|k| field_bits(k))
-                    .fold(0, |a, b| a | b)
             })
             .collect();
         if self.profiles.is_empty() {
@@ -354,8 +351,10 @@ impl PrismEngine {
     }
 }
 
-/// fcitx5 capability bits for a field type in `skip_fields`.
-fn field_bits(kind: &str) -> u64 {
+/// What a field is for, from its fcitx5 capability flags, in the names
+/// rules match (`prism_config::FIELD_KINDS`). A field that says nothing is
+/// `text`.
+fn field_kinds(caps: u64) -> Vec<&'static str> {
     const EMAIL: u64 = 1 << 7;
     const DIGIT: u64 = 1 << 8;
     const URL: u64 = 1 << 12;
@@ -365,14 +364,21 @@ fn field_bits(kind: &str) -> u64 {
     const TERMINAL: u64 = 1 << 32;
     const DATE: u64 = 1 << 33;
     const TIME: u64 = 1 << 34;
-    match kind.trim() {
-        "email" => EMAIL,
-        "number" => DIGIT | DIALABLE | NUMBER | DATE | TIME,
-        "url" => URL,
-        "terminal" => TERMINAL,
-        "name" => NAME,
-        _ => 0,
+    let mut kinds: Vec<&str> = [
+        (EMAIL, "email"),
+        (DIGIT | DIALABLE | NUMBER | DATE | TIME, "number"),
+        (URL, "url"),
+        (TERMINAL, "terminal"),
+        (NAME, "name"),
+    ]
+    .into_iter()
+    .filter(|(bits, _)| caps & bits != 0)
+    .map(|(_, kind)| kind)
+    .collect();
+    if kinds.is_empty() {
+        kinds.push("text");
     }
+    kinds
 }
 
 fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismAction) {
@@ -449,10 +455,11 @@ pub unsafe extern "C" fn prism_engine_set_latin_im(engine: *mut PrismEngine, im:
 pub unsafe extern "C" fn prism_engine_active(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
-    guard(false, || match e.profile_index(program) {
+    guard(false, || match e.profile_index(program, caps) {
         Some(i) if i < e.profiles.len() => {
             e.current = i;
             // Snippets work without conversion.
@@ -462,21 +469,46 @@ pub unsafe extern "C" fn prism_engine_active(
     })
 }
 
-fn profile_of<'a>(e: &'a mut PrismEngine, program: &str) -> Option<&'a prism_config::Profile> {
-    let i = e.profile_index(program)?;
+fn profile_of<'a>(
+    e: &'a mut PrismEngine,
+    program: &str,
+    caps: u64,
+) -> Option<&'a prism_config::Profile> {
+    let i = e.profile_index(program, caps)?;
     e.config.profiles.get(i)
 }
 
 impl PrismEngine {
-    fn profile_index(&mut self, program: &str) -> Option<usize> {
-        if let Some((last, index)) = &self.last_program
+    fn target(&mut self, program: &str, caps: u64) -> Target {
+        if let Some((last, last_caps, target)) = &self.last_target
             && last == program
+            && *last_caps == caps
         {
-            return *index;
+            return *target;
         }
-        let index = self.config.profile_for(&self.apps, program);
-        self.last_program = Some((program.to_string(), index));
-        index
+        let matched = self.rules.matched(program, &field_kinds(caps));
+        let target = Target {
+            profile: self.config.profile_for(&matched),
+            input_method: matched.input_method,
+        };
+        self.last_target = Some((program.to_string(), caps, target));
+        target
+    }
+
+    fn profile_index(&mut self, program: &str, caps: u64) -> Option<usize> {
+        self.target(program, caps).profile
+    }
+
+    /// The language to start in when focus arrives at this field from
+    /// another program or from fields under another rule.
+    fn start_lang(&mut self, program: &str, caps: u64) -> Option<Lang> {
+        let start = self.target(program, caps).input_method;
+        let key = (program.to_string(), start.map(|(_, rule)| rule));
+        if self.last_start.as_ref() == Some(&key) {
+            return None;
+        }
+        self.last_start = Some(key);
+        start.map(|(lang, _)| lang).filter(|_| self.config.enabled)
     }
 }
 
@@ -485,12 +517,14 @@ impl PrismEngine {
 pub unsafe extern "C" fn prism_engine_preset_allowed(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
     preset: *const c_char,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program, preset) = unsafe { (&mut *engine, str_arg(program), str_arg(preset)) };
     guard(false, || {
-        profile_of(e, program).is_some_and(|p| p.assistant.enabled && p.preset(preset).is_some())
+        profile_of(e, program, caps)
+            .is_some_and(|p| p.assistant.enabled && p.preset(preset).is_some())
     })
 }
 
@@ -498,11 +532,12 @@ pub unsafe extern "C" fn prism_engine_preset_allowed(
 pub unsafe extern "C" fn prism_engine_assistant_active(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
     guard(false, || {
-        profile_of(e, program).is_some_and(|p| p.assistant.enabled)
+        profile_of(e, program, caps).is_some_and(|p| p.assistant.enabled)
     })
 }
 
@@ -563,19 +598,19 @@ pub unsafe extern "C" fn prism_engine_debug(engine: *mut PrismEngine) -> bool {
     unsafe { &*engine }.config.debug_log
 }
 
-/// Tells the session what the focused field is for, from its fcitx5
-/// capability flags, so conversion stays off where the profile says.
+/// The language (`Lang` code) whose input method to select now that focus
+/// arrived at this field, or -1 to leave the input method alone.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_session_set_field(
+pub unsafe extern "C" fn prism_engine_start_lang(
     engine: *mut PrismEngine,
-    session: *mut PrismSession,
+    program: *const c_char,
     caps: u64,
-) {
+) -> i32 {
     // SAFETY: valid pointers from the addon.
-    let (e, s) = unsafe { (&*engine, &mut *session) };
-    guard((), || {
-        let mask = e.skip_masks.get(e.current).copied().unwrap_or(0);
-        s.session.set_conversion_off(caps & mask != 0);
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(-1, || {
+        e.start_lang(program, caps)
+            .map_or(-1, |lang| lang.code() as i32)
     })
 }
 
@@ -733,10 +768,11 @@ pub unsafe extern "C" fn prism_engine_hotkey_profile(engine: *mut PrismEngine, i
 pub unsafe extern "C" fn prism_engine_select(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
 ) -> i32 {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
-    guard(-1, || match e.profile_index(program) {
+    guard(-1, || match e.profile_index(program, caps) {
         Some(i) if i < e.profiles.len() => {
             e.current = i;
             i as i32
@@ -1094,13 +1130,14 @@ pub unsafe extern "C" fn prism_ai_poll(
 pub unsafe extern "C" fn prism_predict_settings(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
     delay_ms: *mut u32,
     accept_key: *mut *const c_char,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
     guard(false, || {
-        let Some(p) = profile_of(e, program).filter(|p| p.prediction.enabled) else {
+        let Some(p) = profile_of(e, program, caps).filter(|p| p.prediction.enabled) else {
             return false;
         };
         let delay = p.prediction.delay_ms.min(10_000) as u32;
@@ -1120,12 +1157,13 @@ pub unsafe extern "C" fn prism_predict_settings(
 pub unsafe extern "C" fn prism_predict_learn(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
     before: *const c_char,
 ) {
     // SAFETY: valid pointers from the addon.
     let (e, program, before) = unsafe { (&mut *engine, str_arg(program), str_arg(before)) };
     guard((), || {
-        if !profile_of(e, program).is_some_and(|p| p.prediction.enabled) {
+        if !profile_of(e, program, caps).is_some_and(|p| p.prediction.enabled) {
             return;
         }
         let Some(context) = Context::parse(before) else {
@@ -1143,13 +1181,14 @@ pub unsafe extern "C" fn prism_predict_learn(
 pub unsafe extern "C" fn prism_predict(
     engine: *mut PrismEngine,
     program: *const c_char,
+    caps: u64,
     before: *const c_char,
 ) -> u32 {
     // SAFETY: valid pointers from the addon.
     let (e, program, before) = unsafe { (&mut *engine, str_arg(program), str_arg(before)) };
     guard(0, || {
         e.suggestions.clear();
-        let Some(count) = profile_of(e, program)
+        let Some(count) = profile_of(e, program, caps)
             .filter(|p| p.prediction.enabled)
             .map(|p| p.prediction.count.clamp(1, 9))
         else {

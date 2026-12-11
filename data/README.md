@@ -21,6 +21,13 @@ python3 ../scripts/gen-wordfreq.py words ja wordfreq/data/large_ja.msgpack.gz 80
 python3 ../scripts/gen-ja-dict.py ja-words.txt mozc > dict/ja.txt
 ```
 
+`dict/en-more.txt` holds the rest of wordfreq's English list (about 200,000 words: names, brands, technical terms), one word per line, ranked after `en.txt`. These words count once a word is complete, never mid-word. The filter leaves out Korean typed in the wrong mode, romaji of Japanese words, and words of four letters or fewer:
+
+```sh
+python3 ../scripts/gen-wordfreq.py words en wordfreq/data/large_en.msgpack.gz 1000000 | tail -n +50001 | cut -d' ' -f1 \
+  | cargo run --release -p prism-core --example en-more > dict/en-more.txt
+```
+
 `ko.txt` comes from FrequencyWords, because conversion compares whole words
 between spaces (밥을, 내가) and wordfreq counts Korean morphemes (밥, 을):
 
@@ -37,7 +44,8 @@ python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dic
 ```
 
 `dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
-hand for brand names, technical terms, and slang (밈) the other lists lack;
+hand for brand names, technical terms, and slang (밈) the other lists lack
+(or, for English, that `en-more.txt` has but should rank as common words);
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
 after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 

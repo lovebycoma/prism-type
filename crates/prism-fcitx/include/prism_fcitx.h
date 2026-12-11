@@ -42,13 +42,20 @@ void prism_engine_free(PrismEngine *engine);
 void prism_engine_reload_if_changed(PrismEngine *engine);
 /* Reports the active fcitx5 keyboard input method, e.g. "keyboard-us-dvorak". */
 void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
-/* Whether auto-conversion runs in `program`. Also selects that program's
-   profile for the session calls that follow. */
-bool prism_engine_active(PrismEngine *engine, const char *program);
-/* Whether `program`'s profile offers the writing preset. */
-bool prism_engine_preset_allowed(PrismEngine *engine, const char *program, const char *preset);
-/* Whether the writing assistant runs in `program`, by its profile. */
-bool prism_engine_assistant_active(PrismEngine *engine, const char *program);
+/* Rules pick a profile by the program and the field: `caps` are the field's
+   fcitx5 capability flags, which say what it is for (email, number, ...). */
+/* Whether auto-conversion runs in this field. Also selects its profile for
+   the session calls that follow. */
+bool prism_engine_active(PrismEngine *engine, const char *program, uint64_t caps);
+/* Whether the field's profile offers the writing preset. */
+bool prism_engine_preset_allowed(PrismEngine *engine, const char *program, uint64_t caps,
+                                 const char *preset);
+/* Whether the writing assistant runs in this field, by its profile. */
+bool prism_engine_assistant_active(PrismEngine *engine, const char *program, uint64_t caps);
+/* The PRISM_* language whose input method to select now that focus arrived
+   at this field, by its rule, or -1 to leave the input method alone. It
+   applies when focus comes from another program or another rule's fields. */
+int32_t prism_engine_start_lang(PrismEngine *engine, const char *program, uint64_t caps);
 bool prism_engine_toggle_pause(PrismEngine *engine);
 /* The master, auto-conversion, and writing assistant switches. Setting them
    saves Prism Type's own config file. */
@@ -62,9 +69,9 @@ bool prism_engine_undo_enabled(PrismEngine *engine);
 uint32_t prism_engine_hotkey_count(PrismEngine *engine);
 /* The profile index a hotkey belongs to. */
 int32_t prism_engine_hotkey_profile(PrismEngine *engine, uint32_t index);
-/* Selects `program`'s profile for the calls that follow (presets, panel,
+/* Selects the field's profile for the calls that follow (presets, panel,
    session). Returns its index, or -1 when Prism Type is off there. */
-int32_t prism_engine_select(PrismEngine *engine, const char *program);
+int32_t prism_engine_select(PrismEngine *engine, const char *program, uint64_t caps);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */
@@ -80,9 +87,6 @@ bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);
-/* The focused field's fcitx5 capability flags; some field types turn
-   conversion off. Call after prism_engine_active. */
-void prism_session_set_field(PrismEngine *engine, PrismSession *session, uint64_t caps);
 void prism_session_mode_switched(PrismSession *session);
 /* Whether Space in a romaji engine with nothing to convert should type a
    plain space instead of the engine's ideographic one, because the text
@@ -166,14 +170,16 @@ bool prism_session_pause(PrismEngine *engine, PrismSession *session, uint32_t la
                          PrismAction *out);
 
 /* Next-word suggestions after a space and a pause. Returns whether
-   `program`'s profile suggests words, with the delay and the key that inserts
+   the field's profile suggests words, with the delay and the key that inserts
    the first suggestion (valid until the next call). */
-bool prism_predict_settings(PrismEngine *engine, const char *program, uint32_t *delay_ms,
-                            const char **accept_key);
+bool prism_predict_settings(PrismEngine *engine, const char *program, uint64_t caps,
+                            uint32_t *delay_ms, const char **accept_key);
 /* Learns the word pair that ends at `before`, the text before the cursor. */
-void prism_predict_learn(PrismEngine *engine, const char *program, const char *before);
+void prism_predict_learn(PrismEngine *engine, const char *program, uint64_t caps,
+                         const char *before);
 /* Suggestions for the word after `before`. Returns how many. */
-uint32_t prism_predict(PrismEngine *engine, const char *program, const char *before);
+uint32_t prism_predict(PrismEngine *engine, const char *program, uint64_t caps,
+                       const char *before);
 /* A suggestion from the last prism_predict. Valid until the next call. */
 const char *prism_predict_word(PrismEngine *engine, uint32_t index);
 

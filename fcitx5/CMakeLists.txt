@@ -67,10 +67,11 @@ if(PRISM_BUILD_TESTS)
     add_test(NAME prismtype-japanese COMMAND prismtype-test japanese)
     add_test(NAME prismtype-predict COMMAND prismtype-test predict)
     add_test(NAME prismtype-pause COMMAND prismtype-test pause)
+    add_test(NAME prismtype-rules COMMAND prismtype-test rules)
     set(PRISM_TEST_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../target/release" CACHE PATH
         "Directory with the prism-type binary for the panel test")
     add_test(NAME prismtype-inline
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run-inline.sh"
                 "$<TARGET_FILE:prismtype-test>" "${PRISM_TEST_BIN_DIR}")
-    set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-predict prismtype-pause prismtype-inline PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
+    set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-predict prismtype-pause prismtype-rules prismtype-inline PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
 endif()

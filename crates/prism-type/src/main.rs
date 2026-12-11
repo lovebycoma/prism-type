@@ -415,7 +415,7 @@ fn main() {
 }
 
 fn toml_string(config: &Config) -> String {
-    toml::to_string_pretty(config).unwrap_or_default()
+    config.to_toml().unwrap_or_default()
 }
 
 #[cfg(test)]

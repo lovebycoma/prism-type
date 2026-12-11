@@ -72,10 +72,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Features"#, r#"기능"#),
     (r#"Delete profile"#, r#"프로필 삭제"#),
     (
-        r#"Apps use profiles in Apps."#,
-        r#"앱별 프로필은 앱별 설정에서 정합니다."#,
-    ),
-    (
         r#"Lists this profile's presets"#,
         r#"이 프로필의 프리셋을 보여 줍니다"#,
     ),
@@ -85,10 +81,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Shared by all profiles"#, r#"모든 프로필 공통"#),
     (r#"Background service"#, r#"백그라운드 서비스"#),
-    (
-        r#"Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\.gnome\..*, code|codium. Some Wayland apps report no name; for those, the default profile applies."#,
-        r#"프로그램은 fcitx5가 알려 주는 이름 전체를 대소문자 구분 없이 정규 표현식으로 비교합니다: firefox, org\.gnome\..*, code|codium. 이름을 알려 주지 않는 일부 Wayland 앱에는 기본 프로필이 적용됩니다."#,
-    ),
     (r#"English"#, r#"영어"#),
     (r#"Korean"#, r#"한국어"#),
     (r#"Japanese"#, r#"일본어"#),
@@ -118,10 +110,6 @@ const KO: &[(&str, &str)] = &[
         r#"fcitx5 안에서 모든 기능을 끕니다. fcitx5 애드온 설정에서도 바꿀 수 있습니다."#,
     ),
     (r#"Profile"#, r#"프로필"#),
-    (
-        r#"Used everywhere, unless an app has its own"#,
-        r#"앱별 설정이 없는 모든 곳에 쓰입니다"#,
-    ),
     (r#"Features in this profile"#, r#"이 프로필의 기능"#),
     (r#"Writing assistant"#, r#"글쓰기 도우미"#),
     (
@@ -254,7 +242,6 @@ const KO: &[(&str, &str)] = &[
         r#"변환 직후 한/영 키나 fcitx5 전환 키"#,
     ),
     (r#"Expand snippets"#, r#"스니펫 펼치기"#),
-    (r#"Fields"#, r#"입력란"#),
     (r#"Learned from typing"#, r#"입력에서 배운 단어"#),
     (r#"Learn words I type"#, r#"입력한 단어 배우기"#),
     (r#"Known words ({})"#, r#"아는 단어 ({})"#),
@@ -264,18 +251,6 @@ const KO: &[(&str, &str)] = &[
         r#"A brief note at the cursor after each conversion"#,
         r#"변환할 때마다 커서 옆에 잠깐 표시"#,
     ),
-    (
-        r#"Turn conversion off in these fields. Apps say what a field is for; snippets still work."#,
-        r#"이런 입력란에서는 변환하지 않습니다. 입력란 종류는 앱이 알려 주며, 스니펫은 그대로 동작합니다."#,
-    ),
-    (r#"Email addresses"#, r#"이메일 주소"#),
-    (
-        r#"Numbers, phone numbers, dates, and times"#,
-        r#"숫자, 전화번호, 날짜, 시간"#,
-    ),
-    (r#"Web addresses"#, r#"웹 주소"#),
-    (r#"Terminals"#, r#"터미널"#),
-    (r#"Names"#, r#"이름"#),
     (
         r#"Short names that expand to saved text"#,
         r#"짧은 이름을 저장한 글로 펼치기"#,
@@ -451,22 +426,11 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Never convert these words"#, r#"변환하지 않을 단어"#),
     (r#"One per line"#, r#"한 줄에 하나씩"#),
-    (r#"Apps"#, r#"앱별 설정"#),
-    (
-        r#"Matching programs use their own profile, or nothing at all."#,
-        r#"일치하는 프로그램은 자기 프로필을 쓰거나, 아무것도 하지 않습니다."#,
-    ),
-    (
-        r#"Programs are matched by the name fcitx5 reports, as a regular expression over the whole name, ignoring case: firefox, org\.gnome\..*, code|codium. Some Wayland apps report no name; for those, the global profile applies."#,
-        r#"프로그램은 fcitx5가 알려 주는 이름 전체를 대소문자 구분 없이 정규 표현식으로 비교합니다: firefox, org\.gnome\..*, code|codium. 이름을 알려 주지 않는 일부 Wayland 앱에는 전체 프로필이 적용됩니다."#,
-    ),
     (r#"Program"#, r#"프로그램"#),
-    (r#"program or pattern"#, r#"프로그램 이름이나 패턴"#),
     (
         r#"Not a valid pattern; matching the exact name"#,
         r#"올바른 패턴이 아니라서 이름 그대로 비교합니다"#,
     ),
-    (r#"Add program"#, r#"프로그램 추가"#),
     (
         r#"Free and open source under the MIT license."#,
         r#"MIT 라이선스의 자유 오픈 소스 소프트웨어입니다."#,
@@ -529,6 +493,73 @@ const KO: &[(&str, &str)] = &[
     (r#"fcitx5-hangul"#, r#"fcitx5-hangul"#),
     (r#"preset"#, r#"프리셋"#),
     (r#"profile"#, r#"프로필"#),
+    (r#"Rules"#, r#"규칙"#),
+    (
+        r#"Which profile and input method each program and field starts with."#,
+        r#"프로그램과 입력란마다 어떤 프로필과 입력기로 시작할지 정합니다."#,
+    ),
+    (
+        r#"Used where no rule picks another. The other profiles follow its settings."#,
+        r#"다른 프로필을 고르는 규칙이 없는 곳에서 씁니다. 다른 프로필은 이 프로필의 설정을 따릅니다."#,
+    ),
+    (
+        r#"Rules decide where each profile is used."#,
+        r#"각 프로필을 어디에 쓸지는 규칙에서 정합니다."#,
+    ),
+    (
+        r#"Follows {}. Settings marked ● are changed here; click a mark to follow again."#,
+        r#"{} 프로필을 따릅니다. ● 표시는 여기서 바꾼 설정이며, 표시를 누르면 다시 따릅니다."#,
+    ),
+    (r#"Changed here"#, r#"여기서 바꿈"#),
+    (
+        r#"This profile sets this itself. Click to follow the default profile again."#,
+        r#"이 프로필에서 직접 정한 설정입니다. 누르면 기본 프로필을 다시 따릅니다."#,
+    ),
+    (
+        r#"Keep the mode you switch to"#,
+        r#"직접 바꾼 입력 모드 유지"#,
+    ),
+    (
+        r#"The first letter typed after 한/영 or another switch key is taken as meant, so that word stays in its mode; a Korean particle after it still converts (Code를)"#,
+        r#"한/영 등 전환 키를 누른 뒤 처음 친 글자는 그 모드가 맞다고 보고 그 단어를 바꾸지 않습니다. 뒤에 붙는 한국어 조사는 그대로 변환됩니다(Code를)"#,
+    ),
+    (r#"Programs and fields"#, r#"프로그램과 입력란"#),
+    (
+        r#"A rule applies where its program and field both match; an empty one matches all. Both are regular expressions over the whole name, ignoring case. Programs go by the name fcitx5 reports: firefox, org\.gnome\..*, code|codium. Some Wayland apps report none."#,
+        r#"규칙은 프로그램과 입력란이 모두 맞는 곳에 적용되며, 비워 두면 전부에 맞습니다. 둘 다 이름 전체에 대한 정규식이고 대소문자를 구분하지 않습니다. 프로그램은 fcitx5가 알려 주는 이름으로 찾습니다: firefox, org\.gnome\..*, code|codium. 일부 Wayland 앱은 이름을 알려 주지 않습니다."#,
+    ),
+    (
+        r#"Fields go by what the app says they are for: {}. number also covers phone numbers, dates, and times; text is any other field."#,
+        r#"입력란은 앱이 알려 주는 용도로 찾습니다: {}. number는 전화번호, 날짜, 시간도 포함하고, text는 그 밖의 모든 입력란입니다."#,
+    ),
+    (
+        r#"The first matching rule that sets a profile decides the profile, and likewise for the input method, which is selected when focus arrives from another program or field kind."#,
+        r#"프로필은 프로필을 정한 규칙 중 처음 맞는 것이 정하고, 입력기도 마찬가지입니다. 입력기는 다른 프로그램이나 다른 종류의 입력란에서 넘어올 때 선택됩니다."#,
+    ),
+    (r#"Field"#, r#"입력란"#),
+    (r#"Starts in"#, r#"시작 입력기"#),
+    (r#"any program"#, r#"모든 프로그램"#),
+    (r#"any field"#, r#"모든 입력란"#),
+    (r#"Add rule"#, r#"규칙 추가"#),
+    (r#"No change"#, r#"그대로"#),
+    (r#"Random text"#, r#"무작위 문자열"#),
+    (
+        r#"New at every use, such as a password. Pick the options, then put the variable in a snippet's text."#,
+        r#"쓸 때마다 새로 만들어집니다(예: 비밀번호). 옵션을 고른 뒤 변수를 스니펫 글에 넣으세요."#,
+    ),
+    (r#"Length"#, r#"길이"#),
+    (r#"Characters"#, r#"문자"#),
+    (r#"Symbols"#, r#"특수문자"#),
+    (r#"Digits"#, r#"숫자"#),
+    (r#"Small letters"#, r#"소문자"#),
+    (r#"Capitals"#, r#"대문자"#),
+    (r#"Digits at least"#, r#"숫자 최소 개수"#),
+    (r#"Symbols at least"#, r#"특수문자 최소 개수"#),
+    (
+        r#"Leave out look-alike characters"#,
+        r#"모호한 문자 사용 안 함"#,
+    ),
+    (r#"Add to the new snippet"#, r#"새 스니펫에 넣기"#),
 ];
 
 #[cfg(test)]

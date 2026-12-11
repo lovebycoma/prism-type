@@ -124,6 +124,8 @@ const JA_OVER_EN_RATIO: u32 = 30;
 // How much more common a Korean word must be to replace a Japanese word typed
 // in Kana mode.
 const KO_OVER_JA: u32 = 8;
+/// A word that keys complete with the English letters after the cursor.
+const JOINED_WORD_RANK: u32 = 20_000;
 const ALT_KO_RANK: u32 = 5_000;
 const ALT_KO_RARE_EN_RANK: u32 = 20_000;
 const ALT_EN_RANK: u32 = 10_000;
@@ -1178,7 +1180,7 @@ impl<'a> Detector<'a> {
         if kana.contains('ー') {
             let latin = self.layouts.latin.text(keys);
             let joined = latin.replace('-', "").to_ascii_lowercase();
-            if self.lex.en_rank(&joined).is_some() {
+            if self.lex.en_main_rank(&joined).is_some() {
                 return None;
             }
             // A known word, or one that reads as Japanese without the marks.
@@ -1690,6 +1692,31 @@ impl<'a> Detector<'a> {
         }
         let whole = format!("{stem}{}", self.layouts.latin.text(keys)).to_ascii_lowercase();
         !self.en_prefix(&whole)
+    }
+
+    /// True when `keys` typed in Hangul mode right before English letters on
+    /// screen (`following` starts with them) complete a more common English
+    /// word with them (c|ode, not s|me) and their Hangul reading is no
+    /// Korean word.
+    pub fn joins_following(&self, keys: &str, following: &str) -> bool {
+        let rest: String = following
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        if !self.can(Lang::Hangul, Lang::Latin) || rest.len() < 2 || keys.len() > 8 {
+            return false;
+        }
+        let r = self.readings(keys);
+        if !r.latin.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        let whole = format!("{}{rest}", r.lower);
+        // The letters on screen alone must be the rarer word (ode, not me).
+        let rest_rank = self.lex.en_rank(&rest.to_ascii_lowercase());
+        let known = self.lex.en_rank(&whole).is_some_and(|rank| {
+            rank < JOINED_WORD_RANK && rest_rank.is_none_or(|rest| rank < rest)
+        });
+        known && !(ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some())
     }
 
     /// True while `keys` typed in Hangul mode right after English on screen

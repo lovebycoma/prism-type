@@ -211,6 +211,9 @@ std::string textAfterCursor(InputContext *ic) {
     return std::string(start, std::find(start, text.end(), '\n'));
 }
 
+// What the field is for, as rules match it.
+uint64_t capsOf(InputContext *ic) { return ic->capabilityFlags().toInteger(); }
+
 bool isPrivateField(InputContext *ic) {
     const auto caps = ic->capabilityFlags();
     return caps.test(CapabilityFlag::Password) || caps.test(CapabilityFlag::Sensitive);
@@ -335,6 +338,7 @@ PrismType::PrismType(Instance *instance)
             prism_session_reset(ic->propertyFor(&factory_)->session);
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
+            startInputMethod(ic);
             if (waiting_.empty()) {
                 return;
             }
@@ -451,7 +455,7 @@ int PrismType::modeOf(InputContext *ic) {
     if (caps.test(CapabilityFlag::Password) || caps.test(CapabilityFlag::Sensitive)) {
         return kInactive;
     }
-    if (!prism_engine_active(engine_, ic->program().c_str())) {
+    if (!prism_engine_active(engine_, ic->program().c_str(), capsOf(ic))) {
         return kInactive;
     }
     const auto *entry = instance_->inputMethodEntry(ic);
@@ -516,11 +520,11 @@ bool PrismType::handleHotkey(KeyEvent &event, int profile) {
             return false;
         }
         if (action != "toggle_conversion" &&
-            !prism_engine_assistant_active(engine_, ic->program().c_str())) {
+            !prism_engine_assistant_active(engine_, ic->program().c_str(), capsOf(ic))) {
             return false;
         }
         if (action.rfind("preset:", 0) == 0 &&
-            !prism_engine_preset_allowed(engine_, ic->program().c_str(), action.c_str() + 7)) {
+            !prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), action.c_str() + 7)) {
             return false;
         }
         prism_session_reset(ic->propertyFor(&factory_)->session);
@@ -578,7 +582,7 @@ void PrismType::onKey(KeyEvent &event) {
             KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper})) {
         scheduleSuggestions(ic, state);
     }
-    const int profile = prism_engine_select(engine_, ic->program().c_str());
+    const int profile = prism_engine_select(engine_, ic->program().c_str(), capsOf(ic));
     if (handleHotkey(event, profile) || handleInlineKey(event)) {
         return;
     }
@@ -602,7 +606,6 @@ void PrismType::onKey(KeyEvent &event) {
         snprintf(hex, sizeof hex, "%llx", static_cast<unsigned long long>(caps));
         debugLog(std::string("field flags=") + hex + " program=\"" + ic->program() + "\"");
     }
-    prism_session_set_field(engine_, state->session, caps);
 
     if (isLanguageKey(key)) {
         PrismAction action{};
@@ -700,6 +703,42 @@ void PrismType::showHintAfterKey(InputContext *ic, const std::string &text) {
     instance_->eventDispatcher().schedule([this, ref = ic->watch(), text]() {
         if (auto *target = ref.get()) {
             showInfo(target, text);
+        }
+    });
+}
+
+// A rule's starting input method, once the focus change has settled:
+// fcitx5 may still restore the input method the field had. It works without
+// conversion, so the group is read here.
+void PrismType::startInputMethod(InputContext *ic) {
+    if (isPrivateField(ic)) {
+        return;
+    }
+    const int lang = prism_engine_start_lang(engine_, ic->program().c_str(), capsOf(ic));
+    if (lang < 0) {
+        return;
+    }
+    instance_->eventDispatcher().schedule([this, ref = ic->watch(), lang]() {
+        auto *target = ref.get();
+        if (!target || !target->hasFocus()) {
+            return;
+        }
+        auto &manager = instance_->inputMethodManager();
+        for (const auto &item : manager.currentGroup().inputMethodList()) {
+            const auto *e = manager.entry(item.name());
+            if (!e || prism_engine_lang_of_im(engine_, e->uniqueName().c_str(),
+                                              e->isKeyboard()) != lang) {
+                continue;
+            }
+            const auto *now = instance_->inputMethodEntry(target);
+            if (!now || now->uniqueName() != e->uniqueName()) {
+                debugLog("starting input method " + e->uniqueName() + " for program=\"" +
+                         target->program() + "\"");
+                switching_ = true;
+                instance_->setCurrentInputMethod(target, e->uniqueName(), false);
+                switching_ = false;
+            }
+            return;
         }
     });
 }
@@ -1057,7 +1096,7 @@ void PrismType::startPanel(InputContext *ic, const std::string &preset) {
     const uint32_t count = prism_engine_preset_count(engine_);
     for (uint32_t i = 0; i < count; i++) {
         const char *name = prism_engine_preset_name(engine_, i);
-        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), name)) {
+        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), name)) {
             inline_.presets.emplace_back(name);
         }
     }
@@ -1290,14 +1329,14 @@ void PrismType::learnPair(InputContext *ic, State *state) {
     }
     state->learnPending = false;
     state->lastLearned = *before;
-    prism_predict_learn(engine_, ic->program().c_str(), before->c_str());
+    prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before->c_str());
 }
 
 void PrismType::scheduleSuggestions(InputContext *ic, State *state) {
     uint32_t delay = 0;
     const char *accept = nullptr;
     if (isPrivateField(ic) ||
-        !prism_predict_settings(engine_, ic->program().c_str(), &delay, &accept)) {
+        !prism_predict_settings(engine_, ic->program().c_str(), capsOf(ic), &delay, &accept)) {
         return;
     }
     // Romaji input methods use Space to convert, not to end a word.
@@ -1332,7 +1371,7 @@ void PrismType::scheduleSuggestions(InputContext *ic, State *state) {
 }
 
 void PrismType::showSuggestions(InputContext *ic, const std::string &before) {
-    const uint32_t count = prism_predict(engine_, ic->program().c_str(), before.c_str());
+    const uint32_t count = prism_predict(engine_, ic->program().c_str(), capsOf(ic), before.c_str());
     if (count == 0) {
         return;
     }
@@ -1413,7 +1452,7 @@ void PrismType::insertSuggestion(InputContext *ic, size_t index) {
     commit(ic, state, word + " ");
     state->learnPending = false;
     state->lastLearned = before;
-    prism_predict_learn(engine_, ic->program().c_str(), before.c_str());
+    prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before.c_str());
     debugLog("suggestion " + std::to_string(index + 1) + " inserted");
     // Like a phone keyboard, offer what may follow right away.
     showSuggestions(ic, before);

@@ -7,6 +7,9 @@ use crate::hangul;
 use crate::layout::KoreanLayout;
 
 static EN_DATA: &str = include_str!("../../../data/dict/en.txt");
+// The rest of wordfreq's English list, one word per line, ranked after
+// en.txt in this order (`scripts/gen-wordfreq.py`).
+static EN_MORE: &str = include_str!("../../../data/dict/en-more.txt");
 // Korean words from wordfreq that ko.txt lacks (`scripts/gen-wordfreq.py`).
 static KO_MORE: &str = include_str!("../../../data/dict/ko-more.txt");
 // Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
@@ -143,6 +146,8 @@ impl KeyIndex {
 
 struct English {
     ranks: HashMap<&'static str, u32>,
+    /// Words in en.txt; rarer ones come from en-more.txt.
+    main: u32,
     sorted: Vec<&'static str>,
     trigram: Vec<f32>,
     bigram: Vec<f32>,
@@ -164,7 +169,7 @@ struct Japanese {
 
 impl English {
     fn build() -> Self {
-        let mut ranks = HashMap::with_capacity(50_000);
+        let mut ranks = HashMap::with_capacity(300_000);
         let mut sorted = Vec::with_capacity(50_000);
         let mut trigram = vec![0.0f32; LETTERS * LETTERS * LETTERS];
         let mut bigram = vec![0.0f32; LETTERS * LETTERS];
@@ -182,10 +187,18 @@ impl English {
                 b = x;
             }
         }
+        // Rare words are known once complete, but no word in progress counts
+        // on them: they stay out of the letter model and the prefix index,
+        // or half of all Korean and romaji would start some English word.
+        let main = sorted.len() as u32;
+        for (i, word) in EN_MORE.lines().enumerate() {
+            ranks.entry(word).or_insert(main + i as u32 + 1);
+        }
         add_more(&mut ranks, &mut sorted, "", EN_EXTRA, |_, _| {});
         sorted.sort_unstable();
         English {
             ranks,
+            main,
             sorted,
             trigram,
             bigram,
@@ -389,6 +402,13 @@ impl Lexicon {
     /// Frequency rank of an English word (1 is most common).
     pub fn en_rank(&self, word: &str) -> Option<u32> {
         self.en().ranks.get(word).copied()
+    }
+
+    /// Like `en_rank`, without the rare words of en-more.txt, which hold
+    /// many names and words of other languages.
+    pub fn en_main_rank(&self, word: &str) -> Option<u32> {
+        let en = self.en();
+        en.ranks.get(word).copied().filter(|&r| r <= en.main)
     }
 
     /// Frequency rank of a Korean word (1 is most common).
