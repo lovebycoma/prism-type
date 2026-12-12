@@ -21,6 +21,25 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    `dkssud` → `안녕`, `arigatou` → mozc. Detection is dictionary and
    statistics based, never AI, so it is fast and works offline.
 
+## Goal: read the typist's mind
+
+The goal of everything here is to know what the person meant to write: which
+language a word was meant in, what a typo was meant to be, what the key they
+just pressed was for, and, in the word suggestions still to be built
+properly, what they will write next. Judge every change by that.
+
+- For everyone out of the box, not tuned to one person's words or history.
+- Every language counts the same. Whatever you build, measure, or fix,
+  do it for English, Korean, and Japanese alike, in every mode a word can
+  be typed in, and test them together: a benchmark or a rule that covers
+  only one or two of them is not done.
+- Improve the engine in general (the document, the context, frequencies),
+  never a rule for one word.
+- Text typed the way it was meant must never be damaged; that comes before
+  fixing more of the rest.
+- When the guess is wrong, one obvious key takes it back, and taking that
+  back is as easy.
+
 Targets: Arch, Artix, NixOS, Fedora, Debian 13+/Ubuntu 24.04+ (packaging in
 `packaging/`; Rust 1.88+, fcitx5 5.1+). Input method: fcitx5. fcitx5-hangul and mozc are
 optional: conversion uses whichever input methods are in the fcitx5 group and
@@ -44,6 +63,12 @@ language. Keep languages pluggable.
   source with git into `~/.cache/prism-type/src` (`paths::cache_dir`).
 - **Light and fast.** Rust everywhere except the thin C++ fcitx5 shim. Avoid
   heavy dependencies (no async runtime, no web views). The GUI uses egui/glow.
+  A key is handled in microseconds on fcitx5's main thread, which serves
+  every app: never read or write a file there. The addon's files go through
+  `saver::Saver` (prism-fcitx), a thread that writes them, and
+  `prism_engine_reload_if_changed` tells its writes from other programs'.
+  The READMEs quote the numbers of the `bench` and `loads` examples; update
+  them when they change.
 - **Simple UI.** Expert settings are allowed, but keep screens clear and avoid
   features without a real use.
 
@@ -59,8 +84,8 @@ crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (egui)
 crates/prism-fcitx   C ABI static library linked into the addon (header in include/)
 fcitx5/              C++ addon shim, CMake, integration test
-data/dict            Frequency word lists (CC BY-SA 4.0, see data/LICENSE)
-scripts/             gen-layouts.py regenerates prism-core/src/layout_tables.rs
+data/dict            Frequency word lists (CC BY-SA 4.0) and context tables (CC BY), see data/LICENSE
+scripts/             gen-layouts.py regenerates prism-core/src/layout_tables.rs; gen-context.py the context tables
 packaging/           PKGBUILD, Nix package, desktop entry
 ```
 
@@ -141,6 +166,27 @@ packaging/           PKGBUILD, Nix package, desktop entry
   well in two languages (would be held) follows its first word that isn't
   borrowed English (`Session::following_alternative`, `Rust alc| Unreal
   Engine 서버를` → 및), at the space or the pause.
+- Editing inside text is judged by the text on both sides. A pause while
+  text follows on the line (`Session::midline`, a space before it or not)
+  is the word's end: `pause_end` runs the whole word-end judgement (the
+  context, particles, acronyms) and commits without a space, or replays
+  the whole word so typing can go on. A pause may also fall in the middle
+  of a word, so it waits (`may_go_on`) while the keys still start a word
+  of their own mode or of the language around them (`Detector::starts_word`:
+  경ㅎ for 경향, `to` in Japanese text), unless letters of the target
+  language touch the cursor, the other reading is common
+  (`PAUSE_COMMON_RANK`) and the word before is in another language, or the
+  words after the cursor say so. A movement key ends the word for sure
+  (`Session::leave`, `sure` in `prism_session_pause`). The start of a word
+  typed in front of its end follows the end (`joins_after`: 사|회적,
+  Bo|ston, romaji before kana or kanji), and the end of an English word
+  typed after its start stays English in every mode
+  (`continues_english`: T|he is never へ). `eval --insert FILE [N]` takes a
+  word out of real sentences and types it back in every mode: ended by a
+  space, by a pause, with a pause halfway, only its end, only its start;
+  Japanese sentences give runs of hiragana and of Latin letters between
+  kana and kanji. Run it on English, Korean, and Japanese text; the
+  own-mode rows are the ones to protect.
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
@@ -195,7 +241,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   and the letter model, and `Lexicon::en_main_rank` leaves it out.
 - `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
   eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
-  adds wordfreq's Korean words that it lacks, ranked last. Each language
+  adds wordfreq's Korean words that it lacks, ranked last. `ko-web.txt`
+  (`scripts/gen-ko-web.py`, Leipzig web and news text) adds the words both
+  lack (밝혔다, 맘), ranked after them by count; those seen under 100 times
+  are scarce (`Lexicon::ko_scarce`): English within rank 10000 beats them
+  at a word's end and doesn't wait for them mid-word (`english_over`,
+  `ko_keys_alive_common`: flavor over 림팩, torn over 새구장). Each language
   then loads the hand-kept `-extra.txt` (ranked at 5000). Rank thresholds in
   `detect.rs` were tuned on these lists; recheck them when a list changes.
 - The Korean list holds whole words (밥을), so a known word followed by a
@@ -219,7 +270,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A number or punctuation that leads a word stands apart from it: `100마리`,
   `3時`, `#태그`, `@민수`, `-안녕` judge the letters alone. Punctuation joins
   code (`a.b`, `x_y`) only after a letter or digit, and digits after letters
-  (`v2`, `mp3`) still protect the word.
+  (`v2`, `mp3`) still protect the word. Punctuation that leads such a
+  protected token stands apart too (`;rand32`, `(v2)`: `token_parts` skips
+  it, and `finish_token` leaves it on screen when it was typed before the
+  word began).
 - A word switching to Korean mid-word flips held words meant in Korean at
   once, in the same replay (`rm tkf` → `그 살`), instead of at its end; held
   words with bridged English still wait for the word's end.
@@ -240,17 +294,34 @@ packaging/           PKGBUILD, Nix package, desktop entry
   start a Korean word and the letters are no English word and start no
   common one (`Detector::korean_typo_prefix`, abj for 뭐); the word's end
   decides.
-- 한/영 undoes the conversion at the end of the previous word while the
+- A word of neither language that is one typo away (two keys swapped, a
+  neighbor, one key missing or one too many: `typo_variants`) from a common
+  word of the other language, and from nothing as common in its own mode,
+  converts with the typo in it (`Detector::typo_of`: thakn, dkdsud → 앙녕),
+  so the typo shows where it will be fixed. The same check keeps a Korean
+  typo in Hangul mode from turning English and an English typo from turning
+  into kana. Only at a word's end, on QWERTY, never for a Japanese word in
+  romaji. `eval --typos` types common words with one typo in each mode;
+  keep its two own-mode rows from falling.
+- The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
   the current one is typed again in the original mode. The note at the
   cursor comes back after each key meanwhile (`prism_session_undo_hint`),
-  since the engine's panel redraw hides it.
+  since the engine's panel redraw hides it. The key again right after an
+  undo, with no key between, takes it back (`Session::undone`, `redo`): the
+  key was meant for the text to come, so the conversion returns, typing
+  goes on in the mode the undo left, and the revert is unlearned
+  (`take_unlearned`, `Learned::unrecord`). Not for Kana, a mid-word undo,
+  or a word typed again through the Hangul engine.
 - Keys typed in Hangul mode right before English letters on screen that
   complete a more common English word with them are English
   (`Detector::joins_following`, c|ode; not s|me).
-- With `lock_after_switch`, the first letter typed after a manual input
-  method switch is taken as meant (`Session::fixed`): the word never converts
-  as a whole, but a Korean particle after English still does (Code를).
+- The first letter typed after the user's switch key is taken as
+  meant (`Session::fixed`, with `lock_after_switch`, on by default): the word
+  never converts as a whole and held words are dropped, but a Korean
+  particle after English still converts (Code를); the next word is checked
+  again. A switch by a program (fcitx5-remote, the tray: the reason Other)
+  doesn't count (`Session::keyed`).
 - A romaji engine types 　 (U+3000) for Space with nothing to convert. When
   the sentence being written is mostly Korean or English
   (`prism_core::half_width_space`; earlier sentences, then lines above,
@@ -260,8 +331,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   that is no Japanese word (えじゃ), from either Hangul or Latin mode.
 - The addon loads the word lists of the group's languages in a background
   thread when conversion is on (`Lexicon::warm`), so the first word after
-  fcitx5 starts doesn't wait ~50 ms. `cargo run --release -p prism-core
-  --example bench` times keys (one-time loads and the steady cost), and
+  fcitx5 starts doesn't wait ~50 ms; the languages load on threads of
+  their own. Ranks live in a compact table (`WordTable`: 24 bytes a word
+  instead of a map's 50) with a fast hasher, since the lists are fixed data.
+  `cargo run --release -p prism-core --example loads` prints each load's
+  time and memory (about 130 ms and 41 MB for all three languages; keep
+  them there), `--example bench` times keys (one-time loads and the steady cost), and
   `--example trace LANG KEYS...` prints the actions for raw keys (romaji
   included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
 - In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
@@ -279,6 +354,81 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`fitting_punctuation`): Japanese punctuation right after Japanese typed in
   Latin or Hangul mode (から。), plain punctuation right after Korean or
   English typed in a romaji engine (안녕.), only with Japanese in the group.
+- Capitals alone typed in Hangul mode are an acronym when a capital sits
+  on a key Shift doesn't change and no late Shift release explains it
+  (`Detector::acronym`: QNA for 뿜, KTX), or when the letters are English.
+  The letters replace the jamo but typing stays in Hangul, since Korean
+  mostly follows (KTX 탔음), except after an English word (open the CLI so);
+  capitals never switch mid-word. A Korean word joined to an acronym splits
+  off (`acronym_stem`: PC방, CPU온도, SK하이닉스), and one capital labels a
+  listed word unless the letters are or look English (A씨, B형; not Ago,
+  Behr). `&` ends no word: the
+  token is judged at the space, where single capitals are English (Q&A,
+  R&D, AT&T).
+- A short English stem (three letters or fewer) takes a particle when it
+  is common, or when the whole word's Hangul reading is no plausible Korean
+  and the stem is no jamo chat (`stem_rank_ok`: dev에, git에 as 햣에; cmd에
+  stays 층에). Rare consonant-only terms (src, csv) are lifted by
+  `en-extra.txt`. Chat jamo before a Korean word typed in Hangul mode stay
+  (`chat_then_korean`: ㄹㅇ임, ㅁㅊ놈), and two of one doubled consonant are
+  chat (ㅉㅉ는), while three capitals that are a listed word are an acronym
+  (QQQ는).
+- The particle's form decides between letters and the Hangul they type:
+  를 can't follow 층, but follows cmd read aloud (`particle_misfit`, only
+  for stems without a vowel letter, read by letter names: cmd를, dns를). In
+  Hangul mode any listed word with a particle that fits it stays, however
+  rare (`ko_word_with_particle`: 행을, not god을). With a neutral particle
+  (에, 도) such a word stays Korean (층에); only context could tell.
+- A word the user registered as English takes a particle even when the
+  keys type a Korean word (`Session::user_stem`: cmd에 with `cmd = "en"`).
+- The text before the cursor decides words that read well both ways
+  (`Session::doc_words`, the last 3000 characters, read at each word's
+  start): an English word of three letters or more that the text uses,
+  while no word there has the Hangul its keys type, stays English, alone or
+  with a particle (`known_stem`: cmd, cmd에 after `cmd 창을`; 층에 once 층
+  is there too). Mid-word such a word waits instead of switching to Hangul.
+  This is the general answer to neutral cases: follow the document, never a
+  per-word rule.
+- Keys that are an English word and a Korean or Japanese word too follow
+  the text before the cursor (`prism_core::context`, `Session::context_lang`):
+  sns after 블로그, 눈 after 겨울; ai after 人工知能, あい after 映画.
+  `data/dict/context-ko.txt` and `context-ja.txt` hold, per pair, how often
+  each is used and the words seen before one more than the other, as log
+  odds (`scripts/gen-context.py`, from Leipzig sentence files; the pairs
+  come from the `ambiguous` example). They describe English inside Korean
+  or Japanese text, so they count only there (`text_in_language`), and
+  turning a word typed in its own mode into English takes the most
+  (`CONTEXT_TO_ENGLISH`, and words of the text that say so, unless English
+  is far more common, `CONTEXT_COMMON`: frequency alone would lose 흐 to GM). A feature
+  counts only when it shares three sentences with a word (`MIN_SUPPORT`),
+  since every word of a sentence is seen once with its target. The
+  `vectors` step adds the nearest words of each pair in fastText's vectors
+  as features of at most 5, so that one of them alone never leaves a
+  word's own mode, and lines for pairs the sentences never showed. One mechanism serves every language: a new
+  language needs its table, not new rules. `eval --context FILE` types the
+  held-out cases (`gen-context.py cases`) in each mode; keep "native typed
+  in own mode" above 99% and raise the rest.
+- A capital that starts the second word of a compound is English case
+  (`en_compound`: fastText로, dataSet을), not a doubled consonant.
+- A word typed right after the switch key whose keys are a word in the other
+  mode too is a choice (`Session::take_chosen_word`, cmd over 층; not when
+  the other reading ranks within 5000, so `rm` never costs 그). Choices live
+  in `typed.tsv` (a fourth column, `chosen`), join `Settings::words` of
+  profiles that learn typed words, and are forgotten when the user undoes a
+  conversion of those keys. Korean around a learned English word decides
+  nothing unless the Korean reading is common (`Session::borrowed`: 터미널에서
+  cmd stays, 안녕 해 stays for `go`).
+- In Kana mode a loanword with rare spellings stays Japanese with more
+  romaji after it (`loanword_start`: めでぃあは, せきゅりてぃを).
+- Snippet mode ends when no snippet name starts with the keys so far
+  (`Session::leave_snippet`), so `!rand32` converts like `rand32`.
+- Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
+  are held: common English after them shows they were letters, and with no
+  Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
+- One letter before punctuation is a label: a capital typed in Hangul
+  mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
+  Capitals with a dot each are an abbreviation (P.S.). A converted token of
+  up to three characters is not `strict`, since reports lag that much.
 - Jamo chat has no word list; `Detector::jamo_chat` decides by English
   frequency. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
@@ -308,6 +458,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   English on screen that make a complete particle switch to Hangul
   (`Detector::joined_particle`, Magisk|sms → Magisk는) unless the letters
   together are English (ta|sk).
+- With `conversion.escape_to_english` (off by default), Esc or Ctrl+[ in a
+  terminal field selects the English input method once the key is done
+  (`prism_engine_escape_to_english`, `selectLanguageLater`), so the
+  commands of vim and other modal programs are letters. fcitx5 can't see
+  which program runs in a terminal or its mode, so nothing switches back.
+- One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the word alone
+  (`token_parts` returns `None`), not by its case: jamo chat stays and an
+  ambiguous word is held for the next one.
+- A capital typed in Hangul mode on a key Shift doesn't change, right in
+  front of English letters on screen that make an English word with it, is
+  a letter at once (`joins_following`: Z|en).
 - Kana is never chosen for letters typed with Shift: a romaji engine keeps
   them as Latin text, and a Space after them stays in its preedit.
 
@@ -322,7 +483,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Space key, deduplicated by the reported text, and kept in `pairs.tsv`
   (saved every 100 changes or 3 minutes, and on exit). Words are space-separated,
   so Korean pairs are eojeol. A word in no dictionary needs two uses before
-  it is suggested.
+  it is suggested. Nothing is learned while the session holds
+  words (`prism_session_holding`): they may still flip (agent dp → agent 에).
 
 ### How AI works
 
@@ -330,6 +492,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   progress, and result in the input method's candidate window, so they appear
   at the cursor on any compositor. The addon runs `prism-type run PRESET
   --events` (JSON lines) and draws the lines that `prism-fcitx` lays out.
+- While the panel is open, Enter never goes on to the application: the
+  text the preset works on may be selected there, and Enter would replace
+  it. It applies a result, asks for it as soon as it is done while the
+  preset runs (`InlineRun::takeWhenDone`; the panel's hint says which), and
+  closes the panel after an error. The debug log says what the panel did (`ai: ...`).
 - With `popup = "window"`, or Tab in the panel, the addon opens
   `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
   it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
@@ -344,6 +511,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   flags) pick a profile or `off`, and a starting input method
   (`prism_engine_start_lang`, applied at focus-in when focus comes from another
   program or rule). Each comes from the first matching rule that sets it.
+  With the global `recent_fields` switch (Rules page, off by default) the
+  addon keeps the last 8 programs and field kinds typed in
+  (`prism_config::recent`, `recent.tsv` in the runtime folder, so gone at
+  logout; names only), which the Rules page lists with the profile each
+  gets and a button that writes a rule; Learned data clears it.
   `prism_engine_select(program, caps)`
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Profiles other than the default one inherit from it: `Profile::overrides`
@@ -404,19 +576,36 @@ passing and add a sentence for every context bug.
 When you change conversion logic, run the eval example and the integration test
 and make sure no previously correct case regresses. Words typed in their own
 mode must never convert (the eval prints this count; keep it at 0).
-`eval --dict 100000` types every dictionary word in each mode and Korean words
-the lexicon has never seen; mid-word rules must not raise the "changed"
+`eval --dict 100000` types every dictionary word in each mode, Korean words
+the lexicon has never seen, and generated words (a listed word with a
+particle that fits it, Korean and Japanese) in their own mode, which must not
+change; `eval --history FILE` replays a typing history (`pairs.tsv`) in each
+mode as a benchmark on real text (its short Latin entries include words that
+failed to convert when they were typed, so read its misses before trusting
+them); mid-word rules must not raise the "changed"
 counts (a few rare entries predate this check) and keep the unseen count low.
 Judge changes by its en+ko+ja rows, with all three languages on; the English
 list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
 "changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
+`eval --text FILE [N]` types real sentences (a Leipzig sentence file: its
+all-English and all-Hangul lines) straight through in every mode and lists
+the wrong words (`EVAL_TRACE=1` prints the sentences). Use English news and
+the held-out Korean sentences of `gen-ko-web.py heldout`; text typed in its
+own mode is the number to protect (English 99.98%, Korean 99.99%).
+In an English sentence (Latin mode after an English word,
+`Session::after_english`) only a sure stem (`sure_stem`: an acronym or a
+listed word of four letters or more) takes a Korean or Japanese particle,
+letters that start a rare English word (`rare_english_ahead`, en-more) wait
+for the word's end, and a capitalized English word never splits (Mark, not
+Ma가).
 
 ## Conventions
 
 - Run `make tidy` (scripts/tidy-extra.py) before every commit: it sorts the
   hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
-  drops words the main lists already have.
+  drops words the main list already ranks within 5000 (a rarer one may
+  stay: the extra list lifts it to rank 5000, like `src` or `csv`).
 - Work on the `dev` branch; merge it into `main` at each major version.
 - Commit messages follow Conventional Commits: `type(optional scope):
   summary`, with the types `feat`, `fix`, `docs`, `refactor`, `test`, `perf`,
@@ -430,7 +619,11 @@ regressions such as 소다 typed as `the`.
 - Comments: natural American English, short and clear. Write a comment only
   when the code can't say it; no comments that restate the code.
 - User-facing text: English, plain and brief. Korean only where it names Korean
-  concepts (한/영, 두벌식).
+  concepts (두벌식).
+- Call the key that changes the input mode the **switch key**, and what it
+  does a switch, in code, comments, and docs for agents: it is 한/영 on a
+  Korean keyboard, 変換 or 半角/全角 on a Japanese one, and other languages
+  will have their own. Only text shown to users may name a keyboard's key.
 - Errors: return `Result<_, String>` with a message a user can act on.
 - FFI: every exported function guards against panics (`catch_unwind`).
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.
@@ -442,13 +635,26 @@ regressions such as 소다 typed as `the`.
 - There are no default models: local models are GGUF files downloaded by link (`download::Link`, https only)
   into the models folder; `catalog` lists them and resolves the configured
   model (a path, a file name, or an old catalog id).
-- User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
-  both. Write each paragraph on one line, without hard wraps, so it is easy
+- User docs exist in English (`README.md`), Korean (`README.ko.md`), and
+  Japanese (`README.ja.md`); update all three. Write each paragraph on one line, without hard wraps, so it is easy
   to edit.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (AI = presets and models, Auto-conversion,
-  Snippets), and pages of features that are off are hidden.
+  on gets a page under it (AI, Auto-conversion, Snippets, Word suggestions),
+  and pages of features that are off are hidden. What every profile shares
+  has pages of its own: Models, Rules, Learned data. Every feature page
+  runs in one order: the main card, the feature's sections, Learning, and
+  last `theme::advanced` (folded) for what few people change.
+- Learning is handled the same way everywhere. Each kind has a switch in
+  the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
+  `prediction.learn`), shown in the feature page's Learning section, and
+  its entries are seen and removed only on the Learned data page
+  (`Settings::data_page`): one card per file with what it is, which
+  profiles learn it, the file's path, a `theme::list`, and Forget all. A
+  new kind of learned data gets a switch and a card there, never a list of
+  its own on a feature page.
+- Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),
+  and paths `theme::path`.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
   from about 360 px wide: rows stack and split views use `theme::split_layout`.

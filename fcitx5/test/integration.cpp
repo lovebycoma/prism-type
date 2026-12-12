@@ -330,6 +330,17 @@ void finishInline(Instance *instance) {
     field->press(Key(FcitxKey_Return));
     expect("Enter applies the result", field->text, "I HAS A APPLE");
     expect("panel closes after applying", ic->inputPanel().auxUp().toString(), "");
+
+    // Enter while the preset runs would replace a selection in the
+    // application; it asks for the result as soon as it is done instead.
+    field->text.clear();
+    field->press(Key("Control+Alt+g"));
+    expect("Enter stays out of the application",
+           field->send(Key(FcitxKey_Return)) ? "kept" : "forwarded", "kept");
+    expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
+           "Prism · Grammar · working…");
+    expect("and the panel says so", ic->inputPanel().auxDown().toString(),
+           "Applies when done · Esc cancel");
 }
 
 void run(Instance *instance, const std::string &korean) {
@@ -390,6 +401,8 @@ void run(Instance *instance, const std::string &korean) {
         f.press(Key("Control+Alt+g"));
         expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
                "Prism · Grammar · working…");
+        expect("the panel says what Enter does", ic->inputPanel().auxDown().toString(),
+               "Enter apply when done · Esc cancel");
         return;
     }
 
@@ -486,6 +499,32 @@ void run(Instance *instance, const std::string &korean) {
     f.type("dkssudgktpdy React ");
     expect("English after a Korean word keeps the space", f.text, "안녕하세요 React ");
 
+    f.reset("hangul");
+    f.type("QNA rptlvks ");
+    expect("an acronym that reads as a Korean word", f.text, "QNA 게시판 ");
+    expect("typing stays in Hangul after an acronym", instance->inputMethod(ic), "hangul");
+    f.reset("hangul");
+    f.type("KTX xkTdma PCqkd ");
+    expect("acronyms in a Korean sentence", f.text, "KTX 탔음 PC방 ");
+    f.reset("hangul");
+    f.type("Q. dkssud A: sp Q&A ");
+    expect("one-letter labels and capitals joined by &", f.text, "Q. 안녕 A: 네 Q&A ");
+    f.reset("hangul");
+    f.type("devdp QQQsms ETFek ");
+    expect("short stems and acronyms with Korean after them", f.text, "dev에 QQQ는 ETF다 ");
+    f.reset("hangul");
+    f.type("asdf hello ");
+    expect("mashed jamo before English are letters", f.text, "asdf hello ");
+    f.reset("hangul");
+    f.type("fddla asdf dkssud ");
+    expect("chat jamo stay in Korean", f.text, "ㄹㅇ임 ㅁㄴㅇㄹ 안녕 ");
+    f.reset("hangul");
+    f.type("rand32 fkrh v2 ");
+    expect("English with digits typed in Hangul mode", f.text, "rand32 라고 v2 ");
+    f.reset("hangul");
+    f.type("r. cjtWo ");
+    expect("a jamo label stays", f.text, "ㄱ. 첫째 ");
+
     f.reset("keyboard-us");
     f.type("roQkrcls dkssud ");
     expect("next Korean word decides an unknown word", f.text, "개빡친 안녕 ");
@@ -524,6 +563,13 @@ void run(Instance *instance, const std::string &korean) {
     f.press(Key(FcitxKey_Hangul));
     f.type("w ");
     expect("undo while typing the next word", f.text, "dkssud gksw ");
+
+    // The word typed right after 한/영 stays; the next one is checked again.
+    f.reset("hangul");
+    f.type("dkssud ");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("wlsWk dkssud ");
+    expect("the word after 한/영 stays as typed", f.text, "안녕 wlsWk 안녕 ");
 
     // A Korean particle typed in Latin mode right after English on screen.
     f.reset("keyboard-us");
@@ -623,6 +669,13 @@ void run(Instance *instance, const std::string &korean) {
     f.press(Key(FcitxKey_Hangul));
     expect("language key undoes the conversion", f.text, "rkatk ");
     expect("undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
+    // The key again right away: it was meant for the next word, so the
+    // conversion comes back and typing goes on in the mode the key chose.
+    f.press(Key(FcitxKey_Hangul));
+    expect("language key again takes the undo back", f.text, "감사 ");
+    expect("typing goes on in Latin mode", instance->inputMethod(ic), "keyboard-us");
+    f.type("you ");
+    expect("the next word is typed in that mode", f.text, "감사 you ");
 
     f.reset("keyboard-us");
     f.type("GitHubdp ");
@@ -760,6 +813,18 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";rd4 ");
     expect("a snippet name with a digit expands in Hangul mode", f.text, "four ");
+
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\nsig = \"Best regards\"\n";
+    }
+    f.reset("hangul");
+    f.type(";rand32 fkrh ");
+    expect("a word after the prefix that is no snippet converts", f.text, ";rand32 라고 ");
+    f.reset("hangul");
+    f.type(";sig ");
+    expect("a snippet still expands with conversion on", f.text, "Best regards ");
 }
 
 std::string candidates(InputContext *ic) {
@@ -917,8 +982,18 @@ int main(int argc, char **argv) {
                     source->setOneShot();
                     return true;
                 }
-                expect("result shows in the panel", aux, "Prism · Grammar");
-                finishInline(&instance);
+                static bool second = false;
+                if (!second) {
+                    expect("result shows in the panel", aux, "Prism · Grammar");
+                    finishInline(&instance);
+                    second = true;
+                    waited = 0;
+                    source->setNextInterval(100000);
+                    source->setOneShot();
+                    return true;
+                }
+                expect("the result is applied when done", field->text, "I HAS A APPLE");
+                expect("and the panel closes", aux, "");
                 instance.exit();
                 return true;
             });

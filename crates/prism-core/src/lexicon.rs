@@ -1,6 +1,6 @@
 //! Word lists and character models built from bundled frequency lists.
 
-use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
 use crate::hangul;
@@ -12,6 +12,11 @@ static EN_DATA: &str = include_str!("../../../data/dict/en.txt");
 static EN_MORE: &str = include_str!("../../../data/dict/en-more.txt");
 // Korean words from wordfreq that ko.txt lacks (`scripts/gen-wordfreq.py`).
 static KO_MORE: &str = include_str!("../../../data/dict/ko-more.txt");
+// Korean words of web and news text that the lists above lack, with their
+// counts (`scripts/gen-ko-web.py`).
+static KO_WEB: &str = include_str!("../../../data/dict/ko-web.txt");
+/// Web words seen fewer times than this are scarce: common English wins.
+const KO_SCARCE_COUNT: u32 = 100;
 // Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
 static EN_EXTRA: &str = include_str!("../../../data/dict/en-extra.txt");
 static KO_EXTRA: &str = include_str!("../../../data/dict/ko-extra.txt");
@@ -20,6 +25,127 @@ static JA_EXTRA: &str = include_str!("../../../data/dict/ja-extra.txt");
 const EXTRA_RANK: u32 = 5_000;
 static KO_DATA: &str = include_str!("../../../data/dict/ko.txt");
 static JA_DATA: &str = include_str!("../../../data/dict/ja.txt");
+
+/// The word lists are fixed data, so the maps over them trade the standard
+/// hasher's flood resistance for speed: loading and every lookup hash words.
+#[derive(Default)]
+struct WordHasher(u64);
+
+impl WordHasher {
+    fn mix(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for WordHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            self.mix(u64::from_le_bytes(*c));
+        }
+        let mut tail = [0u8; 8];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.mix(u64::from_le_bytes(tail) ^ (rest.len() as u64) << 56);
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.mix(x as u64);
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.mix(x as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        // The table takes its bucket from the low bits and its tag from the top.
+        self.0 ^ self.0 >> 29
+    }
+}
+
+type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<WordHasher>>;
+
+fn map<K, V>(capacity: usize) -> HashMap<K, V> {
+    HashMap::with_capacity_and_hasher(capacity, Default::default())
+}
+
+/// Words with their ranks, in the order they were added. A plain map
+/// spends 25 bytes a bucket and doubles its buckets at a quarter million
+/// words; this keeps 20 bytes a word and 4 a slot.
+struct WordTable {
+    /// Index + 1 into `words`, 0 for an empty slot; a power of two long.
+    slots: Vec<u32>,
+    words: Vec<&'static str>,
+    ranks: Vec<u32>,
+}
+
+impl WordTable {
+    fn new(capacity: usize) -> Self {
+        WordTable {
+            slots: vec![0; (capacity * 3 / 2).next_power_of_two().max(16)],
+            words: Vec::with_capacity(capacity),
+            ranks: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn hash(word: &str) -> usize {
+        let mut h = WordHasher::default();
+        h.write(word.as_bytes());
+        h.finish() as usize
+    }
+
+    /// The word's index, or the empty slot where it belongs.
+    fn find(&self, word: &str) -> Result<usize, usize> {
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash(word) & mask;
+        loop {
+            match self.slots[slot] {
+                0 => return Err(slot),
+                i if self.words[i as usize - 1] == word => return Ok(i as usize - 1),
+                _ => slot = (slot + 1) & mask,
+            }
+        }
+    }
+
+    fn get(&self, word: &str) -> Option<u32> {
+        self.find(word).ok().map(|i| self.ranks[i])
+    }
+
+    fn contains(&self, word: &str) -> bool {
+        self.find(word).is_ok()
+    }
+
+    /// Adds a word the table lacks, or lowers the rank of one it has; false
+    /// when the word was there.
+    fn add(&mut self, word: &'static str, rank: u32) -> bool {
+        match self.find(word) {
+            Ok(i) => {
+                self.ranks[i] = self.ranks[i].min(rank);
+                false
+            }
+            Err(slot) => {
+                self.words.push(word);
+                self.ranks.push(rank);
+                self.slots[slot] = self.words.len() as u32;
+                if self.words.len() * 4 > self.slots.len() * 3 {
+                    self.grow();
+                }
+                true
+            }
+        }
+    }
+
+    fn grow(&mut self) {
+        self.slots = vec![0; self.slots.len() * 2];
+        let mask = self.slots.len() - 1;
+        for (i, word) in self.words.iter().enumerate() {
+            let mut slot = Self::hash(word) & mask;
+            while self.slots[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.slots[slot] = i as u32 + 1;
+        }
+    }
+}
 
 const LETTERS: usize = 27; // boundary + a..z
 const EN_SMOOTHING: f32 = 0.05;
@@ -38,8 +164,8 @@ struct CharModel {
 impl CharModel {
     fn new(smoothing: f32, alphabet: f32, bigram_weight: f32) -> Self {
         CharModel {
-            unigram: HashMap::new(),
-            bigram: HashMap::new(),
+            unigram: map(0),
+            bigram: map(0),
             total: 0.0,
             smoothing,
             alphabet,
@@ -99,7 +225,8 @@ pub struct Lexicon {
     ko: OnceLock<Korean>,
     ja: OnceLock<Japanese>,
     /// Korean words as the keys that type them, one index per layout.
-    ko_keys: [OnceLock<KeyIndex>; KoreanLayout::ALL.len()],
+    /// Scarce web words have an index of their own.
+    ko_keys: [OnceLock<(KeyIndex, KeyIndex)>; KoreanLayout::ALL.len()],
     /// Use only this many Korean words, to test with words the lists lack.
     ko_limit: Option<usize>,
 }
@@ -111,15 +238,23 @@ struct KeyIndex {
 }
 
 impl KeyIndex {
-    fn build(words: impl Iterator<Item = &'static str>, layout: KoreanLayout) -> Self {
-        let mut keys: Vec<String> = words.map(|w| layout.decompose(w)).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        let mut text = String::with_capacity(keys.iter().map(String::len).sum());
-        let mut starts = Vec::with_capacity(keys.len() + 1);
-        for k in &keys {
+    fn build(words: &[&'static str], layout: KoreanLayout) -> Self {
+        // All keys go into one buffer; sorting moves only their spans.
+        let mut all = String::with_capacity(words.iter().map(|w| w.len()).sum());
+        let mut spans: Vec<(u32, u32)> = Vec::with_capacity(words.len());
+        for w in words {
+            let start = all.len() as u32;
+            all.push_str(&layout.decompose(w));
+            spans.push((start, all.len() as u32));
+        }
+        let key = |&(a, b): &(u32, u32)| &all.as_bytes()[a as usize..b as usize];
+        spans.sort_unstable_by(|a, b| key(a).cmp(key(b)));
+        spans.dedup_by(|a, b| key(a) == key(b));
+        let mut text = String::with_capacity(all.len());
+        let mut starts = Vec::with_capacity(spans.len() + 1);
+        for &(a, b) in &spans {
             starts.push(text.len() as u32);
-            text.push_str(k);
+            text.push_str(&all[a as usize..b as usize]);
         }
         starts.push(text.len() as u32);
         KeyIndex { text, starts }
@@ -145,7 +280,7 @@ impl KeyIndex {
 }
 
 struct English {
-    ranks: HashMap<&'static str, u32>,
+    ranks: WordTable,
     /// Words in en.txt; rarer ones come from en-more.txt.
     main: u32,
     sorted: Vec<&'static str>,
@@ -154,13 +289,16 @@ struct English {
 }
 
 struct Korean {
-    ranks: HashMap<&'static str, u32>,
-    words: Vec<&'static str>,
+    ranks: WordTable,
     model: CharModel,
+    /// Ranks from here on belong to scarce web words.
+    scarce: u32,
+    /// Where those words start in the table.
+    scarce_at: usize,
 }
 
 struct Japanese {
-    ranks: HashMap<&'static str, u32>,
+    ranks: WordTable,
     /// log10 probability of each reading as a morpheme.
     logp: HashMap<&'static str, f32>,
     sorted: Vec<&'static str>,
@@ -169,12 +307,12 @@ struct Japanese {
 
 impl English {
     fn build() -> Self {
-        let mut ranks = HashMap::with_capacity(300_000);
+        let mut ranks = WordTable::new(260_000);
         let mut sorted = Vec::with_capacity(50_000);
         let mut trigram = vec![0.0f32; LETTERS * LETTERS * LETTERS];
         let mut bigram = vec![0.0f32; LETTERS * LETTERS];
         for (rank, (word, count)) in parse(EN_DATA).enumerate() {
-            ranks.insert(word, rank as u32 + 1);
+            ranks.add(word, rank as u32 + 1);
             sorted.push(word);
             let w = weight(count);
             let mut a = 0;
@@ -192,9 +330,15 @@ impl English {
         // or half of all Korean and romaji would start some English word.
         let main = sorted.len() as u32;
         for (i, word) in EN_MORE.lines().enumerate() {
-            ranks.entry(word).or_insert(main + i as u32 + 1);
+            if !ranks.contains(word) {
+                ranks.add(word, main + i as u32 + 1);
+            }
         }
-        add_more(&mut ranks, &mut sorted, "", EN_EXTRA, |_, _| {});
+        add_more(&mut ranks, "", EN_EXTRA, |word, _, new| {
+            if new {
+                sorted.push(word);
+            }
+        });
         sorted.sort_unstable();
         English {
             ranks,
@@ -208,36 +352,51 @@ impl English {
 
 impl Korean {
     fn build(limit: Option<usize>) -> Self {
-        let mut ranks = HashMap::with_capacity(100_000);
-        let mut words = Vec::with_capacity(100_000);
+        let mut ranks = WordTable::new(270_000);
         let mut model = CharModel::new(0.1, 11172.0, 0.6);
         for (rank, (word, count)) in parse(KO_DATA).take(limit.unwrap_or(usize::MAX)).enumerate() {
-            ranks.insert(word, rank as u32 + 1);
-            words.push(word);
+            ranks.add(word, rank as u32 + 1);
             model.add(word, weight(count));
         }
         // A limited list stands for a lexicon that has never seen the rest.
         if limit.is_none() {
-            add_more(&mut ranks, &mut words, KO_MORE, ko_extra_words(), |_, _| {});
+            add_more(&mut ranks, KO_MORE, ko_extra_words(), |_, _, _| {});
         }
+        let mut scarce = u32::MAX;
+        let mut scarce_at = usize::MAX;
+        if limit.is_none() {
+            for (word, count) in parse(KO_WEB) {
+                let at = ranks.words.len();
+                let rank = at as u32 + 1;
+                if ranks.add(word, u32::MAX) {
+                    ranks.ranks[at] = rank;
+                    if count < KO_SCARCE_COUNT && scarce == u32::MAX {
+                        scarce = rank;
+                        scarce_at = at;
+                    }
+                }
+            }
+        }
+        let scarce_at = scarce_at.min(ranks.words.len());
         Korean {
             ranks,
-            words,
             model,
+            scarce,
+            scarce_at,
         }
     }
 }
 
 impl Japanese {
     fn build() -> Self {
-        let mut ranks = HashMap::with_capacity(40_000);
-        let mut sorted = Vec::with_capacity(40_000);
+        let mut ranks = WordTable::new(60_000);
+        let mut sorted = Vec::with_capacity(60_000);
         let mut model = CharModel::new(0.1, 90.0, 0.7);
         let entries: Vec<(&'static str, u32)> = parse(JA_DATA).collect();
         let total: f32 = entries.iter().map(|(_, n)| *n as f32).sum();
-        let mut logp = HashMap::with_capacity(entries.len());
+        let mut logp = map(entries.len());
         for (rank, &(word, count)) in entries.iter().enumerate() {
-            ranks.insert(word, rank as u32 + 1);
+            ranks.add(word, rank as u32 + 1);
             sorted.push(word);
             model.add(word, weight(count));
             logp.insert(word, (count as f32 / total).log10());
@@ -247,7 +406,10 @@ impl Japanese {
             let i = (rank as usize).clamp(1, entries.len()) - 1;
             (entries[i].1.max(1) as f32 / total).log10()
         };
-        add_more(&mut ranks, &mut sorted, "", JA_EXTRA, |word, rank| {
+        add_more(&mut ranks, "", JA_EXTRA, |word, rank, new| {
+            if new {
+                sorted.push(word);
+            }
             logp.insert(word, logp_at(rank));
         });
         sorted.sort_unstable();
@@ -294,28 +456,20 @@ fn extra_lines(extra: &'static str) -> impl Iterator<Item = &'static str> {
 }
 
 fn add_more(
-    ranks: &mut HashMap<&'static str, u32>,
-    words: &mut Vec<&'static str>,
+    ranks: &mut WordTable,
     more: &'static str,
     extra: &'static str,
-    mut added: impl FnMut(&'static str, u32),
+    mut added: impl FnMut(&'static str, u32, bool),
 ) {
     for (word, rank) in parse(more) {
-        if !ranks.contains_key(word) {
-            ranks.insert(word, rank.max(1));
-            words.push(word);
-            added(word, rank.max(1));
+        if !ranks.contains(word) {
+            ranks.add(word, rank.max(1));
+            added(word, rank.max(1), true);
         }
     }
     for word in extra_lines(extra) {
-        let rank = ranks.entry(word).or_insert_with(|| {
-            words.push(word);
-            EXTRA_RANK
-        });
-        if *rank > EXTRA_RANK {
-            *rank = EXTRA_RANK;
-        }
-        added(word, *rank);
+        let new = ranks.add(word, EXTRA_RANK);
+        added(word, ranks.get(word).unwrap_or(EXTRA_RANK), new);
     }
 }
 
@@ -378,16 +532,24 @@ impl Lexicon {
     /// first words after the input method starts don't wait for it. Meant
     /// for a background thread; languages not asked for stay unloaded.
     pub fn warm(&self, english: bool, korean: &[KoreanLayout], japanese: bool) {
-        if english {
-            self.en();
-        }
-        for &layout in korean {
-            self.ko_keys_alive(layout, "");
-        }
-        if japanese {
-            self.ja();
-            crate::romaji::reading("a");
-        }
+        // The languages share nothing, so each loads on a thread of its own.
+        std::thread::scope(|s| {
+            if english {
+                s.spawn(|| {
+                    self.en();
+                });
+                s.spawn(|| self.en_more_starts(""));
+            }
+            if japanese {
+                s.spawn(|| {
+                    self.ja();
+                    crate::romaji::reading("a");
+                });
+            }
+            for &layout in korean {
+                self.ko_keys_alive(layout, "");
+            }
+        });
     }
 
     /// Which word lists are loaded, as (English, Korean, Japanese).
@@ -401,24 +563,43 @@ impl Lexicon {
 
     /// Frequency rank of an English word (1 is most common).
     pub fn en_rank(&self, word: &str) -> Option<u32> {
-        self.en().ranks.get(word).copied()
+        self.en().ranks.get(word)
     }
 
     /// Like `en_rank`, without the rare words of en-more.txt, which hold
     /// many names and words of other languages.
     pub fn en_main_rank(&self, word: &str) -> Option<u32> {
         let en = self.en();
-        en.ranks.get(word).copied().filter(|&r| r <= en.main)
+        en.ranks.get(word).filter(|&r| r <= en.main)
+    }
+
+    /// True when a rare English word (en-more.txt) starts with `prefix`.
+    /// Only a reason to wait for a word's end, never one to convert.
+    pub fn en_more_starts(&self, prefix: &str) -> bool {
+        static SORTED: OnceLock<Vec<&'static str>> = OnceLock::new();
+        let sorted = SORTED.get_or_init(|| {
+            let mut words: Vec<&str> = EN_MORE.lines().collect();
+            words.sort_unstable();
+            words
+        });
+        let i = sorted.partition_point(|w| *w < prefix);
+        sorted.get(i).is_some_and(|w| w.starts_with(prefix))
     }
 
     /// Frequency rank of a Korean word (1 is most common).
     pub fn ko_rank(&self, word: &str) -> Option<u32> {
-        self.ko().ranks.get(word).copied()
+        self.ko().ranks.get(word)
+    }
+
+    /// True for the rank of a Korean word that web text uses only now and
+    /// then (림팩): a common English word typed with the same keys wins.
+    pub fn ko_scarce(&self, rank: u32) -> bool {
+        rank >= self.ko().scarce
     }
 
     /// Frequency rank of a Japanese reading in hiragana (1 is most common).
     pub fn ja_rank(&self, reading: &str) -> Option<u32> {
-        self.ja().ranks.get(reading).copied()
+        self.ja().ranks.get(reading)
     }
 
     /// Number of dictionary words that start with `prefix`, capped at `cap`.
@@ -433,7 +614,7 @@ impl Lexicon {
         en.sorted[start..]
             .iter()
             .take_while(|w| w.starts_with(prefix))
-            .filter_map(|w| en.ranks.get(w).copied())
+            .filter_map(|w| en.ranks.get(w))
             .min()
     }
 
@@ -473,14 +654,33 @@ impl Lexicon {
     /// may still become Korean. A final consonant may still move to the next
     /// syllable: `the` (솓) can become 소다.
     pub fn ko_keys_alive(&self, layout: KoreanLayout, keys: &str) -> bool {
+        self.ko_keys_alive_in(layout, keys, true)
+    }
+
+    /// The same without the words web text uses only now and then: a common
+    /// English word doesn't wait for those (torn, not 새구장).
+    pub fn ko_keys_alive_common(&self, layout: KoreanLayout, keys: &str) -> bool {
+        self.ko_keys_alive_in(layout, keys, false)
+    }
+
+    fn ko_keys_alive_in(&self, layout: KoreanLayout, keys: &str, scarce: bool) -> bool {
         let slot = KoreanLayout::ALL
             .iter()
             .position(|&l| l == layout)
             .unwrap_or(0);
-        let index = self.ko_keys[slot]
-            .get_or_init(|| KeyIndex::build(self.ko().words.iter().copied(), layout));
+        let (common, rest) = self.ko_keys[slot].get_or_init(|| {
+            let ko = self.ko();
+            let (common, scarce) = ko.ranks.words.split_at(ko.scarce_at);
+            std::thread::scope(|s| {
+                let rest = s.spawn(|| KeyIndex::build(scarce, layout));
+                let common = KeyIndex::build(common, layout);
+                let rest = rest.join().unwrap_or_else(|_| KeyIndex::build(&[], layout));
+                (common, rest)
+            })
+        });
         // Normalize alternative keys and a late Shift release.
-        index.has_prefix(&layout.decompose(&layout.compose(keys).text))
+        let typed = layout.decompose(&layout.compose(keys).text);
+        common.has_prefix(&typed) || scarce && rest.has_prefix(&typed)
     }
 
     pub fn ko_known_syllables(&self, text: &str) -> bool {

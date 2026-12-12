@@ -366,9 +366,17 @@ PrismType::PrismType(Instance *instance)
             if (switching_) {
                 return;
             }
-            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
-            debugLog("manual input method switch");
-            prism_session_mode_switched(ic->propertyFor(&factory_)->session);
+            auto &switched = static_cast<InputContextSwitchInputMethodEvent &>(event);
+            auto *ic = switched.inputContext();
+            // A program (fcitx5-remote, the tray menu) switches with Other.
+            const auto reason = switched.reason();
+            const bool byKey = reason == InputMethodSwitchedReason::Trigger ||
+                               reason == InputMethodSwitchedReason::AltTrigger ||
+                               reason == InputMethodSwitchedReason::Enumerate ||
+                               reason == InputMethodSwitchedReason::Activate ||
+                               reason == InputMethodSwitchedReason::Deactivate;
+            debugLog(byKey ? "manual input method switch" : "input method switched by a program");
+            prism_session_mode_switched(ic->propertyFor(&factory_)->session, byKey);
         }));
 
     aiEvent_ = instance_->eventLoop().addIOEvent(
@@ -590,6 +598,13 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
+    // Leaving insert mode in a terminal (vim): the commands that follow are
+    // letters. The engine commits its preedit for the key first.
+    if ((key.sym() == FcitxKey_Escape || key.check(FcitxKey_bracketleft, KeyState::Ctrl)) &&
+        profile >= 0 && prism_engine_escape_to_english(engine_, capsOf(ic))) {
+        debugLog("escape in a terminal: English");
+        selectLanguageLater(ic, PRISM_LATIN);
+    }
     state->selecting = isSelectionKey(key);
     const int mode = modeOf(ic);
     if (mode == kInactive) {
@@ -613,6 +628,10 @@ void PrismType::onKey(KeyEvent &event) {
             prism_session_undo(engine_, state->session, &action)) {
             debugLog("language key: undo");
             apply(ic, state, action);
+            // The key again brings the conversion back; the note says so.
+            if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
+                showInfo(ic, hint);
+            }
             event.filterAndAccept();
         } else {
             debugLog("language key: nothing to undo");
@@ -637,7 +656,7 @@ void PrismType::onKey(KeyEvent &event) {
         bool held = false;
         PrismAction action{};
         if (isMovementKey(key) && prism_session_typing(state->session) &&
-            prism_session_pause(engine_, state->session, lang, &action)) {
+            prism_session_pause(engine_, state->session, lang, true, &action)) {
             action.pass_key = true;
             const Key raw = event.rawKey();
             held = apply(ic, state, action, &raw);
@@ -718,6 +737,11 @@ void PrismType::startInputMethod(InputContext *ic) {
     if (lang < 0) {
         return;
     }
+    selectLanguageLater(ic, lang);
+}
+
+// Selects the group's input method for `lang` once the current event is done.
+void PrismType::selectLanguageLater(InputContext *ic, int lang) {
     instance_->eventDispatcher().schedule([this, ref = ic->watch(), lang]() {
         auto *target = ref.get();
         if (!target || !target->hasFocus()) {
@@ -1048,6 +1072,7 @@ void PrismType::processAiReplies() {
 }
 
 void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
+    debugLog("ai: apply over " + pending.source);
     auto *state = ic->propertyFor(&factory_);
     prism_session_reset(state->session);
     const auto &surrounding = ic->surroundingText();
@@ -1118,9 +1143,10 @@ void PrismType::runInline(InputContext *ic, const std::string &preset) {
         return;
     }
     inline_.stage = InlineRun::Stage::Running;
+    debugLog("ai: " + preset + " runs on " + inline_.pending.source);
     ic->inputPanel().setCandidateList(nullptr);
     ic->inputPanel().setAuxUp(Text("Prism · " + preset + " · working…"));
-    ic->inputPanel().setAuxDown(Text("Esc cancel"));
+    ic->inputPanel().setAuxDown(Text(runningHint()));
     ic->updateUserInterface(UserInterfaceComponent::InputPanel);
 }
 
@@ -1200,20 +1226,47 @@ void PrismType::processInlineUpdates() {
             continue;
         }
         if (kind == PRISM_PROGRESS) {
-            drawLines(ic, inline_.preset + " · working…", "Esc cancel");
+            drawLines(ic, inline_.preset + " · working…", runningHint());
             continue;
         }
         inline_.stage = InlineRun::Stage::Result;
+        debugLog(kind == PRISM_ERROR ? "ai: the preset failed" : "ai: result shown");
         if (kind == PRISM_ERROR) {
             inline_.failed = true;
             drawLines(ic, inline_.preset + " · error", "Esc close");
             continue;
         }
         inline_.pending.result = text ? text : "";
+        if (inline_.takeWhenDone) {
+            takeInline(ic);
+            continue;
+        }
         const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
         drawLines(ic, inline_.preset,
                   answer ? "Enter copy · Tab window · Esc close"
                          : "Enter apply · Tab window · Esc cancel");
+    }
+}
+
+// What Enter does while the preset still runs, as the panel says it.
+std::string PrismType::runningHint() const {
+    const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
+    if (inline_.takeWhenDone) {
+        return answer ? "Copies when done · Esc cancel" : "Applies when done · Esc cancel";
+    }
+    return answer ? "Enter copy when done · Esc cancel" : "Enter apply when done · Esc cancel";
+}
+
+// Takes the result: an answer is copied, anything else replaces the text.
+void PrismType::takeInline(InputContext *ic) {
+    PendingAi pending = std::move(inline_.pending);
+    const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
+    closeInline();
+    if (answer) {
+        copyToClipboard(pending.result);
+        showInfo(ic, "Prism: copied");
+    } else {
+        applyAi(ic, pending);
     }
 }
 
@@ -1261,15 +1314,7 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     }
     case InlineRun::Stage::Result:
         if (enter && !inline_.failed) {
-            PendingAi pending = std::move(inline_.pending);
-            const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
-            closeInline();
-            if (answer) {
-                copyToClipboard(pending.result);
-                showInfo(ic, "Prism: copied");
-            } else {
-                applyAi(ic, pending);
-            }
+            takeInline(ic);
             event.filterAndAccept();
             return true;
         }
@@ -1285,7 +1330,24 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     default:
         break;
     }
+    // Enter never goes on to the application: the text the preset works on
+    // may be selected, and Enter would replace it. While the preset runs it
+    // asks for the result as soon as it is done; after an error it closes
+    // the panel.
+    if (enter) {
+        if (inline_.stage == InlineRun::Stage::Running) {
+            inline_.takeWhenDone = true;
+            ic->inputPanel().setAuxDown(Text(runningHint()));
+            ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        } else {
+            closeInline();
+        }
+        debugLog("ai: Enter kept from the application");
+        event.filterAndAccept();
+        return true;
+    }
     // Any other key dismisses the panel and goes on to the application.
+    debugLog("ai: panel closed by a key");
     closeInline();
     return false;
 }
@@ -1308,7 +1370,7 @@ void PrismType::schedulePause(InputContext *ic, State *state) {
             }
             auto *state = target->propertyFor(&factory_);
             PrismAction action{};
-            if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode),
+            if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode), false,
                                     &action)) {
                 apply(target, state, action);
                 if (const char *hint = prism_session_hint(engine_, state->session)) {
@@ -1329,6 +1391,10 @@ void PrismType::learnPair(InputContext *ic, State *state) {
     }
     state->learnPending = false;
     state->lastLearned = *before;
+    // A held word may still flip (agent dp → agent 에).
+    if (prism_session_holding(state->session)) {
+        return;
+    }
     prism_predict_learn(engine_, ic->program().c_str(), capsOf(ic), before->c_str());
 }
 

@@ -62,6 +62,11 @@ pub fn word_pairs_file() -> PathBuf {
     data_dir().join("pairs.tsv")
 }
 
+/// The programs and fields typed in lately, until logout.
+pub fn recent_fields_file() -> PathBuf {
+    runtime_dir().join("recent.tsv")
+}
+
 pub fn models_dir() -> PathBuf {
     data_dir().join("models")
 }

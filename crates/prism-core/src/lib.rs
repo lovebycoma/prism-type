@@ -1,5 +1,6 @@
 //! Offline Korean/English auto-conversion engine.
 
+pub mod context;
 pub mod detect;
 pub mod hangul;
 pub mod layout;

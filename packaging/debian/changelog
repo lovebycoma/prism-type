@@ -1,3 +1,27 @@
+prism-type (0.3.3) unstable; urgency=medium
+
+  * Words typed inside existing text are judged by the text on both sides,
+    Esc in a terminal can select English, settings pages share one order
+    with a Learned data page, and the README is also in Japanese.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Sat, 12 Dec 2026 18:00:00 +0000
+
+prism-type (0.3.2) unstable; urgency=medium
+
+  * Typos show in the language they were meant in, the switch key pressed
+    again takes an undo back, Enter during a preset applies its result when
+    done, and files are saved off the key path.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 11 Dec 2026 18:00:00 +0000
+
+prism-type (0.3.1) unstable; urgency=medium
+
+  * Words of two languages follow the text before the cursor, a reading chosen
+    with the switch key is learned, Korean web and news words join the word
+    list, and English sentences keep their words.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 11 Dec 2026 12:00:00 +0000
+
 prism-type (0.3.0) unstable; urgency=medium
 
   * Rules over the program and the field kind with a starting input method,

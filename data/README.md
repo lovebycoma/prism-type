@@ -43,10 +43,40 @@ LC_ALL=C.UTF-8 awk '$1 ~ /^[가-힣]+$/ {print $1" "$2}' ko_full.txt | head -100
 python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dict/ko.txt > dict/ko-more.txt
 ```
 
+`dict/ko-web.txt` adds the Korean words of web and news text that both lack (밝혔다, 맘, 뫼비우스), with their counts in eight Leipzig corpora (the Korean ones listed below). Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
+
+```sh
+python3 ../scripts/gen-ko-web.py list dict/ko.txt dict/ko-more.txt kor*/*-sentences.txt > dict/ko-web.txt
+python3 ../scripts/gen-ko-web.py heldout kor*/*-sentences.txt > ko-heldout.txt
+cargo run --release -p prism-core --example eval -- --text ko-heldout.txt 3000
+```
+
 `dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
 hand for brand names, technical terms, and slang (밈) the other lists lack
 (or, for English, that `en-more.txt` has but should rank as common words);
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
 after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
+
+`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, ai and あい) by the text before the cursor: `english native prior feature:weight ...` lines, built from sentence files of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de) (web and news corpora; not the Wikipedia ones, whose text is CC BY-SA):
+
+```sh
+(cut -d' ' -f1 dict/en.txt; grep -v '^#' dict/en-extra.txt | cut -d' ' -f1; cat dict/en-more.txt) \
+  | cargo run --release -p prism-core --example ambiguous > ambiguous.txt
+for c in kor-kr_web_2015_1M kor-kr_web_2020_1M kor_news_2007_1M kor_news_2019_1M kor_news_2020_1M kor_news_2022_1M kor_newscrawl_2015_1M kor_newscrawl_2016_1M \
+    jpn-jp_web_2020_1M jpn_news_2011_1M jpn_newscrawl_2015_1M jpn_newscrawl_2016_1M jpn_newscrawl_2018_1M jpn_newscrawl_2019_1M; do
+  curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
+done
+python3 ../scripts/gen-context.py table ko ambiguous.txt kor*/*-sentences.txt > corpus-ko.txt
+python3 ../scripts/gen-context.py table ja ambiguous.txt jpn*/*-sentences.txt > corpus-ja.txt
+for l in ko ja; do
+  curl -sL https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.$l.300.vec.gz | gunzip | head -400001 > cc.$l.vec
+  python3 ../scripts/gen-context.py vectors $l ambiguous.txt cc.$l.vec corpus-$l.txt > dict/context-$l.txt
+done
+(python3 ../scripts/gen-context.py cases ko ambiguous.txt kor*/*-sentences.txt
+ python3 ../scripts/gen-context.py cases ja ambiguous.txt jpn*/*-sentences.txt) > cases.tsv
+cargo run --release -p prism-core --example eval -- --context cases.tsv
+```
+
+The `vectors` step (needs numpy) adds what news and web text rarely show: for each pair, the words nearest to each of the two in [fastText's word vectors](https://fasttext.cc/docs/en/crawl-vectors.html) (CC BY-SA 3.0) become features (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line. `CONTEXT_KO=FILE` and `CONTEXT_JA=FILE` make the eval use another table, to compare settings without a rebuild. One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
 
 See `LICENSE` in this directory for the data licenses.

@@ -72,6 +72,9 @@ int32_t prism_engine_hotkey_profile(PrismEngine *engine, uint32_t index);
 /* Selects the field's profile for the calls that follow (presets, panel,
    session). Returns its index, or -1 when Prism Type is off there. */
 int32_t prism_engine_select(PrismEngine *engine, const char *program, uint64_t caps);
+/* True when Esc in this field should select the English input method (the
+   selected profile's escape_to_english, in a terminal). */
+bool prism_engine_escape_to_english(PrismEngine *engine, uint64_t caps);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */
@@ -87,7 +90,7 @@ bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);
-void prism_session_mode_switched(PrismSession *session);
+void prism_session_mode_switched(PrismSession *session, bool by_key);
 /* Whether Space in a romaji engine with nothing to convert should type a
    plain space instead of the engine's ideographic one, because the text
    before the cursor is mostly Korean or English. */
@@ -126,6 +129,8 @@ bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction 
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
 /* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
 const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
+/* Whether the last words may still change with the next word. */
+bool prism_session_holding(const PrismSession *session);
 /* The same note while the next word is typed and the language key can still
  * undo the conversion before it; NULL otherwise. */
 const char *prism_session_undo_hint(PrismEngine *engine, PrismSession *session);
@@ -165,8 +170,9 @@ const char *prism_inline_run(PrismEngine *engine, uint32_t line, uint32_t run, u
 /* Milliseconds of typing pause after which the current word converts as if
    Space ended it, for the selected profile; 0 when off. */
 uint32_t prism_engine_pause_ms(PrismEngine *engine, PrismSession *session);
-/* Converts the current word after a pause. Returns true with an action. */
-bool prism_session_pause(PrismEngine *engine, PrismSession *session, uint32_t lang,
+/* Converts the current word after a pause, or with `sure` when the cursor is
+   leaving it. Returns true with an action. */
+bool prism_session_pause(PrismEngine *engine, PrismSession *session, uint32_t lang, bool sure,
                          PrismAction *out);
 
 /* Next-word suggestions after a space and a pause. Returns whether

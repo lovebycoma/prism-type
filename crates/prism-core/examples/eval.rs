@@ -47,8 +47,13 @@ fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
         Lang::Latin => layouts.latin.text(keys),
         Lang::Hangul => layouts.korean.compose(keys).text,
         Lang::Kana => {
-            let r = romaji::reading(&layouts.latin.text(keys));
-            r.complete().unwrap_or(r.kana + &r.pending)
+            // A romaji engine keeps letters as typed from a capital on.
+            let text = layouts.latin.text(keys);
+            let cut = text
+                .find(|c: char| c.is_ascii_uppercase())
+                .unwrap_or(text.len());
+            let r = romaji::reading(&text[..cut]);
+            r.complete().unwrap_or(r.kana + &r.pending) + &text[cut..]
         }
     }
 }
@@ -128,6 +133,20 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 // mode, for context. Words mix languages the way people write.
 const SENTENCES: &[&str] = &[
     "내 github에서 무엇을 해야 할까",
+    "품질을 위해서 fastText로 가자",
+    "블로그와 인스타그램 같은 sns 계정",
+    "공식 sns에 사진을 올렸다",
+    "겨울 아침에 내린 눈 때문에",
+    "아침에 눈을 떴다",
+    "아니다. Leipzig로 가자. 이게 맞다",
+    "사실 저 또한 편하게 맘 먹자 해놓고도",
+    "모서리 흠 조금씩 있으나 상태 깨끗 합니다",
+    "관계자는 이렇게 밝혔다",
+    "이 뫼비우스 띠의 돌고 도는 흐름은",
+    "하체가 냉해 어혈이 정체된 경우로",
+    "the flavor of the month",
+    ";rand32 라고 입력하면 된다",
+    "함수 (rand32) 를 호출",
     "그 API를 호출하면 에러가 나요",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
@@ -188,6 +207,29 @@ const SENTENCES: &[&str] = &[
     "진짜 GOAT네",
     "내 github, gitlab 에서 무엇을 해야 할까?",
     "내 github gitlab docker 에서 돌려 봐",
+    "QNA 게시판",
+    "이건 Q&A 임",
+    "QnA 는 여기",
+    "R&D 팀",
+    "AT&T 망",
+    "TV 보다가 KTX 탔음",
+    "오늘 PC방 가서 LoL 한판",
+    "LG전자 랑 SK하이닉스",
+    "CPU온도 확인",
+    "KTX is fast",
+    "Q. 안녕하세요? A. 네",
+    "Q: 이거 됨? A: ㅇㅇ 됨",
+    "P.S. 고마워",
+    "방금 dev에 커밋하자",
+    "git에 올리고 css를 고쳐",
+    "src에 있는 csv로 저장",
+    "QQQ는 ETF다",
+    "PC였다",
+    "KTX니까 빠름",
+    "cmd를 열어",
+    "cmd는 되는데 dns를 바꿔",
+    "층을 올라가",
+    "행을 추가",
     "이건 K-팝 노래야",
     "그 T-스팟 말고",
     "그 e-mail 주소",
@@ -256,12 +298,21 @@ fn type_sentence(keys: &str, mode: Lang, settings: &Settings) -> String {
 
 /// Like `type_sentence`, after `screen` is already in the field. The addon
 /// shows the session the text before the cursor when a word starts.
-fn type_after(
+fn type_after(screen: String, keys: &str, after: &str, mode: Lang, settings: &Settings) -> String {
+    type_until(screen, keys, after, mode, settings, false)
+}
+
+/// Like `type_after`; with `pause` the last word ends with a pause in
+/// typing instead of a space, as a word put in front of other text does.
+const PAUSE: char = '\u{1}';
+
+fn type_until(
     mut screen: String,
     keys: &str,
     after: &str,
     mut mode: Lang,
     settings: &Settings,
+    pause: bool,
 ) -> String {
     let learned = Learned::default();
     let layouts = settings.layouts;
@@ -273,17 +324,30 @@ fn type_after(
             Lang::Latin => (text, String::new()),
             Lang::Hangul if !typed.is_empty() => {
                 let mut on: Vec<char> = text.chars().collect();
-                let pre = on.pop().map(String::from).unwrap_or_default();
+                // Only Hangul sits in the preedit; punctuation commits it.
+                let pre = on
+                    .pop_if(|c| !c.is_ascii())
+                    .map(String::from)
+                    .unwrap_or_default();
                 (on.into_iter().collect(), pre)
             }
             _ => (String::new(), text),
         }
     };
-    for ch in keys.chars().chain(std::iter::once(' ')) {
+    // `PAUSE` among the keys is a pause in typing too.
+    let end = if pause { PAUSE } else { ' ' };
+    let events = keys.chars().chain(std::iter::once(end));
+    for ch in events.map(|c| (c != PAUSE).then_some(c)) {
         if session.keys().is_empty() {
             session.seed_context(&screen, after);
         }
-        let action = session.key(ch, mode, settings, &learned);
+        let action = match ch {
+            Some(ch) => session.key(ch, mode, settings, &learned),
+            None => match session.pause(mode, settings, &learned) {
+                Some(action) => action,
+                None => continue,
+            },
+        };
         if std::env::var_os("EVAL_TRACE").is_some() && action.kind != ActionKind::None {
             eprintln!(
                 "{ch:?} {mode:?} screen={screen:?} typed={typed:?} -> {:?} {:?} {:?} del={:?} expect={:?}",
@@ -318,6 +382,7 @@ fn type_after(
                 }
             }
         }
+        let Some(ch) = ch else { continue };
         if action.kind == ActionKind::None || action.pass_key {
             if ch == ' ' {
                 let (on, pre) = committed(&typed, mode);
@@ -399,7 +464,11 @@ fn sentences(quiet: bool) -> usize {
     for (before, typed, after) in [
         ("단", "어", "만"),
         ("회의", "가", ""),
-        ("내 개인 Desktop 에서 Rust ", "및", "Unreal Engine 서버를 열고 있는데"),
+        (
+            "내 개인 Desktop 에서 Rust ",
+            "및",
+            "Unreal Engine 서버를 열고 있는데",
+        ),
     ] {
         for start in [Lang::Latin, Lang::Hangul] {
             total += 1;
@@ -461,15 +530,69 @@ fn dict_stress(n: usize, quiet: bool) {
         ("Korean in Hangul mode", &ko, Lang::Hangul, true, &en_ko),
         ("English in Hangul mode", &en, Lang::Hangul, false, &en_ko),
         ("Korean in Latin mode", &ko, Lang::Latin, false, &en_ko),
-        ("en+ko+ja: English in Latin mode", &en, Lang::Latin, true, &all),
-        ("en+ko+ja: Korean in Hangul mode", &ko, Lang::Hangul, true, &all),
-        ("en+ko+ja: Japanese in Kana mode", &ja, Lang::Kana, true, &all),
-        ("en+ko+ja: English in Hangul mode", &en, Lang::Hangul, false, &all),
-        ("en+ko+ja: Korean in Latin mode", &ko, Lang::Latin, false, &all),
-        ("en+ko+ja: Japanese in Latin mode", &ja, Lang::Latin, false, &all),
-        ("en+ko+ja: Japanese in Hangul mode", &ja, Lang::Hangul, false, &all),
-        ("en+ko+ja: English in Kana mode", &en, Lang::Kana, false, &all),
-        ("en+ko+ja: Korean in Kana mode", &ko, Lang::Kana, false, &all),
+        (
+            "en+ko+ja: English in Latin mode",
+            &en,
+            Lang::Latin,
+            true,
+            &all,
+        ),
+        (
+            "en+ko+ja: Korean in Hangul mode",
+            &ko,
+            Lang::Hangul,
+            true,
+            &all,
+        ),
+        (
+            "en+ko+ja: Japanese in Kana mode",
+            &ja,
+            Lang::Kana,
+            true,
+            &all,
+        ),
+        (
+            "en+ko+ja: English in Hangul mode",
+            &en,
+            Lang::Hangul,
+            false,
+            &all,
+        ),
+        (
+            "en+ko+ja: Korean in Latin mode",
+            &ko,
+            Lang::Latin,
+            false,
+            &all,
+        ),
+        (
+            "en+ko+ja: Japanese in Latin mode",
+            &ja,
+            Lang::Latin,
+            false,
+            &all,
+        ),
+        (
+            "en+ko+ja: Japanese in Hangul mode",
+            &ja,
+            Lang::Hangul,
+            false,
+            &all,
+        ),
+        (
+            "en+ko+ja: English in Kana mode",
+            &en,
+            Lang::Kana,
+            false,
+            &all,
+        ),
+        (
+            "en+ko+ja: Korean in Kana mode",
+            &ko,
+            Lang::Kana,
+            false,
+            &all,
+        ),
     ] {
         let o = simulate(words, mode, settings);
         let early = o.converted - o.late.len();
@@ -493,6 +616,99 @@ fn dict_stress(n: usize, quiet: bool) {
                 }
             }
         }
+    }
+}
+
+/// One typo in `keys`, chosen by `i`: two keys swapped, a neighbor in the
+/// row, one key missing, or one typed twice.
+fn typo(keys: &str, i: usize) -> Option<String> {
+    const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+    let b = keys.as_bytes();
+    if b.len() < 4 || !b.iter().all(u8::is_ascii_lowercase) {
+        return None;
+    }
+    let at = (i * 7 + 1) % (b.len() - 1);
+    let mut out = b.to_vec();
+    match i % 4 {
+        0 if b[at] != b[at + 1] => out.swap(at, at + 1),
+        1 => {
+            let row = ROWS.iter().find(|r| r.contains(b[at] as char))?;
+            let col = row.find(b[at] as char)?;
+            let near = if col + 1 < row.len() {
+                col + 1
+            } else {
+                col - 1
+            };
+            out[at] = row.as_bytes()[near];
+        }
+        2 => {
+            out.remove(at);
+        }
+        3 => out.insert(at, b[at]),
+        _ => return None,
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Types the most common words with one typo each, in the wrong mode and
+/// in their own: a typo should show in the language it was meant in.
+fn typos(n: usize, quiet: bool) {
+    let layouts = Layouts::default();
+    let settings = Settings {
+        langs: Langs::of(&Lang::ALL),
+        ..Settings::default()
+    };
+    let detector = prism_core::Detector::default();
+    let en: Vec<String> = dict_words(EN_DICT, n)
+        .into_iter()
+        .filter(|w| w.len() >= 4)
+        .map(|w| layouts.latin.keys_for(&w))
+        .collect();
+    let ko: Vec<String> = dict_words(KO_DICT, n)
+        .into_iter()
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|w| layouts.korean.decompose(&w))
+        .collect();
+    let latin = |text: &str| text.trim().is_ascii();
+    let hangul = |text: &str| !text.chars().any(|c| c.is_ascii_alphabetic());
+    for (name, words, mode, meant) in [
+        (
+            "English typo in Hangul mode",
+            &en,
+            Lang::Hangul,
+            Lang::Latin,
+        ),
+        ("Korean typo in Latin mode", &ko, Lang::Latin, Lang::Hangul),
+        ("English typo in Latin mode", &en, Lang::Latin, Lang::Latin),
+        (
+            "Korean typo in Hangul mode",
+            &ko,
+            Lang::Hangul,
+            Lang::Hangul,
+        ),
+    ] {
+        let (mut total, mut right) = (0, 0);
+        for (i, keys) in words.iter().enumerate() {
+            let Some(typed) = typo(keys, i) else { continue };
+            // A typo that is a word itself says nothing.
+            if detector.is_word(&typed, Lang::Latin) || detector.is_word(&typed, Lang::Hangul) {
+                continue;
+            }
+            total += 1;
+            let shown = type_sentence(&format!("{typed} "), mode, &settings);
+            let ok = match meant {
+                Lang::Latin => latin(&shown),
+                _ => hangul(&shown),
+            };
+            right += usize::from(ok);
+            if !ok && !quiet {
+                println!("      {typed} -> {shown}");
+            }
+        }
+        println!(
+            "{name}: {right} of {total} shown in the language meant ({:.1}%)",
+            100.0 * right as f64 / total.max(1) as f64
+        );
     }
 }
 
@@ -533,8 +749,683 @@ fn held_out_korean(quiet: bool) {
     }
 }
 
+/// Words the lists lack but grammar makes: every short listed word with a
+/// particle that fits it, typed in its own mode. None may change.
+fn generated_own_mode(quiet: bool) {
+    let layouts = Layouts::default();
+    let lex = prism_core::lexicon::Lexicon::global();
+    let d = prism_core::Detector::new(lex, layouts).with_langs(Langs::of(&Lang::ALL));
+    let report = |name: &str, total: usize, changed: Vec<String>| {
+        println!(
+            "Generated {name} with particles, typed in its own mode: {} of {total} changed",
+            changed.len()
+        );
+        if !quiet {
+            for c in changed.iter().take(40) {
+                println!("      {c}");
+            }
+        }
+    };
+
+    let listed: std::collections::HashSet<&str> = KO_DICT
+        .lines()
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    let (mut total, mut changed) = (0, Vec::new());
+    for stem in KO_DICT
+        .lines()
+        .filter_map(|l| l.split(' ').next())
+        .take(60_000)
+    {
+        let Some(last) = stem.chars().next_back() else {
+            continue;
+        };
+        if stem.chars().count() > 2 || !stem.chars().all(prism_core::hangul::is_syllable) {
+            continue;
+        }
+        let code = (last as u32 - 0xAC00) % 28;
+        let (closed, l) = (code != 0, code == 8);
+        let forms = [
+            if closed { "은" } else { "는" },
+            if closed { "이" } else { "가" },
+            if closed { "을" } else { "를" },
+            if closed && !l { "으로" } else { "로" },
+            "에",
+            "도",
+        ];
+        for p in forms {
+            let word = format!("{stem}{p}");
+            if listed.contains(word.as_str()) {
+                continue;
+            }
+            total += 1;
+            let keys = layouts.korean.decompose(&word);
+            if let Some(j) = d.judge_word(&keys, Lang::Hangul)
+                && j.text != word
+            {
+                changed.push(format!("{word} -> {}", j.text));
+            }
+        }
+    }
+    report("Korean", total, changed);
+
+    let listed: std::collections::HashSet<&str> = JA_DICT
+        .lines()
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    let particles = [
+        "ha", "ga", "wo", "ni", "de", "to", "mo", "no", "kara", "made", "desu", "da",
+    ];
+    let (mut total, mut changed) = (0, Vec::new());
+    for word in JA_DICT
+        .lines()
+        .filter_map(|l| l.split(' ').next())
+        .take(30_000)
+    {
+        let spelled = prism_core::romaji::romaji(word);
+        // Spellings nobody types (ltu for っ) and marks alone are no test.
+        if word.chars().count() < 2
+            || word.ends_with('っ')
+            || word.chars().all(|c| c == 'ー')
+            || spelled.contains(['l', 'x'])
+            || !spelled.is_ascii()
+            || prism_core::romaji::reading(&spelled).complete().as_deref() != Some(word)
+        {
+            continue;
+        }
+        for p in particles {
+            let keys = format!("{spelled}{p}");
+            let kana = prism_core::romaji::reading(&keys).complete();
+            if kana.as_deref().is_some_and(|k| listed.contains(k)) {
+                continue;
+            }
+            total += 1;
+            if let Some(j) = d.judge_word(&keys, Lang::Kana) {
+                changed.push(format!("{word}+{p} -> {}", j.text));
+            }
+        }
+    }
+    report("Japanese", total, changed);
+}
+
+/// Replays a typing history (`pairs.tsv`: previous word, word, count) as a
+/// benchmark on real text: every word is typed after its previous word,
+/// once in each mode, and should come out as it was written. Counts are
+/// weighted by use. `--history FILE [ja] [--quiet]`
+fn history(path: &str, langs: Langs, quiet: bool) {
+    let layouts = Layouts::default();
+    let settings = Settings {
+        layouts,
+        langs,
+        ..Settings::default()
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let kind = |w: &str| {
+        let hangul = w.chars().any(prism_core::hangul::is_syllable);
+        let latin = w.chars().any(|c| c.is_ascii_alphabetic());
+        match (hangul, latin) {
+            _ if !w
+                .chars()
+                .all(|c| c.is_ascii() || prism_core::hangul::is_hangul(c)) =>
+            {
+                "other"
+            }
+            (true, true) => "mixed",
+            (true, false) => "Korean",
+            (false, true) => "English",
+            _ => "other",
+        }
+    };
+    // (words, right, misses) by the word's language and the mode it was typed in.
+    type Row = (u64, u64, Vec<(u64, String)>);
+    let mut rows: std::collections::BTreeMap<(&str, &str), Row> = Default::default();
+    for line in text.lines() {
+        let mut cols = line.split('\t');
+        let (Some(prev), Some(word), Some(count)) = (cols.next(), cols.next(), cols.next()) else {
+            continue;
+        };
+        let Ok(count) = count.parse::<u64>() else {
+            continue;
+        };
+        let k = kind(word);
+        if k == "other" || kind(prev) == "other" && !prev.is_empty() {
+            continue;
+        }
+        let before = if prev.is_empty() {
+            String::new()
+        } else {
+            format!("{prev} ")
+        };
+        let want = format!("{before}{word} ");
+        for (mode, name) in [(Lang::Latin, "Latin mode"), (Lang::Hangul, "Hangul mode")] {
+            let got = type_after(
+                before.clone(),
+                &sentence_keys(word, &layouts),
+                "",
+                mode,
+                &settings,
+            );
+            let row = rows.entry((k, name)).or_default();
+            row.0 += count;
+            if got == want {
+                row.1 += count;
+            } else {
+                row.2.push((
+                    count,
+                    format!("{prev} | {word} -> {}", &got[before.len()..]),
+                ));
+            }
+        }
+    }
+    for ((k, mode), (total, right, mut wrong)) in rows {
+        println!(
+            "{k} words typed in {mode}: {right} of {total} right ({:.2}%), {} kinds wrong",
+            100.0 * right as f64 / total.max(1) as f64,
+            wrong.len()
+        );
+        if !quiet {
+            wrong.sort_by_key(|w| std::cmp::Reverse(w.0));
+            for (count, line) in wrong.iter().take(60) {
+                println!("      {count}x {line}");
+            }
+        }
+    }
+}
+
+/// Types words whose keys are a word in two languages after real text:
+/// `--context FILE` reads `lang label english native text` lines, tab
+/// separated (lang `ko` or `ja`, label `en` or `native`), and types the
+/// English word's keys after the text in each mode. Only the text before the
+/// cursor can tell which reading was meant.
+fn context(path: &str, quiet: bool) {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    // (cases, right, misses) by language, label, and mode.
+    type Row = (u64, u64, Vec<String>);
+    let mut rows: std::collections::BTreeMap<(String, String, &str), Row> = Default::default();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [lang, label, english, native, before] = f[..] else {
+            continue;
+        };
+        let (langs, own) = match lang {
+            "ko" => (Langs::of(&[Lang::Latin, Lang::Hangul]), Lang::Hangul),
+            _ => (Langs::of(&[Lang::Latin, Lang::Kana]), Lang::Kana),
+        };
+        let settings = Settings {
+            langs,
+            ..Settings::default()
+        };
+        let want = if label == "en" { english } else { native };
+        let mut before = before.to_string();
+        if lang == "ko" {
+            before.push(' ');
+        }
+        for (mode, name) in [(Lang::Latin, "Latin"), (own, "own")] {
+            let got = type_after(before.clone(), english, "", mode, &settings);
+            let got = got.strip_prefix(before.as_str()).unwrap_or(&got).trim();
+            let row = rows
+                .entry((lang.to_string(), label.to_string(), name))
+                .or_default();
+            row.0 += 1;
+            if got == want {
+                row.1 += 1;
+            } else if row.2.len() < 12 {
+                row.2.push(format!("{english} → {got} (want {want})"));
+            }
+        }
+    }
+    for ((lang, label, mode), (n, right, misses)) in rows {
+        println!(
+            "{lang} {label} typed in {mode} mode: {right} of {n} right ({:.2}%)",
+            100.0 * right as f64 / n.max(1) as f64
+        );
+        if !quiet {
+            println!("  {}", misses.join(", "));
+        }
+    }
+}
+
+/// Types real sentences straight through: `--text FILE [N]` reads sentence
+/// lines (a Leipzig `*-sentences.txt` or plain lines), keeps up to N that are
+/// only English letters or only Hangul, and types each from every mode with
+/// each set of languages. Nothing may change text typed in its own mode, and
+/// text typed in another mode should come out as written.
+fn text(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let plain = |s: &str, own: fn(char) -> bool| {
+        s.split(' ').count() >= 4 && s.chars().all(|c| c == ' ' || own(c)) && !s.contains("  ")
+    };
+    let mut english = Vec::new();
+    let mut korean = Vec::new();
+    // Spread over the file: Leipzig files are sorted.
+    let lines: Vec<&str> = data.lines().collect();
+    let step = (lines.len() / (limit * 40).max(1)).max(1);
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s);
+        let s = s.trim().trim_end_matches('.');
+        if plain(s, |c| c.is_ascii_alphabetic()) && english.len() < limit {
+            english.push(s);
+        } else if plain(s, prism_core::hangul::is_syllable) && korean.len() < limit {
+            korean.push(s);
+        }
+    }
+    let sets = [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ja", Langs::of(&[Lang::Latin, Lang::Kana])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ];
+    for (name, sentences) in [("English", &english), ("Korean", &korean)] {
+        if sentences.is_empty() {
+            continue;
+        }
+        for (set, langs) in sets {
+            if name == "Korean" && !langs.has(Lang::Hangul) {
+                continue;
+            }
+            let settings = Settings {
+                layouts,
+                langs,
+                ..Settings::default()
+            };
+            for mode in Lang::ALL.into_iter().filter(|&m| langs.has(m)) {
+                let (mut words, mut right, mut whole) = (0u64, 0u64, 0u64);
+                let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+                for s in sentences.iter() {
+                    let got = type_sentence(&sentence_keys(s, &layouts), mode, &settings);
+                    let got: Vec<&str> = got.split_whitespace().collect();
+                    let want: Vec<&str> = s.split_whitespace().collect();
+                    words += want.len() as u64;
+                    whole += (got == want) as u64;
+                    if trace && got != want {
+                        println!("  [{mode:?} {set}] {s}\n    → {}", got.join(" "));
+                    }
+                    if got.len() != want.len() {
+                        *wrong
+                            .entry(format!("({} words for {})", got.len(), want.len()))
+                            .or_default() += 1;
+                        continue;
+                    }
+                    for (g, w) in got.iter().zip(&want) {
+                        if g == w {
+                            right += 1;
+                        } else {
+                            *wrong.entry(format!("{w} → {g}")).or_default() += 1;
+                        }
+                    }
+                }
+                println!(
+                    "{name} text typed in {mode:?} mode, {set}: {right} of {words} words right ({:.3}%), {whole} of {} sentences",
+                    100.0 * right as f64 / words.max(1) as f64,
+                    sentences.len()
+                );
+                if !quiet {
+                    let mut wrong: Vec<_> = wrong.into_iter().collect();
+                    wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+                    let list: Vec<String> = wrong
+                        .iter()
+                        .take(25)
+                        .map(|(w, n)| format!("{w} ×{n}"))
+                        .collect();
+                    println!("  {}", list.join(", "));
+                }
+            }
+        }
+    }
+}
+
+/// Japanese has no spaces: a run of hiragana or of Latin letters is taken
+/// out of a sentence and typed back between the text around it, ended by a
+/// pause, in every mode. Kanji can't be typed here, so they only surround.
+fn insert_japanese(lines: &[&str], step: usize, limit: usize, quiet: bool) {
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let hiragana = |c: char| ('\u{3041}'..='\u{3096}').contains(&c);
+    let japanese = |c: char| {
+        hiragana(c)
+            || ('\u{30a1}'..='\u{30fa}').contains(&c)
+            || ('\u{4e00}'..='\u{9fff}').contains(&c)
+    };
+    // (before, run, after, the run's own mode)
+    let mut cases: Vec<(String, String, String, Lang)> = Vec::new();
+    let mut sentences = 0;
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s).trim();
+        if sentences >= limit
+            || !s.chars().any(hiragana)
+            || s.chars().any(prism_core::hangul::is_hangul)
+        {
+            continue;
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let mut found = 0;
+        let mut i = 0;
+        while i < chars.len() && found < 3 {
+            let kind = |c: char| match c {
+                c if hiragana(c) => 1,
+                c if c.is_ascii_alphabetic() => 2,
+                _ => 0,
+            };
+            let k = kind(chars[i]);
+            let mut j = i;
+            while j < chars.len() && kind(chars[j]) == k {
+                j += 1;
+            }
+            let around = i > 0 && j < chars.len() && japanese(chars[i - 1]) && japanese(chars[j]);
+            if k != 0 && around && (2..=8).contains(&(j - i)) {
+                let run: String = chars[i..j].iter().collect();
+                let own = if k == 1 { Lang::Kana } else { Lang::Latin };
+                let keys = if k == 1 {
+                    layouts.latin.keys_for(&romaji::romaji(&run))
+                } else {
+                    layouts.latin.keys_for(&run)
+                };
+                if k == 2 || render(&keys, Lang::Kana, &layouts) == run {
+                    cases.push((
+                        chars[..i].iter().collect(),
+                        run,
+                        chars[j..].iter().collect(),
+                        own,
+                    ));
+                    found += 1;
+                }
+            }
+            i = j.max(i + 1);
+        }
+        sentences += (found > 0) as usize;
+    }
+    if cases.is_empty() {
+        return;
+    }
+    let settings = Settings {
+        layouts,
+        langs: Langs::of(&Lang::ALL),
+        ..Settings::default()
+    };
+    for mode in Lang::ALL {
+        for own in [Lang::Kana, Lang::Latin] {
+            let (mut total, mut right) = (0u64, [0u64; 2]);
+            let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+            for (before, run, after, _) in cases.iter().filter(|c| c.3 == own) {
+                let keys = match own {
+                    Lang::Kana => layouts.latin.keys_for(&romaji::romaji(run)),
+                    _ => layouts.latin.keys_for(run),
+                };
+                let cut = keys.len() / 2;
+                let halved = format!("{}{PAUSE}{}", &keys[..cut], &keys[cut..]);
+                total += 1;
+                for (n, keys) in [&keys, &halved].into_iter().enumerate() {
+                    let got = type_until(before.clone(), keys, after, mode, &settings, true);
+                    if got.strip_prefix(before.as_str()) == Some(run.as_str()) {
+                        right[n] += 1;
+                    } else {
+                        let end = ["pause", "halfway"][n];
+                        let got = got
+                            .strip_prefix(before.as_str())
+                            .unwrap_or(&got)
+                            .to_string();
+                        if trace {
+                            println!("  [{mode:?} {end}] {before}|{run}|{after} → {got}");
+                        }
+                        *wrong.entry(format!("{run} → {got} ({end})")).or_default() += 1;
+                    }
+                }
+            }
+            let kind = if own == Lang::Kana {
+                "hiragana"
+            } else {
+                "Latin letters"
+            };
+            let pct = |n: u64| 100.0 * n as f64 / total.max(1) as f64;
+            println!(
+                "Japanese text, {mode:?} mode, en+ko+ja, {kind}: pause {:.2}%, paused halfway {:.2}% of {total}",
+                pct(right[0]),
+                pct(right[1]),
+            );
+            if !quiet {
+                let mut wrong: Vec<_> = wrong.into_iter().collect();
+                wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+                let list: Vec<String> = wrong
+                    .iter()
+                    .take(30)
+                    .map(|(w, n)| format!("{w} ×{n}"))
+                    .collect();
+                println!("  {}", list.join(", "));
+            }
+        }
+    }
+}
+
+/// Words put into the middle of real sentences: each sentence loses a word,
+/// which is typed back between the text before and after it in every mode,
+/// ended by a space or by a pause. "appended" types the same word with
+/// nothing after it, to show what the text after the cursor costs or gives.
+fn insert(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let syllable = prism_core::hangul::is_syllable;
+    let letters = |s: &str| {
+        s.split(' ').count() >= 4
+            && !s.contains("  ")
+            && s.chars()
+                .all(|c| c == ' ' || c.is_ascii_alphabetic() || syllable(c))
+    };
+    let (mut english, mut korean, mut mixed) = (Vec::new(), Vec::new(), Vec::new());
+    let lines: Vec<&str> = data.lines().collect();
+    let step = (lines.len() / (limit * 40).max(1)).max(1);
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s);
+        let s = s.trim().trim_end_matches('.');
+        if !letters(s) {
+            continue;
+        }
+        let ascii = s.chars().any(|c| c.is_ascii_alphabetic());
+        let hangul = s.chars().any(syllable);
+        let list = match (ascii, hangul) {
+            (true, false) => &mut english,
+            (false, true) => &mut korean,
+            _ => &mut mixed,
+        };
+        if list.len() < limit {
+            list.push(s);
+        }
+    }
+    insert_japanese(&lines, step, limit, quiet);
+    let sets = [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ];
+    for (name, sentences) in [
+        ("English", &english),
+        ("Korean", &korean),
+        ("Mixed", &mixed),
+    ] {
+        if sentences.is_empty() {
+            continue;
+        }
+        for (set, langs) in sets {
+            let settings = Settings {
+                layouts,
+                langs,
+                ..Settings::default()
+            };
+            for mode in Lang::ALL.into_iter().filter(|&m| langs.has(m)) {
+                if mode == Lang::Kana && name != "English" {
+                    continue;
+                }
+                // Space, pause, appended.
+                // Each for words of this mode's language, then of another.
+                let mut right = [[0u64; 6]; 2];
+                // Words long enough to cut in two.
+                let mut cut_total = [0u64; 2];
+                let mut damaged = [0u64; 2];
+                let mut total = [0u64; 2];
+                let mut wrong: [std::collections::HashMap<String, u64>; 2] = Default::default();
+                for s in sentences.iter() {
+                    let words: Vec<&str> = s.split(' ').collect();
+                    let mut places = vec![0, words.len() / 2, words.len() - 2];
+                    places.dedup();
+                    for i in places {
+                        let word = words[i];
+                        let own = if word.chars().any(syllable) {
+                            Lang::Hangul
+                        } else {
+                            Lang::Latin
+                        };
+                        // A token of both (AI가) is in no mode's own language.
+                        let both = word.chars().any(|c| c.is_ascii()) && own == Lang::Hangul;
+                        let k = (own != mode || both) as usize;
+                        let mut before = words[..i].join(" ");
+                        if i > 0 {
+                            before.push(' ');
+                        }
+                        let rest = words[i + 1..].join(" ");
+                        let keys = sentence_keys(word, &layouts);
+                        total[k] += 1;
+                        // The same word with a pause in the middle of it.
+                        let cut = keys
+                            .char_indices()
+                            .nth(keys.chars().count() / 2)
+                            .map_or(0, |(i, _)| i);
+                        let halved = format!("{}{PAUSE}{}", &keys[..cut], &keys[cut..]);
+                        // The word's end typed after its start already on
+                        // screen, and its start typed in front of its end.
+                        let chars: Vec<char> = word.chars().collect();
+                        let (head, tail) = chars.split_at(chars.len() / 2);
+                        let (head, tail): (String, String) =
+                            (head.iter().collect(), tail.iter().collect());
+                        let whole = (before.clone(), word.to_string());
+                        let mut runs = vec![
+                            (&whole, keys.clone(), rest.clone(), false),
+                            (&whole, keys.clone(), format!(" {rest}"), true),
+                            (&whole, keys.clone(), String::new(), false),
+                            (&whole, halved, rest.clone(), false),
+                        ];
+                        let ends = (format!("{before}{head}"), tail.clone());
+                        let starts = (before.clone(), head.clone());
+                        if !head.is_empty() {
+                            cut_total[k] += 1;
+                            runs.push((&ends, sentence_keys(&tail, &layouts), rest.clone(), false));
+                            runs.push((
+                                &starts,
+                                sentence_keys(&head, &layouts),
+                                format!("{tail} {rest}"),
+                                true,
+                            ));
+                        }
+                        for (n, ((before, word), keys, after, pause)) in
+                            runs.into_iter().enumerate()
+                        {
+                            let got =
+                                type_until(before.clone(), &keys, &after, mode, &settings, pause);
+                            match got.strip_prefix(before.as_str()) {
+                                Some(got) if got.trim_end() == word => right[k][n] += 1,
+                                Some(got) => {
+                                    if n != 2 {
+                                        let end = match n {
+                                            0 => "space",
+                                            1 => "pause",
+                                            3 => "halfway",
+                                            4 => "end",
+                                            _ => "start",
+                                        };
+                                        *wrong[k]
+                                            .entry(format!("{word} → {} ({end})", got.trim_end()))
+                                            .or_default() += 1;
+                                        if trace {
+                                            println!(
+                                                "  [{mode:?} {set} {end}] {before}|{word}|{after} → {got}"
+                                            );
+                                        }
+                                    }
+                                }
+                                None => damaged[k] += 1,
+                            }
+                        }
+                    }
+                }
+                for (k, kind) in ["own mode", "other mode"].into_iter().enumerate() {
+                    if total[k] == 0 {
+                        continue;
+                    }
+                    let pct = |n: u64| 100.0 * n as f64 / total[k] as f64;
+                    let cut = |n: u64| 100.0 * n as f64 / cut_total[k].max(1) as f64;
+                    println!(
+                        "{name} text, {mode:?} mode, {set}, word of {kind}: space {:.2}%, pause {:.2}%, paused halfway {:.2}%, end of a word {:.2}%, start of a word {:.2}%, appended {:.2}% of {}; text before damaged {}",
+                        pct(right[k][0]),
+                        pct(right[k][1]),
+                        pct(right[k][3]),
+                        cut(right[k][4]),
+                        cut(right[k][5]),
+                        pct(right[k][2]),
+                        total[k],
+                        damaged[k],
+                    );
+                    if !quiet {
+                        let mut wrong: Vec<_> = wrong[k].iter().collect();
+                        wrong.sort_by_key(|w| (std::cmp::Reverse(*w.1), w.0.clone()));
+                        let list: Vec<String> = wrong
+                            .iter()
+                            .take(30)
+                            .map(|(w, n)| format!("{w} ×{n}"))
+                            .collect();
+                        println!("  {}", list.join(", "));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--insert") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(1000);
+        insert(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    // CONTEXT_KO and CONTEXT_JA name context tables to try in place of the
+    // bundled ones.
+    for (var, lang) in [("CONTEXT_KO", Lang::Hangul), ("CONTEXT_JA", Lang::Kana)] {
+        if let Ok(path) = std::env::var(var) {
+            match std::fs::read_to_string(&path) {
+                Ok(data) => prism_core::context::set_table(lang, data.leak()),
+                Err(e) => eprintln!("{path}: {e}"),
+            }
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--text") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
+        text(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--context") {
+        context(&args[i + 1], args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--history") {
+        let langs = if args.iter().any(|a| a == "ja") {
+            Langs::of(&Lang::ALL)
+        } else {
+            Langs::of(&[Lang::Latin, Lang::Hangul])
+        };
+        history(&args[i + 1], langs, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--sentence") {
         let layouts = Layouts::default();
         // Japanese too when `ja` follows.
@@ -559,6 +1450,14 @@ fn main() {
         );
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--typos") {
+        let n = args
+            .get(i + 1)
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(5_000);
+        typos(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--dict") {
         let n = args
             .get(i + 1)
@@ -566,6 +1465,7 @@ fn main() {
             .unwrap_or(10_000);
         dict_stress(n, args.iter().any(|a| a == "--quiet"));
         held_out_korean(args.iter().any(|a| a == "--quiet"));
+        generated_own_mode(args.iter().any(|a| a == "--quiet"));
         return;
     }
     let quiet = std::env::args().any(|a| a == "--quiet");

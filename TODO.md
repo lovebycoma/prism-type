@@ -63,10 +63,15 @@ today; unchecked items are planned or open.
 - [x] Switching away from mozc keeps earlier unconfirmed Japanese instead of dropping it
 - [x] Japanese punctuation after Japanese, plain punctuation after Korean or English in mozc
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
+- [x] Edits inside text judged by the text on both sides: a pause before following text ends the word like a space, waits while the word may go on, and word starts and ends follow the word on screen (`eval --insert`, English, Korean, Japanese)
+- [x] One capital before a Korean word (A씨, B형)
+- [x] English after Esc in a terminal, for vim and other modal programs (`escape_to_english`)
+- [ ] After Esc in a terminal: pause conversion until the user switches back, and an integration test with a terminal field
+- [ ] Editing inside text, still open: a token of both languages typed in Hangul mode part by part (LG|디스플레이는, about half right), English between Japanese that reads as romaji (nano, mixi), `to` typed in Kana mode in English text (새), and a pause after one letter of romaji
 - [ ] Clicking away right after typing an inserted word, before the pause
 - [x] A particle after English in no list (`gitlab에서`, `vercel에서`) read the whole word as Korean; the larger English list knows them
 - [x] A letter typed in Hangul mode right before English on screen (c|ode) is English
-- [x] Option: the first letter after a manual input method switch is taken as meant; the word stays, a particle after it still converts (Code를)
+- [x] The word typed right after a switch key (한/영) stays as typed: `lock_after_switch` is on by default; a particle after English still converts (Code를), and a switch by a program doesn't count
 - [x] `make tidy` sorts and dedupes the hand-kept lists
 - [x] Context: hold an ambiguous word (`to`/새) and fix it when the next word decides (`새 the` → `to the`)
 - [x] Don't touch earlier words after a click, Enter, or a manual input method switch
@@ -104,6 +109,12 @@ today; unchecked items are planned or open.
 ### Undo and learning
 - [x] Undo the last conversion with the 한/영 key, also right after the space
 - [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
+- [x] 한/영 again right after an undo takes it back (`안녕 ↷ 한/영`): the conversion returns, typing goes on in the mode the key chose, and the undo is not learned
+- [x] Typos show in the language meant: a word of neither language one typo away from a common word of the other one converts with its typo (`thakn`, `dkdsud` → `앙녕`), a Korean typo in Hangul mode no longer turns English, and an English typo is no Japanese; `eval --typos` measures it (Korean typed in Latin mode 45.8% → 94.3%, English in Hangul mode 83.3% → 87.9%)
+- [ ] Typos: other Latin layouts than QWERTY, romaji typos, and switching mid-word before the word ends
+- [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
+- [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
+- [ ] A sure conversion (`dkssud`, no word as typed) could keep 한/영 as a plain mode switch and undo on the second press; today the first press always undoes
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] Learned-from-typing words: turn learning off, set how many uses it takes, add words by hand
 - [x] Learn names and terms in no dictionary from typing (kept twice, confirmed by the next word), shown and removable in settings
@@ -145,6 +156,46 @@ today; unchecked items are planned or open.
 - [x] Snippet names in either mode (`;서명`) and multi-line text
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [x] Snippet names with digits (`!rd4`) expand
+- [x] Acronyms typed in Hangul mode: QNA (not 뿜), KTX, Q&A, R&D, QnA, and Korean joined to one (PC방, CPU온도, SK하이닉스); typing stays in Hangul after them
+- [x] One-letter labels typed in Hangul mode (Q. A: Q) and P.S.) are English; jamo labels (ㄱ. ㄴ.) no longer turn into r. s.
+- [x] A converted token no longer leaves its text in the next token's deletion
+- [x] Short lowercase English with a particle (dev에, git에, css를, src에) and endings after acronyms (ETF다, PC였다, QQQ는)
+- [x] Chat jamo before a Korean word typed in Hangul mode no longer turn into letters (ㄹㅇ임, ㅁㅊ놈)
+- [x] Mashed jamo before English at the start are letters (ㅁㄴㅇㄹ hello → asdf hello)
+- [x] Layouts with jamo on digit keys (세벌식): words with such keys typed in Latin mode convert again
+- [x] The particle's form decides ambiguous short stems (cmd를, dns를 vs 층을, 운이)
+- [x] Rare Korean words with a fitting particle typed in Hangul mode no longer turn English (행을 → god을, 드를 → em를)
+- [x] A word the text before the cursor already uses decides an ambiguous one (cmd, cmd에 after `cmd 창을`; 층에 when 층 is there)
+- [x] One use of the switch key teaches the reading of keys that are a word in both modes (cmd over 층), and an undo takes it back
+- [x] Keys that are a word in two languages follow the text before the cursor, Korean and Japanese (sns/눈, node/ので): tables from Leipzig sentences, `eval --context`
+- [x] Context tables with fastText neighbors (`gen-context.py vectors`): technical words get features news text lacks (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line (186 Korean, 588 Japanese pairs). Held-out cases: Korean typed in Latin mode 76.4 → 81.1%, Japanese 82.7 → 89.2%; English typed in Hangul mode 25.9 → 31.1%, in Kana mode 20.3 → 30.1%
+- [ ] A technical word against a very common native word (cmd/층: the news prior is 2300 to 1) still needs more than three related words before it, or the word on the page, or a choice with 한/영; a prior from broader text than news would help
+- [ ] English typed in the other mode inside Korean or Japanese text is still right only a third of the time when its keys are a native word too; short contexts give few features
+- [x] Korean words of web and news text (`ko-web.txt`, 150,000 words from Leipzig): Korean typed in its own mode in held-out sentences goes from 14 to 4 wrong words in 40,898, English text unchanged
+- [x] Faster, smaller word lists: a compact rank table, a fast hasher, one buffer for the key index, and a thread per language (loads 275 → 130 ms, 64 → 41 MB with all three languages; `--example loads`)
+- [x] Enter pressed while a preset still runs in the panel, or after it failed, no longer reaches the application, where it replaced the selected text with a line break
+- [x] A word with digits after leading punctuation converts (`;rand32`, `(v2)`, `#tag2` typed in Hangul mode)
+- [x] `eval --text FILE [N]` types real English and Korean sentences straight through in every mode and lists the wrong words
+- [x] English sentences: after an English word only a sure stem takes a particle, and letters that start a rare English word wait for the word's end (58 to 6 wrong words in 42,683, en+ko)
+- [ ] English text typed in Hangul or Kana mode: the first word of a sentence has no context (`A` → ㅁ, あ; `man` → まん)
+- [ ] Single Korean syllables that are English letters typed in Latin mode (윤/dbs, 현/gus, 모/ah) need context
+- [ ] Context: held-out English inside Korean text typed in Hangul mode is right 26% of the time (2% before), inside Japanese in Kana mode 20% (5% before); raise without losing own-mode words (99.6% / 99.6%)
+- [ ] Context for a stem with a Japanese particle (nodeで) and for capitals (the tables are lowercase only)
+- [ ] Replace the CC BY-SA word lists (wordfreq, FrequencyWords) with lists built from Leipzig corpora (CC BY), then retune the rank thresholds in detect.rs
+- [ ] `Leipzigfh` stayed as typed once in the VS Code chat box although the engine converts it in every simulation; needs a debug log
+- [x] A capital that starts the second word of a compound takes a particle (fastText로)
+- [ ] Two-letter stems (db에) are left out of the document rule; check on the history before allowing them
+- [x] Word pairs are not learned while words are held (agent dp was learned before it flipped to agent 에)
+- [x] `eval --dict` types generated Korean and Japanese (listed word + particle) in their own mode; `eval --history` replays a typing history
+- [x] Loanwords with a particle in Kana mode stay Japanese (めでぃあは)
+- [x] A word after the snippet prefix that is no snippet converts (`!rand32`)
+- [x] A registered English word takes a particle (cmd에)
+- [ ] A particle or short word typed alone in Latin mode after English stays letters (agent dp for agent 에, re alc for re 및): the most common miss in a real typing history
+- [ ] One model for a guest stem with a host language's affix (Korean particles and Japanese particles after English are separate code today)
+- [ ] In Latin mode `dnsfmf` becomes 운를: the mid-word switch to Hangul comes before the particle rule
+- [ ] Lowercase stems don't take 다 (dev다)
+- [ ] Flags after English in Hangul mode stay jamo (`rm -rf` → `-ㄱㄹ`)
+- [x] Letters typed inside an English word in Hangul mode stay English even when they could start a particle (te|s|t), and a stray jamo after English becomes a letter at the space (cod|ㄷ)
 - [x] Random text in snippets (`{random}`, `{random:16 lower digits=2 clear}`): length, kinds of characters, minimum digits and symbols, no look-alike characters
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
@@ -221,9 +272,11 @@ today; unchecked items are planned or open.
 - [x] English, Korean, and Japanese
 - [ ] Spanish
 - [ ] BSD (FreeBSD, OpenBSD)
-- [x] English and Korean READMEs
+- [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
+- [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)
+- [x] Recently used programs and fields on the Rules page (kept in the runtime folder until logout), with a rule from one click
 - [x] Sidebar and pages styled after shadcn/ui: one page title, sections of title and card, rows with lines between them, one type scale
 - [x] Settings menu: the profile name opens its page, one AI page for presets and models, pages of features that are off hidden
 - [x] No system settings changed; per-user install under `~/.local`

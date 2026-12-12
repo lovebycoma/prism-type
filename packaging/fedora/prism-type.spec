@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.0
+Version:        0.3.3
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,21 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Sat Dec 12 2026 Prism Type contributors - 0.3.3-1
+- Words typed inside existing text are judged by the text on both sides,
+  Esc in a terminal can select English, settings pages share one order with
+  a Learned data page, and the README is also in Japanese.
+
+* Fri Dec 11 2026 Prism Type contributors - 0.3.2-1
+- Typos show in the language they were meant in, the switch key pressed
+  again takes an undo back, Enter during a preset applies its result when
+  done, and files are saved off the key path.
+
+* Fri Dec 11 2026 Prism Type contributors - 0.3.1-1
+- Words of two languages follow the text before the cursor, a reading chosen
+  with the switch key is learned, Korean web and news words join the word
+  list, and English sentences keep their words.
+
 * Fri Dec 11 2026 Prism Type contributors - 0.3.0-1
 - Rules over the program and the field kind with a starting input method,
   profiles that inherit from the default one, a much larger English list,
