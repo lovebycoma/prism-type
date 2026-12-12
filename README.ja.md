@@ -76,20 +76,37 @@
 
 入力メソッドがひとつだけなら自動変換はオフのままで、2 つならその 2 つの言語のあいだだけで変換します。
 
-**インストール:** ビルドには Rust 1.88 以上と、fcitx5 5.1 以上の開発用ファイルが必要です。
+**インストール:** リリースごとにビルド済みのパッケージ(x86_64)が付きます。お使いのディストリビューションの行をコピーして実行してください。
+
+```sh
+# Debian 13
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb
+sudo apt install ./prism-type-debian13-amd64.deb
+
+# Ubuntu 24.04 以上
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb
+sudo apt install ./prism-type-ubuntu2404-amd64.deb
+
+# Fedora (現行リリース)
+sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm
+
+# Arch、Artix
+sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
+```
+
+終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。パッケージは[リリースページ](https://github.com/lovebycoma/prism-type/releases/latest)からも入手できます。
+
+<details>
+<summary>ほかのシステム、または自分でビルドする場合</summary>
+
+次の一行は git でソースを取得してビルドし、root 権限なしでホームディレクトリにインストールします。Rust 1.88 以上と fcitx5 5.1 以上の開発用ファイルが必要で、足りないツールがあればインストールするコマンドを教えてくれます。もう一度実行すると更新され、`| sh -s -- uninstall` で削除できます。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
 ```
 
-git でソースを取得してビルドし、ホームディレクトリにインストールします。必要なツールがなければ、インストールするコマンドを教えてくれます。もう一度実行すると更新され、`| sh -s -- uninstall` で削除できます。終わったら fcitx5 を再起動してください(`fcitx5 -rd`)。
-
-<details>
-<summary>パッケージでインストールする</summary>
-
-- Arch: `cd packaging/arch && makepkg -si`
-- Fedora: `packaging/fedora/build.sh`
-- Debian 13、Ubuntu 24.04 以上: `packaging/debian/build.sh`
+- ほかのアーキテクチャやディストリビューション、FreeBSD、OpenBSD: 上の一行を使います。
+- 取得したソースからパッケージを作る: `cd packaging/arch && makepkg -si`、`packaging/fedora/build.sh`、`packaging/debian/build.sh`。
 - NixOS:
 
 ```nix
@@ -102,8 +119,8 @@ i18n.inputMethod = {
   type = "fcitx5";
   fcitx5.addons = [
     inputs.prism-type.packages.${pkgs.system}.default
-    pkgs.fcitx5-hangul   # 韓国語を書くなら
-    pkgs.fcitx5-mozc     # 日本語を書くなら
+    pkgs.fcitx5-hangul   # if you write Korean
+    pkgs.fcitx5-mozc     # if you write Japanese
   ];
 };
 ```
@@ -333,7 +350,7 @@ Prism Type は、アプリが入力メソッドに知らせてくるカーソル
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh -s -- uninstall --purge
 ```
 
-パッケージでインストールした場合は、パッケージマネージャーで削除してから `prism-type purge` で設定を消してください。
+上のコマンドは `install.sh` でインストールした場合のものです。パッケージでインストールした場合は、`prism-type purge` で設定を消してからパッケージを削除してください: `sudo apt remove prism-type`、`sudo dnf remove prism-type`、`sudo pacman -R prism-type`。
 
 ## ソースからビルド
 

@@ -76,20 +76,37 @@ If something converts strangely, please [send a debug log](#send-a-debug-log). L
 
 With only one input method, auto-conversion stays off. With two, it converts between those two.
 
-**Install:** Building needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files.
+**Install:** Each release comes with packages built for it (x86_64). Copy the lines for your distribution:
+
+```sh
+# Debian 13
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb
+sudo apt install ./prism-type-debian13-amd64.deb
+
+# Ubuntu 24.04 or newer
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb
+sudo apt install ./prism-type-ubuntu2404-amd64.deb
+
+# Fedora (the current release)
+sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm
+
+# Arch, Artix
+sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
+```
+
+Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again. The packages are also on the [releases page](https://github.com/lovebycoma/prism-type/releases/latest).
+
+<details>
+<summary>Other systems, or building it yourself</summary>
+
+This line gets the source with git, builds it, and installs it in your home directory, without root. It needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files; if a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
 ```
 
-This gets the source with git, builds it, and installs it in your home directory. If a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it. Restart fcitx5 when it's done (`fcitx5 -rd`).
-
-<details>
-<summary>Install from a package</summary>
-
-- Arch: `cd packaging/arch && makepkg -si`
-- Fedora: `packaging/fedora/build.sh`
-- Debian 13, Ubuntu 24.04 or newer: `packaging/debian/build.sh`
+- Other architectures and distributions, FreeBSD, OpenBSD: the line above.
+- A package from a checkout: `cd packaging/arch && makepkg -si`, `packaging/fedora/build.sh`, or `packaging/debian/build.sh`.
 - NixOS:
 
 ```nix
@@ -333,7 +350,7 @@ To help you write rules, you can turn on a list of where you typed last in Setti
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh -s -- uninstall --purge
 ```
 
-If you installed a package, remove it with your package manager and run `prism-type purge` to clear your settings.
+That is for an install made with `install.sh`. If you installed a package, run `prism-type purge` to clear your settings, then remove the package: `sudo apt remove prism-type`, `sudo dnf remove prism-type`, or `sudo pacman -R prism-type`.
 
 ## Build from source
 

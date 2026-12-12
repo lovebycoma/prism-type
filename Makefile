@@ -28,7 +28,7 @@ install:
 
 test:
 	$(CARGO) test --release --workspace
-	$(CARGO) build --release -p prism-fcitx
+	$(CARGO) build --release -p prism-fcitx -p prism-type
 	cmake -S fcitx5 -B build/fcitx5-test -DCMAKE_BUILD_TYPE=Release -DPRISM_BUILD_TESTS=ON
 	cmake --build build/fcitx5-test
 	cd build/fcitx5-test && ctest --output-on-failure

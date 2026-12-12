@@ -76,20 +76,37 @@
 
 입력기가 하나뿐이면 자동 변환은 꺼지고, 두 개라면 그 두 언어끼리만 변환합니다.
 
-**설치:** 빌드에는 Rust 1.88 이상과 fcitx5 5.1 이상의 개발 파일이 필요합니다.
+**설치:** 릴리스마다 미리 빌드한 패키지(x86_64)가 올라갑니다. 쓰는 배포판의 줄을 복사해 실행하면 됩니다.
+
+```sh
+# Debian 13
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb
+sudo apt install ./prism-type-debian13-amd64.deb
+
+# Ubuntu 24.04 이상
+curl -fLO https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb
+sudo apt install ./prism-type-ubuntu2404-amd64.deb
+
+# Fedora (현재 릴리스)
+sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm
+
+# Arch, Artix
+sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
+```
+
+설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다. 패키지는 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases/latest)에서도 받을 수 있습니다.
+
+<details>
+<summary>다른 시스템이거나 직접 빌드하려면</summary>
+
+아래 한 줄은 git으로 소스를 받아 빌드하고, root 권한 없이 홈 디렉터리에 설치합니다. Rust 1.88 이상과 fcitx5 5.1 이상의 개발 파일이 필요하며, 없는 도구가 있으면 설치 명령을 알려줍니다. 다시 실행하면 업데이트되고, `| sh -s -- uninstall`로 지울 수 있습니다.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
 ```
 
-git으로 소스를 받아 빌드하고 홈 디렉터리에 설치합니다. 필요한 도구가 없으면 설치 명령을 알려줍니다. 다시 실행하면 업데이트되고, `| sh -s -- uninstall`로 지울 수 있습니다. 설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`).
-
-<details>
-<summary>패키지로 설치하기</summary>
-
-- Arch: `cd packaging/arch && makepkg -si`
-- Fedora: `packaging/fedora/build.sh`
-- Debian 13, Ubuntu 24.04 이상: `packaging/debian/build.sh`
+- 다른 아키텍처와 배포판, FreeBSD, OpenBSD: 위의 한 줄을 씁니다.
+- 받은 소스에서 패키지 만들기: `cd packaging/arch && makepkg -si`, `packaging/fedora/build.sh`, `packaging/debian/build.sh`.
 - NixOS:
 
 ```nix
@@ -102,8 +119,8 @@ i18n.inputMethod = {
   type = "fcitx5";
   fcitx5.addons = [
     inputs.prism-type.packages.${pkgs.system}.default
-    pkgs.fcitx5-hangul   # 한국어를 쓴다면
-    pkgs.fcitx5-mozc     # 일본어를 쓴다면
+    pkgs.fcitx5-hangul   # if you write Korean
+    pkgs.fcitx5-mozc     # if you write Japanese
   ];
 };
 ```
@@ -333,7 +350,7 @@ Prism Type은 앱이 입력기에 알려 주는 커서 주변 글(surrounding te
 curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh -s -- uninstall --purge
 ```
 
-패키지로 설치했다면 패키지 관리자로 지운 뒤 `prism-type purge`로 설정을 지웁니다.
+위 명령은 `install.sh`로 설치한 경우에 씁니다. 패키지로 설치했다면 `prism-type purge`로 설정을 지운 뒤 패키지를 지웁니다: `sudo apt remove prism-type`, `sudo dnf remove prism-type`, `sudo pacman -R prism-type`.
 
 ## 소스에서 빌드
 
