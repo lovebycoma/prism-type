@@ -272,7 +272,7 @@ today; unchecked items are planned or open.
 - [x] English, Korean, and Japanese
 - [ ] Spanish
 - [x] FreeBSD and OpenBSD build from source (no GNU `install -D`, link libraries per system, a pipe instead of an eventfd, the daemon's replaced-program check without /proc); CI builds both in a VM
-- [ ] BSD: try it on a real desktop, and write a port for each
+- [ ] Later: BSD packages. FreeBSD: a `.pkg` made with `pkg create` in the CI VM and attached to releases (`pkg add`), tied to the FreeBSD major version. OpenBSD: a `.tgz` from `pkg_create` is unsigned (`pkg_add -D unsigned`) and tied to one release, so it breaks more easily. A port in each project's tree needs a run on a real desktop first
 - [ ] Later: other input method frameworks. IBus: an engine sees keys only while it is the active one and engines can't be chained, so Prism Type would have to be an IBus engine of its own that types English and Korean itself (`prism_core::hangul` composes already); Japanese would need mozc's server protocol. Kime: no addon interface, so support means a change inside kime
 - [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
