@@ -4,7 +4,8 @@
 //! letters that type a Korean word (andjtdmf is 무엇을 in the wrong mode),
 //! romaji of a Japanese word (suita), and words of four letters or fewer,
 //! which are mostly abbreviations and make unknown Korean words switch
-//! mid-word (뭉개 at andr).
+//! mid-word (뭉개 at andr). `en-more 4` keeps words from four letters on,
+//! for data/dict/en-tech.txt (see scripts/gen-en-tech.py).
 
 use std::io::{BufRead, Write};
 
@@ -12,11 +13,16 @@ use prism_core::{KoreanLayout, lexicon::Lexicon, romaji};
 
 fn main() {
     let lex = Lexicon::global();
+    // en-more 4 keeps shorter words too (for en-tech.txt).
+    let min: usize = std::env::args()
+        .nth(1)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(5);
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for word in stdin.lock().lines().map_while(Result::ok) {
         let word = word.trim();
-        if word.len() <= 4 || !word.bytes().all(|b| b.is_ascii_lowercase()) {
+        if word.len() < min || !word.bytes().all(|b| b.is_ascii_lowercase()) {
             continue;
         }
         let ko = KoreanLayout::Dubeolsik.compose(word);

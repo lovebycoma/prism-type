@@ -18,6 +18,7 @@ static KO_WEB: &str = include_str!("../../../data/dict/ko-web.txt");
 /// Web words seen fewer times than this are scarce: common English wins.
 const KO_SCARCE_COUNT: u32 = 100;
 // Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
+static EN_TECH: &str = include_str!("../../../data/dict/en-tech.txt");
 static EN_EXTRA: &str = include_str!("../../../data/dict/en-extra.txt");
 static KO_EXTRA: &str = include_str!("../../../data/dict/ko-extra.txt");
 static JA_EXTRA: &str = include_str!("../../../data/dict/ja-extra.txt");
@@ -283,6 +284,8 @@ struct English {
     ranks: WordTable,
     /// Words in en.txt; rarer ones come from en-more.txt.
     main: u32,
+    /// Ranks from here on belong to the technical terms of en-tech.txt.
+    tech: u32,
     sorted: Vec<&'static str>,
     trigram: Vec<f32>,
     bigram: Vec<f32>,
@@ -334,6 +337,14 @@ impl English {
                 ranks.add(word, main + i as u32 + 1);
             }
         }
+        // Technical terms rank last and count once complete, like the rare
+        // words; unlike those, a Korean particle may follow them (webp로).
+        let tech = main + EN_MORE.lines().count() as u32 + 1;
+        for (i, word) in EN_TECH.lines().enumerate() {
+            if !ranks.contains(word) {
+                ranks.add(word, tech + i as u32);
+            }
+        }
         add_more(&mut ranks, "", EN_EXTRA, |word, _, new| {
             if new {
                 sorted.push(word);
@@ -343,6 +354,7 @@ impl English {
         English {
             ranks,
             main,
+            tech,
             sorted,
             trigram,
             bigram,
@@ -571,6 +583,12 @@ impl Lexicon {
     pub fn en_main_rank(&self, word: &str) -> Option<u32> {
         let en = self.en();
         en.ranks.get(word).filter(|&r| r <= en.main)
+    }
+
+    /// True for a technical term of en-tech.txt (webp, zstd).
+    pub fn en_tech(&self, word: &str) -> bool {
+        let en = self.en();
+        en.ranks.get(word).is_some_and(|r| r >= en.tech)
     }
 
     /// True when a rare English word (en-more.txt) starts with `prefix`.

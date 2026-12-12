@@ -43,6 +43,13 @@ LC_ALL=C.UTF-8 awk '$1 ~ /^[가-힣]+$/ {print $1" "$2}' ko_full.txt | head -100
 python3 ../scripts/gen-wordfreq.py ko-more wordfreq/data/small_ko.msgpack.gz dict/ko.txt > dict/ko-more.txt
 ```
 
+`dict/en-tech.txt` adds technical terms the English lists lack (webp, zstd, xlsx): tags of Stack Overflow made of four or more lowercase letters and used 50 times or more, most used first, from `Tags.xml` of the Stack Exchange data dump (https://archive.org/details/stackexchange). They rank last and count once a word is complete; a Korean particle may follow one of four letters or more. The same filter as for `en-more.txt` leaves out Korean typed in the wrong mode and romaji of Japanese words:
+
+```sh
+python3 ../scripts/gen-en-tech.py Tags.xml dict/en.txt dict/en-more.txt dict/en-extra.txt \
+  | cargo run --release -p prism-core --example en-more -- 4 > dict/en-tech.txt
+```
+
 `dict/ko-web.txt` adds the Korean words of web and news text that both lack (밝혔다, 맘, 뫼비우스), with their counts in eight Leipzig corpora (the Korean ones listed below). Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
 
 ```sh

@@ -198,6 +198,8 @@ const SENTENCES: &[&str] = &[
     "main에 합치자",
     "이거 game에서 봤어",
     "README는 꾸준히 반영하고 방금도 main에도",
+    "webp로 하는 방법 알려주셈",
+    "사진을 heic에서 webp로 바꿨어",
     "대부분 Claude Code 나 Chat GPT 등을 쓸 거야",
     "so I think it is fine",
     "그 G-스팟 말고",

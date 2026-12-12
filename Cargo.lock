@@ -1980,7 +1980,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "prism-ai"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "prism-config",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "prism-config"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "prism-core",
@@ -2002,18 +2002,18 @@ dependencies = [
 
 [[package]]
 name = "prism-core"
-version = "0.3.3"
+version = "0.3.4"
 
 [[package]]
 name = "prism-diff"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "similar",
 ]
 
 [[package]]
 name = "prism-fcitx"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "prism-config",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "prism-gui"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "eframe",
  "prism-ai",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "prism-ipc"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "prism-ai",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "prism-type"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "libc",
  "prism-ai",

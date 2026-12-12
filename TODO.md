@@ -284,3 +284,9 @@ today; unchecked items are planned or open.
 - [x] fcitx5 integration test with a private instance (`make test`)
 - [x] Debug log copy (with version and desktop) and clear buttons in Settings → About
 - [ ] CI (GitHub Actions) once the repository is public
+- [x] Technical terms from Stack Overflow tags (`en-tech.txt`): xlsx로, zstd, avif로
+- [ ] Terms that type consonants alone (srt로, zfs로, zstd로) still read as jamo chat
+- [ ] Next: `rr` typed in Latin mode after English stays `rr` (wanted ㄱㄱ: "release ㄱㄱ"); jamo chat from Latin mode at the end of a sentence
+- [ ] Next: `Todo에` typed in Hangul mode becomes 쌔애에 (wanted Todo에): a capitalized English word with a particle whose Hangul reading is clean syllables
+- [ ] Next: the word after the switch key and leading punctuation (`"cmddp` after the switch) is not taken as English
+- [ ] Idea: show the other reading of a neutral word (층에 / cmd에) in the candidate window, accepted with Tab

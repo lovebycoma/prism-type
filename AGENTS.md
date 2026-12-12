@@ -239,6 +239,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - `en-more.txt` (the rest of wordfreq's English, filtered by the `en-more`
   example) only counts for complete words: it stays out of the prefix index
   and the letter model, and `Lexicon::en_main_rank` leaves it out.
+- `en-tech.txt` (Stack Overflow tags used 50 times or more that the other
+  lists lack, `scripts/gen-en-tech.py`, four letters or more, filtered by `en-more 4`) ranks last
+  and counts for complete words like `en-more.txt`; `Lexicon::en_tech` lets
+  such a term of four letters or more take a particle at a word's end
+  (xlsx로, unless the word is one typo from a Korean word); mid-word it
+  switches nothing (`korean_typo_prefix`: flac on the way to 림책), and one
+  that types consonants alone is still jamo chat (zstd, and asdf must stay
+  ㅁㄴㅇㄹ). Three-letter tags are
+  left out: they read as Korean typos and syllables too often (wql, 택).
 - `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
   eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
   adds wordfreq's Korean words that it lacks, ranked last. `ko-web.txt`
@@ -365,6 +374,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Behr). `&` ends no word: the
   token is judged at the space, where single capitals are English (Q&A,
   R&D, AT&T).
+- A stem in no list takes a particle when it can only be letters
+  (`broken_stem`: webp로, heic에서): its Hangul reading mixes syllables and
+  stray jamo (ㅈ듀ㅔ), neither it nor the whole word is one typo away from a
+  Korean word, the whole word is no English typo and no romaji, and
+  the stem looks more English than the word with the particle's keys. Only
+  at a word's end. Stems that read as jamo alone (srt, zfs) or as clean
+  Hangul (zod, 캥) still need a list or the text before the cursor.
 - A short English stem (three letters or fewer) takes a particle when it
   is common, or when the whole word's Hangul reading is no plausible Korean
   and the stem is no jamo chat (`stem_rank_ok`: dev에, git에 as 햣에; cmd에
@@ -379,6 +395,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Hangul mode any listed word with a particle that fits it stays, however
   rare (`ko_word_with_particle`: 행을, not god을). With a neutral particle
   (에, 도) such a word stays Korean (층에); only context could tell.
+- English typed right after the switch key takes a particle even when the
+  keys type a Korean word (`Session::fixed_stem`: cmd에, not cmddp or 층에;
+  stems of three letters or more that are English words), and the stem is
+  learned as a choice.
 - A word the user registered as English takes a particle even when the
   keys type a Korean word (`Session::user_stem`: cmd에 with `cmd = "en"`).
 - The text before the cursor decides words that read well both ways
@@ -537,7 +557,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A `command` model runs a signed-in CLI tool (`command::complete`,
   default `vibe -p {prompt}`) without a shell, in the runtime folder, with
   structured output off; it is how personal subscriptions work without API
-  keys.
+  keys. Its prompt asks for the reply between `<result>` and `</result>`
+  (`task::tagged_result`, streamed through `tagged_partial`), so the
+  original or a note a tool writes around the result is left out; without
+  tags, `clean_output` still drops an original followed by an arrow.
 - Local replies use structured output (`ChatRequest::structured`): a JSON
   schema llama.cpp turns into a grammar. `task::partial_result` streams the
   decoded `result`.
