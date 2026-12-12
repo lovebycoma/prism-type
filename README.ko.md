@@ -39,7 +39,7 @@
 - [문제가 생겼을 때](#문제가-생겼을-때)
 - [개인정보](#개인정보)
 - [제거](#제거)
-- [소스에서 빌드](#소스에서-빌드)
+- [직접 빌드하기](#직접-빌드하기)
 - [라이선스](#라이선스)
 
 ## 미리 알아 둘 것
@@ -96,18 +96,7 @@ sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download
 
 설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다. 패키지는 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases/latest)에서도 받을 수 있습니다.
 
-<details>
-<summary>다른 시스템이거나 직접 빌드하려면</summary>
-
-아래 한 줄은 git으로 소스를 받아 빌드하고, root 권한 없이 홈 디렉터리에 설치합니다. Rust 1.88 이상과 fcitx5 5.1 이상의 개발 파일이 필요하며, 없는 도구가 있으면 설치 명령을 알려줍니다. 다시 실행하면 업데이트되고, `| sh -s -- uninstall`로 지울 수 있습니다.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
-```
-
-- 다른 아키텍처와 배포판, FreeBSD, OpenBSD: 위의 한 줄을 씁니다.
-- 받은 소스에서 패키지 만들기: `cd packaging/arch && makepkg -si`, `packaging/fedora/build.sh`, `packaging/debian/build.sh`.
-- NixOS:
+**NixOS:** flake를 inputs에 넣고, 패키지를 fcitx5 애드온에 더합니다.
 
 ```nix
 # flake.nix inputs
@@ -125,7 +114,19 @@ i18n.inputMethod = {
 };
 ```
 
-</details>
+**FreeBSD, OpenBSD:** 아직 패키지가 없어서, 아래 명령으로 빌드해 root 권한 없이 홈 디렉터리에 설치합니다. 릴리스마다 두 시스템의 VM에서 빌드하고 테스트하지만, 실제 BSD 데스크톱에서는 아직 써 보지 못했습니다.
+
+```sh
+# FreeBSD
+pkg install git rust cmake fcitx5
+fetch -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+
+# OpenBSD
+pkg_add git rust cmake fcitx
+ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+**그 밖의 시스템**(다른 배포판이나 아키텍처)은 [직접 빌드하기](#직접-빌드하기)를 보세요.
 
 **켜기:** 모든 기능은 꺼진 채로 시작합니다. `prism-type-gui`로 설정을 열고, 프로필 페이지에서 언어별 자동 변환, 스니펫, AI 도우미, 단어 추천 중 필요한 것을 켭니다. 켠 기능마다 메뉴가 생깁니다.
 
@@ -352,7 +353,19 @@ curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.
 
 위 명령은 `install.sh`로 설치한 경우에 씁니다. 패키지로 설치했다면 `prism-type purge`로 설정을 지운 뒤 패키지를 지웁니다: `sudo apt remove prism-type`, `sudo dnf remove prism-type`, `sudo pacman -R prism-type`.
 
-## 소스에서 빌드
+## 직접 빌드하기
+
+아래 한 줄은 git으로 소스를 받아 빌드하고, root 권한 없이 홈 디렉터리에 설치합니다. 다시 실행하면 업데이트되고, `| sh -s -- uninstall`로 지울 수 있습니다. 끝나면 fcitx5를 재시작합니다.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+git, Rust 1.88 이상, cmake, C++ 컴파일러, fcitx5 5.1 이상의 개발 파일이 필요합니다. 없는 것이 있으면 쓰는 시스템에 맞는 설치 명령을 알려줍니다.
+
+받은 소스에서 패키지를 만들 수도 있습니다: `cd packaging/arch && makepkg -si`(Arch), `packaging/fedora/build.sh`(Fedora), `packaging/debian/build.sh`(Debian 13, Ubuntu 24.04 이상).
+
+코드를 고치려면:
 
 ```sh
 cargo build --release

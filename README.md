@@ -96,18 +96,7 @@ sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download
 
 Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again. The packages are also on the [releases page](https://github.com/lovebycoma/prism-type/releases/latest).
 
-<details>
-<summary>Other systems, or building it yourself</summary>
-
-This line gets the source with git, builds it, and installs it in your home directory, without root. It needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files; if a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
-```
-
-- Other architectures and distributions, FreeBSD, OpenBSD: the line above.
-- A package from a checkout: `cd packaging/arch && makepkg -si`, `packaging/fedora/build.sh`, or `packaging/debian/build.sh`.
-- NixOS:
+**NixOS:** Add the flake to your inputs and the package to fcitx5's addons.
 
 ```nix
 # flake.nix inputs
@@ -125,7 +114,19 @@ i18n.inputMethod = {
 };
 ```
 
-</details>
+**FreeBSD, OpenBSD:** There is no package yet, so this builds Prism Type and installs it in your home directory, without root. Each release is built and tested on both in a VM, but it has not been tried on a real BSD desktop yet.
+
+```sh
+# FreeBSD
+pkg install git rust cmake fcitx5
+fetch -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+
+# OpenBSD
+pkg_add git rust cmake fcitx
+ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+**Anything else** (another distribution or architecture): see [Build from source](#build-from-source).
 
 **Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, snippets, the AI assistant, and word suggestions. Each feature you turn on gets its own menu.
 
@@ -353,6 +354,18 @@ curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.
 That is for an install made with `install.sh`. If you installed a package, run `prism-type purge` to clear your settings, then remove the package: `sudo apt remove prism-type`, `sudo dnf remove prism-type`, or `sudo pacman -R prism-type`.
 
 ## Build from source
+
+One line gets the source with git, builds it, and installs it in your home directory, without root. Run it again to update, or use `| sh -s -- uninstall` to remove it. Restart fcitx5 when it's done.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+It needs git, Rust 1.88 or newer, cmake, a C++ compiler, and fcitx5 5.1 or newer with its development files. If one is missing, it tells you how to install it on your system.
+
+To make a package from a checkout instead: `cd packaging/arch && makepkg -si` (Arch), `packaging/fedora/build.sh` (Fedora), or `packaging/debian/build.sh` (Debian 13, Ubuntu 24.04 or newer).
+
+To work on the code:
 
 ```sh
 cargo build --release

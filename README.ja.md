@@ -39,7 +39,7 @@
 - [うまくいかないとき](#うまくいかないとき)
 - [プライバシー](#プライバシー)
 - [アンインストール](#アンインストール)
-- [ソースからビルド](#ソースからビルド)
+- [自分でビルドする](#自分でビルドする)
 - [ライセンス](#ライセンス)
 
 ## あらかじめ知っておくこと
@@ -96,18 +96,7 @@ sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download
 
 終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。パッケージは[リリースページ](https://github.com/lovebycoma/prism-type/releases/latest)からも入手できます。
 
-<details>
-<summary>ほかのシステム、または自分でビルドする場合</summary>
-
-次の一行は git でソースを取得してビルドし、root 権限なしでホームディレクトリにインストールします。Rust 1.88 以上と fcitx5 5.1 以上の開発用ファイルが必要で、足りないツールがあればインストールするコマンドを教えてくれます。もう一度実行すると更新され、`| sh -s -- uninstall` で削除できます。
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
-```
-
-- ほかのアーキテクチャやディストリビューション、FreeBSD、OpenBSD: 上の一行を使います。
-- 取得したソースからパッケージを作る: `cd packaging/arch && makepkg -si`、`packaging/fedora/build.sh`、`packaging/debian/build.sh`。
-- NixOS:
+**NixOS:** flake を inputs に加え、パッケージを fcitx5 のアドオンに追加します。
 
 ```nix
 # flake.nix inputs
@@ -125,7 +114,19 @@ i18n.inputMethod = {
 };
 ```
 
-</details>
+**FreeBSD、OpenBSD:** まだパッケージがないので、次のコマンドでビルドし、root 権限なしでホームディレクトリにインストールします。リリースごとに両方の VM でビルドとテストをしていますが、実際の BSD デスクトップではまだ試していません。
+
+```sh
+# FreeBSD
+pkg install git rust cmake fcitx5
+fetch -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+
+# OpenBSD
+pkg_add git rust cmake fcitx
+ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+**そのほかのシステム**(別のディストリビューションやアーキテクチャ)は[自分でビルドする](#自分でビルドする)を見てください。
 
 **オンにする:** すべての機能はオフの状態で始まります。`prism-type-gui` で設定を開き、プロファイルのページで、言語ごとの自動変換、スニペット、AI アシスタント、単語の候補のうち必要なものをオンにしてください。オンにした機能ごとにメニューが増えます。設定画面は英語と韓国語で表示されます。
 
@@ -352,7 +353,19 @@ curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.
 
 上のコマンドは `install.sh` でインストールした場合のものです。パッケージでインストールした場合は、`prism-type purge` で設定を消してからパッケージを削除してください: `sudo apt remove prism-type`、`sudo dnf remove prism-type`、`sudo pacman -R prism-type`。
 
-## ソースからビルド
+## 自分でビルドする
+
+次の一行は git でソースを取得してビルドし、root 権限なしでホームディレクトリにインストールします。もう一度実行すると更新され、`| sh -s -- uninstall` で削除できます。終わったら fcitx5 を再起動してください。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+git、Rust 1.88 以上、cmake、C++ コンパイラ、fcitx5 5.1 以上の開発用ファイルが必要です。足りないものがあれば、お使いのシステムでのインストール方法を教えてくれます。
+
+取得したソースからパッケージを作ることもできます: `cd packaging/arch && makepkg -si`(Arch)、`packaging/fedora/build.sh`(Fedora)、`packaging/debian/build.sh`(Debian 13、Ubuntu 24.04 以上)。
+
+コードを触る場合:
 
 ```sh
 cargo build --release

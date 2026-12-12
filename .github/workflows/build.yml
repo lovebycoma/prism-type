@@ -154,6 +154,10 @@ jobs:
             gmake build PREFIX=/usr/local
             gmake install PREFIX=/usr/local DESTDIR="$PWD/stage"
             stage/usr/local/bin/prism-type --version
+            # The per-user install the README gives for this system.
+            PREFIX="$PWD/home" XDG_DATA_HOME="$PWD/home/share" sh install.sh
+            home/bin/prism-type --version
+            PREFIX="$PWD/home" XDG_DATA_HOME="$PWD/home/share" sh install.sh uninstall
 
   openbsd:
     name: OpenBSD
@@ -169,6 +173,10 @@ jobs:
             gmake build PREFIX=/usr/local
             gmake install PREFIX=/usr/local DESTDIR="$PWD/stage"
             stage/usr/local/bin/prism-type --version
+            # The per-user install the README gives for this system.
+            PREFIX="$PWD/home" XDG_DATA_HOME="$PWD/home/share" sh install.sh
+            home/bin/prism-type --version
+            PREFIX="$PWD/home" XDG_DATA_HOME="$PWD/home/share" sh install.sh uninstall
 
   release:
     name: Attach packages to the release
