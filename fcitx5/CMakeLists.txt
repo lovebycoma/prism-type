@@ -16,8 +16,16 @@ set(PRISM_ADDON_CONF_DIR "" CACHE PATH "Install directory for prismtype.conf")
 
 add_library(prismtype MODULE prismtype.cpp)
 target_include_directories(prismtype PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../crates/prism-fcitx/include")
+find_package(Threads REQUIRED)
+# What Rust's standard library links on each system.
+set(rust_libs Threads::Threads ${CMAKE_DL_LIBS} m)
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    list(APPEND rust_libs execinfo rt util)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
+    list(APPEND rust_libs c++abi util)
+endif()
 target_link_libraries(prismtype PRIVATE Fcitx5::Core Fcitx5::Module::Clipboard
-    "${PRISM_RUST_LIB}" pthread dl m)
+    "${PRISM_RUST_LIB}" ${rust_libs})
 target_link_options(prismtype PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--gc-sections")
 set_target_properties(prismtype PROPERTIES PREFIX "lib")
 
@@ -42,8 +50,17 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/prismtype.conf" DESTINATION "${conf_d
 option(PRISM_BUILD_TESTS "Build the fcitx5 integration test" OFF)
 if(PRISM_BUILD_TESTS)
     find_package(Fcitx5Module REQUIRED COMPONENTS TestFrontend)
-    set(PRISM_TEST_FCITX_ADDONDIR "/usr/lib/fcitx5" CACHE PATH "Installed fcitx5 addon libraries")
-    set(PRISM_TEST_FCITX_DATADIR "/usr/share/fcitx5" CACHE PATH "Installed fcitx5 data")
+    # fcitx5's own addons sit next to its library (lib, lib64, a multiarch
+    # folder, /usr/local/lib), and its data under the same prefix's share.
+    get_target_property(fcitx_core Fcitx5::Core LOCATION)
+    get_filename_component(fcitx_libdir "${fcitx_core}" DIRECTORY)
+    find_path(fcitx_datadir NAMES addon/keyboard.conf
+        PATHS /usr/share/fcitx5 /usr/local/share/fcitx5 NO_DEFAULT_PATH)
+    if(NOT fcitx_datadir)
+        set(fcitx_datadir "/usr/share/fcitx5")
+    endif()
+    set(PRISM_TEST_FCITX_ADDONDIR "${fcitx_libdir}/fcitx5" CACHE PATH "Installed fcitx5 addon libraries")
+    set(PRISM_TEST_FCITX_DATADIR "${fcitx_datadir}" CACHE PATH "Installed fcitx5 data")
     add_executable(prismtype-test test/integration.cpp)
     target_link_libraries(prismtype-test PRIVATE Fcitx5::Core Fcitx5::Module::TestFrontend)
     set(test_data "${CMAKE_CURRENT_BINARY_DIR}/test-data")
