@@ -94,7 +94,7 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。
+終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。
 
 ファイルを直接ダウンロードする場合は次のリンクを使ってください。いつも最新リリースのファイルで、以前のものは[リリースページ](https://github.com/lovebycoma/prism-type/releases)にあります。
 
@@ -136,6 +136,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 ```
 
 **そのほかのシステム**(別のディストリビューションやアーキテクチャ)は[自分でビルドする](#自分でビルドする)を見てください。
+
+**アップデート:** インストールと同じ方法です。お使いのシステムの行をもう一度実行して、fcitx5 を再起動します。パッケージのコマンドは最新リリースを取得してインストールし、FreeBSD、OpenBSD、自分でビルドする行は最新のソースを取得してビルドし直します。NixOS では `nix flake update prism-type` のあとに再ビルドします。設定と学習した単語はそのまま残ります。
 
 **オンにする:** すべての機能はオフの状態で始まります。`prism-type-gui` で設定を開き、プロファイルのページで、言語ごとの自動変換、スニペット、AI アシスタント、単語の候補のうち必要なものをオンにしてください。オンにした機能ごとにメニューが増えます。設定画面は英語と韓国語で表示されます。
 

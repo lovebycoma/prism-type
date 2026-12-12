@@ -94,7 +94,7 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다.
+설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인).
 
 파일을 직접 받으려면 아래 링크를 씁니다. 항상 최신 릴리스의 파일이며, 이전 버전은 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases)에 있습니다.
 
@@ -136,6 +136,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 ```
 
 **그 밖의 시스템**(다른 배포판이나 아키텍처)은 [직접 빌드하기](#직접-빌드하기)에 있습니다.
+
+**업데이트:** 설치와 방법이 같습니다. 쓰는 시스템의 줄을 다시 실행하고 fcitx5를 재시작합니다. 패키지 명령은 최신 릴리스를 받아 설치하고, FreeBSD, OpenBSD, 직접 빌드하는 줄은 최신 소스를 받아 다시 빌드합니다. NixOS에서는 `nix flake update prism-type` 후 다시 빌드합니다. 설정과 학습한 단어는 그대로 남습니다.
 
 **켜기:** 모든 기능은 꺼진 채로 시작합니다. `prism-type-gui`로 설정을 열고, 프로필 페이지에서 언어별 자동 변환, 스니펫, AI 도우미, 단어 추천 중 필요한 것을 켭니다. 켠 기능마다 메뉴가 생깁니다.
 

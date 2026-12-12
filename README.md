@@ -94,7 +94,7 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again.
+Then restart fcitx5 (`fcitx5 -rd`, or log out and back in).
 
 To download a file yourself, these links always give the latest release; older ones are on the [releases page](https://github.com/lovebycoma/prism-type/releases).
 
@@ -136,6 +136,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 ```
 
 **Anything else** (another distribution or architecture): see [Build from source](#build-from-source).
+
+**Update:** The same way as installing. Run the lines for your system again and restart fcitx5: the package commands fetch and install the latest release, and the FreeBSD, OpenBSD, and build-from-source lines fetch the newest source and build it. On NixOS, run `nix flake update prism-type` and rebuild. Your settings and learned words stay.
 
 **Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, snippets, the AI assistant, and word suggestions. Each feature you turn on gets its own menu.
 
