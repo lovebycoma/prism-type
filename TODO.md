@@ -63,6 +63,11 @@ today; unchecked items are planned or open.
 - [x] Switching away from mozc keeps earlier unconfirmed Japanese instead of dropping it
 - [x] Japanese punctuation after Japanese, plain punctuation after Korean or English in mozc
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
+- [x] Edits inside text judged by the text on both sides: a pause before following text ends the word like a space, waits while the word may go on, and word starts and ends follow the word on screen (`eval --insert`, English, Korean, Japanese)
+- [x] One capital before a Korean word (A씨, B형)
+- [x] English after Esc in a terminal, for vim and other modal programs (`escape_to_english`)
+- [ ] After Esc in a terminal: pause conversion until the user switches back, and an integration test with a terminal field
+- [ ] Editing inside text, still open: a token of both languages typed in Hangul mode part by part (LG|디스플레이는, about half right), English between Japanese that reads as romaji (nano, mixi), `to` typed in Kana mode in English text (새), and a pause after one letter of romaji
 - [ ] Clicking away right after typing an inserted word, before the pause
 - [x] A particle after English in no list (`gitlab에서`, `vercel에서`) read the whole word as Korean; the larger English list knows them
 - [x] A letter typed in Hangul mode right before English on screen (c|ode) is English
@@ -267,7 +272,7 @@ today; unchecked items are planned or open.
 - [x] English, Korean, and Japanese
 - [ ] Spanish
 - [ ] BSD (FreeBSD, OpenBSD)
-- [x] English and Korean READMEs
+- [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
 - [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)

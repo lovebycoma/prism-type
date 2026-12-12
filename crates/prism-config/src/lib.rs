@@ -190,6 +190,9 @@ pub struct Conversion {
     /// taken as meant: that word never converts as a whole, though a Korean
     /// particle after English still does (Code를).
     pub lock_after_switch: bool,
+    /// In a terminal, Esc or Ctrl+[ selects the English input method, so
+    /// the commands of vim and other modal programs are typed as letters.
+    pub escape_to_english: bool,
     /// Field kinds where conversion stayed off before rules could match
     /// fields; read only, and turned into a rule.
     #[serde(skip_serializing)]
@@ -588,6 +591,7 @@ impl Default for Conversion {
             pause_ms: 800,
             protect_code: true,
             lock_after_switch: true,
+            escape_to_english: false,
             skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,

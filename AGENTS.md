@@ -29,7 +29,10 @@ just pressed was for, and, in the word suggestions still to be built
 properly, what they will write next. Judge every change by that.
 
 - For everyone out of the box, not tuned to one person's words or history.
-- English, Korean, and Japanese count the same: test them together.
+- Every language counts the same. Whatever you build, measure, or fix,
+  do it for English, Korean, and Japanese alike, in every mode a word can
+  be typed in, and test them together: a benchmark or a rule that covers
+  only one or two of them is not done.
 - Improve the engine in general (the document, the context, frequencies),
   never a rule for one word.
 - Text typed the way it was meant must never be damaged; that comes before
@@ -163,6 +166,27 @@ packaging/           PKGBUILD, Nix package, desktop entry
   well in two languages (would be held) follows its first word that isn't
   borrowed English (`Session::following_alternative`, `Rust alc| Unreal
   Engine 서버를` → 및), at the space or the pause.
+- Editing inside text is judged by the text on both sides. A pause while
+  text follows on the line (`Session::midline`, a space before it or not)
+  is the word's end: `pause_end` runs the whole word-end judgement (the
+  context, particles, acronyms) and commits without a space, or replays
+  the whole word so typing can go on. A pause may also fall in the middle
+  of a word, so it waits (`may_go_on`) while the keys still start a word
+  of their own mode or of the language around them (`Detector::starts_word`:
+  경ㅎ for 경향, `to` in Japanese text), unless letters of the target
+  language touch the cursor, the other reading is common
+  (`PAUSE_COMMON_RANK`) and the word before is in another language, or the
+  words after the cursor say so. A movement key ends the word for sure
+  (`Session::leave`, `sure` in `prism_session_pause`). The start of a word
+  typed in front of its end follows the end (`joins_after`: 사|회적,
+  Bo|ston, romaji before kana or kanji), and the end of an English word
+  typed after its start stays English in every mode
+  (`continues_english`: T|he is never へ). `eval --insert FILE [N]` takes a
+  word out of real sentences and types it back in every mode: ended by a
+  space, by a pause, with a pause halfway, only its end, only its start;
+  Japanese sentences give runs of hiragana and of Latin letters between
+  kana and kanji. Run it on English, Korean, and Japanese text; the
+  own-mode rows are the ones to protect.
 - With `convert_on_pause`, the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
@@ -336,7 +360,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   The letters replace the jamo but typing stays in Hangul, since Korean
   mostly follows (KTX 탔음), except after an English word (open the CLI so);
   capitals never switch mid-word. A Korean word joined to an acronym splits
-  off (`acronym_stem`: PC방, CPU온도, SK하이닉스). `&` ends no word: the
+  off (`acronym_stem`: PC방, CPU온도, SK하이닉스), and one capital labels a
+  listed word unless the letters are or look English (A씨, B형; not Ago,
+  Behr). `&` ends no word: the
   token is judged at the space, where single capitals are English (Q&A,
   R&D, AT&T).
 - A short English stem (three letters or fewer) takes a particle when it
@@ -432,6 +458,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
   English on screen that make a complete particle switch to Hangul
   (`Detector::joined_particle`, Magisk|sms → Magisk는) unless the letters
   together are English (ta|sk).
+- With `conversion.escape_to_english` (off by default), Esc or Ctrl+[ in a
+  terminal field selects the English input method once the key is done
+  (`prism_engine_escape_to_english`, `selectLanguageLater`), so the
+  commands of vim and other modal programs are letters. fcitx5 can't see
+  which program runs in a terminal or its mode, so nothing switches back.
+- One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the word alone
+  (`token_parts` returns `None`), not by its case: jamo chat stays and an
+  ambiguous word is held for the next one.
+- A capital typed in Hangul mode on a key Shift doesn't change, right in
+  front of English letters on screen that make an English word with it, is
+  a letter at once (`joins_following`: Z|en).
 - Kana is never chosen for letters typed with Shift: a romaji engine keeps
   them as Latin text, and a Space after them stays in its preedit.
 
@@ -598,8 +635,8 @@ Ma가).
 - There are no default models: local models are GGUF files downloaded by link (`download::Link`, https only)
   into the models folder; `catalog` lists them and resolves the configured
   model (a path, a file name, or an old catalog id).
-- User docs exist in English (`README.md`) and Korean (`README.ko.md`); update
-  both. Write each paragraph on one line, without hard wraps, so it is easy
+- User docs exist in English (`README.md`), Korean (`README.ko.md`), and
+  Japanese (`README.ja.md`); update all three. Write each paragraph on one line, without hard wraps, so it is easy
   to edit.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.

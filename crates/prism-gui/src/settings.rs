@@ -1577,6 +1577,15 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.lock_after_switch),
             );
+            row_for(
+                ui,
+                "conversion.escape_to_english",
+                t("English after Esc in a terminal"),
+                Some(t(
+                    "Esc or Ctrl+[ selects the English input method there, so the commands of vim and other modal programs are typed as letters",
+                )),
+                |ui| toggle(ui, &mut c.escape_to_english),
+            );
         });
 
         card(ui, Some(t("Your words")), |ui| {

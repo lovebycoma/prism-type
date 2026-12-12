@@ -144,6 +144,14 @@ const KO: &[(&str, &str)] = &[
     (r#"Local"#, r#"로컬"#),
     (r#"(sentence start)"#, r#"(문장 시작)"#),
     (r#"Forget all"#, r#"모두 지우기"#),
+    (
+        r#"English after Esc in a terminal"#,
+        r#"터미널에서 Esc 뒤에는 영어"#,
+    ),
+    (
+        r#"Esc or Ctrl+[ selects the English input method there, so the commands of vim and other modal programs are typed as letters"#,
+        r#"터미널에서 Esc나 Ctrl+[를 누르면 영어 입력기로 바꿉니다. vim 같은 모달 프로그램의 명령이 한글로 입력되지 않습니다."#,
+    ),
     (r#"Recently used"#, r#"최근 사용"#),
     (r#"Remember where you typed last"#, r#"최근 입력한 곳 기억"#),
     (

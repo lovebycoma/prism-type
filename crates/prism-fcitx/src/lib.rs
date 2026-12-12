@@ -695,6 +695,25 @@ pub unsafe extern "C" fn prism_engine_start_lang(
     })
 }
 
+/// True when Esc in this field should select the English input method:
+/// the selected profile asks for it and the field is a terminal.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_escape_to_english(
+    engine: *mut PrismEngine,
+    caps: u64,
+) -> bool {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    guard(false, || {
+        e.config.enabled
+            && e.config
+                .profiles
+                .get(e.current)
+                .is_some_and(|p| p.conversion.enabled && p.conversion.escape_to_english)
+            && field_kinds(caps).contains(&"terminal")
+    })
+}
+
 /// True while a word is being typed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_typing(session: *mut PrismSession) -> bool {
@@ -1348,20 +1367,26 @@ pub unsafe extern "C" fn prism_engine_pause_ms(
     })
 }
 
-/// Typing paused: converts the current word as if Space ended it. Returns
-/// true with an action to apply.
+/// Typing paused, or with `sure` the cursor is leaving the word: converts
+/// the current word as if Space ended it. Returns true with an action to
+/// apply.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_pause(
     engine: *mut PrismEngine,
     session: *mut PrismSession,
     lang: u32,
+    sure: bool,
     out: *mut PrismAction,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, s) = unsafe { (&mut *engine, &mut *session) };
     let action = guard(None, || {
         let settings = e.profiles.get(e.current)?;
-        let action = s.session.pause(lang_of(lang), settings, &e.learned)?;
+        let action = if sure {
+            s.session.leave(lang_of(lang), settings, &e.learned)?
+        } else {
+            s.session.pause(lang_of(lang), settings, &e.learned)?
+        };
         if e.config.debug_log {
             e.log(&format!(
                 "pause keys={:?} -> {:?} {:?} {:?} expect={:?}",

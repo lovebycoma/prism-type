@@ -598,6 +598,13 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
+    // Leaving insert mode in a terminal (vim): the commands that follow are
+    // letters. The engine commits its preedit for the key first.
+    if ((key.sym() == FcitxKey_Escape || key.check(FcitxKey_bracketleft, KeyState::Ctrl)) &&
+        profile >= 0 && prism_engine_escape_to_english(engine_, capsOf(ic))) {
+        debugLog("escape in a terminal: English");
+        selectLanguageLater(ic, PRISM_LATIN);
+    }
     state->selecting = isSelectionKey(key);
     const int mode = modeOf(ic);
     if (mode == kInactive) {
@@ -649,7 +656,7 @@ void PrismType::onKey(KeyEvent &event) {
         bool held = false;
         PrismAction action{};
         if (isMovementKey(key) && prism_session_typing(state->session) &&
-            prism_session_pause(engine_, state->session, lang, &action)) {
+            prism_session_pause(engine_, state->session, lang, true, &action)) {
             action.pass_key = true;
             const Key raw = event.rawKey();
             held = apply(ic, state, action, &raw);
@@ -730,6 +737,11 @@ void PrismType::startInputMethod(InputContext *ic) {
     if (lang < 0) {
         return;
     }
+    selectLanguageLater(ic, lang);
+}
+
+// Selects the group's input method for `lang` once the current event is done.
+void PrismType::selectLanguageLater(InputContext *ic, int lang) {
     instance_->eventDispatcher().schedule([this, ref = ic->watch(), lang]() {
         auto *target = ref.get();
         if (!target || !target->hasFocus()) {
@@ -1358,7 +1370,7 @@ void PrismType::schedulePause(InputContext *ic, State *state) {
             }
             auto *state = target->propertyFor(&factory_);
             PrismAction action{};
-            if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode),
+            if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode), false,
                                     &action)) {
                 apply(target, state, action);
                 if (const char *hint = prism_session_hint(engine_, state->session)) {

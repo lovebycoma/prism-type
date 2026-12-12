@@ -156,6 +156,7 @@ private:
     void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
     void startInputMethod(fcitx::InputContext *ic);
+    void selectLanguageLater(fcitx::InputContext *ic, int lang);
     // Both return true when they forwarded keys.
     bool deleteBefore(fcitx::InputContext *ic, int chars, const std::string &expect,
                       bool droppedPreedit);

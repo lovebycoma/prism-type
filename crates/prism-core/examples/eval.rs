@@ -47,8 +47,13 @@ fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
         Lang::Latin => layouts.latin.text(keys),
         Lang::Hangul => layouts.korean.compose(keys).text,
         Lang::Kana => {
-            let r = romaji::reading(&layouts.latin.text(keys));
-            r.complete().unwrap_or(r.kana + &r.pending)
+            // A romaji engine keeps letters as typed from a capital on.
+            let text = layouts.latin.text(keys);
+            let cut = text
+                .find(|c: char| c.is_ascii_uppercase())
+                .unwrap_or(text.len());
+            let r = romaji::reading(&text[..cut]);
+            r.complete().unwrap_or(r.kana + &r.pending) + &text[cut..]
         }
     }
 }
@@ -293,12 +298,21 @@ fn type_sentence(keys: &str, mode: Lang, settings: &Settings) -> String {
 
 /// Like `type_sentence`, after `screen` is already in the field. The addon
 /// shows the session the text before the cursor when a word starts.
-fn type_after(
+fn type_after(screen: String, keys: &str, after: &str, mode: Lang, settings: &Settings) -> String {
+    type_until(screen, keys, after, mode, settings, false)
+}
+
+/// Like `type_after`; with `pause` the last word ends with a pause in
+/// typing instead of a space, as a word put in front of other text does.
+const PAUSE: char = '\u{1}';
+
+fn type_until(
     mut screen: String,
     keys: &str,
     after: &str,
     mut mode: Lang,
     settings: &Settings,
+    pause: bool,
 ) -> String {
     let learned = Learned::default();
     let layouts = settings.layouts;
@@ -320,11 +334,20 @@ fn type_after(
             _ => (String::new(), text),
         }
     };
-    for ch in keys.chars().chain(std::iter::once(' ')) {
+    // `PAUSE` among the keys is a pause in typing too.
+    let end = if pause { PAUSE } else { ' ' };
+    let events = keys.chars().chain(std::iter::once(end));
+    for ch in events.map(|c| (c != PAUSE).then_some(c)) {
         if session.keys().is_empty() {
             session.seed_context(&screen, after);
         }
-        let action = session.key(ch, mode, settings, &learned);
+        let action = match ch {
+            Some(ch) => session.key(ch, mode, settings, &learned),
+            None => match session.pause(mode, settings, &learned) {
+                Some(action) => action,
+                None => continue,
+            },
+        };
         if std::env::var_os("EVAL_TRACE").is_some() && action.kind != ActionKind::None {
             eprintln!(
                 "{ch:?} {mode:?} screen={screen:?} typed={typed:?} -> {:?} {:?} {:?} del={:?} expect={:?}",
@@ -359,6 +382,7 @@ fn type_after(
                 }
             }
         }
+        let Some(ch) = ch else { continue };
         if action.kind == ActionKind::None || action.pass_key {
             if ch == ' ' {
                 let (on, pre) = committed(&typed, mode);
@@ -1060,8 +1084,320 @@ fn text(path: &str, limit: usize, quiet: bool) {
     }
 }
 
+/// Japanese has no spaces: a run of hiragana or of Latin letters is taken
+/// out of a sentence and typed back between the text around it, ended by a
+/// pause, in every mode. Kanji can't be typed here, so they only surround.
+fn insert_japanese(lines: &[&str], step: usize, limit: usize, quiet: bool) {
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let hiragana = |c: char| ('\u{3041}'..='\u{3096}').contains(&c);
+    let japanese = |c: char| {
+        hiragana(c)
+            || ('\u{30a1}'..='\u{30fa}').contains(&c)
+            || ('\u{4e00}'..='\u{9fff}').contains(&c)
+    };
+    // (before, run, after, the run's own mode)
+    let mut cases: Vec<(String, String, String, Lang)> = Vec::new();
+    let mut sentences = 0;
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s).trim();
+        if sentences >= limit
+            || !s.chars().any(hiragana)
+            || s.chars().any(prism_core::hangul::is_hangul)
+        {
+            continue;
+        }
+        let chars: Vec<char> = s.chars().collect();
+        let mut found = 0;
+        let mut i = 0;
+        while i < chars.len() && found < 3 {
+            let kind = |c: char| match c {
+                c if hiragana(c) => 1,
+                c if c.is_ascii_alphabetic() => 2,
+                _ => 0,
+            };
+            let k = kind(chars[i]);
+            let mut j = i;
+            while j < chars.len() && kind(chars[j]) == k {
+                j += 1;
+            }
+            let around = i > 0 && j < chars.len() && japanese(chars[i - 1]) && japanese(chars[j]);
+            if k != 0 && around && (2..=8).contains(&(j - i)) {
+                let run: String = chars[i..j].iter().collect();
+                let own = if k == 1 { Lang::Kana } else { Lang::Latin };
+                let keys = if k == 1 {
+                    layouts.latin.keys_for(&romaji::romaji(&run))
+                } else {
+                    layouts.latin.keys_for(&run)
+                };
+                if k == 2 || render(&keys, Lang::Kana, &layouts) == run {
+                    cases.push((
+                        chars[..i].iter().collect(),
+                        run,
+                        chars[j..].iter().collect(),
+                        own,
+                    ));
+                    found += 1;
+                }
+            }
+            i = j.max(i + 1);
+        }
+        sentences += (found > 0) as usize;
+    }
+    if cases.is_empty() {
+        return;
+    }
+    let settings = Settings {
+        layouts,
+        langs: Langs::of(&Lang::ALL),
+        ..Settings::default()
+    };
+    for mode in Lang::ALL {
+        for own in [Lang::Kana, Lang::Latin] {
+            let (mut total, mut right) = (0u64, [0u64; 2]);
+            let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+            for (before, run, after, _) in cases.iter().filter(|c| c.3 == own) {
+                let keys = match own {
+                    Lang::Kana => layouts.latin.keys_for(&romaji::romaji(run)),
+                    _ => layouts.latin.keys_for(run),
+                };
+                let cut = keys.len() / 2;
+                let halved = format!("{}{PAUSE}{}", &keys[..cut], &keys[cut..]);
+                total += 1;
+                for (n, keys) in [&keys, &halved].into_iter().enumerate() {
+                    let got = type_until(before.clone(), keys, after, mode, &settings, true);
+                    if got.strip_prefix(before.as_str()) == Some(run.as_str()) {
+                        right[n] += 1;
+                    } else {
+                        let end = ["pause", "halfway"][n];
+                        let got = got
+                            .strip_prefix(before.as_str())
+                            .unwrap_or(&got)
+                            .to_string();
+                        if trace {
+                            println!("  [{mode:?} {end}] {before}|{run}|{after} → {got}");
+                        }
+                        *wrong.entry(format!("{run} → {got} ({end})")).or_default() += 1;
+                    }
+                }
+            }
+            let kind = if own == Lang::Kana {
+                "hiragana"
+            } else {
+                "Latin letters"
+            };
+            let pct = |n: u64| 100.0 * n as f64 / total.max(1) as f64;
+            println!(
+                "Japanese text, {mode:?} mode, en+ko+ja, {kind}: pause {:.2}%, paused halfway {:.2}% of {total}",
+                pct(right[0]),
+                pct(right[1]),
+            );
+            if !quiet {
+                let mut wrong: Vec<_> = wrong.into_iter().collect();
+                wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+                let list: Vec<String> = wrong
+                    .iter()
+                    .take(30)
+                    .map(|(w, n)| format!("{w} ×{n}"))
+                    .collect();
+                println!("  {}", list.join(", "));
+            }
+        }
+    }
+}
+
+/// Words put into the middle of real sentences: each sentence loses a word,
+/// which is typed back between the text before and after it in every mode,
+/// ended by a space or by a pause. "appended" types the same word with
+/// nothing after it, to show what the text after the cursor costs or gives.
+fn insert(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    let syllable = prism_core::hangul::is_syllable;
+    let letters = |s: &str| {
+        s.split(' ').count() >= 4
+            && !s.contains("  ")
+            && s.chars()
+                .all(|c| c == ' ' || c.is_ascii_alphabetic() || syllable(c))
+    };
+    let (mut english, mut korean, mut mixed) = (Vec::new(), Vec::new(), Vec::new());
+    let lines: Vec<&str> = data.lines().collect();
+    let step = (lines.len() / (limit * 40).max(1)).max(1);
+    for line in lines.iter().step_by(step) {
+        let s = line.split_once('\t').map_or(*line, |(_, s)| s);
+        let s = s.trim().trim_end_matches('.');
+        if !letters(s) {
+            continue;
+        }
+        let ascii = s.chars().any(|c| c.is_ascii_alphabetic());
+        let hangul = s.chars().any(syllable);
+        let list = match (ascii, hangul) {
+            (true, false) => &mut english,
+            (false, true) => &mut korean,
+            _ => &mut mixed,
+        };
+        if list.len() < limit {
+            list.push(s);
+        }
+    }
+    insert_japanese(&lines, step, limit, quiet);
+    let sets = [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ];
+    for (name, sentences) in [
+        ("English", &english),
+        ("Korean", &korean),
+        ("Mixed", &mixed),
+    ] {
+        if sentences.is_empty() {
+            continue;
+        }
+        for (set, langs) in sets {
+            let settings = Settings {
+                layouts,
+                langs,
+                ..Settings::default()
+            };
+            for mode in Lang::ALL.into_iter().filter(|&m| langs.has(m)) {
+                if mode == Lang::Kana && name != "English" {
+                    continue;
+                }
+                // Space, pause, appended.
+                // Each for words of this mode's language, then of another.
+                let mut right = [[0u64; 6]; 2];
+                // Words long enough to cut in two.
+                let mut cut_total = [0u64; 2];
+                let mut damaged = [0u64; 2];
+                let mut total = [0u64; 2];
+                let mut wrong: [std::collections::HashMap<String, u64>; 2] = Default::default();
+                for s in sentences.iter() {
+                    let words: Vec<&str> = s.split(' ').collect();
+                    let mut places = vec![0, words.len() / 2, words.len() - 2];
+                    places.dedup();
+                    for i in places {
+                        let word = words[i];
+                        let own = if word.chars().any(syllable) {
+                            Lang::Hangul
+                        } else {
+                            Lang::Latin
+                        };
+                        // A token of both (AI가) is in no mode's own language.
+                        let both = word.chars().any(|c| c.is_ascii()) && own == Lang::Hangul;
+                        let k = (own != mode || both) as usize;
+                        let mut before = words[..i].join(" ");
+                        if i > 0 {
+                            before.push(' ');
+                        }
+                        let rest = words[i + 1..].join(" ");
+                        let keys = sentence_keys(word, &layouts);
+                        total[k] += 1;
+                        // The same word with a pause in the middle of it.
+                        let cut = keys
+                            .char_indices()
+                            .nth(keys.chars().count() / 2)
+                            .map_or(0, |(i, _)| i);
+                        let halved = format!("{}{PAUSE}{}", &keys[..cut], &keys[cut..]);
+                        // The word's end typed after its start already on
+                        // screen, and its start typed in front of its end.
+                        let chars: Vec<char> = word.chars().collect();
+                        let (head, tail) = chars.split_at(chars.len() / 2);
+                        let (head, tail): (String, String) =
+                            (head.iter().collect(), tail.iter().collect());
+                        let whole = (before.clone(), word.to_string());
+                        let mut runs = vec![
+                            (&whole, keys.clone(), rest.clone(), false),
+                            (&whole, keys.clone(), format!(" {rest}"), true),
+                            (&whole, keys.clone(), String::new(), false),
+                            (&whole, halved, rest.clone(), false),
+                        ];
+                        let ends = (format!("{before}{head}"), tail.clone());
+                        let starts = (before.clone(), head.clone());
+                        if !head.is_empty() {
+                            cut_total[k] += 1;
+                            runs.push((&ends, sentence_keys(&tail, &layouts), rest.clone(), false));
+                            runs.push((
+                                &starts,
+                                sentence_keys(&head, &layouts),
+                                format!("{tail} {rest}"),
+                                true,
+                            ));
+                        }
+                        for (n, ((before, word), keys, after, pause)) in
+                            runs.into_iter().enumerate()
+                        {
+                            let got =
+                                type_until(before.clone(), &keys, &after, mode, &settings, pause);
+                            match got.strip_prefix(before.as_str()) {
+                                Some(got) if got.trim_end() == word => right[k][n] += 1,
+                                Some(got) => {
+                                    if n != 2 {
+                                        let end = match n {
+                                            0 => "space",
+                                            1 => "pause",
+                                            3 => "halfway",
+                                            4 => "end",
+                                            _ => "start",
+                                        };
+                                        *wrong[k]
+                                            .entry(format!("{word} → {} ({end})", got.trim_end()))
+                                            .or_default() += 1;
+                                        if trace {
+                                            println!(
+                                                "  [{mode:?} {set} {end}] {before}|{word}|{after} → {got}"
+                                            );
+                                        }
+                                    }
+                                }
+                                None => damaged[k] += 1,
+                            }
+                        }
+                    }
+                }
+                for (k, kind) in ["own mode", "other mode"].into_iter().enumerate() {
+                    if total[k] == 0 {
+                        continue;
+                    }
+                    let pct = |n: u64| 100.0 * n as f64 / total[k] as f64;
+                    let cut = |n: u64| 100.0 * n as f64 / cut_total[k].max(1) as f64;
+                    println!(
+                        "{name} text, {mode:?} mode, {set}, word of {kind}: space {:.2}%, pause {:.2}%, paused halfway {:.2}%, end of a word {:.2}%, start of a word {:.2}%, appended {:.2}% of {}; text before damaged {}",
+                        pct(right[k][0]),
+                        pct(right[k][1]),
+                        pct(right[k][3]),
+                        cut(right[k][4]),
+                        cut(right[k][5]),
+                        pct(right[k][2]),
+                        total[k],
+                        damaged[k],
+                    );
+                    if !quiet {
+                        let mut wrong: Vec<_> = wrong[k].iter().collect();
+                        wrong.sort_by_key(|w| (std::cmp::Reverse(*w.1), w.0.clone()));
+                        let list: Vec<String> = wrong
+                            .iter()
+                            .take(30)
+                            .map(|(w, n)| format!("{w} ×{n}"))
+                            .collect();
+                        println!("  {}", list.join(", "));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--insert") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(1000);
+        insert(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     // CONTEXT_KO and CONTEXT_JA name context tables to try in place of the
     // bundled ones.
     for (var, lang) in [("CONTEXT_KO", Lang::Hangul), ("CONTEXT_JA", Lang::Kana)] {

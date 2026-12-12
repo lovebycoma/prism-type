@@ -493,7 +493,11 @@ enum Pending {
     Retro,
 }
 
-#[derive(Debug, Default)]
+/// How common the other reading must be for a pause to convert keys that
+/// still start a word of their own mode.
+const PAUSE_COMMON_RANK: u32 = 2000;
+
+#[derive(Debug, Default, Clone)]
 pub struct Session {
     /// Every key since the last space, digits and punctuation included, for
     /// phrases that span them (G-스팟, 몰?루).
@@ -545,6 +549,8 @@ pub struct Session {
     /// Text follows the cursor, so the word being typed is inserted into a
     /// sentence and no space may end it.
     inserting: bool,
+    /// Text follows the cursor on its line, so no space may end the word.
+    midline: bool,
     /// The rest of the line after the cursor when the word started.
     following: String,
     keys: String,
@@ -939,6 +945,10 @@ impl Session {
             self.doc_words = doc_words(before);
             self.doc_features = crate::context::features(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
+            self.midline = after
+                .lines()
+                .next()
+                .is_some_and(|line| !line.trim().is_empty());
             self.following = after
                 .lines()
                 .next()
@@ -1419,7 +1429,9 @@ impl Session {
             || self.fixed
             || self.snippet
             || !self.converting(settings)
-            || self.phrase_ahead(settings);
+            || self.phrase_ahead(settings)
+            // The end of an English word typed after its start (cer|tain).
+            || lang == Lang::Latin && self.continues_english(&candidate, settings, false);
         if settings.midword && !blocked && candidate.len() >= settings.midword_min_keys {
             let learned_here = settings
                 .words
@@ -1605,7 +1617,125 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        self.word_end(lang, settings, learned, false)
+    }
+
+    /// The cursor is about to leave the word (a movement key): the word has
+    /// ended for sure, so it is judged as Space would judge it.
+    pub fn leave(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        self.word_end(lang, settings, learned, true)
+    }
+
+    fn word_end(
+        &mut self,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+        sure: bool,
+    ) -> Option<Action> {
         self.settle_screen();
+        let before = self.clone();
+        let action = match self.pause_midword(lang, settings, learned) {
+            None if sure || self.midline => self.pause_end(lang, settings, learned),
+            action => action,
+        }?;
+        // A pause may come in the middle of a word: keys that still start a
+        // word of their own mode wait unless the other reading is common.
+        if !sure && before.may_go_on(lang, action.lang, settings) {
+            *self = before;
+            return None;
+        }
+        Some(action)
+    }
+
+    /// True when a pause should not convert yet: the keys still start a
+    /// word of the language around them, or of their own mode while the
+    /// other reading is no common word.
+    fn may_go_on(&self, lang: Lang, target: Lang, settings: &Settings) -> bool {
+        let d = detector(settings);
+        let after = self
+            .following
+            .chars()
+            .next()
+            .filter(|_| self.inserting)
+            .and_then(|c| text_lang(&c.to_string()));
+        // One key says too little to leave for a romaji engine, which
+        // would keep what follows.
+        if target == Lang::Kana && self.keys.chars().count() < 2 {
+            return true;
+        }
+        // Letters of the target language on either side decide.
+        if self.joined == Some(target) || after == Some(target) {
+            return false;
+        }
+        let around = self.joined.or(after).or(self.prev_lang);
+        if let Some(around) = around.filter(|&a| a != target && a != lang)
+            && d.starts_word(&self.keys, around)
+        {
+            return true;
+        }
+        let common = match target {
+            Lang::Kana => d.is_word(&self.keys, target),
+            _ => d
+                .word_rank(&self.keys, target)
+                .is_some_and(|rank| rank <= PAUSE_COMMON_RANK),
+        };
+        // The words after the cursor may say what the word before can't.
+        let follows = || {
+            self.following_alternative(lang, settings)
+                .is_some_and(|alt| alt.lang == target)
+        };
+        d.starts_word(&self.keys, lang) && !(common && around != Some(lang) || follows())
+    }
+
+    /// A pause before text that follows on the line is the word's end: the
+    /// word is judged with everything a space would use (the text around
+    /// it, particles, acronyms) and converted without the space.
+    fn pause_end(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        if self.keys.is_empty() || self.pending.is_some() || self.start_lang != Some(lang) {
+            return None;
+        }
+        if let Some(target) = self.joins_after(lang, settings)
+            && !(self.dirty || self.code || self.snippet || self.locked || self.fixed)
+            && self.converting(settings)
+            && !is_excluded(&self.keys, settings, learned)
+        {
+            return Some(self.midword(None, lang, target, settings));
+        }
+        let before = self.clone();
+        let mut action = self.boundary(' ', lang, settings, learned);
+        // The whole word in another language: typing may go on there.
+        if matches!(self.pending, Some(Pending::Boundary { .. }))
+            && action.lang != lang
+            && action.kind == ActionKind::Commit
+            && action.text == before.text_in(action.lang, settings)
+        {
+            *self = before;
+            return Some(self.midword(None, lang, action.lang, settings));
+        }
+        match self.pending.as_mut() {
+            Some(Pending::Boundary { last }) if action.pass_key => {
+                if last.screen.ends_with(' ') {
+                    last.screen.pop();
+                }
+                last.trailing.clear();
+                action.pass_key = false;
+                Some(action)
+            }
+            // Nothing to convert, or held words in play: the word goes on.
+            _ => {
+                *self = before;
+                None
+            }
+        }
+    }
+
+    fn pause_midword(
+        &mut self,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Option<Action> {
         if self.keys.chars().count() < 2
             || self.pending.is_some()
             || self.dirty
@@ -1784,6 +1914,13 @@ impl Session {
         } else if let Some(text) = self.user_stem(lang, settings) {
             Some((text, Lang::Hangul))
         } else if self.doc_word(lang, settings) {
+            user = Some(Lang::Latin);
+            by_context = true;
+            (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
+        } else if self.continues_english(&self.keys, settings, true)
+            && (lang == Lang::Latin || settings.pairs.allows(lang, Lang::Latin))
+        {
+            // T|he is The, whatever else `he` reads as.
             user = Some(Lang::Latin);
             by_context = true;
             (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
@@ -2098,6 +2235,10 @@ impl Session {
         {
             return None;
         }
+        // T|he is The, not T and へ.
+        if self.continues_english(&self.keys, settings, true) {
+            return None;
+        }
         let d = detector(settings);
         let latin = &settings.layouts.latin;
         let (prefix, tail, expect) = match lang {
@@ -2162,7 +2303,69 @@ impl Session {
     /// True while the word is inserted into a sentence (text follows the
     /// cursor), where no space ends it, so a pause has to.
     pub fn inserting(&self) -> bool {
-        self.inserting && !self.keys.is_empty()
+        self.midline && !self.keys.is_empty()
+    }
+
+    /// True when the keys, read as letters, go on from the English letters
+    /// right before them on screen to an English word (`whole`), or to the
+    /// start of one.
+    fn continues_english(&self, keys: &str, settings: &Settings, whole: bool) -> bool {
+        if self.joined != Some(Lang::Latin) || self.joined_word.is_empty() || keys.is_empty() {
+            return false;
+        }
+        let latin = &settings.layouts.latin;
+        let word = format!("{}{}", self.joined_word, latin.text(keys));
+        if !word.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        let d = detector(settings);
+        let keys = latin.keys_for(&word);
+        if whole {
+            d.is_word(&keys, Lang::Latin)
+        } else {
+            d.starts_word(&keys, Lang::Latin)
+        }
+    }
+
+    /// The language of the letters right after the cursor when the keys so
+    /// far are the start of that word: 사|회적 typed in Latin mode, Bo|ston
+    /// in Hangul or Kana mode, and romaji right before kana or kanji.
+    fn joins_after(&self, lang: Lang, settings: &Settings) -> Option<Lang> {
+        if !self.inserting || self.joined.is_some() || self.stem != 0 {
+            return None;
+        }
+        let rest: String = self
+            .following
+            .chars()
+            .take_while(|c| c.is_alphanumeric())
+            .collect();
+        let target = text_lang(&rest.chars().next()?.to_string())?;
+        if target == lang || !settings.langs.has(target) || !settings.pairs.allows(lang, target) {
+            return None;
+        }
+        let d = detector(settings);
+        let layouts = &settings.layouts;
+        let fits = match target {
+            Lang::Latin => {
+                let word = format!("{}{rest}", layouts.latin.text(&self.keys));
+                word.chars().all(|c| c.is_ascii_alphabetic())
+                    && d.is_word(&layouts.latin.keys_for(&word), Lang::Latin)
+            }
+            Lang::Hangul => {
+                let start = layouts.korean.compose(&self.keys).text;
+                let tail: String = rest
+                    .chars()
+                    .take_while(|&c| crate::hangul::is_syllable(c))
+                    .collect();
+                start.chars().all(crate::hangul::is_syllable)
+                    && d.is_word(
+                        &format!("{}{}", self.keys, layouts.korean.decompose(&tail)),
+                        Lang::Hangul,
+                    )
+            }
+            Lang::Kana => self.reads_as_romaji(settings),
+        };
+        fits.then_some(target)
     }
 
     /// Letters typed in Latin or Hangul mode right after kana or kanji that
@@ -2175,6 +2378,13 @@ impl Session {
         {
             return false;
         }
+        self.reads_as_romaji(settings)
+    }
+
+    /// True when the keys are complete romaji in small letters. English
+    /// words were tried as an exception and lost: the rare list has deno,
+    /// woo, and noo.
+    fn reads_as_romaji(&self, settings: &Settings) -> bool {
         let latin = settings.layouts.latin.text(&self.keys);
         let r = romaji::reading(&latin);
         latin.chars().all(|c| c.is_ascii_lowercase())
@@ -3208,6 +3418,90 @@ mod tests {
         assert_eq!(
             s.key('d', Lang::Latin, &settings, &learned).kind,
             ActionKind::None
+        );
+    }
+
+    #[test]
+    fn edits_inside_text_read_the_text_around() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let typed = |before: &str, after: &str, keys: &str, lang: Lang| {
+            let mut s = Session::new();
+            s.seed_context(before, after);
+            for ch in keys.chars() {
+                let a = s.key(ch, lang, &settings, &learned);
+                assert_eq!(a.kind, ActionKind::None, "{before}|{keys}|{after}");
+                if lang == Lang::Hangul {
+                    let text = settings.layouts.korean.compose(s.keys()).text;
+                    let done: String = text.chars().take(text.chars().count() - 1).collect();
+                    s.set_on_screen(done.chars().count());
+                }
+            }
+            s
+        };
+        let pause = |before: &str, after: &str, keys: &str, lang: Lang| {
+            let mut s = typed(before, after, keys, lang);
+            let a = s.pause(lang, &settings, &learned);
+            a.map(|a| (a.kind, a.lang, a.text, a.pass_key))
+        };
+        // A pause before text that follows a space is the word's end, with
+        // everything a space would see: the particle stays Korean.
+        assert_eq!(
+            pause("요즘 ", " 많이 한다", "SNSfmf", Lang::Hangul),
+            Some((ActionKind::Commit, Lang::Hangul, "SNS를".into(), false))
+        );
+        // Keys that still start a word of their own mode wait (경ㅎ for 경향).
+        assert_eq!(pause("그런 ", " 있다", "rudg", Lang::Hangul), None);
+        // The start of a word typed in front of its end follows the end.
+        assert_eq!(
+            pause("", "회적 문제", "tk", Lang::Latin).map(|a| (a.0, a.1)),
+            Some((ActionKind::Replay, Lang::Hangul))
+        );
+        assert_eq!(
+            pause("今日", "東京", "kara", Lang::Latin).map(|a| (a.0, a.1)),
+            Some((ActionKind::Replay, Lang::Kana))
+        );
+        // The end of an English word typed after its start stays English.
+        let mut s = typed("T", " end", "he", Lang::Latin);
+        assert_eq!(
+            s.key(' ', Lang::Latin, &settings, &learned).kind,
+            ActionKind::None
+        );
+        let mut s = typed("T", " end", "he", Lang::Kana);
+        let a = s.key(' ', Lang::Kana, &settings, &learned);
+        assert_eq!(
+            (a.kind, a.lang, a.text.as_str()),
+            (ActionKind::Commit, Lang::Latin, "he")
+        );
+        // A capital typed in Hangul mode in front of English letters is
+        // a letter at once (Z|en 브라우저).
+        let mut s = Session::new();
+        s.seed_context("있음.\n", "en 브라우저");
+        let a = s.key('Z', Lang::Hangul, &settings, &learned);
+        assert_eq!(
+            (a.kind, a.lang, a.text.as_str()),
+            (ActionKind::Commit, Lang::Latin, "Z")
+        );
+        // A small letter there waits for the pause or a movement key.
+        let mut s = typed("있음.\n", "en 브라우저", "z", Lang::Hangul);
+        assert_eq!(
+            s.leave(Lang::Hangul, &settings, &learned)
+                .map(|a| (a.kind, a.lang)),
+            Some((ActionKind::Commit, Lang::Latin))
+        );
+        // A movement key ends the word for sure, a pause at a line's end
+        // does not.
+        let mut s = typed("I want ", "", "to", Lang::Hangul);
+        assert_eq!(
+            s.pause(Lang::Hangul, &settings, &learned).map(|a| a.lang),
+            None
+        );
+        assert_eq!(
+            s.leave(Lang::Hangul, &settings, &learned).map(|a| a.lang),
+            Some(Lang::Latin)
         );
     }
 

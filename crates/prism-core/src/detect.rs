@@ -651,7 +651,21 @@ impl<'a> Detector<'a> {
         if !keys.is_ascii() || latin.len() != keys.len() {
             return None;
         }
-        let stem = latin.chars().take_while(char::is_ascii_uppercase).count();
+        let capitals = latin.chars().take_while(char::is_ascii_uppercase).count();
+        let korean = self.layouts.korean;
+        // The last capitals may be doubled consonants of the Korean word
+        // (A씨 typed as ATl).
+        let shifted = keys[..capitals]
+            .chars()
+            .rev()
+            .take_while(|&k| korean.shift_matters(k))
+            .count();
+        (capitals - shifted..=capitals)
+            .rev()
+            .find(|&stem| self.acronym_stem_at(keys, &latin, stem))
+    }
+
+    fn acronym_stem_at(&self, keys: &str, latin: &str, stem: usize) -> bool {
         let (head, rest) = (&keys[..stem], &keys[stem..]);
         let korean = self.layouts.korean;
         // The Korean part may hold capitals Hangul needs (PC였다).
@@ -663,19 +677,29 @@ impl<'a> Detector<'a> {
             && head
                 .chars()
                 .all(|k| head.starts_with(k) && korean.shift_matters(k));
-        if stem < 2
+        if stem == 0
             || doubled
             || rest.len() < 2
             || !korean_keys
             || !(self.latin_capital(head) || !ko_clean(&korean.compose(head)))
         {
-            return None;
+            return false;
         }
         let word = korean.compose(rest);
+        // One capital is a label (A씨, B형) only before a listed word, and
+        // never when the letters are or look like an English word (Ago).
+        if stem == 1 {
+            return self.latin_capital(head)
+                && ko_clean(&word)
+                && self.ko_rank(&word.text).is_some()
+                && self.lex.en_rank(&latin.to_lowercase()).is_none()
+                // A name in no list still looks English (Behr).
+                && self.lex.en_score(&latin.to_lowercase(), true) < EN_IMPLAUSIBLE;
+        }
         // After capitals Hangul can't explain (SK), real syllables will do.
         let known = self.ko_rank(&word.text).is_some()
             || self.stray_capital(head) && self.lex.ko_known_syllables(&word.text);
-        (ko_clean(&word) && known).then_some(stem)
+        ko_clean(&word) && known
     }
 
     /// True when a capital is typed on a key Shift doesn't change in Hangul
@@ -978,6 +1002,11 @@ impl<'a> Detector<'a> {
             runs.push((run, std::mem::take(&mut between)));
         }
         if runs.len() < 2 && keys.iter().all(|&k| letter(k)) {
+            return None;
+        }
+        // One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the
+        // word alone, not by its case.
+        if runs.len() == 1 && start > 0 && keys[start..end].iter().all(|&k| letter(k)) {
             return None;
         }
         // One letter before punctuation is a label: a capital is English
@@ -1318,6 +1347,29 @@ impl<'a> Detector<'a> {
             Lang::Kana => {
                 let r = self.kana(keys);
                 r.complete().unwrap_or(r.kana)
+            }
+        }
+    }
+
+    /// True while more keys could make these a word of `lang`: some word
+    /// there starts with them.
+    pub fn starts_word(&self, keys: &str, lang: Lang) -> bool {
+        if !self.langs.has(lang) {
+            return false;
+        }
+        match lang {
+            Lang::Latin => {
+                let letters = self.layouts.latin.text(keys).to_lowercase();
+                self.lex.en_prefix_count(&letters, 1) > 0
+            }
+            Lang::Hangul => self.lex.ko_keys_alive_common(self.layouts.korean, keys),
+            Lang::Kana => {
+                // Letters still on their way to kana (th, ky) go on too.
+                let reading = self.kana(keys);
+                let shifted = self.layouts.latin.text(keys);
+                !shifted.chars().any(|c| c.is_ascii_uppercase())
+                    && reading.invalid == 0
+                    && (reading.kana.is_empty() || self.lex.ja_prefix_count(&reading.kana, 1) > 0)
             }
         }
     }
@@ -2154,8 +2206,11 @@ impl<'a> Detector<'a> {
         let whole = format!("{}{rest}", r.lower);
         // The letters on screen alone must be the rarer word (ode, not me).
         let rest_rank = self.lex.en_rank(&rest.to_ascii_lowercase());
+        // A capital on a key Shift doesn't change in Hangul was meant as a
+        // letter (Z|en): any English word will do.
         let known = self.lex.en_rank(&whole).is_some_and(|rank| {
-            rank < JOINED_WORD_RANK && rest_rank.is_none_or(|rest| rank < rest)
+            self.latin_capital(keys)
+                || rank < JOINED_WORD_RANK && rest_rank.is_none_or(|rest| rank < rest)
         });
         known && !(ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some())
     }
@@ -2652,6 +2707,9 @@ mod tests {
             ("CPUdhseh", "CPU온도"),
             ("SKgkdlslrtm", "SK하이닉스"),
             ("USBfmf", "USB를"),
+            // One capital labels a listed word, with its doubled consonant.
+            ("ATlsms", "A씨는"),
+            ("Bgud", "B형"),
         ] {
             assert_eq!(judge(keys), Some((text.to_string(), Lang::Hangul)));
             assert_eq!(
@@ -2659,9 +2717,16 @@ mod tests {
                 Some(text.to_string())
             );
         }
+        // English words and names keep their capital.
+        for keys in ["Ago", "Behr"] {
+            assert_eq!(d.judge_word(keys, Lang::Latin), None, "{keys}");
+        }
         let parts = |token: &str| d.token_parts(token, Lang::Hangul).map(|p| (p.0, p.1));
         assert_eq!(parts("Q&A"), Some(("Q&A".to_string(), Lang::Hangul)));
         assert_eq!(parts("AT&T"), Some(("AT&T".to_string(), Lang::Hangul)));
+        // One word behind punctuation is judged like the word alone.
+        assert_eq!(parts("\"QQQ"), None);
+        assert_eq!(parts("(dkssud"), None);
         assert_eq!(parts("r&s"), Some(("ㄱ&ㄴ".to_string(), Lang::Hangul)));
         // The Korean part may need Shift; doubled jamo are chat.
         assert_eq!(judge("PCduTek"), Some(("PC였다".to_string(), Lang::Hangul)));
