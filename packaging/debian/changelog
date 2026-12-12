@@ -1,3 +1,10 @@
+prism-type (0.3.6) unstable; urgency=medium
+
+  * Packages built for each release, builds with fcitx5 5.1.7 (Ubuntu 24.04)
+    and on FreeBSD and OpenBSD, and vs kept in Korean text.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Sat, 12 Dec 2026 23:30:00 +0000
+
 prism-type (0.3.5) unstable; urgency=medium
 
   * Two-jamo chat typed alone stays (ㄱㄷ, ㅇㄷ야, ㅁㅊ다), jamo chat typed in

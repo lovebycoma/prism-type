@@ -143,8 +143,6 @@ jobs:
   freebsd:
     name: FreeBSD
     runs-on: ubuntu-24.04
-    # New: until it has passed a few times, a failure here fails no build.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: vmactions/freebsd-vm@v1
@@ -160,8 +158,6 @@ jobs:
   openbsd:
     name: OpenBSD
     runs-on: ubuntu-24.04
-    # New: until it has passed a few times, a failure here fails no build.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: vmactions/openbsd-vm@v1

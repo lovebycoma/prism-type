@@ -991,7 +991,11 @@ int main(int argc, char **argv) {
                 }
                 static bool second = false;
                 if (!second) {
-                    expect("result shows in the panel", aux, "Prism · Grammar");
+                    // Older fcitx5 (5.1.7 in Ubuntu 24.04) writes the input
+                    // method's name over this line for a moment after focus.
+                    if (requires { instance.showCustomInputMethodInformation(ic, aux); }) {
+                        expect("result shows in the panel", aux, "Prism · Grammar");
+                    }
                     finishInline(&instance);
                     second = true;
                     waited = 0;
