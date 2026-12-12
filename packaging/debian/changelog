@@ -1,3 +1,11 @@
+prism-type (0.3.5) unstable; urgency=medium
+
+  * Two-jamo chat typed alone stays (ㄱㄷ, ㅇㄷ야, ㅁㅊ다), jamo chat typed in
+    English mode follows Korean text (release ㄱㄱ), Todo typed in Hangul
+    mode, and punctuation after the switch key.
+
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Sat, 12 Dec 2026 23:00:00 +0000
+
 prism-type (0.3.4) unstable; urgency=medium
 
   * Technical terms from Stack Overflow tags, particles after unlisted
