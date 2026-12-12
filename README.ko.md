@@ -96,7 +96,7 @@ sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download
 
 설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다.
 
-파일을 직접 받으려면 아래 링크를 쓰세요. 항상 최신 릴리스의 파일이며, 이전 버전은 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases/latest)에 있습니다.
+파일을 직접 받으려면 아래 링크를 씁니다. 항상 최신 릴리스의 파일이며, 이전 버전은 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases)에 있습니다.
 
 | 시스템 | 파일 |
 | --- | --- |
@@ -135,7 +135,7 @@ pkg_add git rust cmake fcitx
 ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
 ```
 
-**그 밖의 시스템**(다른 배포판이나 아키텍처)은 [직접 빌드하기](#직접-빌드하기)를 보세요.
+**그 밖의 시스템**(다른 배포판이나 아키텍처)은 [직접 빌드하기](#직접-빌드하기)에 있습니다.
 
 **켜기:** 모든 기능은 꺼진 채로 시작합니다. `prism-type-gui`로 설정을 열고, 프로필 페이지에서 언어별 자동 변환, 스니펫, AI 도우미, 단어 추천 중 필요한 것을 켭니다. 켠 기능마다 메뉴가 생깁니다.
 

@@ -96,7 +96,7 @@ sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download
 
 終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。
 
-ファイルを直接ダウンロードする場合は次のリンクを使ってください。いつも最新リリースのファイルで、以前のものは[リリースページ](https://github.com/lovebycoma/prism-type/releases/latest)にあります。
+ファイルを直接ダウンロードする場合は次のリンクを使ってください。いつも最新リリースのファイルで、以前のものは[リリースページ](https://github.com/lovebycoma/prism-type/releases)にあります。
 
 | システム | ファイル |
 | --- | --- |
