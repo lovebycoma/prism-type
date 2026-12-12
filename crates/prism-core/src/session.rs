@@ -1868,8 +1868,15 @@ impl Session {
             && !self.locked
             && !self.fixed
             && (ch != '\n' || settings.convert_on_enter);
+        // English typed after the switch key that takes a particle (cmd에).
+        let fixed_stem = (self.fixed && lang == Lang::Latin && !self.dirty && !self.code)
+            .then(|| self.fixed_stem(settings))
+            .flatten();
         if self.fixed && ch == ' ' && !self.dirty && !self.code && !self.snippet {
-            self.chosen = self.choice(lang, settings);
+            self.chosen = self.choice(&self.keys, lang, settings).or_else(|| {
+                let (_, stem) = fixed_stem.as_ref()?;
+                self.choice(&self.keys[..*stem], lang, settings)
+            });
         }
         let mut user = None;
         // The text already decided the word: the next word adds nothing.
@@ -1900,9 +1907,13 @@ impl Session {
                 && self.converting(settings)
                 && (ch != '\n' || settings.convert_on_enter);
             switched
-                .then(|| detector(settings).particle_split(&self.keys))
+                .then(|| {
+                    detector(settings)
+                        .particle_split(&self.keys)
+                        .map(|j| (j.text, j.lang))
+                        .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
+                })
                 .flatten()
-                .map(|j| (j.text, j.lang))
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
         } else if let Some(target) = self
@@ -2467,7 +2478,26 @@ impl Session {
         })
     }
 
-    /// Keys of an English word the user registered, or one the text before
+    /// English the user switched to and a Korean particle after it, when the
+    /// keys type a Korean word too (cmd에 for 층에): the switch key said which
+    /// one was meant. The text and the length of the stem.
+    fn fixed_stem(&self, settings: &Settings) -> Option<(String, usize)> {
+        let d = detector(settings);
+        if !self.keys.is_ascii()
+            || !settings.pairs.allows(Lang::Latin, Lang::Hangul)
+            || d.is_word(&self.keys, Lang::Latin)
+        {
+            return None;
+        }
+        (3..=self.keys.len().saturating_sub(2)).rev().find_map(|i| {
+            let particle = d.particle_text(&self.keys[i..])?;
+            let latin = settings.layouts.latin.text(&self.keys[..i]);
+            (latin.chars().all(|c| c.is_ascii_alphabetic())
+                && d.is_word(&self.keys[..i], Lang::Latin))
+            .then(|| (format!("{latin}{particle}"), i))
+        })
+    }
+
     /// the cursor uses while no word there has their Hangul.
     fn known_stem(&self, stem: &str, settings: &Settings) -> bool {
         let latin = settings.layouts.latin.text(stem);
@@ -2616,13 +2646,13 @@ impl Session {
     /// The word typed after the switch key, when its keys are a word in the
     /// other mode too and that word is not a common one (rm is no reason to
     /// lose 그).
-    fn choice(&self, lang: Lang, settings: &Settings) -> Option<(String, Lang)> {
+    fn choice(&self, keys: &str, lang: Lang, settings: &Settings) -> Option<(String, Lang)> {
         let other = match lang {
             Lang::Latin => Lang::Hangul,
             Lang::Hangul => Lang::Latin,
             Lang::Kana => return None,
         };
-        let text = settings.layouts.text(&self.keys, lang);
+        let text = settings.layouts.text(keys, lang);
         let clean = match lang {
             Lang::Latin => text.len() >= 2 && text.chars().all(|c| c.is_ascii_alphabetic()),
             _ => text.chars().all(crate::hangul::is_syllable),
@@ -2631,8 +2661,8 @@ impl Session {
         (clean
             && self.converting(settings)
             && settings.pairs.allows(other, lang)
-            && d.is_word(&self.keys, lang)
-            && d.word_rank(&self.keys, other)
+            && d.is_word(keys, lang)
+            && d.word_rank(keys, other)
                 .is_some_and(|rank| rank >= CHOICE_RANK))
         .then(|| (text.to_lowercase(), lang))
     }
@@ -4824,6 +4854,26 @@ mod flow_tests {
         let mut s = Session::new();
         type_keys(&mut s, "cmd ", Lang::Hangul, &settings);
         assert_eq!(s.take_chosen_word(), None);
+    }
+
+    #[test]
+    fn english_after_the_switch_key_takes_a_particle() {
+        let settings = Settings::default();
+        let run = |before: &str, keys: &str| {
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            s.mode_switched(true);
+            let actions = type_keys(&mut s, keys, Lang::Latin, &settings);
+            let texts: Vec<_> = actions.iter().map(|a| a.text.clone()).collect();
+            (texts, s.take_chosen_word())
+        };
+        // 층에 is a Korean word, but the switch key said English.
+        let (texts, chosen) = run("\"다음 층에 올라가\" \"", "cmddp ");
+        assert_eq!(texts, ["cmd에"]);
+        assert_eq!(chosen, Some(("cmd".into(), Lang::Latin)));
+        // An English word stays whole, and 그 is not given up.
+        assert_eq!(run("", "kernel ").0, Vec::<String>::new());
+        assert_eq!(run("", "rmdp ").0, Vec::<String>::new());
     }
 
     #[test]

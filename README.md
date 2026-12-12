@@ -243,7 +243,7 @@ flowchart LR
 | `hello` | **hello** | ㅗ디ㅣㅐ | (no word) |
 | `arigatou` | arigatou | (no word) | **ありがとう** |
 
-**2. Look up and compare:** Each reading is looked up in a word list per language (about 250,000 English, about 260,000 Korean, and about 60,000 Japanese words), and how common each word is decides. If the reading in the current mode is a word, it stays; it converts only when just the other language makes sense. The Korean list holds whole words with particles (`밥을`), so a listed word followed by a fitting particle (이/가, 을/를, ...) counts as Korean too.
+**2. Look up and compare:** Each reading is looked up in a word list per language (about 260,000 English, about 260,000 Korean, and about 60,000 Japanese words), and how common each word is decides. If the reading in the current mode is a word, it stays; it converts only when just the other language makes sense. The Korean list holds whole words with particles (`밥을`), so a listed word followed by a fitting particle (이/가, 을/를, ...) counts as Korean too.
 
 Korean chat written in jamo is told apart without a list, by how common the English reading is. One jamo repeated (`ㅋㅋㅋ`, `ㅠㅠ`) or consonants whose English reading is no common word (`ㄱㅅ` is rt, `ㅇㅋㅇㅋ`) stay as chat; keys that read as common English, like `test` or `css`, become English. A capital on a key that Shift doesn't change in Korean (ㅁ, ㄴ) means English (`AF`, `S26U`).
 
@@ -346,4 +346,4 @@ See [AGENTS.md](AGENTS.md) for the structure and [TODO.md](TODO.md) for the feat
 
 ## License
 
-The code is MIT, the word lists are CC BY-SA 4.0, the context tables are CC BY-SA 3.0, and the Korean web word list is CC BY. See [data/LICENSE](data/LICENSE) for details.
+The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), the context tables are CC BY-SA 3.0, and the Korean web word list is CC BY. See [data/LICENSE](data/LICENSE) for details.

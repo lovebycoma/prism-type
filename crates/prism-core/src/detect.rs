@@ -2015,7 +2015,9 @@ impl<'a> Detector<'a> {
                     particle_at(i)
                         && !self.acronym_then_korean(stem)
                         && (self.particle_stem_word(stem, ended, loose(i))
-                            || self.en_compound(stem, &self.readings(stem)))
+                            || self.en_compound(stem, &self.readings(stem))
+                            || ended && self.tech_stem(stem, keys)
+                            || ended && self.broken_stem(stem, keys))
                 })
             })
     }
@@ -2091,6 +2093,38 @@ impl<'a> Detector<'a> {
         }
         self.stem_rank_ok(stem, &r, ended, loose)
             || r.latin.len() >= 2 && r.latin.chars().all(|c| c.is_ascii_uppercase())
+    }
+
+    /// True for a technical term (en-tech.txt) that a particle may follow
+    /// at the word's end (xlsx로), unless the word is a Korean typo.
+    fn tech_stem(&self, stem: &str, keys: &str) -> bool {
+        let r = self.readings(stem);
+        !r.latin_broken && self.lex.en_tech(&r.lower) && self.near_korean(keys).is_none()
+    }
+
+    /// True for a stem in no list that can only be letters (webp, heic):
+    /// its Hangul reading has syllables and stray jamo, neither it nor the
+    /// whole word is one typo away from a Korean word, the whole word is
+    /// no English typo and no romaji, and it looks more like English than the
+    /// word with the particle's keys does.
+    fn broken_stem(&self, stem: &str, keys: &str) -> bool {
+        let r = self.readings(stem);
+        if r.latin.len() < 3
+            || !r.latin.chars().all(|c| c.is_ascii_lowercase())
+            || r.ko.syllables == 0
+            || r.ko.is_clean()
+            || self.korean_typo(&r.ko)
+            || self.stretched_korean(stem).is_some()
+            || self.near_korean(stem).is_some()
+            || self.near_korean(keys).is_some()
+            || self.near_english(&self.readings(keys).lower).is_some()
+            || self.langs.has(Lang::Kana) && self.kana(keys).invalid == 0
+        {
+            return false;
+        }
+        let stem_score = self.en_score(&r, true);
+        (self.lex.en_rank(&r.lower).is_some() || stem_score > EN_PLAUSIBLE_UNKNOWN)
+            && self.en_score(&self.readings(keys), true) < stem_score
     }
 
     /// True when the keys read as an English word that a Korean particle may follow.
@@ -2334,7 +2368,8 @@ impl<'a> Detector<'a> {
         if keys.len() < 3 || !keys.is_ascii() || r.latin_broken {
             return false;
         }
-        if self.en_rank(&r).is_some()
+        // A technical term (flac on the way to 림책) is no reason to switch.
+        if self.en_rank(&r).is_some() && !self.lex.en_tech(&r.lower)
             || self
                 .lex
                 .en_prefix_best_rank(&r.lower)
@@ -2687,6 +2722,20 @@ mod tests {
                 Some(Lang::Latin),
                 "{keys}"
             );
+        }
+    }
+
+    #[test]
+    fn unlisted_letters_take_a_particle() {
+        let d = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        let judge = |keys: &str, lang: Lang| d.judge_word(keys, lang).map(|j| j.text);
+        for (keys, want) in [("webpfh", "webp로"), ("heicdptj", "heic에서")] {
+            assert_eq!(judge(keys, Lang::Hangul).as_deref(), Some(want), "{keys}");
+            assert_eq!(judge(keys, Lang::Latin).as_deref(), Some(want), "{keys}");
+        }
+        // A Korean typo with a particle stays Korean (뭐ㅓ가, ㅁ안해).
+        for keys in ["anjjrk", "adksgo"] {
+            assert_eq!(judge(keys, Lang::Hangul), None, "{keys}");
         }
     }
 

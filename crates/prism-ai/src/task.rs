@@ -217,6 +217,37 @@ pub fn partial_result(raw: &str) -> String {
     out
 }
 
+/// Asks a command-line tool to mark its result.
+const RESULT_TAGS: &str = " Write your whole reply between <result> and </result>, with nothing \
+    before or after: never the original text, an arrow, or a comment.";
+
+/// What a tool wrote between `<result>` and `</result>`, the last such pair.
+/// `None` for a tool that ignored the tags.
+pub fn tagged_result(raw: &str) -> Option<String> {
+    let start = raw.rfind("<result>")? + "<result>".len();
+    let body = &raw[start..];
+    let body = body.find("</result>").map_or(body, |end| &body[..end]);
+    Some(body.trim().to_string())
+}
+
+/// As much of the tagged result as has come in so far, without the start
+/// of a closing tag.
+pub fn tagged_partial(raw: &str) -> String {
+    let Some(start) = raw.rfind("<result>") else {
+        return String::new();
+    };
+    let body = raw[start + "<result>".len()..].trim_start();
+    if let Some(end) = body.find("</result>") {
+        return body[..end].trim_end().to_string();
+    }
+    let close = "</result>";
+    let cut = (1..close.len())
+        .rev()
+        .find(|&n| body.ends_with(&close[..n]))
+        .unwrap_or(0);
+    body[..body.len() - cut].to_string()
+}
+
 /// Removes wrappers models sometimes add around the answer.
 pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
     let answer = output_kind == Output::Answer;
@@ -224,7 +255,27 @@ pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
     if let Some(end) = s.find("</think>") {
         s = s[end + "</think>".len()..].trim();
     }
-    for (open, close) in [("<text>", "</text>"), ("<revised>", "</revised>")] {
+    // The original, then the result after an arrow (teh cat ↵ → the cat).
+    if !answer && !input.trim().contains('\n') {
+        let arrows = ["→", "->", "=>", "➜", "⇒"];
+        fn after<'a>(arrows: &[&str], line: &'a str) -> Option<&'a str> {
+            arrows
+                .iter()
+                .find_map(|a| line.trim_start().strip_prefix(a))
+        }
+        let arrow = |line| after(&arrows, line);
+        if arrow(input).is_none()
+            && s.lines().count() > 1
+            && let Some(rest) = s.lines().next_back().and_then(arrow)
+        {
+            s = rest.trim();
+        }
+    }
+    for (open, close) in [
+        ("<text>", "</text>"),
+        ("<revised>", "</revised>"),
+        ("<result>", "</result>"),
+    ] {
         s = s.strip_prefix(open).unwrap_or(s).trim();
         s = s.strip_suffix(close).unwrap_or(s).trim();
     }
@@ -320,8 +371,20 @@ pub fn run(
         for p in &mut plain.profiles {
             p.assistant.structured_output = false;
         }
-        let (prompt, output) = build_prompt(&plain, req)?;
-        let text = crate::command::complete(&model.command, &prompt, on_delta)?;
+        let (mut prompt, output) = build_prompt(&plain, req)?;
+        // Tags mark the result instead, so that what a tool writes around
+        // it (the original, an arrow, a note) is left out.
+        prompt.system.push_str(RESULT_TAGS);
+        let mut raw = String::new();
+        let mut shown = 0;
+        let text = crate::command::complete(&model.command, &prompt, &mut |delta| {
+            raw.push_str(delta);
+            let visible = tagged_partial(&raw);
+            let fresh: String = visible.chars().skip(shown).collect();
+            shown += fresh.chars().count();
+            fresh.is_empty() || on_delta(&fresh)
+        })?;
+        let text = tagged_result(&text).unwrap_or(text);
         return Ok(RunResult {
             text: clean_output(output, &req.text, &text),
             model: model.summary(),
@@ -380,6 +443,33 @@ mod tests {
         );
         assert_eq!(clean_output(r, "teh cat\n", "\"the cat\""), "the cat\n");
         assert_eq!(clean_output(r, "x", "<think>hmm</think>y"), "y");
+        // The original and an arrow before the result.
+        assert_eq!(
+            clean_output(
+                r,
+                "맞춤 법을 교정해준 다던 가",
+                "맞춤법을 교정해준다던 가\n→ 맞춤법을 교정해 준다던가"
+            ),
+            "맞춤법을 교정해 준다던가"
+        );
+        assert_eq!(clean_output(r, "a -> b", "a -> c"), "a -> c");
+    }
+
+    #[test]
+    fn reads_tagged_results() {
+        assert_eq!(
+            tagged_result("teh cat\n→ <result>the cat</result>\n").as_deref(),
+            Some("the cat")
+        );
+        assert_eq!(
+            tagged_result("<result>\nthe cat").as_deref(),
+            Some("the cat")
+        );
+        assert_eq!(tagged_result("the cat"), None);
+        assert_eq!(tagged_partial("Sure. <resu"), "");
+        assert_eq!(tagged_partial("<result>the c"), "the c");
+        assert_eq!(tagged_partial("<result>the cat</res"), "the cat");
+        assert_eq!(tagged_partial("<result>the cat</result> done"), "the cat");
     }
 
     #[test]

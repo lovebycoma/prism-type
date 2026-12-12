@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.3
+Version:        0.3.4
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,11 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Sat Dec 12 2026 Prism Type contributors - 0.3.4-1
+- Technical terms from Stack Overflow tags, particles after unlisted
+  letters (webp) and after English typed following the switch key, and
+  results of CLI tools read from result tags.
+
 * Sat Dec 12 2026 Prism Type contributors - 0.3.3-1
 - Words typed inside existing text are judged by the text on both sides,
   Esc in a terminal can select English, settings pages share one order with
