@@ -94,7 +94,16 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again. The packages are also on the [releases page](https://github.com/lovebycoma/prism-type/releases/latest).
+Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again.
+
+To download a file yourself, these links always give the latest release; older ones are on the [releases page](https://github.com/lovebycoma/prism-type/releases/latest).
+
+| System | File |
+| --- | --- |
+| Debian 13 | [prism-type-debian13-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb) |
+| Ubuntu 24.04 or newer | [prism-type-ubuntu2404-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb) |
+| Fedora (the current release) | [prism-type-fedora-x86_64.rpm](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm) |
+| Arch, Artix | [prism-type-arch-x86_64.pkg.tar.zst](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst) |
 
 **NixOS:** Add the flake to your inputs and the package to fcitx5's addons.
 

@@ -94,7 +94,16 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。パッケージは[リリースページ](https://github.com/lovebycoma/prism-type/releases/latest)からも入手できます。
+終わったら fcitx5 を再起動してください(`fcitx5 -rd`、またはログアウトしてログインし直す)。更新するときも同じ行をもう一度実行します。
+
+ファイルを直接ダウンロードする場合は次のリンクを使ってください。いつも最新リリースのファイルで、以前のものは[リリースページ](https://github.com/lovebycoma/prism-type/releases/latest)にあります。
+
+| システム | ファイル |
+| --- | --- |
+| Debian 13 | [prism-type-debian13-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb) |
+| Ubuntu 24.04 以上 | [prism-type-ubuntu2404-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb) |
+| Fedora (現行リリース) | [prism-type-fedora-x86_64.rpm](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm) |
+| Arch、Artix | [prism-type-arch-x86_64.pkg.tar.zst](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst) |
 
 **NixOS:** flake を inputs に加え、パッケージを fcitx5 のアドオンに追加します。
 

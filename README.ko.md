@@ -94,7 +94,16 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다. 패키지는 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases/latest)에서도 받을 수 있습니다.
+설치가 끝나면 fcitx5를 재시작합니다(`fcitx5 -rd`, 또는 로그아웃 후 다시 로그인). 업데이트할 때도 같은 줄을 다시 실행합니다.
+
+파일을 직접 받으려면 아래 링크를 쓰세요. 항상 최신 릴리스의 파일이며, 이전 버전은 [릴리스 페이지](https://github.com/lovebycoma/prism-type/releases/latest)에 있습니다.
+
+| 시스템 | 파일 |
+| --- | --- |
+| Debian 13 | [prism-type-debian13-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb) |
+| Ubuntu 24.04 이상 | [prism-type-ubuntu2404-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb) |
+| Fedora (현재 릴리스) | [prism-type-fedora-x86_64.rpm](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm) |
+| Arch, Artix | [prism-type-arch-x86_64.pkg.tar.zst](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst) |
 
 **NixOS:** flake를 inputs에 넣고, 패키지를 fcitx5 애드온에 더합니다.
 
