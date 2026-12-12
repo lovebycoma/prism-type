@@ -41,7 +41,9 @@ properly, what they will write next. Judge every change by that.
   back is as easy.
 
 Targets: Arch, Artix, NixOS, Fedora, Debian 13+/Ubuntu 24.04+ (packaging in
-`packaging/`; Rust 1.88+, fcitx5 5.1+). Input method: fcitx5. fcitx5-hangul and mozc are
+`packaging/`; Rust 1.88+, fcitx5 5.1+), and FreeBSD and OpenBSD from source
+(`gmake`; keep shell and install commands POSIX, nothing read from /proc
+without a fallback). Input method: fcitx5. fcitx5-hangul and mozc are
 optional: conversion uses whichever input methods are in the fcitx5 group and
 stays off with fewer than two, while the writing assistant works for any
 language. Keep languages pluggable.
@@ -635,6 +637,13 @@ listed word of four letters or more) takes a Korean or Japanese particle,
 letters that start a rare English word (`rare_english_ahead`, en-more) wait
 for the word's end, and a capitalized English word never splits (Mark, not
 Ma가).
+
+CI (`.github/workflows/build.yml`) runs only on main, which holds the
+releases, on a published release, and by hand: format, clippy with warnings
+as errors, `make test`, the eval, the packages of each distribution
+(installed in a clean container), and FreeBSD and OpenBSD in a VM. A
+published release gets the packages attached. Nothing else builds on dev,
+so run these locally before merging.
 
 ## Conventions
 

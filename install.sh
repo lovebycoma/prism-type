@@ -39,6 +39,14 @@ deps_command() {
     if [ -r /etc/os-release ]; then
         ids=$(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}")
     fi
+    case "$(uname -s)" in
+        FreeBSD)
+            echo "pkg install git rust cmake fcitx5"
+            return ;;
+        OpenBSD)
+            echo "pkg_add git rust cmake fcitx"
+            return ;;
+    esac
     case " $ids " in
         *" arch "*|*" artix "*)
             echo "sudo pacman -S --needed git rust cmake fcitx5" ;;
@@ -79,7 +87,8 @@ enter_source() {
 }
 
 put() { # put MODE SOURCE DEST
-    install -Dm"$1" "$2" "$3"
+    mkdir -p "$(dirname "$3")"
+    install -m"$1" "$2" "$3"
     echo "$3" >> "$MANIFEST.new"
 }
 

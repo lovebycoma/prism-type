@@ -22,7 +22,20 @@ struct Shared {
 /// True when the program file was replaced, e.g. by a package update. An old
 /// daemon would misread a newer config, so it steps aside for a new one.
 fn replaced() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::OnceLock;
+    // The file this program was started from, by inode: an update puts a
+    // new file at the path. Linux also says so itself.
+    static STARTED: OnceLock<Option<(std::path::PathBuf, u64, u64)>> = OnceLock::new();
+    let started = STARTED.get_or_init(|| {
+        let path = std::env::current_exe().ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        Some((path, meta.dev(), meta.ino()))
+    });
     std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
+        || started.as_ref().is_some_and(|(path, dev, ino)| {
+            std::fs::metadata(path).map_or(true, |m| (m.dev(), m.ino()) != (*dev, *ino))
+        })
 }
 
 fn config_mtime() -> Option<SystemTime> {

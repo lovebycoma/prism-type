@@ -271,7 +271,8 @@ today; unchecked items are planned or open.
 - [x] fcitx5 addon
 - [x] English, Korean, and Japanese
 - [ ] Spanish
-- [ ] BSD (FreeBSD, OpenBSD)
+- [ ] BSD (FreeBSD, OpenBSD): the build is portable (no GNU `install -D`, link libraries per system, the daemon's replaced-program check without /proc) and CI builds it in a VM; needs a run on a real desktop
+- [ ] Other input method frameworks. IBus: an engine sees keys only while it is the active one and engines can't be chained, so Prism Type would have to be an IBus engine of its own that types English and Korean itself (`prism_core::hangul` composes already); Japanese would need mozc's server protocol. Kime: no addon interface, so support means a change inside kime
 - [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
@@ -283,12 +284,14 @@ today; unchecked items are planned or open.
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)
 - [x] Debug log copy (with version and desktop) and clear buttons in Settings → About
-- [ ] CI (GitHub Actions) once the repository is public
+- [x] CI (GitHub Actions, `.github/workflows/build.yml`): main only, since it holds the releases; tests on Ubuntu, packages for Debian 13, Ubuntu 24.04, Fedora, and Arch attached to each release, a Nix build
+- [ ] CI: the FreeBSD and OpenBSD jobs don't fail the build yet (`continue-on-error`); make them pass, then drop that
 - [x] Technical terms from Stack Overflow tags (`en-tech.txt`): xlsx로, zstd, avif로
 - [ ] Terms that type consonants alone (srt로, zfs로, zstd로) still read as jamo chat
 - [x] Jamo chat typed in Latin mode inside Korean text, after borrowed English too (release ㄱㄱ)
 - [x] Two consonant jamo typed alone in Hangul mode stay (ㄱㄷ, ㅇㄷ, ㅁㅊ), also before a Korean ending (ㅇㄷ야, ㅁㅊ다)
-- [ ] `dr`, `tv`, and `vs` typed in Hangul mode after Korean now stay jamo (ㅇㄱ 김, 삼성 ㅍㄴ 애플): the text around them should tell them from chat
+- [x] `vs` is written in Korean text as it is (윤석열 vs 이재명: 1,849 times in small letters in 8M Leipzig sentences, far more than any other two-letter word), so it is a hand-kept entry of `ko-extra.txt`
+- [ ] `dr` and `tv` typed in Hangul mode after Korean now stay jamo (ㅇㄱ 김, 삼성 ㅅㅍ): the text around them should tell them from chat
 - [x] A capitalized English word whose Hangul reading starts no Korean word is English (Todo, not 쌔애)
 - [x] Punctuation typed after the switch key leads the word (`"cmddp` → `"cmd에`)
 - [ ] Idea: show the other reading of a neutral word (층에 / cmd에) in the candidate window, accepted with Tab

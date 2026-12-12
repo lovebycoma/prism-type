@@ -14,14 +14,17 @@ build:
 		-DPRISM_ADDON_DIR="$(ADDON_DIR)" -DPRISM_ADDON_CONF_DIR="$(ADDON_CONF_DIR)"
 	cmake --build $(BUILD)
 
+# Plain mkdir and install, so that BSD's install works too.
 install:
-	install -Dm755 target/release/prism-type $(DESTDIR)$(PREFIX)/bin/prism-type
-	install -Dm755 target/release/prism-type-gui $(DESTDIR)$(PREFIX)/bin/prism-type-gui
+	mkdir -p $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/applications \
+		$(DESTDIR)$(PREFIX)/share/licenses/prism-type
+	install -m755 target/release/prism-type $(DESTDIR)$(PREFIX)/bin/prism-type
+	install -m755 target/release/prism-type-gui $(DESTDIR)$(PREFIX)/bin/prism-type-gui
 	DESTDIR=$(DESTDIR) cmake --install $(BUILD)
 	sed "s|@BINDIR@|$(PREFIX)/bin|" packaging/prism-type.desktop.in > $(BUILD)/prism-type.desktop
-	install -Dm644 $(BUILD)/prism-type.desktop $(DESTDIR)$(PREFIX)/share/applications/prism-type.desktop
-	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/LICENSE
-	install -Dm644 data/LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/DATA-LICENSE
+	install -m644 $(BUILD)/prism-type.desktop $(DESTDIR)$(PREFIX)/share/applications/prism-type.desktop
+	install -m644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/LICENSE
+	install -m644 data/LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/DATA-LICENSE
 
 test:
 	$(CARGO) test --release --workspace
