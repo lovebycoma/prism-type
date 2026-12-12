@@ -852,6 +852,12 @@ void finishPredict(Instance *instance) {
 
 } // namespace
 
+// False for older fcitx5 (5.1.7 in Ubuntu 24.04).
+template <typename I>
+constexpr bool hasCustomInformation = requires(I &instance, InputContext *ic) {
+    instance.showCustomInputMethodInformation(ic, std::string());
+};
+
 int main(int argc, char **argv) {
     const std::string korean = argc > 1 ? argv[1] : "";
     // Learned words and settings from earlier runs would change the results.
@@ -993,7 +999,7 @@ int main(int argc, char **argv) {
                 if (!second) {
                     // Older fcitx5 (5.1.7 in Ubuntu 24.04) writes the input
                     // method's name over this line for a moment after focus.
-                    if (requires { instance.showCustomInputMethodInformation(ic, aux); }) {
+                    if (hasCustomInformation<Instance>) {
                         expect("result shows in the panel", aux, "Prism · Grammar");
                     }
                     finishInline(&instance);
