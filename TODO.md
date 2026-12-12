@@ -271,8 +271,9 @@ today; unchecked items are planned or open.
 - [x] fcitx5 addon
 - [x] English, Korean, and Japanese
 - [ ] Spanish
-- [ ] BSD (FreeBSD, OpenBSD): the build is portable (no GNU `install -D`, link libraries per system, the daemon's replaced-program check without /proc) and CI builds it in a VM; needs a run on a real desktop
-- [ ] Other input method frameworks. IBus: an engine sees keys only while it is the active one and engines can't be chained, so Prism Type would have to be an IBus engine of its own that types English and Korean itself (`prism_core::hangul` composes already); Japanese would need mozc's server protocol. Kime: no addon interface, so support means a change inside kime
+- [x] FreeBSD and OpenBSD build from source (no GNU `install -D`, link libraries per system, a pipe instead of an eventfd, the daemon's replaced-program check without /proc); CI builds both in a VM
+- [ ] BSD: try it on a real desktop, and write a port for each
+- [ ] Later: other input method frameworks. IBus: an engine sees keys only while it is the active one and engines can't be chained, so Prism Type would have to be an IBus engine of its own that types English and Korean itself (`prism_core::hangul` composes already); Japanese would need mozc's server protocol. Kime: no addon interface, so support means a change inside kime
 - [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
@@ -285,7 +286,8 @@ today; unchecked items are planned or open.
 - [x] fcitx5 integration test with a private instance (`make test`)
 - [x] Debug log copy (with version and desktop) and clear buttons in Settings → About
 - [x] CI (GitHub Actions, `.github/workflows/build.yml`): main only, since it holds the releases; tests on Ubuntu, packages for Debian 13, Ubuntu 24.04, Fedora, and Arch attached to each release, a Nix build
-- [ ] CI: the FreeBSD and OpenBSD jobs don't fail the build yet (`continue-on-error`); make them pass, then drop that
+- [ ] fcitx5 5.1.7 (Ubuntu 24.04): the input method name shown after focus can replace the first line of the AI panel for a moment, and notes at the cursor are a line of the input panel there; check both on a real Ubuntu desktop
+- [x] CI builds and runs the unit tests on FreeBSD and OpenBSD in a VM
 - [x] Technical terms from Stack Overflow tags (`en-tech.txt`): xlsx로, zstd, avif로
 - [ ] Terms that type consonants alone (srt로, zfs로, zstd로) still read as jamo chat
 - [x] Jamo chat typed in Latin mode inside Korean text, after borrowed English too (release ㄱㄱ)

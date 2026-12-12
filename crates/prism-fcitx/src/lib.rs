@@ -105,16 +105,19 @@ struct Reply {
 }
 
 struct AiQueue {
+    /// The read end of a pipe the addon watches, and its write end: a pipe
+    /// rather than an eventfd, which OpenBSD lacks.
     fd: i32,
+    wake_fd: i32,
     replies: Mutex<VecDeque<Reply>>,
     runs: panel::Runs,
 }
 
 impl AiQueue {
     fn wake(&self) {
-        let one: u64 = 1;
-        // SAFETY: writing 8 bytes to an eventfd we own.
-        unsafe { libc::write(self.fd, (&one as *const u64).cast(), 8) };
+        // SAFETY: writing a byte to a pipe we own; nonblocking, and a full
+        // pipe already wakes the addon.
+        unsafe { libc::write(self.wake_fd, [1u8].as_ptr().cast(), 1) };
     }
 
     fn push(&self, reply: Reply) {
@@ -130,8 +133,11 @@ impl AiQueue {
 
 impl Drop for AiQueue {
     fn drop(&mut self) {
-        // SAFETY: closing the eventfd we created.
-        unsafe { libc::close(self.fd) };
+        // SAFETY: closing the pipe we created.
+        unsafe {
+            libc::close(self.fd);
+            libc::close(self.wake_fd);
+        }
     }
 }
 
@@ -192,8 +198,10 @@ fn stamps() -> Vec<Option<SystemTime>> {
 
 impl PrismEngine {
     fn new() -> Self {
-        // SAFETY: plain eventfd creation.
-        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        let mut fds = [-1i32; 2];
+        // SAFETY: plain pipe creation into an array of two descriptors.
+        unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        let [fd, wake_fd] = fds;
         let mut engine = PrismEngine {
             config: Config::default(),
             stamps: Vec::new(),
@@ -207,6 +215,7 @@ impl PrismEngine {
             hotkeys: Vec::new(),
             ai: Arc::new(AiQueue {
                 fd,
+                wake_fd,
                 replies: Mutex::new(VecDeque::new()),
                 runs: panel::Runs::default(),
             }),
@@ -1236,9 +1245,11 @@ pub unsafe extern "C" fn prism_ai_poll(
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let e = unsafe { &mut *engine };
-    let mut drained = 0u64;
-    // SAFETY: reading the eventfd counter we own; nonblocking.
-    unsafe { libc::read(e.ai.fd, (&mut drained as *mut u64).cast(), 8) };
+    let mut drained = [0u8; 64];
+    // SAFETY: emptying the pipe we own; nonblocking.
+    while unsafe { libc::read(e.ai.fd, drained.as_mut_ptr().cast(), drained.len()) }
+        == drained.len() as isize
+    {}
     let Some(reply) = e.ai.replies.lock().unwrap().pop_front() else {
         return false;
     };

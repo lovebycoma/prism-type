@@ -236,6 +236,7 @@ PrismType::PrismType(Instance *instance)
     : instance_(instance), engine_(prism_engine_new()),
       factory_([](InputContext &) { return new State; }) {
     instance_->inputContextManager().registerProperty("prismTypeState", &factory_);
+    dispatcher_.attach(&instance_->eventLoop());
     loadHotkeys();
 
     handlers_.emplace_back(instance_->watchEvent(
@@ -442,8 +443,34 @@ AddonInstance *PrismType::clipboard() {
     return instance_->addonManager().addon("clipboard", true);
 }
 
+// A note at the cursor. Older fcitx5 (5.1.7 in Ubuntu 24.04) has no call for one, so there
+// it is a line of the input panel, taken away after a moment.
+template <typename I>
+static bool showNote(I *instance, InputContext *ic, const std::string &message) {
+    if constexpr (requires { instance->showCustomInputMethodInformation(ic, message); }) {
+        instance->showCustomInputMethodInformation(ic, message);
+        return true;
+    } else {
+        return false;
+    }
+}
+
 void PrismType::showInfo(InputContext *ic, const std::string &message) {
-    instance_->showCustomInputMethodInformation(ic, message);
+    if (showNote(instance_, ic, message)) {
+        return;
+    }
+    ic->inputPanel().setAuxUp(Text(message));
+    ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    infoTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 1000000, 0,
+        [this, ref = ic->watch(), message](EventSourceTime *, uint64_t) {
+            auto *target = ref.get();
+            if (target && target->inputPanel().auxUp().toString() == message) {
+                target->inputPanel().setAuxUp(Text());
+                target->updateUserInterface(UserInterfaceComponent::InputPanel);
+            }
+            return true;
+        });
 }
 
 void PrismType::copyToClipboard(const std::string &text) {
@@ -719,7 +746,7 @@ void PrismType::onKey(KeyEvent &event) {
 
 void PrismType::showHintAfterKey(InputContext *ic, const std::string &text) {
     // After the key reaches the engine, which redraws the panel.
-    instance_->eventDispatcher().schedule([this, ref = ic->watch(), text]() {
+    dispatcher_.schedule([this, ref = ic->watch(), text]() {
         if (auto *target = ref.get()) {
             showInfo(target, text);
         }
@@ -742,7 +769,7 @@ void PrismType::startInputMethod(InputContext *ic) {
 
 // Selects the group's input method for `lang` once the current event is done.
 void PrismType::selectLanguageLater(InputContext *ic, int lang) {
-    instance_->eventDispatcher().schedule([this, ref = ic->watch(), lang]() {
+    dispatcher_.schedule([this, ref = ic->watch(), lang]() {
         auto *target = ref.get();
         if (!target || !target->hasFocus()) {
             return;
@@ -1526,4 +1553,9 @@ void PrismType::insertSuggestion(InputContext *ic, size_t index) {
 
 } // namespace prismtype
 
+// The second form is all that older fcitx5 knows.
+#ifdef FCITX_ADDON_FACTORY_V2_BACKWARDS
 FCITX_ADDON_FACTORY_V2_BACKWARDS(prismtype, prismtype::PrismTypeFactory)
+#else
+FCITX_ADDON_FACTORY(prismtype::PrismTypeFactory)
+#endif
