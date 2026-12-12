@@ -102,9 +102,11 @@ pub fn complete(
     {
         let mut stdin = child.stdin.take().ok_or("no stdin")?;
         if !uses_placeholder {
-            stdin
-                .write_all(prompt.as_bytes())
-                .map_err(|e| e.to_string())?;
+            // A tool that doesn't read its input may be gone already.
+            match stdin.write_all(prompt.as_bytes()) {
+                Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(e.to_string()),
+                _ => {}
+            }
         }
     }
     let mut stderr = child.stderr.take().ok_or("no stderr")?;

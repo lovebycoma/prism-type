@@ -71,17 +71,17 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           sh packaging/debian/build.sh
-          for f in build/deb/*.deb; do
-            mv "$f" "${f%.deb}~${{ matrix.id }}.deb"
-          done
+          # One name for every version, so that links to the latest release work.
+          mkdir out
+          cp build/deb/prism-type_*_amd64.deb out/prism-type-${{ matrix.id }}-amd64.deb
       - name: Install it
         run: |
-          apt-get install -y --no-install-recommends ./build/deb/prism-type_*.deb
+          apt-get install -y --no-install-recommends ./out/prism-type-${{ matrix.id }}-amd64.deb
           prism-type --version
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.id }}
-          path: build/deb/*.deb
+          path: out/*.deb
 
   rpm:
     name: Package (Fedora)
@@ -95,14 +95,16 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           sh packaging/fedora/build.sh
+          mkdir out
+          cp build/rpm/RPMS/x86_64/prism-type-*.rpm out/prism-type-fedora-x86_64.rpm
       - name: Install it
         run: |
-          dnf install -y build/rpm/RPMS/*/prism-type-*.rpm
+          dnf install -y out/prism-type-fedora-x86_64.rpm
           prism-type --version
       - uses: actions/upload-artifact@v4
         with:
           name: fedora
-          path: build/rpm/RPMS/*/*.rpm
+          path: out/*.rpm
 
   arch:
     name: Package (Arch)
@@ -119,14 +121,16 @@ jobs:
           useradd -m builder
           chown -R builder .
           su builder -c 'git config --global --add safe.directory "*" && cd packaging/arch && makepkg --nodeps'
+          mkdir out
+          cp packaging/arch/prism-type-*-x86_64.pkg.tar.zst out/prism-type-arch-x86_64.pkg.tar.zst
       - name: Install it
         run: |
-          pacman -U --noconfirm packaging/arch/prism-type-*.pkg.tar.zst
+          pacman -U --noconfirm out/prism-type-arch-x86_64.pkg.tar.zst
           prism-type --version
       - uses: actions/upload-artifact@v4
         with:
           name: arch
-          path: packaging/arch/prism-type-*.pkg.tar.zst
+          path: out/*.pkg.tar.zst
 
   nix:
     name: Package (Nix)

@@ -11,6 +11,7 @@
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/option.h>
 #include <fcitx-utils/event.h>
+#include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/trackableobject.h>
@@ -199,6 +200,10 @@ private:
     fcitx::AddonInstance *clipboard();
 
     fcitx::Instance *instance_;
+    // Our own: older fcitx5 (5.1.7 in Ubuntu 24.04) has no Instance::eventDispatcher.
+    fcitx::EventDispatcher dispatcher_;
+    // Clears a note shown through the input panel on older fcitx5.
+    std::unique_ptr<fcitx::EventSourceTime> infoTimer_;
     PrismEngine *engine_;
     fcitx::FactoryFor<State> factory_;
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> handlers_;

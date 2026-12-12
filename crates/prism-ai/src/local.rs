@@ -102,6 +102,8 @@ impl LocalServer {
         let log = std::fs::File::create(log_path()).map_err(|e| e.to_string())?;
         let mut command = Command::new(&config.server);
         // SAFETY: prctl is async-signal-safe. The server dies with the daemon.
+        // Elsewhere the daemon stops it when it exits (`stop`).
+        #[cfg(target_os = "linux")]
         unsafe {
             command.pre_exec(|| {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);

@@ -890,7 +890,10 @@ int main(int argc, char **argv) {
     instance.addonManager().registerDefaultLoader(&registry);
     std::unique_ptr<EventSourceTime> poll;
     int waited = 0;
-    instance.eventDispatcher().schedule([&instance, korean, &poll, &waited]() {
+    // Our own dispatcher: older fcitx5 has no Instance::eventDispatcher.
+    EventDispatcher dispatcher;
+    dispatcher.attach(&instance.eventLoop());
+    dispatcher.schedule([&instance, korean, &poll, &waited]() {
         run(&instance, korean);
         if (korean == "pause") {
             poll = instance.eventLoop().addTimeEvent(
