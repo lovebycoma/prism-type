@@ -286,7 +286,9 @@ today; unchecked items are planned or open.
 - [ ] CI (GitHub Actions) once the repository is public
 - [x] Technical terms from Stack Overflow tags (`en-tech.txt`): xlsx로, zstd, avif로
 - [ ] Terms that type consonants alone (srt로, zfs로, zstd로) still read as jamo chat
-- [ ] Next: `rr` typed in Latin mode after English stays `rr` (wanted ㄱㄱ: "release ㄱㄱ"); jamo chat from Latin mode at the end of a sentence
-- [ ] Next: `Todo에` typed in Hangul mode becomes 쌔애에 (wanted Todo에): a capitalized English word with a particle whose Hangul reading is clean syllables
-- [ ] Next: the word after the switch key and leading punctuation (`"cmddp` after the switch) is not taken as English
+- [x] Jamo chat typed in Latin mode inside Korean text, after borrowed English too (release ㄱㄱ)
+- [x] Two consonant jamo typed alone in Hangul mode stay (ㄱㄷ, ㅇㄷ, ㅁㅊ), also before a Korean ending (ㅇㄷ야, ㅁㅊ다)
+- [ ] `dr`, `tv`, and `vs` typed in Hangul mode after Korean now stay jamo (ㅇㄱ 김, 삼성 ㅍㄴ 애플): the text around them should tell them from chat
+- [x] A capitalized English word whose Hangul reading starts no Korean word is English (Todo, not 쌔애)
+- [x] Punctuation typed after the switch key leads the word (`"cmddp` → `"cmd에`)
 - [ ] Idea: show the other reading of a neutral word (층에 / cmd에) in the candidate window, accepted with Tab

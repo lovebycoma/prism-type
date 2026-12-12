@@ -328,7 +328,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - The first letter typed after the user's switch key is taken as
   meant (`Session::fixed`, with `lock_after_switch`, on by default): the word
   never converts as a whole and held words are dropped, but a Korean
-  particle after English still converts (Code를); the next word is checked
+  particle after English still converts (Code를), and punctuation typed
+  before the word doesn't use the key up ("cmd에); the next word is checked
   again. A switch by a program (fcitx5-remote, the tray: the reason Other)
   doesn't count (`Session::keyed`).
 - A romaji engine types 　 (U+3000) for Space with nothing to convert. When
@@ -389,6 +390,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`chat_then_korean`: ㄹㅇ임, ㅁㅊ놈), and two of one doubled consonant are
   chat (ㅉㅉ는), while three capitals that are a listed word are an acronym
   (QQQ는).
+- Shift for a double consonant keeps a word Korean over rare English
+  (뜸, not Ema) only while some Korean word starts with the Hangul
+  (`ko_keys_alive`): none starts with 쌔애, so Todo is English.
 - The particle's form decides between letters and the Hangul they type:
   를 can't follow 층, but follows cmd read aloud (`particle_misfit`, only
   for stems without a vowel letter, read by letter names: cmd를, dns를). In
@@ -452,9 +456,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Jamo chat has no word list; `Detector::jamo_chat` decides by English
   frequency. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
-  common word: two consonants unless the English ranks under 6000 (dr, tv
-  convert; rt, af stay), more unless it ranks under 20000 (test, css
-  convert). A vowel standing alone before consonants is English (naver), and
+  common word: two consonants typed in Hangul mode unless the English is
+  within the top 100 (as, we convert; ㄱㄷ, ㅇㄷ, ㅁㅊ stay, though re, de,
+  and ac are words: such chat is sent alone, where nothing else can tell,
+  and own-mode text comes first; the cost is dr and tv typed in Hangul
+  mode), more unless it ranks under 20000 (test, css convert). Letters
+  typed in Latin mode become two jamo only when the English ranks past
+  6000 (rt, af; not dr, tv), after Korean, or anywhere in a text with Korean
+  words whose English words are all borrowed ones (`Session::doc_english`,
+  `Detector::chat_from_latin`: release ㄱㄱ, 이거 push ㄱㄱ). Mid-word, two
+  chat jamo wait one key for a third consonant (`chat_then_consonant`:
+  ㅁㅊㄷ on the way to ㅁㅊ다, not ace) and stay before a Korean word or
+  particle (`chat_then_korean`: ㅇㄷ야, not dedi). A vowel standing alone before consonants is English (naver), and
   a capital on a key Shift doesn't change in Hangul is English
   (`latin_capital`: AF, S26U; ㄲㄲ needs Shift). Turning Latin-mode letters
   into jamo also needs un-English letters past two (`jamo_chat_from_latin`).

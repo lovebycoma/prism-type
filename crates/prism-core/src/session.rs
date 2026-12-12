@@ -518,6 +518,9 @@ pub struct Session {
     /// The language most recent words before the cursor are in (lines above
     /// included), for words the previous word can't decide (CLI 모드).
     doc_lang: Option<Lang>,
+    /// The English words among the last words before the cursor, when
+    /// Korean words are among them too: jamo chat follows such text.
+    doc_english: Option<Vec<String>>,
     /// Words in the text before the cursor, in small letters: a word the
     /// text already uses decides a later one that reads well both ways.
     doc_words: HashSet<String>,
@@ -699,6 +702,23 @@ fn text_majority(text: &str) -> Option<Lang> {
     } else {
         None
     }
+}
+
+/// The English words among the last words of a text that has Korean words
+/// there too, in small letters.
+fn english_in_korean(text: &str) -> Option<Vec<String>> {
+    const WORDS: usize = 40;
+    let mut korean = false;
+    let mut english = Vec::new();
+    for word in text.split_whitespace().rev().take(WORDS) {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        match text_lang(word) {
+            Some(Lang::Hangul) => korean = true,
+            Some(Lang::Latin) => english.push(word.to_lowercase()),
+            _ => {}
+        }
+    }
+    korean.then_some(english)
 }
 
 /// The language a word on screen is written in, when its script says so.
@@ -942,6 +962,7 @@ impl Session {
     pub fn seed_context(&mut self, before: &str, after: &str) {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
+            self.doc_english = english_in_korean(before);
             self.doc_words = doc_words(before);
             self.doc_features = crate::context::features(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
@@ -1301,7 +1322,15 @@ impl Session {
             self.token_screen.push_str(&self.screen);
             self.token_tail.push(ch);
         }
+        // Punctuation that leads a word doesn't use up the switch key: the
+        // letters after it are still meant in that mode ("cmd에).
+        let switched = (self.keys.is_empty() && !ch.is_whitespace() && !ch.is_alphanumeric())
+            .then_some((self.manual, self.keyed));
         let action = self.boundary(ch, lang, settings, learned);
+        if let Some((manual, keyed)) = switched {
+            self.manual = manual;
+            self.keyed = keyed;
+        }
         if let Some(held) = rejoin
             && action.kind == ActionKind::None
             && self.held.is_none()
@@ -2000,6 +2029,24 @@ impl Session {
             && alt.lang == prev
         {
             judgement = Some((alt.text, alt.lang));
+        }
+        // Jamo chat typed in Latin mode follows a Korean text, whose English
+        // words are borrowed ones (release ㄱㄱ).
+        if judgement.is_none()
+            && phrase.is_none()
+            && user.is_none()
+            && convertible
+            && !self.snippet
+            && lang == Lang::Latin
+            && !is_excluded(&self.keys, settings, learned)
+            && detector(settings).chat_from_latin(&self.keys)
+            && self.doc_english.as_ref().is_some_and(|words| {
+                words
+                    .iter()
+                    .all(|word| !detector(settings).sentence_word(word))
+            })
+        {
+            judgement = Some((self.text_in(Lang::Hangul, settings), Lang::Hangul));
         }
         // Keys after English on screen that never became a particle were
         // English letters (cod|ㄷ).
@@ -4871,9 +4918,32 @@ mod flow_tests {
         let (texts, chosen) = run("\"다음 층에 올라가\" \"", "cmddp ");
         assert_eq!(texts, ["cmd에"]);
         assert_eq!(chosen, Some(("cmd".into(), Lang::Latin)));
+        // Punctuation typed after the switch key leads the word.
+        let (texts, _) = run("\"다음 층에 올라가\" ", "\"cmddp ");
+        assert_eq!(texts, ["cmd에"]);
+        let (texts, _) = run("", "(cmddp ");
+        assert_eq!(texts, ["cmd에"]);
         // An English word stays whole, and 그 is not given up.
         assert_eq!(run("", "kernel ").0, Vec::<String>::new());
         assert_eq!(run("", "rmdp ").0, Vec::<String>::new());
+    }
+
+    #[test]
+    fn jamo_chat_in_latin_mode_follows_korean_text() {
+        let settings = Settings::default();
+        let run = |before: &str, keys: &str| {
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            let actions = type_keys(&mut s, keys, Lang::Latin, &settings);
+            actions.iter().map(|a| a.text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(run("main 에 통합. release ", "rr "), ["ㄱㄱ"]);
+        assert_eq!(run("이거 push ", "dz "), ["ㅇㅋ"]);
+        // Not in English text, and not for common English.
+        assert_eq!(run("this is the release ", "rr "), Vec::<String>::new());
+        assert_eq!(run("이거 is the release ", "rr "), Vec::<String>::new());
+        assert_eq!(run("삼성 smart ", "tv "), Vec::<String>::new());
+        assert_eq!(run("", "rr "), Vec::<String>::new());
     }
 
     #[test]

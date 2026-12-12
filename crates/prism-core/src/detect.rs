@@ -143,9 +143,15 @@ const SHORT_STEM_RANK: u32 = 3_000;
 const SHORT_STEM_ENDED_RANK: u32 = 6_000;
 // Parts of an English compound (read + me) must be this common.
 const EN_COMPOUND_RANK: u32 = 3_000;
-// Two consonant jamo are chat (ㄱㅅ, ㅁㄹ: rt and af rank 6626 and 7298)
-// unless their English reading is this common (dr, tv, vs, cd: 541 to 5908).
-const JAMO_PAIR_EN_RANK: u32 = 6_000;
+// Two consonant jamo typed in Hangul mode are chat (ㄱㄷ, ㅇㄷ, ㅁㅊ: re, de,
+// and ac rank 564, 553, and 4560) unless their English reading is among the
+// most common words (as, at, we): people send such chat alone, where nothing
+// else can tell, and text typed in its own mode comes first.
+const JAMO_PAIR_EN_RANK: u32 = 100;
+// Letters typed in Latin mode turn into two jamo (ㄱㅅ, ㅁㄹ: rt and af rank
+// 6626 and 7298) only when the English is no more common than this (dr, tv,
+// vs, cd: 541 to 5908).
+const JAMO_PAIR_FROM_LATIN_RANK: u32 = 6_000;
 // English this common (the, is, so, think) marks an English sentence; rarer
 // words such as nouns (github, code) appear in Korean sentences too.
 const SENTENCE_EN_RANK: u32 = 100;
@@ -765,7 +771,21 @@ impl<'a> Detector<'a> {
         let r = self.readings(keys);
         let first = r.lower.chars().next();
         let repeated = r.lower.chars().all(|c| Some(c) == first);
+        if r.lower.len() == 2
+            && !repeated
+            && self
+                .en_rank(&r)
+                .is_some_and(|rank| rank < JAMO_PAIR_FROM_LATIN_RANK)
+        {
+            return false;
+        }
         r.lower.len() <= 2 || repeated || self.en_score(&r, true) < EN_IMPLAUSIBLE
+    }
+
+    /// True when letters typed in Latin mode read better as jamo chat than
+    /// as English (rr for ㄱㄱ, dz for ㅇㅋ; not tv).
+    pub fn chat_from_latin(&self, keys: &str) -> bool {
+        self.can(Lang::Latin, Lang::Hangul) && self.jamo_chat_from_latin(keys)
     }
 
     /// A Korean word stretched with jamo, as chat does (아녀ㅕㅕㅕ, 리로이ㅣㅣㅣ,
@@ -834,6 +854,13 @@ impl<'a> Detector<'a> {
     pub fn sentence_english(&self, keys: &str) -> bool {
         let r = self.readings(keys);
         self.en_rank(&r)
+            .is_some_and(|rank| rank <= SENTENCE_EN_RANK)
+    }
+
+    /// Like `sentence_english`, for a word in small letters.
+    pub fn sentence_word(&self, word: &str) -> bool {
+        self.lex
+            .en_rank(word)
             .is_some_and(|rank| rank <= SENTENCE_EN_RANK)
     }
 
@@ -1759,7 +1786,17 @@ impl<'a> Detector<'a> {
                 && r.latin.len() == keys.len()
                 && r.latin[..lead].chars().all(|c| c.is_ascii_uppercase())
                 && self.lex.en_rank(&r.lower[..lead]).is_some())
-            && self.ko_rank(&rest).is_some()
+            && (self.ko_rank(&rest).is_some() || PARTICLES.contains(&rest.as_str()))
+    }
+
+    /// Two chat jamo and one more consonant, which may start a Korean word
+    /// (ㅁㅊㄷ on the way to ㅁㅊ다, though the letters spell ace).
+    fn chat_then_consonant(&self, keys: &str, r: &Readings) -> bool {
+        keys.len() == 3
+            && r.ko.text.chars().count() == 3
+            && r.ko.text.chars().all(hangul::is_consonant)
+            && self.jamo_chat(&keys[..2])
+            && !self.latin_capital(keys)
     }
 
     /// A very common English word beats a rare Korean one typed with the
@@ -1804,8 +1841,13 @@ impl<'a> Detector<'a> {
                 return to_latin();
             }
             // Shift for a Korean double consonant (ㄸ in 뜸) beats a rare
-            // English word that happens to share the keys (Ema).
-            if en_rank > EN_RARE_RANK && ko_clean(ko) && self.korean_shift(keys) {
+            // English word that happens to share the keys (Ema), while some
+            // Korean word starts that way (none with 쌔애, so Todo).
+            if en_rank > EN_RARE_RANK
+                && ko_clean(ko)
+                && self.korean_shift(keys)
+                && self.ko_keys_alive(keys)
+            {
                 return None;
             }
             if !ko_plausible || (en_rank < 5_000 && ko_score < -1.8) {
@@ -2454,9 +2496,28 @@ impl<'a> Detector<'a> {
     /// True when the keys, typed in Hangul mode, can no longer become a Korean
     /// word but already read as English (`the` once it becomes `ther`).
     fn latin_prefix_sure(&self, keys: &str) -> bool {
+        if self.prefix_sure(keys, true) {
+            return true;
+        }
+        // The consonant that two chat jamo waited for brought no vowel, so
+        // what the first three keys spelled stands (arc in arcs).
+        let r = self.readings(keys);
+        keys.len() == 4
+            && r.ko.text.chars().count() == 4
+            && r.ko.text.chars().all(hangul::is_consonant)
+            && self.chat_then_consonant(&keys[..3], &self.readings(&keys[..3]))
+            && self.prefix_sure(&keys[..3], false)
+    }
+
+    fn prefix_sure(&self, keys: &str, wait: bool) -> bool {
         let r = self.readings(keys);
         // Shift for ㄲ, ㄸ, or ㅆ says Korean; a capital may also start a sentence.
-        if r.latin_broken || self.jamo_chat(keys) || self.korean_shift(keys) {
+        if r.latin_broken
+            || self.jamo_chat(keys)
+            || self.korean_shift(keys)
+            || self.chat_then_korean(keys, &r)
+            || (wait && self.chat_then_consonant(keys, &r))
+        {
             return false;
         }
         let english = self.en_rank(&r).is_some_and(|rank| rank < EN_SURE_RANK)
@@ -2609,10 +2670,22 @@ mod tests {
             "Ema",
             "dd",
             "ss",
+            // Chat sent alone: nothing else can tell it from re, de, or ac.
+            "re",
+            "de",
+            "ac",
+            "dedi",
+            "acek",
             "Tkfka",
         ] {
             assert_eq!(word(keys, Lang::Hangul), None, "{keys}");
         }
+    }
+
+    #[test]
+    fn capital_before_implausible_hangul_is_english() {
+        // No Korean word starts with 쌔애; 뜸 (Ema) is kept above.
+        assert_eq!(word("Todo", Lang::Hangul).as_deref(), Some("Todo"));
     }
 
     #[test]

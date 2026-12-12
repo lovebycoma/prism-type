@@ -3,7 +3,7 @@
 # `PRISM_WORKTREE=1 makepkg -si` builds the working tree as it is, uncommitted
 # changes included.
 pkgname=prism-type
-pkgver=0.3.4
+pkgver=0.3.5
 pkgrel=1
 pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5"
 arch=('x86_64' 'aarch64')
@@ -22,7 +22,7 @@ options=('!lto')
 
 pkgver() {
     cd "$pkgname"
-    printf "0.3.4.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    printf "0.3.5.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
     # A later build of the same commit still counts as an upgrade.
     [ -z "${PRISM_WORKTREE:-}" ] || printf ".w%s" "$(date +%Y%m%d%H%M)"
 }
