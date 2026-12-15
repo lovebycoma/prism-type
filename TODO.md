@@ -82,6 +82,9 @@ today; unchecked items are planned or open.
 - [x] Snippets: a manual 한/영 switch before Space no longer cancels the expansion
 - [ ] Look further back than one word, e.g. a sentence started in the wrong mode
 - [ ] Use the previous word's language to decide an ambiguous current word
+- [ ] A Korean word followed by an acronym in one token (`캐시OS`) doesn't convert; reproduce with `trace` and fix
+- [ ] `postmarketOS` followed by `fkrh` (라고) in one word stayed `postmarketOSfkrh` (Zen, debug log, 2026-12-13): the word had switched to English mid-word at `post` (typed in Hangul mode) and was locked, and 라고 didn't split off as a particle. 라고 is in the particle list (`detect.rs`), so check whether a stem in no list that ends in an acronym (`postmarketOS`, `iOS`, `macOS`) can take one; reproduce with `trace` and add a sentence to the eval
+- [ ] Enter that sends a form (a web comment box) can go out before the conversion lands: `vusgoka` was posted instead of 편함 (user feedback, 2026-12-13); check the order of the commit and the forwarded Enter, as `AfterKeys` does for BackSpace
 
 ### Detection
 - [x] Read each keystroke both as English and as Korean, pick the reading that makes sense
@@ -114,6 +117,7 @@ today; unchecked items are planned or open.
 - [ ] Typos: other Latin layouts than QWERTY, romaji typos, and switching mid-word before the word ends
 - [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
 - [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
+- [x] 한/영 undoes a mid-word conversion until the word ends, not only until the next key (#1)
 - [ ] A sure conversion (`dkssud`, no word as typed) could keep 한/영 as a plain mode switch and undo on the second press; today the first press always undoes
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] Learned-from-typing words: turn learning off, set how many uses it takes, add words by hand
@@ -123,6 +127,7 @@ today; unchecked items are planned or open.
 - [x] Learned words you add with a language; they win over the dictionaries but yield to clear context
 - [ ] Undo with Ctrl+Z before a click or Enter
 - [ ] Double-press 한/영 within 0.6 s to revert the previous word after more typing
+- [ ] A missed conversion costs more than a wrong one: people stop pressing 한/영 and trust the conversion, so a word that doesn't convert means many letters to delete (user feedback, 2026-12-13). Let 한/영 right after an unconverted word (or several, a sentence started in the wrong mode) convert them, the mirror of undo, and measure how often words typed in the wrong mode stay unconverted
 - [ ] Forget words still being learned (`typed.tsv`, under the use count) when they go unused for a while since their last use, so typos kept once don't pile up
 
 ### Control
@@ -138,6 +143,7 @@ today; unchecked items are planned or open.
 - [x] Starting input method per rule: one of the group's languages (Korean, English, Japanese)
 - [x] An Input fields profile for email and number fields in a new setup, instead of the Fields list in Auto-conversion
 - [x] Profiles follow the default profile; settings changed in a profile are marked and can follow again
+- [ ] Option "First word only": a profile setting that converts only the first word after focus comes in, since the mode is mostly unknown there; after that the user's 한/영 rules and nothing converts until focus comes in again. A first word that reads well in both languages is held, and the second word decides it. Turning wrong conversions into rare ones for people who trust their own 한/영 habit (see the user feedback above)
 - [ ] Rules by window title or web address (needs more than fcitx5 reports)
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [x] Turn each language pair on or off (English ↔ Korean, English ↔ Japanese, Korean ↔ Japanese)
@@ -258,6 +264,7 @@ today; unchecked items are planned or open.
 ### Experimental
 - [ ] Autocomplete: next-word suggestions with the local model, shown in the candidate window
 - [ ] Insights: categories of applied suggestions and common mistakes, stored locally
+- [ ] Kanji (and later Chinese) candidates picked from the context: mozc shows several kanji for one reading, and the text around the word could choose or rank them (user feedback, 2026-12-13)
 
 ### Out of scope
 - Cloud sync, licensing, crash reports, auto-update: Prism Type is offline and installed through package managers.

@@ -324,6 +324,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   goes on in the mode the undo left, and the revert is unlearned
   (`take_unlearned`, `Learned::unrecord`). Not for Kana, a mid-word undo,
   or a word typed again through the Hangul engine.
+  A word converted mid-word stays undoable until it ends
+  (`Session::midword_undo`, shared with the word end), not only until the
+  next key, even while the Hangul engine composes its last syllable.
 - Keys typed in Hangul mode right before English letters on screen that
   complete a more common English word with them are English
   (`Detector::joins_following`, c|ode; not s|me).

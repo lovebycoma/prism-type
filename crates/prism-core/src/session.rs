@@ -1855,6 +1855,32 @@ impl Session {
     }
 
     /// The current word as shown in `lang`, with an English stem kept.
+    /// The undo of a word converted mid-word, from its start: `end` is the
+    /// key that ended the word, or `None` while the word goes on.
+    fn midword_undo(
+        &self,
+        lang: Lang,
+        end: Option<char>,
+        settings: &Settings,
+    ) -> Option<LastConversion> {
+        let from = self.midword_from?;
+        if self.dirty || self.keys.is_empty() {
+            return None;
+        }
+        let layouts = &settings.layouts;
+        let original_text = layouts.text(&self.keys, from);
+        let shown = self.shown(lang, layouts);
+        Some(LastConversion {
+            keys: self.keys.clone(),
+            hint: format!("{original_text} → {shown}"),
+            original_text,
+            original_lang: from,
+            screen: end.map_or_else(String::new, |ch| shown_after(&shown, lang, ch)),
+            trailing: end.map_or_else(String::new, String::from),
+            midword: end.is_none(),
+        })
+    }
+
     fn shown(&self, lang: Lang, layouts: &Layouts) -> String {
         let (stem, rest) = self.keys.split_at(self.stem);
         format!("{}{}", layouts.latin.text(stem), layouts.text(rest, lang))
@@ -2161,22 +2187,7 @@ impl Session {
         });
         let Some((text, target)) = judgement else {
             // A word converted mid-word stays undoable until the next key.
-            let undo = match self.midword_from {
-                Some(from) if !self.dirty && !self.keys.is_empty() => Some(LastConversion {
-                    keys: self.keys.clone(),
-                    original_text: settings.layouts.text(&self.keys, from),
-                    original_lang: from,
-                    screen: shown_after(&self.shown(lang, &settings.layouts), lang, ch),
-                    trailing: ch.to_string(),
-                    midword: false,
-                    hint: format!(
-                        "{} → {}",
-                        settings.layouts.text(&self.keys, from),
-                        self.shown(lang, &settings.layouts)
-                    ),
-                }),
-                _ => None,
-            };
+            let undo = self.midword_undo(lang, Some(ch), settings);
             // English that Korean sentences borrow may sit between held
             // words and the word that decides them (내 github, gitlab 에서).
             let bridge = self.borrowed_english(ch, lang, settings).map(|typed| {
@@ -3068,7 +3079,12 @@ impl Session {
         if let Some(undone) = self.undone.take() {
             return Some(self.redo(undone));
         }
-        let Some(last) = self.last.take() else {
+        // A word converted mid-word stays undoable while it goes on (qus|ghks).
+        let last = self
+            .last
+            .take()
+            .or_else(|| self.midword_undo(self.start_lang?, None, settings));
+        let Some(last) = last else {
             return self.late_undo(settings);
         };
         // An undo says the words around it are not a guide.
@@ -4708,6 +4724,40 @@ mod flow_tests {
         assert_eq!(undo.text, "rkatk ");
         assert_eq!(undo.delete, Some(3));
         assert_eq!(undo.lang, Lang::Latin);
+    }
+
+    #[test]
+    fn midword_conversion_is_undoable_until_the_word_ends() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        let mut lang = Lang::Latin;
+        let mut switched_at = None;
+        for (i, ch) in "qusghk".chars().enumerate() {
+            let a = s.key(ch, lang, &settings, &learned);
+            if a.kind != ActionKind::None {
+                switched_at.get_or_insert(i);
+                lang = a.lang;
+                s.applied();
+            }
+        }
+        // The switch comes before the last key, which the undo must cover too.
+        assert!(switched_at.is_some_and(|i| i < 5), "{switched_at:?}");
+        assert_eq!(lang, Lang::Hangul);
+        let undo = s.undo(&settings).expect("undo mid-word");
+        assert_eq!(
+            (undo.kind, undo.lang, undo.text.as_str(), undo.delete),
+            (ActionKind::Commit, Lang::Latin, "qusghk", None)
+        );
+        assert_eq!(s.applied().as_deref(), Some("qusghk"));
+        // The rest of the word stays as typed.
+        assert_eq!(
+            s.key('s', Lang::Latin, &settings, &learned).kind,
+            ActionKind::None
+        );
+        assert!(s.undo(&settings).is_none());
+        let end = s.key(' ', Lang::Latin, &settings, &learned);
+        assert_eq!(end.kind, ActionKind::None);
     }
 
     #[test]

@@ -564,6 +564,16 @@ void run(Instance *instance, const std::string &korean) {
     f.type("w ");
     expect("undo while typing the next word", f.text, "dkssud gksw ");
 
+    // 한/영 undoes a mid-word conversion keys after it, while the Hangul
+    // engine still composes the last syllable (issue #1).
+    f.reset("keyboard-us");
+    f.type("qusghk");
+    f.press(Key(FcitxKey_Hangul));
+    expect("mid-word undo with a preedit", f.text, "qusghk");
+    expect("mid-word undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
+    f.type("s ");
+    expect("the rest of the word stays as typed", f.text, "qusghks ");
+
     // The word typed right after 한/영 stays; the next one is checked again.
     f.reset("hangul");
     f.type("dkssud ");

@@ -151,7 +151,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 
 **Taking it back**
 
-- The switch key (한/영) right after a conversion undoes it. So does pressing it while you type the next word.
+- The switch key (한/영) right after a conversion undoes it. So does pressing it while you type the next word. A word that changed while you were typing it can be undone until you finish it.
 - If you pressed the switch key only to change modes for what comes next and the previous word went back by mistake, press it once more: the conversion returns and you keep typing in the mode you asked for.
 - The word you type right after pressing the switch key yourself is taken as meant. To write `wlsWk` as it is, switch and type it; checking starts again with the next word ("Keep the mode you switch to", on by default).
 
