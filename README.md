@@ -9,7 +9,7 @@
 
 # Prism Type
 
-A typing assistant that helps while you write. For fcitx5 on Linux.
+A typing assistant that helps while you write. For fcitx5.
 
 </div>
 
