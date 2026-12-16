@@ -156,7 +156,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   only touches languages in `Langs`, so unused languages cost nothing. A test
   checks this.
 - Context: a word left as typed whose other reading is also a common word is
-  held (`Session::held`). Up to six such words in a row are held together
+  held (`Session::held`), ended by a space or by sentence punctuation
+  (`SENTENCE_PUNCTUATION`: 내... what → so... what; only in Hangul mode,
+  since Latin mode keeps punctuation in the token and judges it whole). Up to six such words in a row are held together
   (`Held::then`). If the next word clearly belongs to that other language, one
   action fixes them all (`rm dork` → `그 애가`). English that Korean
   sentences borrow (nouns, not the top 100 words, `Detector::sentence_english`)

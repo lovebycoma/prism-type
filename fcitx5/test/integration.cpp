@@ -533,6 +533,11 @@ void run(Instance *instance, const std::string &korean) {
     f.type("to the store ");
     expect("next word fixes an ambiguous word", f.text, "to the store ");
 
+    // An ambiguous word waits across the punctuation that ends it too.
+    f.reset("hangul");
+    f.type("so... what is ");
+    expect("next word fixes a word before punctuation", f.text, "so... what is ");
+
     f.reset("keyboard-us");
     f.type("rm tkfkadms ");
     expect("next Korean word fixes an ambiguous word", f.text, "그 사람은 ");

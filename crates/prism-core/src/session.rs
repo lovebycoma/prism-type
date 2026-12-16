@@ -784,6 +784,10 @@ pub enum Used {
     Word(String, Lang),
 }
 
+/// Punctuation that ends a word in a sentence; an ambiguous word before
+/// it waits for the next word like one before a space.
+const SENTENCE_PUNCTUATION: &str = ".,!?";
+
 const CODE_PUNCTUATION: &str = "./_-:@#~\\=";
 
 enum KeyClass {
@@ -2149,10 +2153,14 @@ impl Session {
             self.end_word();
             return Action::none();
         }
-        // Held words wait across a comma and the space after it.
+        // Held words wait across punctuation that ends them and the space
+        // after it (github, gitlab 에서; 내... what → so... what).
         if self.keys.is_empty()
-            && ch == ' '
-            && let Some(h) = self.held.as_mut().filter(|h| h.trailing == ',')
+            && (ch == ' ' || lang == Lang::Hangul && SENTENCE_PUNCTUATION.contains(ch))
+            && let Some(h) = self
+                .held
+                .as_mut()
+                .filter(|h| SENTENCE_PUNCTUATION.contains(h.trailing))
         {
             h.extend(ch);
             self.attached = false;
@@ -2446,8 +2454,15 @@ impl Session {
             // A learned word can still be flipped by the next word.
             Some(_) if by_context => None,
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
-            _ if convertible && !later && !self.snippet && judgement.is_none() && ch == ' ' => {
-                self.hold(lang, settings)
+            _ if convertible
+                && !later
+                && !self.snippet
+                && judgement.is_none()
+                // Only in Hangul mode: Latin mode keeps the punctuation in
+                // the token and judges that whole at the space (dud, → 영,).
+                && (ch == ' ' || lang == Lang::Hangul && SENTENCE_PUNCTUATION.contains(ch)) =>
+            {
+                self.hold(ch, lang, settings)
             }
             _ => None,
         };
@@ -3293,7 +3308,7 @@ impl Session {
     }
 
     /// Holds the current word when another language reads it as a common word too.
-    fn hold(&self, lang: Lang, settings: &Settings) -> Option<Held> {
+    fn hold(&self, end: char, lang: Lang, settings: &Settings) -> Option<Held> {
         let alt = detector(settings).alternative(&self.keys, lang)?;
         let shown_text = settings.layouts.text(&self.keys, lang);
         let kana = lang == Lang::Kana;
@@ -3302,11 +3317,11 @@ impl Session {
             screen: if kana {
                 String::new()
             } else {
-                format!("{shown_text} ")
+                format!("{shown_text}{end}")
             },
             shown_text,
             alt,
-            trailing: ' ',
+            trailing: end,
             kana_pending: kana,
             words: 1,
             bridged: 0,
