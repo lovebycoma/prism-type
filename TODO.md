@@ -86,6 +86,19 @@ today; unchecked items are planned or open.
 - [x] English that ends in an acronym takes a particle (`postmarketOS라고`, `webOS에`), also after a mid-word switch to English
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 
+### Accuracy plan
+Right from the first day, with no learning period: people don't put up with the program while it learns. The two costs to drive to zero are a meant word being changed, and keys beyond the habit of pressing 한/영.
+- [ ] 1. Labeled data from public text: Korean web text and chat, English news and technical text, and Japanese, typed in the wrong modes by a script; every step below is measured on it (`eval --readme` is a first piece)
+- [ ] 2. A small classifier trained before shipping in place of rule thresholds: ranks of both readings, letter statistics, the words before and after, the words of the text, particles, Shift; a few MB, microseconds, statistics and not AI
+- [ ] 3. Confidence tiers: convert alone only above a probability where a meant word is changed about once in 10,000, and leave the rest to 4 to 6
+- [ ] 4. More of the field as context at once: the text after the cursor, the whole field, its language and tone (chat or prose)
+- [ ] 5. Wait for the next words for every uncertain word, not only held ones, and fix it then (`de는 역시 kde`: a later word that starts or ends with the letters and is no common word decides them; alone, `ㅇㄷ임` stays)
+- [ ] 6. 한/영 as "do what I meant": one judgement of "the word before looks wrong" behind undo and the conversion of words left as typed
+- [ ] 7. Defaults by kind of program, shipped: terminals and editors lean English, messengers lean Korean chat
+- [ ] 8. Show the input mode at the cursor when focus comes in and after a long pause (Input method page)
+- [ ] 9. Personal learning only on top of the above, never something they depend on
+- Left out: a faint preview of the conversion at the cursor (one more thing to watch), and switching the mode before typing (it turns the 한/영 habit around)
+
 ### Detection
 - [ ] README misses (`eval --readme`): a particle after a stem ending in a digit (`fcitx5가` → `fcitx5rk`), `Esc` → `ㄸㄴㅊ`, a file name with a dot (`AGENTS.md` → `AGENTS.ㅡㅇ`), `BY-SA` → `BY-ㄴㅁ`, `jamo` → `じゃも` with Japanese on, `약` → `dir` in Latin mode
 - [x] An acronym typed in small letters in Hangul mode follows the text before the cursor: after English (`the old tv`), and when the text uses it (`AWS에서 … aws`, `TV가 … tv를`)
