@@ -181,7 +181,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 **Settings worth knowing**
 
 - Each language pair (Korean↔English, English↔Japanese, Korean↔Japanese) can be turned on or off.
-- "Convert when you pause": a short pause counts like Space, for those who don't want to wait for the end of the word.
+- "Convert when you pause" (on by default): a short pause counts like Space, so a word that only its end can decide converts as soon as you stop typing.
 - "First word only": only the first word after you come into a field converts, since that is where the mode is unknown; after that the switch key is up to you and nothing converts until you come back. A first word that reads well both ways waits for the second word, which converts only to settle it. For those who trust their own switch key and want wrong conversions to be rare.
 
 The details are in [How it works](#how-does-auto-conversion-work).
@@ -318,7 +318,7 @@ Auto-conversion adds no delay you can feel to a key press, and the numbers below
 | --- | --- |
 | Handling one key | about 3 µs on average, 10 µs for 99% of keys, under 0.5 ms at worst |
 | Reading the text before the cursor when a word starts | about 15 µs |
-| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 41 MB of memory for all three languages |
+| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 43 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
 Measured on a Ryzen desktop with `cargo run --release -p prism-core --example bench` and `--example loads`; a key on a keyboard takes tens of milliseconds to travel, thousands of times longer.

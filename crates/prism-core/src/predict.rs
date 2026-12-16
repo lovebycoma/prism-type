@@ -93,6 +93,8 @@ pub struct WordPairs {
     next: HashMap<String, HashMap<String, u32>>,
     len: usize,
     changes: usize,
+    /// The day each pair was last seen, by `prev\tnext`.
+    days: crate::session::Days,
 }
 
 impl WordPairs {
@@ -113,6 +115,7 @@ impl WordPairs {
                 continue;
             }
             pairs.add(prev, next, count);
+            pairs.days.read(&format!("{prev}\t{next}"), fields.next());
         }
         pairs.changes = 0;
         pairs
@@ -127,8 +130,38 @@ impl WordPairs {
         lines.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(b.0)).then(a.1.cmp(b.1)));
         lines
             .iter()
-            .map(|(p, n, c)| format!("{p}\t{n}\t{c}\n"))
+            .map(|(p, n, c)| {
+                let day = self.days.column(&format!("{p}\t{n}"));
+                format!("{p}\t{n}\t{c}{day}\n")
+            })
             .collect()
+    }
+
+    pub fn set_today(&mut self, day: u32) {
+        self.days.set_today(day);
+    }
+
+    /// Forgets pairs that went unseen: those seen once after `learning`
+    /// days, the others after `learned` days; 0 keeps them. Returns how
+    /// many went.
+    pub fn forget_unused(&mut self, learning: u32, learned: u32) -> usize {
+        let days = &mut self.days;
+        let mut gone = 0;
+        for (prev, m) in &mut self.next {
+            m.retain(|next, count| {
+                let key = format!("{prev}\t{next}");
+                let old = days.unused(&key, if *count >= 2 { learned } else { learning });
+                if old {
+                    days.remove(&key);
+                    gone += 1;
+                }
+                !old
+            });
+        }
+        self.next.retain(|_, m| !m.is_empty());
+        self.len -= gone;
+        self.changes += gone;
+        gone
     }
 
     pub fn is_empty(&self) -> bool {
@@ -156,6 +189,7 @@ impl WordPairs {
         }
         *slot = slot.saturating_add(count);
         self.changes += 1;
+        self.days.touch(&format!("{prev}\t{next}"));
     }
 
     /// Learns the pair that ends at `context`: the word before the last one

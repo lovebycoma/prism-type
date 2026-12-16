@@ -67,32 +67,119 @@ impl Default for Settings {
     }
 }
 
+/// The day each entry of a learned file was last used (days since 1970),
+/// so that what goes unused can be forgotten. The addon says what day it
+/// is; a file written before days were kept starts counting when read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Days {
+    today: u32,
+    last: HashMap<String, u32>,
+}
+
+impl Days {
+    pub(crate) fn set_today(&mut self, day: u32) {
+        self.today = day;
+    }
+
+    /// Marks a use. True when the day kept for the entry changed.
+    pub(crate) fn touch(&mut self, key: &str) -> bool {
+        self.today != 0 && self.last.insert(key.to_string(), self.today) != Some(self.today)
+    }
+
+    pub(crate) fn read(&mut self, key: &str, day: Option<&str>) {
+        if let Some(day) = day
+            .and_then(|d| d.trim().parse::<u32>().ok())
+            .filter(|&d| d != 0)
+        {
+            self.last.insert(key.to_string(), day);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) {
+        self.last.remove(key);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.last.clear();
+    }
+
+    /// The column a file keeps for the entry.
+    pub(crate) fn column(&self, key: &str) -> String {
+        self.last
+            .get(key)
+            .map_or(String::new(), |d| format!("\t{d}"))
+    }
+
+    /// True when the entry went unused for more than `limit` days (0:
+    /// never). An entry without a day gets today's.
+    pub(crate) fn unused(&mut self, key: &str, limit: u32) -> bool {
+        if self.today == 0 {
+            return false;
+        }
+        let last = *self.last.entry(key.to_string()).or_insert(self.today);
+        limit != 0 && self.today.saturating_sub(last) > limit
+    }
+}
+
 /// Words the user reverted, with how many times.
 #[derive(Debug, Clone, Default)]
 pub struct Learned {
     counts: HashMap<String, u32>,
+    days: Days,
 }
 
 impl Learned {
     pub fn parse(text: &str) -> Self {
-        let counts = text
-            .lines()
-            .filter_map(|line| {
-                let (keys, n) = line.split_once('\t')?;
-                Some((keys.to_string(), n.trim().parse().ok()?))
-            })
-            .collect();
-        Learned { counts }
+        let mut learned = Learned::default();
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(keys), Some(n)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let Ok(n) = n.trim().parse() else {
+                continue;
+            };
+            learned.counts.insert(keys.to_string(), n);
+            learned.days.read(keys, fields.next());
+        }
+        learned
     }
 
     pub fn serialize(&self) -> String {
         let mut entries: Vec<_> = self.counts.iter().collect();
         entries.sort();
-        entries.iter().map(|(k, n)| format!("{k}\t{n}\n")).collect()
+        entries
+            .iter()
+            .map(|(k, n)| format!("{k}\t{n}{}\n", self.days.column(k)))
+            .collect()
     }
 
     pub fn record(&mut self, keys: &str) {
         *self.counts.entry(keys.to_string()).or_default() += 1;
+        self.days.touch(keys);
+    }
+
+    pub fn set_today(&mut self, day: u32) {
+        self.days.set_today(day);
+    }
+
+    /// Marks a learned revert as used: the word was typed and left alone
+    /// because of it. True when that is new for today.
+    pub fn touch(&mut self, keys: &str) -> bool {
+        self.counts.contains_key(keys) && self.days.touch(keys)
+    }
+
+    /// Forgets what went unused: entries still being learned (under
+    /// `known` reverts) after `learning` days, learned ones after `learned`
+    /// days; 0 keeps them. Returns how many went.
+    pub fn forget_unused(&mut self, learning: u32, learned: u32, known: u32) -> usize {
+        let before = self.counts.len();
+        let days = &mut self.days;
+        self.counts
+            .retain(|k, n| !days.unused(k, if *n >= known { learned } else { learning }));
+        let counts = &self.counts;
+        days.last.retain(|k, _| counts.contains_key(k));
+        before - self.counts.len()
     }
 
     pub fn count(&self, keys: &str) -> u32 {
@@ -101,6 +188,7 @@ impl Learned {
 
     pub fn remove(&mut self, keys: &str) {
         self.counts.remove(keys);
+        self.days.remove(keys);
     }
 
     /// Takes back one `record`, for an undo the user took back.
@@ -109,6 +197,7 @@ impl Learned {
             *n = n.saturating_sub(1);
             if *n == 0 {
                 self.counts.remove(keys);
+                self.days.remove(keys);
             }
         }
     }
@@ -127,6 +216,7 @@ pub struct TypedWords {
     /// keys (see `Session::take_chosen_word`); they act like
     /// `Settings::words`.
     chosen: HashSet<String>,
+    days: Days,
 }
 
 impl TypedWords {
@@ -156,9 +246,13 @@ impl TypedWords {
                 continue;
             }
             typed.counts.insert(word.to_string(), (lang, n));
-            if parts.next() == Some("chosen") {
+            // `chosen`, then the day of the last use; both may be missing.
+            let mut next = parts.next();
+            if next == Some("chosen") {
                 typed.chosen.insert(word.to_string());
+                next = parts.next();
             }
+            typed.days.read(word, next);
         }
         typed
     }
@@ -175,7 +269,7 @@ impl TypedWords {
                 } else {
                     ""
                 };
-                format!("{w}\t{code}\t{n}{chosen}\n")
+                format!("{w}\t{code}\t{n}{chosen}{}\n", self.days.column(w))
             })
             .collect()
     }
@@ -202,7 +296,39 @@ impl TypedWords {
             self.chosen.remove(word);
         }
         entry.1 = entry.1.saturating_add(1);
-        entry.1 == after.max(1)
+        let known = entry.1 == after.max(1);
+        self.days.touch(word);
+        known
+    }
+
+    pub fn set_today(&mut self, day: u32) {
+        self.days.set_today(day);
+    }
+
+    /// Marks a known word as used again. True when that is new for today.
+    pub fn touch(&mut self, word: &str, lang: Lang) -> bool {
+        self.counts.get(word).is_some_and(|(l, _)| *l == lang) && self.days.touch(word)
+    }
+
+    /// Forgets what went unused: words still being learned (under `known`
+    /// uses, and not chosen) after `learning` days, known ones after
+    /// `learned` days; 0 keeps them. Words added by hand stay. Returns how
+    /// many went.
+    pub fn forget_unused(&mut self, learning: u32, learned: u32, known: u32) -> usize {
+        let before = self.counts.len();
+        let (days, chosen) = (&mut self.days, &self.chosen);
+        self.counts.retain(|w, (_, n)| {
+            let limit = if *n >= known.max(1) || chosen.contains(w) {
+                learned
+            } else {
+                learning
+            };
+            *n >= Self::ADDED || !days.unused(w, limit)
+        });
+        let counts = &self.counts;
+        self.chosen.retain(|w| counts.contains_key(w));
+        days.last.retain(|w, _| counts.contains_key(w));
+        before - self.counts.len()
     }
 
     /// Marks a word the user chose over another reading of its keys.
@@ -215,6 +341,7 @@ impl TypedWords {
 
     /// Forgets a choice the user took back. Returns whether there was one.
     pub fn unchoose(&mut self, word: &str) -> bool {
+        self.days.remove(word);
         self.chosen.remove(word) && self.counts.remove(word).is_some()
     }
 
@@ -255,11 +382,13 @@ impl TypedWords {
     pub fn remove(&mut self, word: &str) {
         self.counts.remove(word);
         self.chosen.remove(word);
+        self.days.remove(word);
     }
 
     pub fn clear(&mut self) {
         self.counts.clear();
         self.chosen.clear();
+        self.days.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1514,6 +1643,19 @@ impl Session {
                 return self.midword(Some(ch), lang, target, settings);
             }
         }
+        // A word switched to English mid-word that starts no English word
+        // any more but reads as romaji (abo, then kado) was Japanese.
+        if let Some(from) = self.midword_from
+            && lang == Lang::Latin
+            && from != Lang::Latin
+            && self.locked
+            && self.stem == 0
+            && !self.dirty
+            && self.converting(settings)
+            && detector(settings).left_english_for_romaji(&candidate, from)
+        {
+            return self.midword(Some(ch), lang, Lang::Kana, settings);
+        }
         let blocked = self.dirty
             // The second word may decide a held first one only at its end.
             || settings.first_word_only && self.words_since_focus >= 2
@@ -1543,6 +1685,9 @@ impl Session {
                             detector(settings).context_prefix(&candidate, lang, prev)
                         })
                 && !(target == Lang::Kana && ja_particle())
+                // After Japanese, letters that read as romaji wait for the
+                // word's end however common the English they start.
+                && !(target == Lang::Latin && self.romaji_after_japanese(&candidate, settings))
                 // In an English sentence romaji waits for the word's end.
                 && !(target == Lang::Kana && self.after_english(lang))
                 && !(lang == Lang::Latin && rare_english_ahead(&candidate, settings))
@@ -1608,6 +1753,22 @@ impl Session {
             self.screen.push(typed(ch, lang, &settings.layouts));
         }
         Action::none()
+    }
+
+    /// A mid-word switch to English is a guess the whole word may take
+    /// back: a word that is no English word at its end goes where its first
+    /// mode would have sent it, to Japanese (moshi) or back to the Korean
+    /// it was typed as (a typo of 미리 that began like `all`).
+    fn midword_retake(&self, settings: &Settings) -> Option<(String, Lang)> {
+        let from = self.midword_from.filter(|&l| l != Lang::Latin)?;
+        let d = detector(settings);
+        match d.judge_word(&self.keys, from) {
+            Some(j) => (j.lang == Lang::Kana).then_some((j.text, j.lang)),
+            None => (from == Lang::Hangul
+                && !d.is_word(&self.keys, Lang::Latin)
+                && d.looks_like_korean_typo(&self.keys))
+            .then(|| (self.text_in(from, settings), from)),
+        }
     }
 
     /// Converts the word so far plus `ch`. The key itself is swallowed and
@@ -1829,6 +1990,18 @@ impl Session {
         settings: &Settings,
         learned: &Learned,
     ) -> Option<Action> {
+        // A pause ends a word like Space, so it takes back an English guess
+        // made mid-word the same way.
+        if self.locked
+            && lang == Lang::Latin
+            && self.stem == 0
+            && self.pending.is_none()
+            && !(self.dirty || self.code || self.fixed || self.snippet)
+            && self.converting(settings)
+            && let Some((_, target)) = self.midword_retake(settings)
+        {
+            return Some(self.midword(None, lang, target, settings));
+        }
         if self.keys.chars().count() < 2
             || self.pending.is_some()
             || self.dirty
@@ -2029,6 +2202,7 @@ impl Session {
                     .particle_split(&self.keys)
                     .map(|j| (j.text, j.lang))
                     .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
+                    .or_else(|| self.midword_retake(settings))
             } else if clean && midword && lang == Lang::Hangul {
                 // Switched to Korean mid-word, then an acronym (캐시OS).
                 detector(settings)
@@ -2534,6 +2708,14 @@ impl Session {
             return false;
         }
         self.reads_as_romaji(settings)
+    }
+
+    /// True when `keys` may be romaji and the text right before them is
+    /// Japanese: the letters on screen they join, or the word before.
+    fn romaji_after_japanese(&self, keys: &str, settings: &Settings) -> bool {
+        (self.joined == Some(Lang::Kana) || self.prev_lang == Some(Lang::Kana))
+            && settings.langs.has(Lang::Kana)
+            && romaji::reading(&settings.layouts.latin.text(keys)).invalid == 0
     }
 
     /// True when the keys are complete romaji in small letters. English
@@ -3725,6 +3907,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn english_that_reads_as_romaji_switches_before_the_words_end() {
+        // 믐ㅋ can't become Korean, and amazing is far more common than 甘酒.
+        let a = actions("amazing ", Lang::Hangul);
+        assert_eq!(a[0].0, ActionKind::Commit);
+        assert_eq!(a[0].1, "amaz");
+        assert_eq!(actions("about ", Lang::Hangul)[0].1, "abo");
+    }
+
+    #[test]
+    fn an_early_english_guess_goes_on_to_japanese() {
+        // abo starts about; abok starts no English word but アボカド.
+        let a = actions("abokado ", Lang::Hangul);
+        assert_eq!(a[0].1, "abo");
+        assert_eq!(a.len(), 2);
+        assert_eq!((a[1].0, a[1].1.as_str()), (ActionKind::Replay, "abokado"));
+        // mos starts most; the word's end takes the guess back.
+        let a = actions("moshi ", Lang::Hangul);
+        assert_eq!(
+            a.last().map(|a| (a.0, a.1.as_str())),
+            Some((ActionKind::Replay, "moshi"))
+        );
+        // The long vowel mark is no English letter.
+        let a = actions("ha-su ", Lang::Hangul);
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].0, a[0].1.as_str()), (ActionKind::Replay, "ha-su"));
     }
 
     /// Types `input` from `lang` with all languages on and returns the

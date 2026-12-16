@@ -641,6 +641,11 @@ fn dict_stress(n: usize, quiet: bool) {
                     println!("      {e}");
                 }
             }
+            if std::env::var_os("EVAL_LATE").is_some() {
+                for l in &o.late {
+                    println!("      late: {l}");
+                }
+            }
         }
     }
 }

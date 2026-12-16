@@ -109,6 +109,8 @@ const KO_RARE_RANK: u32 = 30_000;
 const EN_OVER_SCARCE_RANK: u32 = 10_000;
 const EN_PREFIX_IMPLAUSIBLE: f32 = -2.2;
 const EN_RARE_RANK: u32 = 20_000;
+/// English beats romaji mid-word when it is this many times more common.
+const EN_OVER_ROMAJI: u32 = 3;
 const EN_RAREST_RANK: u32 = 25_000;
 const KO_COMMON_RANK: u32 = 1_000;
 // Thresholds on the morpheme split score (see `Lexicon::ja_segment_score`).
@@ -1944,6 +1946,17 @@ impl<'a> Detector<'a> {
             && self.lex.ko_score(&syllables, true) > KO_PLAUSIBLE
     }
 
+    /// True when the keys read as a Korean word with one typo in it, and
+    /// as no English word with one that is as common.
+    pub fn looks_like_korean_typo(&self, keys: &str) -> bool {
+        let r = self.readings(keys);
+        let korean = self.near_korean(keys);
+        self.korean_typo(&r.ko)
+            || korean.is_some_and(|ko| {
+                r.latin_broken || self.near_english(&r.lower).is_none_or(|en| ko <= en)
+            })
+    }
+
     /// The rank of the most common English word one typo away from `lower`.
     fn near_english(&self, lower: &str) -> Option<u32> {
         let mut best = None;
@@ -2443,16 +2456,20 @@ impl<'a> Detector<'a> {
                 let ko = self.layouts.korean.compose(keys);
                 // While the letters still read as romaji, English has to wait.
                 let reading = self.kana(keys);
+                let english =
+                    has(Lang::Latin) && has(Lang::Kana) && self.english_over_romaji(keys, &reading);
                 if has(Lang::Kana)
                     && ko.lone_vowels > 0
                     && !self.jamo_chat(keys)
                     && reading.invalid == 0
                     && reading.rare == 0
+                    && !english
                 {
                     return (self.kana_prefix(keys, true) && !self.particle_ahead(keys))
                         .then_some(Lang::Kana);
                 }
-                let romaji = has(Lang::Kana) && reading.invalid == 0 && reading.rare == 0;
+                let romaji =
+                    has(Lang::Kana) && reading.invalid == 0 && reading.rare == 0 && !english;
                 (has(Lang::Latin)
                     && (self.latin_prefix(keys) || !romaji && self.latin_prefix_sure(keys))
                     && !self.korean_typo_prefix(keys))
@@ -2482,6 +2499,64 @@ impl<'a> Detector<'a> {
                     && self.en_score(&r, false) > EN_PLAUSIBLE;
                 (has(Lang::Latin) && english).then_some(Lang::Latin)
             }
+        }
+    }
+
+    /// True when letters that still read as romaji start an English word
+    /// far more common than any Japanese word they start (amaz: amazing over
+    /// 甘酒), so English need not wait for the word's end.
+    fn english_over_romaji(&self, keys: &str, reading: &romaji::Reading) -> bool {
+        let r = self.readings(keys);
+        if r.latin_broken || reading.invalid > 0 || r.latin.len() != r.lower.len() {
+            return false;
+        }
+        let Some(en) = self
+            .lex
+            .en_prefix_best_rank(&r.lower)
+            .filter(|&rank| rank <= EN_RARE_RANK)
+        else {
+            return false;
+        };
+        self.ja_start_rank(reading)
+            .is_none_or(|ja| en.saturating_mul(EN_OVER_ROMAJI) < ja)
+    }
+
+    /// True when a word that switched to English mid-word, typed in `from`
+    /// mode, was Japanese after all: its letters start no English word any
+    /// more (abo, then k) and read as romaji.
+    pub fn left_english_for_romaji(&self, keys: &str, from: Lang) -> bool {
+        let r = self.readings(keys);
+        self.can(from, Lang::Kana)
+            && !r.latin_broken
+            && !self.en_prefix(&r.lower)
+            && !self.lex.en_more_starts(&r.lower)
+            && self.kana_prefix(keys, false)
+    }
+
+    /// The best rank among Japanese words the romaji read so far may start.
+    fn ja_start_rank(&self, reading: &romaji::Reading) -> Option<u32> {
+        let spelled = romaji::romaji(&reading.kana);
+        let pending = reading.pending.as_str();
+        // `sh` may be spelled `s` in the index (shi and si both type し).
+        let starts = [pending, &pending[..pending.len().min(1)]];
+        let whole = starts
+            .iter()
+            .filter_map(|p| self.lex.ja_romaji_best_rank(&format!("{spelled}{p}")))
+            .min();
+        // Japanese has no spaces: after complete words another may start.
+        let next = (!reading.kana.is_empty()
+            && self.lex.ja_segment_score(&reading.kana) > JA_STRONG)
+            .then(|| {
+                starts
+                    .iter()
+                    .filter(|p| !p.is_empty())
+                    .filter_map(|p| self.lex.ja_romaji_best_rank(p))
+                    .min()
+            })
+            .flatten();
+        match (whole, next) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
@@ -3063,7 +3138,10 @@ mod tests {
         assert_eq!(d.judge_prefix("hello", Lang::Kana), Some(Lang::Latin));
         assert_eq!(d.judge_prefix("dks", Lang::Kana), Some(Lang::Hangul));
         assert_eq!(d.judge_prefix("arigat", Lang::Kana), None);
-        assert_eq!(d.judge_prefix("hel", Lang::Hangul), None);
+        // hello and help are far more common than anything へl starts;
+        // いま is as common as image, so that waits.
+        assert_eq!(d.judge_prefix("hel", Lang::Hangul), Some(Lang::Latin));
+        assert_eq!(d.judge_prefix("ima", Lang::Hangul), None);
         // かかお + た is a weak split that no Japanese word continues.
         for lang in [Lang::Latin, Lang::Hangul] {
             assert_eq!(d.judge_prefix("kakaota", lang), None);

@@ -102,6 +102,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] 7. Defaults by kind of program, shipped: terminals and editors lean English, messengers lean Korean chat
 - [x] 8. Show the input mode at the cursor when focus comes in and after a long pause (Input method page)
 - [ ] 9. Personal learning only on top of the above, never something they depend on
+- [x] 10. Decide before Space, and take a wrong early guess back: with Japanese in the group, English typed in Hangul mode waited for the word's end while it read as romaji (`amazing` as あまじんg); now the more common of the two starts wins mid-word, the rest of the word or its end takes the guess back (`abokado`, `moshi`, a Korean typo that began like English), and pause conversion is on by default. `eval --dict`, en+ko+ja: English converted before Space in Hangul mode 77% → 90%, no row less correct
+- [ ] 10a. Still at Space only: words that stay alive in both languages to their last key (`world` as 재깅, `and` as 뭉) unless the typist pauses; English in a romaji engine that reads as romaji (68% before Space) and Japanese typed in Latin mode (75%), where an early switch damaged own-mode text when tried. `eval --dict` counts switches before Space; a count of keys typed before the switch would say more
 - Left out: a faint preview of the conversion at the cursor (one more thing to watch), and switching the mode before typing (it turns the 한/영 habit around)
 
 ### Detection

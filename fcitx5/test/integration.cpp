@@ -108,6 +108,7 @@ private:
             {"shi", "し"}, {"ri", "り"}, {"ga", "が"}, {"to", "と"}, {"wa", "わ"}, {"ta", "た"},
             {"ha", "は"},  {"he", "へ"}, {"a", "あ"},  {"i", "い"},  {"u", "う"},  {"e", "え"},
             {"o", "お"},   {"ko", "こ"}, {"hi", "ひ"}, {"ge", "げ"}, {"mu", "む"}, {"-", "ー"},
+            {"bo", "ぼ"},  {"ka", "か"}, {"do", "ど"}, {"mo", "も"},
         };
         std::string out;
         size_t i = 0;
@@ -460,6 +461,22 @@ void run(Instance *instance, const std::string &korean) {
         f.reset("hangul");
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        // English that reads as romaji too (あまじんg) switches once it is
+        // far more common than the Japanese its letters start, and such a
+        // guess is taken back when the word turns out Japanese.
+        f.reset("hangul");
+        f.type("dkssud amaz");
+        expect("English leaves Hangul mode before the word ends", instance->inputMethod(ic),
+               "keyboard-us");
+        f.type("ing ");
+        expect("and is typed whole", f.text, "안녕 amazing ");
+        f.reset("hangul");
+        f.type("abokado ");
+        expect("an early English guess goes on to Japanese", f.text, "あぼかど");
+        f.reset("hangul");
+        f.type("moshi ");
+        expect("the word's end takes an English guess back", f.text, "もし");
 
         // An English word before a particle is not romaji (main에, not まいん).
         f.reset("hangul");

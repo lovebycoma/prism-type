@@ -228,8 +228,59 @@ pub struct Lexicon {
     /// Korean words as the keys that type them, one index per layout.
     /// Scarce web words have an index of their own.
     ko_keys: [OnceLock<(KeyIndex, KeyIndex)>; KoreanLayout::ALL.len()],
+    /// Japanese words as the romaji that types them, with their ranks.
+    ja_romaji: OnceLock<RomajiIndex>,
     /// Use only this many Korean words, to test with words the lists lack.
     ko_limit: Option<usize>,
+}
+
+/// Japanese readings spelled in romaji, sorted and packed into one string.
+struct RomajiIndex {
+    text: String,
+    /// Where each spelling starts, and its word's rank.
+    entries: Vec<(u32, u32)>,
+}
+
+impl RomajiIndex {
+    fn build(ja: &Japanese) -> Self {
+        let mut spelled: Vec<(String, u32)> = ja
+            .sorted
+            .iter()
+            .filter_map(|w| Some((crate::romaji::romaji(w), ja.ranks.get(w)?)))
+            .filter(|(r, _)| r.is_ascii())
+            .collect();
+        spelled.sort_unstable();
+        let mut text = String::with_capacity(spelled.iter().map(|(r, _)| r.len()).sum());
+        let mut entries = Vec::with_capacity(spelled.len() + 1);
+        for (r, rank) in &spelled {
+            entries.push((text.len() as u32, *rank));
+            text.push_str(r);
+        }
+        entries.push((text.len() as u32, 0));
+        RomajiIndex { text, entries }
+    }
+
+    fn get(&self, i: usize) -> &str {
+        &self.text[self.entries[i].0 as usize..self.entries[i + 1].0 as usize]
+    }
+
+    /// The best rank among the words whose spelling starts with `prefix`.
+    fn best_rank(&self, prefix: &str) -> Option<u32> {
+        let n = self.entries.len() - 1;
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.get(mid) < prefix {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo..n)
+            .take_while(|&i| self.get(i).starts_with(prefix))
+            .map(|i| self.entries[i].1)
+            .min()
+    }
 }
 
 /// Sorted key sequences packed into one string.
@@ -570,6 +621,7 @@ impl Lexicon {
                 s.spawn(|| {
                     self.ja();
                     crate::romaji::reading("a");
+                    self.ja_romaji_best_rank("a");
                 });
             }
             for &layout in korean {
@@ -654,6 +706,14 @@ impl Lexicon {
             .take_while(|w| w.starts_with(prefix))
             .filter_map(|w| en.ranks.get(w))
             .min()
+    }
+
+    /// The best rank among Japanese words whose romaji starts with
+    /// `prefix`, spelled the way `romaji::romaji` does.
+    pub fn ja_romaji_best_rank(&self, prefix: &str) -> Option<u32> {
+        self.ja_romaji
+            .get_or_init(|| RomajiIndex::build(self.ja()))
+            .best_rank(prefix)
     }
 
     /// Number of Japanese readings that start with `prefix`, capped at `cap`.

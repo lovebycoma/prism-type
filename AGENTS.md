@@ -116,7 +116,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   common English leaves romaji mid-word. Outside Kana mode, `-` after
   complete romaji is the long vowel mark (`ko-hi-`); such a word converts
   only when it isn't English without the marks (`to-do`). In Hangul mode a
-  far more common Japanese word beats rare English (`kono`). Mid-word, a
+  far more common Japanese word beats rare English (`kono`). Letters typed
+  in Hangul mode that still read as romaji switch to English mid-word once
+  the best English word they start is `EN_OVER_ROMAJI` times more common
+  than the best Japanese word their romaji may start (`english_over_romaji`,
+  `Lexicon::ja_romaji_best_rank`: `amaz` for amazing over 甘酒, while `ima`
+  waits), but not right after Japanese (`romaji_after_japanese`). The same
+  rule inside a romaji engine and its mirror (Japanese first) were tried
+  and lost own-mode Japanese and English. Mid-word, a
   weak romaji split switches to Kana only while some Japanese word starts
   with the kana (`kakaota` waits, so `kakaotalk` stays English).
 - A romaji engine keeps the whole word in its preedit until Space converts or
@@ -200,7 +207,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Japanese sentences give runs of hiragana and of Latin letters between
   kana and kanji. Run it on English, Korean, and Japanese text; the
   own-mode rows are the ones to protect.
-- With `convert_on_pause`, the addon calls `prism_session_pause` after
+- A mid-word switch to English is a guess, and the rest of the word may
+  take it back: letters that start no English word any more and read as
+  romaji go on to the romaji engine (`left_english_for_romaji`: abo, then
+  kado), and at the word's end or a pause a word that is no English word
+  goes where its first mode would have sent it (`Session::midword_retake`:
+  moshi → もし, and back to Hangul for a Korean typo that began like
+  English, `looks_like_korean_typo`). Decide early and correct, instead of
+  waiting for Space.
+- With `convert_on_pause` (on by default), the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
 - Actions carry `expect`, the exact text a deletion removes. The addon deletes
@@ -372,9 +387,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   their own. Ranks live in a compact table (`WordTable`: 24 bytes a word
   instead of a map's 50) with a fast hasher, since the lists are fixed data.
   `cargo run --release -p prism-core --example loads` prints each load's
-  time and memory (about 130 ms and 41 MB for all three languages; keep
+  time and memory (about 150 ms and 43 MB for all three languages; keep
   them there), `--example bench` times keys (one-time loads and the steady cost), and
-  `--example trace LANG KEYS...` prints the actions for raw keys (romaji
+  `--example trace LANG KEYS...` prints the actions for raw keys (⏸ is a
+  pause; romaji
   included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
 - In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
   the engine; only a word that is English from its start leaves romaji.
