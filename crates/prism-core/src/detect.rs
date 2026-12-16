@@ -1122,11 +1122,13 @@ impl<'a> Detector<'a> {
         }
         // Inside a token the parts are context for each other: from Latin
         // mode, the rarest English that is a listed Korean word is Korean
-        // (ss26dla → ㄴㄴ26임).
+        // (ss26dla → ㄴㄴ26임), unless it has a capital Korean has no use for
+        // (VH1).
         if current == Lang::Latin && self.can(Lang::Latin, Lang::Hangul) {
             for (lang, (part, _)) in langs.iter_mut().zip(&runs) {
                 let r = self.readings(part);
                 if *lang == Lang::Latin
+                    && !self.latin_capital(part)
                     && self.en_rank(&r).is_some_and(|rank| rank > EN_RAREST_RANK)
                     && ko_clean(&r.ko)
                     && self
