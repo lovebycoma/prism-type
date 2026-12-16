@@ -1414,6 +1414,10 @@ fn insert(path: &str, limit: usize, quiet: bool) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--readme") {
+        readme(args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--insert") {
         let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(1000);
         insert(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
@@ -1593,5 +1597,155 @@ fn main() {
     }
     println!("\nConversions made before Space (midword on): {early_total}/{converted_total}");
     sentences(quiet);
+    readme(true);
     println!("Words wrongly converted in their own mode: {failures}");
+}
+
+/// The text of a Markdown file as people write it: paragraphs, list items,
+/// and table cells, without code blocks, inline code (examples of keys typed
+/// in the wrong mode), link targets, addresses, or emphasis marks.
+fn markdown_text(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || trimmed.starts_with('<') || trimmed.starts_with("![") {
+            continue;
+        }
+        // Table borders, then each cell on its own.
+        if trimmed.starts_with('|') && trimmed.chars().all(|c| "|-: ".contains(c)) {
+            continue;
+        }
+        for cell in trimmed.split('|') {
+            let mut text = String::new();
+            let mut rest = cell;
+            // Inline code ends the text before it, like a line break.
+            let mut pieces = Vec::new();
+            while let Some(start) = rest.find('`') {
+                text.push_str(&rest[..start]);
+                pieces.push(std::mem::take(&mut text));
+                rest = rest[start + 1..]
+                    .find('`')
+                    .map_or("", |end| &rest[start + 1 + end + 1..]);
+            }
+            text.push_str(rest);
+            pieces.push(text);
+            for piece in pieces {
+                let piece = strip_markdown(&piece);
+                if piece.split_whitespace().count() >= 2 {
+                    out.push(piece);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn strip_markdown(s: &str) -> String {
+    let mut s = s.trim().to_string();
+    // [text](target) keeps the text.
+    while let Some(open) = s.find("](") {
+        let Some(close) = s[open..].find(')') else {
+            break;
+        };
+        s.replace_range(open..open + close + 1, "");
+    }
+    let s = s.replace(['[', ']', '*'], "");
+    let s = s.trim_start_matches('#').trim();
+    let s = s
+        .strip_prefix("- ")
+        .unwrap_or(s)
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(". ");
+    s.split_whitespace()
+        .filter(|w| !w.contains("://") && !w.contains('/') && !w.contains('_'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Splits text into runs that can be typed: Latin and Hangul with spaces and
+/// ASCII punctuation. Anything else (kana, kanji, arrows) ends a run.
+fn typable_runs(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_graphic() || c == ' ' || prism_core::hangul::is_syllable(c)))
+        .map(|r| r.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|r| r.split(' ').count() >= 2 && r.chars().any(|c| c.is_alphabetic()))
+        .collect()
+}
+
+/// Types the READMEs as someone would write them, without watching the
+/// mode: real mixed text, English, Korean, and Japanese. The Japanese one
+/// goes through `insert_japanese`, since kanji can't be typed here.
+fn readme(quiet: bool) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    for file in ["README.md", "README.ko.md"] {
+        let Ok(md) = std::fs::read_to_string(format!("{root}/{file}")) else {
+            continue;
+        };
+        let runs: Vec<String> = markdown_text(&md)
+            .iter()
+            .flat_map(|t| typable_runs(t))
+            .collect();
+        for (set, langs) in [
+            ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+            ("en+ko+ja", Langs::of(&Lang::ALL)),
+        ] {
+            let settings = Settings {
+                layouts,
+                langs,
+                ..Settings::default()
+            };
+            for mode in [Lang::Latin, Lang::Hangul] {
+                let (mut words, mut right) = (0u64, 0u64);
+                let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+                for run in &runs {
+                    let got = type_sentence(&sentence_keys(run, &layouts), mode, &settings);
+                    let got: Vec<&str> = got.split_whitespace().collect();
+                    let want: Vec<&str> = run.split_whitespace().collect();
+                    words += want.len() as u64;
+                    if trace && got != want {
+                        println!("  [{file} {mode:?} {set}] {run}\n    → {}", got.join(" "));
+                    }
+                    if got.len() != want.len() {
+                        *wrong
+                            .entry(format!("({} words for {})", got.len(), want.len()))
+                            .or_default() += 1;
+                        continue;
+                    }
+                    for (g, w) in got.iter().zip(&want) {
+                        if g == w {
+                            right += 1;
+                        } else {
+                            *wrong.entry(format!("{w} → {g}")).or_default() += 1;
+                        }
+                    }
+                }
+                println!(
+                    "{file} typed from {mode:?} mode, {set}: {right} of {words} words right ({:.2}%)",
+                    100.0 * right as f64 / words.max(1) as f64
+                );
+                let mut wrong: Vec<_> = wrong.into_iter().collect();
+                wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+                let list: Vec<String> = wrong
+                    .iter()
+                    .take(if quiet { 8 } else { 40 })
+                    .map(|(w, n)| format!("{w} ×{n}"))
+                    .collect();
+                if !list.is_empty() {
+                    println!("  {}", list.join(", "));
+                }
+            }
+        }
+    }
+    if let Ok(md) = std::fs::read_to_string(format!("{root}/README.ja.md")) {
+        println!("README.ja.md:");
+        let text = markdown_text(&md);
+        let lines: Vec<&str> = text.iter().map(String::as_str).collect();
+        insert_japanese(&lines, 1, usize::MAX, quiet);
+    }
 }

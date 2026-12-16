@@ -87,6 +87,7 @@ today; unchecked items are planned or open.
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 
 ### Detection
+- [ ] README misses (`eval --readme`): a particle after a stem ending in a digit (`fcitx5가` → `fcitx5rk`), `Esc` → `ㄸㄴㅊ`, a file name with a dot (`AGENTS.md` → `AGENTS.ㅡㅇ`), `BY-SA` → `BY-ㄴㅁ`, `jamo` → `じゃも` with Japanese on, `약` → `dir` in Latin mode
 - [x] An acronym typed in small letters in Hangul mode follows the text before the cursor: after English (`the old tv`), and when the text uses it (`AWS에서 … aws`, `TV가 … tv를`)
 - [ ] Jamo chat or an acronym with no context (`tv로` alone, `ㅇㄷ야`): English frequency can't tell tv (613) from de (553); needs how often the letters are an acronym in Korean text against how often the jamo are chat (Leipzig Korean web text)
 - [ ] Letters typed in Latin mode before a particle after Korean text read as chat (`어디야 ㅇㄷ야` typed as `ed` + `dk` becomes `de야`)

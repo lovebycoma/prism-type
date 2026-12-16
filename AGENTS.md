@@ -653,6 +653,12 @@ Judge changes by its en+ko+ja rows, with all three languages on; the English
 list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
 "changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
+`eval --readme` (also run at the end of the plain `eval`) types the three
+READMEs as someone would write them, without watching the mode: their
+text without code blocks, inline code (keys shown typed in the wrong mode),
+or link targets, each paragraph from Latin and from Hangul mode, and the
+Japanese one through `insert_japanese`. It is real mixed text; read its
+wrong words after a change, and keep them from growing.
 `eval --text FILE [N]` types real sentences (a Leipzig sentence file: its
 all-English and all-Hangul lines) straight through in every mode and lists
 the wrong words (`EVAL_TRACE=1` prints the sentences). Use English news and
