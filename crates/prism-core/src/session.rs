@@ -1474,8 +1474,9 @@ impl Session {
             self.token_converted = true;
             self.late = None;
         }
+        // A dot, or the hyphen that joins capitals (BY-SA).
         let dot = !settings.layouts.korean.is_jamo_key(physical)
-            && settings.layouts.latin.output(physical) == '.';
+            && matches!(settings.layouts.latin.output(physical), '.' | '-');
         if dot || matches!(physical, ' ' | '\n' | '\t') {
             self.latin_dot = dot
                 && (switched_word && action.kind == ActionKind::None
@@ -3281,8 +3282,18 @@ impl Session {
         // Typing began in Hangul mode there, so keys after the digits that
         // type a whole particle are the particle, though they spell an
         // English word too (fcitx5sms is fcitx5는).
-        let particle = from
-            .and_then(|_| tail.rfind(|k: char| k.is_ascii_digit()))
+        // In Latin mode only Korean text says so: the word before, or
+        // most of the text before the cursor.
+        let korean_text = lang == Lang::Latin
+            && !self.token_converted
+            && settings.pairs.allows(Lang::Latin, Lang::Hangul)
+            && (self.prev_lang == Some(Lang::Hangul) || self.doc_lang == Some(Lang::Hangul));
+        let particle = (from.is_some() || korean_text)
+            .then(|| tail.rfind(|k: char| k.is_ascii_digit()))
+            .flatten()
+            .filter(|&digit| {
+                from.is_some() || tail[..digit].starts_with(|k: char| k.is_ascii_alphabetic())
+            })
             .map(|digit| tail.split_at(digit + 1))
             .filter(|(_, end)| d.particle_keys(end))
             .map(|(stem, end)| {
@@ -6041,6 +6052,15 @@ mod flow_tests {
         assert_eq!(texts("llama.cppfmf ", Lang::Hangul), ["lla", "cpp를"]);
         assert_eq!(texts("llama.cpp ", Lang::Hangul), ["lla"]);
         assert_eq!(texts("llama.dkssud ", Lang::Hangul), ["lla"]);
+        // Capitals joined by a hyphen, and a capitalized word that reads
+        // as consonants alone.
+        assert_eq!(texts("BY-SA ", Lang::Hangul), ["BY", "SA"]);
+        assert_eq!(texts("Esc ", Lang::Hangul), ["Esc"]);
+        assert_eq!(texts("Escsk ", Lang::Hangul), ["Esc나"]);
+        assert!(texts("Efd ", Lang::Hangul).is_empty());
+        assert!(texts("esc ", Lang::Hangul).is_empty());
+        // In Latin mode a particle after digits needs Korean before it.
+        assert!(texts("fcitx5sms ", Lang::Latin).is_empty());
     }
 
     #[test]

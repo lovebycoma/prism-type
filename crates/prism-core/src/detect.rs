@@ -810,7 +810,16 @@ impl<'a> Detector<'a> {
         if head.is_empty() || !head.iter().all(|&j| hangul::is_consonant(j)) {
             return false;
         }
-        let common = if jamo.len() == 2 {
+        // Chat rarely starts with Shift for one doubled consonant and goes
+        // on without it, as an English word with its capital does (Esc).
+        let mut letters = keys.chars();
+        let capitalized = jamo.len() >= 3
+            && letters.next().is_some_and(|c| c.is_ascii_uppercase())
+            && letters.all(|c| c.is_ascii_lowercase())
+            && !r.lower.chars().all(|c| r.lower.starts_with(c));
+        let common = if capitalized {
+            u32::MAX
+        } else if jamo.len() == 2 {
             JAMO_PAIR_EN_RANK
         } else {
             EN_RARE_RANK

@@ -430,7 +430,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   listed word unless the letters are or look English (A씨, B형; not Ago,
   Behr). `&` ends no word: the
   token is judged at the space, where single capitals are English (Q&A,
-  R&D, AT&T).
+  R&D, AT&T). A hyphen after capitals that became letters joins the next
+  part like the dot of a file name (`latin_dot`: BY-SA, CC-BY-SA), so it
+  is judged instead of protected as code.
 - A stem in no list takes a particle when it can only be letters
   (`broken_stem`: webp로, heic에서): its Hangul reading mixes syllables and
   stray jamo (ㅈ듀ㅔ), neither it nor the whole word is one typo away from a
@@ -522,7 +524,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Capitals with a dot each are an abbreviation (P.S.). A converted token of
   up to three characters is not `strict`, since reports lag that much.
 - Jamo chat has no word list; `Detector::jamo_chat` decides by English
-  frequency. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
+  frequency. Three or more consonants with a capital first and small
+  letters after it are any listed English word (Esc, Esc나, not ㄸㄴㅊ):
+  chat rarely starts with Shift for one doubled consonant. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
   common word: two consonants typed in Hangul mode unless the English is
   within the top 100 (as, we convert; ㄱㄷ, ㅇㄷ, ㅁㅊ stay, though re, de,
@@ -613,7 +617,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   in Hangul mode → fcitx5가; before, the digit made it code and the switch
   kept the token from being judged). Typing began in Hangul mode there, so
   keys after the digits that type a whole particle are the particle even
-  when they spell an English word (fcitx5sms → fcitx5는). A token's
+  when they spell an English word (fcitx5sms → fcitx5는); in Latin mode
+  the same holds only after a Korean word or in a text that is mostly
+  Korean (`korean_text`), since sms may be meant. A token's
   action leaves on screen the start that doesn't change (only rk of
   fcitx5rk is deleted), so it is rarely `strict` and also works where the
   field reports no text. What the token holds before the switched word
