@@ -377,7 +377,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   capitals never switch mid-word. A Korean word joined to an acronym splits
   off (`acronym_stem`: PC방, CPU온도, SK하이닉스), so does one before an
   acronym, a particle maybe after it (`korean_then_acronym`: 캐시OS,
-  감사OS에; also after a mid-word switch to Hangul), and one capital labels a
+  감사OS에; also after a mid-word switch to Hangul), English in small
+  letters that ends in an acronym is a stem for a particle when the small
+  letters alone are one (`english_then_acronym`: postmarketOS라고), and one
+  capital labels a
   listed word unless the letters are or look English (A씨, B형; not Ago,
   Behr). `&` ends no word: the
   token is judged at the space, where single capitals are English (Q&A,

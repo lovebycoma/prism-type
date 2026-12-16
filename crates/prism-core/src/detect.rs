@@ -2229,6 +2229,30 @@ impl<'a> Detector<'a> {
         }
         self.stem_rank_ok(stem, &r, ended, loose)
             || (self.has_english_case(stem) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
+            || self.english_then_acronym(stem, ended)
+    }
+
+    /// True for English in small letters that ends in an acronym
+    /// (postmarketOS, webOS): the small letters alone make a stem, and a
+    /// capital on a key Shift doesn't change shows the acronym.
+    fn english_then_acronym(&self, stem: &str, ended: bool) -> bool {
+        let latin = self.layouts.latin.text(stem);
+        if !stem.is_ascii() || latin.len() != stem.len() {
+            return false;
+        }
+        let tail = latin
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_uppercase)
+            .count();
+        let head = &stem[..stem.len() - tail];
+        let small = |s: &str| s.chars().all(|c| c.is_ascii_lowercase());
+        head.len() >= 3
+            && small(head)
+            && self.capitals(&stem[head.len()..])
+            && self.latin_capital(&stem[head.len()..])
+            && (self.particle_stem_word(head, ended, false)
+                || self.en_compound(head, &self.readings(head)))
     }
 
     /// True for a word that joins two common English words, like `readme` or
@@ -2670,6 +2694,13 @@ mod tests {
                 "{keys}"
             );
         }
+        // English with an acronym takes a particle (postmarketOS라고).
+        assert_eq!(
+            d.particle_split("postmarketOSfkrh")
+                .map(|j| j.text)
+                .as_deref(),
+            Some("postmarketOS라고")
+        );
         // English before the capitals, and capitals Hangul types (ㅆㅆ).
         for keys in ["macOS", "iOS", "dataOS", "eotkdTT"] {
             assert!(d.korean_then_acronym(keys).is_none(), "{keys}");

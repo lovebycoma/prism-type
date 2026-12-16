@@ -83,7 +83,7 @@ today; unchecked items are planned or open.
 - [ ] Look further back than one word, e.g. a sentence started in the wrong mode
 - [ ] Use the previous word's language to decide an ambiguous current word
 - [x] A Korean word followed by an acronym in one token (`캐시OS`, `감사OS에`) converts in both modes
-- [ ] `postmarketOS` followed by `fkrh` (라고) in one word stayed `postmarketOSfkrh` (Zen, debug log, 2026-12-13): the word had switched to English mid-word at `post` (typed in Hangul mode) and was locked, and 라고 didn't split off as a particle. 라고 is in the particle list (`detect.rs`), so check whether a stem in no list that ends in an acronym (`postmarketOS`, `iOS`, `macOS`) can take one; reproduce with `trace` and add a sentence to the eval
+- [x] English that ends in an acronym takes a particle (`postmarketOS라고`, `webOS에`), also after a mid-word switch to English
 - [ ] Enter that sends a form (a web comment box) can go out before the conversion lands: `vusgoka` was posted instead of 편함 (user feedback, 2026-12-13); check the order of the commit and the forwarded Enter, as `AfterKeys` does for BackSpace
 
 ### Detection

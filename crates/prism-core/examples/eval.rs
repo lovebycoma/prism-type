@@ -149,6 +149,7 @@ const SENTENCES: &[&str] = &[
     "함수 (rand32) 를 호출",
     "그 API를 호출하면 에러가 나요",
     "캐시OS 설정을 열었다",
+    "postmarketOS라고 들어봤어",
     "감사OS에 올렸다",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
