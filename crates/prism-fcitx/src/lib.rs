@@ -21,7 +21,7 @@ use prism_core::lexicon::Lexicon;
 use prism_core::predict::{Context, WordPairs};
 use prism_core::{
     Action, ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session,
-    Settings, TypedWords,
+    Settings, TypedWords, Used,
 };
 
 pub struct PrismEngine {
@@ -57,6 +57,8 @@ pub struct PrismEngine {
     /// Word pairs for next-word suggestions.
     pairs: WordPairs,
     pairs_saved: Instant,
+    /// The day the learned data last counted as (see `today`).
+    today: u32,
     saver: saver::Saver,
     /// The programs and fields typed in lately, shown with the rules.
     recent: Recent,
@@ -191,6 +193,13 @@ const RECENT_STAMP: usize = 5;
 const PAIRS_SAVE_CHANGES: usize = 100;
 const PAIRS_SAVE_AFTER: Duration = Duration::from_secs(180);
 
+/// Days since 1970, the clock learned data is forgotten by.
+fn today() -> u32 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as u32)
+}
+
 fn stamps() -> Vec<Option<SystemTime>> {
     watched_files()
         .iter()
@@ -232,6 +241,7 @@ impl PrismEngine {
             gui_path: CString::default(),
             pairs: WordPairs::default(),
             pairs_saved: Instant::now(),
+            today: 0,
             saver: saver::Saver::default(),
             recent: Recent::default(),
             suggestions: Vec::new(),
@@ -266,6 +276,7 @@ impl PrismEngine {
         self.typed = TypedWords::parse(
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
+        self.forget_unused();
         self.rules = prism_config::RuleMatcher::new(&self.config.rules);
         self.last_target = None;
         let c = &self.config;
@@ -413,6 +424,70 @@ impl PrismEngine {
         self.pairs.saved();
     }
 
+    /// Tells the learned data what day it is and forgets what went unused
+    /// for as long as the config says. Called when the files are read and
+    /// when the day changes.
+    fn forget_unused(&mut self) {
+        self.today = today();
+        self.learned.set_today(self.today);
+        self.typed.set_today(self.today);
+        self.pairs.set_today(self.today);
+        let f = self.config.forget;
+        // "Learned" is what the default profile counts as learned.
+        let base = self.config.profiles.get(self.config.base_index());
+        let (reverts_known, typed_known) = base.map_or((3, TypedWords::KNOWN_AFTER), |p| {
+            (
+                p.conversion.learn_after_reverts.max(1),
+                p.conversion.learn_typed_after,
+            )
+        });
+        if f.reverts_learning_days > 0 || f.reverts_learned_days > 0 {
+            let before = self.learned.serialize();
+            self.learned.forget_unused(
+                f.reverts_learning_days,
+                f.reverts_learned_days,
+                reverts_known,
+            );
+            // Entries from before days were kept got today's, so save those too.
+            if self.learned.serialize() != before {
+                self.save_learned();
+            }
+        }
+        if f.typed_learning_days > 0 || f.typed_learned_days > 0 {
+            let before = self.typed.serialize();
+            self.typed
+                .forget_unused(f.typed_learning_days, f.typed_learned_days, typed_known);
+            if self.typed.serialize() != before {
+                self.save_typed();
+            }
+        }
+        if f.pairs_learning_days > 0 || f.pairs_learned_days > 0 {
+            let before = self.pairs.serialize();
+            self.pairs
+                .forget_unused(f.pairs_learning_days, f.pairs_learned_days);
+            if self.pairs.serialize() != before {
+                self.pairs.touched();
+                self.save_pairs();
+            }
+        }
+    }
+
+    /// Counts learned data a word made use of as used today.
+    fn mark_used(&mut self, used: Used) {
+        match used {
+            Used::Revert(keys) => {
+                if self.learned.touch(&keys) {
+                    self.save_learned();
+                }
+            }
+            Used::Word(word, lang) => {
+                if self.typed.touch(&word, lang) {
+                    self.save_typed();
+                }
+            }
+        }
+    }
+
     fn save_learned(&mut self) {
         self.saver
             .save(paths::learned_file(), self.learned.serialize().into_bytes());
@@ -500,6 +575,10 @@ pub unsafe extern "C" fn prism_engine_reload_if_changed(engine: *mut PrismEngine
     // SAFETY: valid engine pointer from prism_engine_new.
     let e = unsafe { &mut *engine };
     guard((), || {
+        if e.today != today() {
+            e.forget_unused();
+            e.rebuild_settings();
+        }
         let now = stamps();
         // Our own writes, done on another thread, are no reason to reload,
         // and while one is under way the files say nothing yet.
@@ -1106,6 +1185,9 @@ pub unsafe extern "C" fn prism_session_key(
         }
         if let Some((word, lang)) = s.session.take_chosen_word() {
             e.record_chosen(&word, lang);
+        }
+        if let Some(used) = s.session.take_used() {
+            e.mark_used(used);
         }
         Some(action)
     });

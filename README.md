@@ -299,6 +299,7 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 - A word you undo with the switch key several times (3 by default) stops converting.
 - A word typed right after you switch modes yourself, whose keys are a word in the other mode too, is remembered as your choice (`cmd` over `층`), and forgotten when you undo a conversion of those keys.
 - Under Learned data you can set the language of any word yourself.
+- Learned data can be forgotten when it goes unused: each kind (words you type, conversions you undid, word pairs) has two numbers of days under Learned data, one for what is still being learned and one for what is learned. 0, the default, keeps everything.
 
 **7. Digits and symbols:** Digits or symbols before a word stand apart from it (`100마리`, `#태그`, `"ㅃㅃㅃ`). A word with digits or a hyphen between letters is judged part by part at Space: single letters and capitalized parts stay English, the rest are read as words (`ㅏ-vkq` → `K-팝`, `ㄴㄴS26U`). Symbols used in code, as in `build.sh` or `a/b`, keep it as typed. An address typed in Hangul mode (`ㅈㅈㅈ.해해디.채ㅡ`) becomes English as a whole.
 

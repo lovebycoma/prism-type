@@ -788,6 +788,17 @@ so run these locally before merging.
   added by hand: the typed words card only lists what was learned. A new kind of
   learned data gets a switch on the Learning page and a card there; no page
   links to Learned data with a button, since the menu has it.
+- Learned data can be forgotten when unused (`Config::forget`, global like
+  the files; two numbers of days per kind on its card, for entries still
+  being learned and for learned ones, 0 by default: never). Each file keeps
+  the day an entry was last used in a last column (`session::Days`; a file
+  from before starts counting when first read). prism-core has no clock:
+  the addon sets the day (`set_today`) and calls `forget_unused` when the
+  files are read and when the day changes. Using an entry counts, not only
+  learning it: the session reports a learned revert that kept a word and a
+  learned word typed again (`Session::take_used`, `Used`), and the addon
+  marks them (`mark_used`, one save a day per entry). Words added by hand
+  are never forgotten. A new kind of learned data keeps days the same way.
 - Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),
   and paths `theme::path`.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work

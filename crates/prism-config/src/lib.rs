@@ -34,6 +34,8 @@ pub struct Config {
     /// They win over the dictionaries, but not over clear context. Shared
     /// by every profile, like the learned words.
     pub words: BTreeMap<String, String>,
+    /// When learned data that goes unused is forgotten.
+    pub forget: Forget,
     /// The models presets can use, shared by every profile: local GGUF
     /// files, CLI tools, and APIs.
     pub models: Vec<Model>,
@@ -45,6 +47,20 @@ pub struct Config {
     /// input method. Older configs call them `apps`.
     #[serde(alias = "apps")]
     pub rules: Vec<Rule>,
+}
+
+/// Days without use after which learned data is forgotten, for each kind:
+/// entries still being learned (not yet in effect) and learned ones. 0
+/// keeps them forever. The files are shared by every profile, so this is too.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Forget {
+    pub reverts_learning_days: u32,
+    pub reverts_learned_days: u32,
+    pub typed_learning_days: u32,
+    pub typed_learned_days: u32,
+    pub pairs_learning_days: u32,
+    pub pairs_learned_days: u32,
 }
 
 /// What Prism Type does in a program, and how.
@@ -779,6 +795,7 @@ impl Default for Config {
             recent_fields: false,
             never_convert: Vec::new(),
             words: BTreeMap::new(),
+            forget: Forget::default(),
             models: Vec::new(),
             providers: Providers::default(),
             profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
@@ -2018,6 +2035,16 @@ route = "Fast"
         let again = Config::parse(&saved).unwrap();
         assert_eq!(again.profiles[0].input, config.profiles[0].input);
         assert!(again.profiles[1].input.english_after.is_empty());
+    }
+
+    #[test]
+    fn forgetting_is_off_until_set_and_survives_a_round_trip() {
+        let mut config = Config::default();
+        assert_eq!(config.forget, Forget::default());
+        config.forget.typed_learning_days = 30;
+        config.forget.pairs_learned_days = 365;
+        let back = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back.forget, config.forget);
     }
 
     #[test]

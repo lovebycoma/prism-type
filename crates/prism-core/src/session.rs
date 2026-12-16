@@ -771,6 +771,17 @@ pub struct Session {
     chosen: Option<(String, Lang)>,
     /// A kept word the user moved on from, until taken.
     typed: Option<(String, Lang)>,
+    /// See `take_used`.
+    used: Option<Used>,
+}
+
+/// Learned data a word just typed made use of, so it counts as used today.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Used {
+    /// A learned revert kept these keys from converting.
+    Revert(String),
+    /// A learned word was typed again and kept.
+    Word(String, Lang),
 }
 
 const CODE_PUNCTUATION: &str = "./_-:@#~\\=";
@@ -1179,6 +1190,11 @@ impl Session {
     /// A word in no dictionary that was typed and kept, once.
     pub fn take_typed_word(&mut self) -> Option<(String, Lang)> {
         self.typed.take()
+    }
+
+    /// What the last word used of the learned data, once.
+    pub fn take_used(&mut self) -> Option<Used> {
+        self.used.take()
     }
 
     /// A word the user switched input modes for although its keys read as
@@ -2237,6 +2253,9 @@ impl Session {
             by_context = true;
             (target != lang).then(|| (self.text_in(target, settings), target))
         } else if is_excluded(&self.keys, settings, learned) {
+            if learned.count(&self.keys) >= settings.learn_after_reverts {
+                self.used = Some(Used::Revert(self.keys.clone()));
+            }
             None
         } else {
             detector(settings)
@@ -2432,18 +2451,22 @@ impl Session {
             }
             _ => None,
         };
-        let kept = (judgement.is_none()
+        let plain = judgement.is_none()
             && user.is_none()
             && convertible
             && !self.snippet
-            && matches!(ch, ' ' | '\n'))
-        .then(|| self.unknown_word(lang, settings))
-        .flatten()
-        .map(|(word, lang)| Kept {
-            word,
-            lang,
-            held: held.is_some(),
-        });
+            && matches!(ch, ' ' | '\n');
+        if plain && let Some(word) = self.learned_word(lang, settings) {
+            self.used = Some(Used::Word(word, lang));
+        }
+        let kept = plain
+            .then(|| self.unknown_word(lang, settings))
+            .flatten()
+            .map(|(word, lang)| Kept {
+                word,
+                lang,
+                held: held.is_some(),
+            });
         let Some((text, target)) = judgement else {
             // A word converted mid-word stays undoable until the next key.
             let undo = self.midword_undo(lang, Some(ch), settings);
@@ -2728,6 +2751,19 @@ impl Session {
             && r.invalid == 0
             && r.pending.is_empty()
             && !r.kana.is_empty()
+    }
+
+    /// The current word when it is one of the learned words of `lang`.
+    fn learned_word(&self, lang: Lang, settings: &Settings) -> Option<String> {
+        if settings.user_words.is_empty() {
+            return None;
+        }
+        let text = settings.layouts.text(&self.keys, lang);
+        let word = match lang {
+            Lang::Latin => text.to_ascii_lowercase(),
+            _ => text,
+        };
+        (settings.user_words.get(&word) == Some(&lang)).then_some(word)
     }
 
     /// The current word in `lang` when it is in no dictionary and reads as
@@ -3935,6 +3971,63 @@ mod tests {
         let a = actions("ha-su ", Lang::Hangul);
         assert_eq!(a.len(), 1);
         assert_eq!((a[0].0, a[0].1.as_str()), (ActionKind::Replay, "ha-su"));
+    }
+
+    #[test]
+    fn learned_data_unused_for_long_is_forgotten() {
+        // Files from before days were kept start counting when read.
+        let mut learned = Learned::parse("old\t1\nkept\t3\n");
+        learned.set_today(100);
+        assert_eq!(learned.forget_unused(30, 90, 3), 0);
+        assert_eq!(learned.serialize(), "kept\t3\t100\nold\t1\t100\n");
+        // Still being learned goes after 30 days, learned after 90.
+        let mut learned = Learned::parse(&learned.serialize());
+        learned.set_today(140);
+        assert_eq!(learned.forget_unused(30, 90, 3), 1);
+        assert_eq!(learned.count("old"), 0);
+        // A use on the way keeps it.
+        assert!(learned.touch("kept"));
+        assert!(!learned.touch("kept"));
+        learned.set_today(220);
+        assert_eq!(learned.forget_unused(30, 90, 3), 0);
+        learned.set_today(231);
+        assert_eq!(learned.forget_unused(30, 90, 3), 1);
+        // 0 keeps everything.
+        let mut learned = Learned::parse("old\t1\t5\n");
+        learned.set_today(9000);
+        assert_eq!(learned.forget_unused(0, 0, 3), 0);
+
+        let mut typed =
+            TypedWords::parse("kubectl\ten\t2\t10\nonce\ten\t1\t10\ncmd\ten\t1\tchosen\t10\n");
+        typed.add("mine", Lang::Latin);
+        typed.set_today(50);
+        assert_eq!(typed.forget_unused(30, 0, 2), 1);
+        assert_eq!(typed.count("once"), 0);
+        assert!(typed.is_chosen("cmd"));
+        assert!(typed.touch("kubectl", Lang::Latin));
+        assert!(typed.serialize().contains("kubectl\ten\t2\t50\n"));
+        assert!(typed.serialize().contains("cmd\ten\t1\tchosen\t10\n"));
+        typed.set_today(500);
+        // Words added by hand stay whatever the days say.
+        assert_eq!(typed.forget_unused(30, 60, 2), 2);
+        assert_eq!(typed.count("mine"), TypedWords::ADDED);
+    }
+
+    #[test]
+    fn a_word_reports_the_learned_data_it_used() {
+        let mut f = Field::new(Lang::Hangul);
+        f.learned = Learned::parse("gksrmf\t3\n");
+        f.type_latin("gksrmf ");
+        assert_eq!(f.session.take_used(), Some(Used::Revert("gksrmf".into())));
+        let mut f = Field::new(Lang::Latin);
+        f.settings.user_words.insert("kubectl".into(), Lang::Latin);
+        f.type_latin("kubectl ");
+        assert_eq!(
+            f.session.take_used(),
+            Some(Used::Word("kubectl".into(), Lang::Latin))
+        );
+        f.type_latin("hello ");
+        assert_eq!(f.session.take_used(), None);
     }
 
     /// Types `input` from `lang` with all languages on and returns the

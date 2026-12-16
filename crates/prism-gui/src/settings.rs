@@ -97,8 +97,9 @@ pub struct Settings {
     /// A key being recorded for "English after these keys".
     new_key: String,
     purge_confirm: bool,
-    /// Learned word pairs as (previous, next, count), read when shown.
-    pairs: Option<Vec<(String, String, u32)>>,
+    /// Learned word pairs as (previous, next, count, the rest of the
+    /// line: the day last seen), read when shown.
+    pairs: Option<Vec<Pair>>,
     /// The addon's list of recent programs and fields, and when it was read.
     recent: Option<(std::time::Instant, Recent)>,
     /// A model link being typed, and why the last one didn't work.
@@ -106,17 +107,46 @@ pub struct Settings {
     link_error: Option<String>,
 }
 
+type Pair = (String, String, u32, String);
+
+/// Days without use after which a kind of learned data is forgotten: what
+/// is still being learned, and what is learned.
+fn forget_rows(ui: &mut egui::Ui, learning: &mut u32, learned: &mut u32) {
+    let days = |ui: &mut egui::Ui, value: &mut u32| {
+        ui.add(
+            egui::DragValue::new(value)
+                .range(0..=3650)
+                .suffix(format!(" {}", t("days"))),
+        );
+    };
+    row(
+        ui,
+        t("Forget what is still being learned"),
+        Some(t("After this many days without use. 0 keeps it.")),
+        |ui| days(ui, learning),
+    );
+    row(
+        ui,
+        t("Forget what is learned"),
+        Some(t(
+            "After this many days without being typed or used. 0 keeps it.",
+        )),
+        |ui| days(ui, learned),
+    );
+}
+
 /// Learned word pairs from `pairs.tsv`, most used first.
-fn read_pairs() -> Vec<(String, String, u32)> {
+fn read_pairs() -> Vec<Pair> {
     let text = std::fs::read_to_string(paths::word_pairs_file()).unwrap_or_default();
-    let mut pairs: Vec<(String, String, u32)> = text
+    let mut pairs: Vec<Pair> = text
         .lines()
         .filter_map(|line| {
-            let mut f = line.split('\t');
+            let mut f = line.splitn(4, '\t');
             Some((
                 f.next()?.to_string(),
                 f.next()?.to_string(),
                 f.next()?.trim().parse().ok()?,
+                f.next().map(|day| format!("\t{day}")).unwrap_or_default(),
             ))
         })
         .collect();
@@ -124,10 +154,10 @@ fn read_pairs() -> Vec<(String, String, u32)> {
     pairs
 }
 
-fn write_pairs(pairs: &[(String, String, u32)]) {
+fn write_pairs(pairs: &[Pair]) {
     let text: String = pairs
         .iter()
-        .map(|(p, n, c)| format!("{p}\t{n}\t{c}\n"))
+        .map(|(p, n, c, day)| format!("{p}\t{n}\t{c}{day}\n"))
         .collect();
     let _ = prism_config::write_private(&paths::word_pairs_file(), text.as_bytes());
 }
@@ -2166,6 +2196,7 @@ impl Settings {
         self.words_card(ui);
         let base = &self.config.profiles[self.config.base_index()].conversion;
         let (typed_after, undo_after) = (base.learn_typed_after.max(1), base.learn_after_reverts);
+        let mut forgetting = self.config.forget;
 
         // Words typed and kept.
         let status = self.learning_in(|p| p.conversion.enabled && p.conversion.learn_typed_words);
@@ -2196,6 +2227,11 @@ impl Settings {
                 },
             );
             theme::path(ui, &paths::typed_words_file());
+            forget_rows(
+                ui,
+                &mut forgetting.typed_learning_days,
+                &mut forgetting.typed_learned_days,
+            );
             if !words.is_empty() {
                 divider(ui);
                 theme::list(ui, "typed", |ui| {
@@ -2256,6 +2292,11 @@ impl Settings {
                 },
             );
             theme::path(ui, &paths::learned_file());
+            forget_rows(
+                ui,
+                &mut forgetting.reverts_learning_days,
+                &mut forgetting.reverts_learned_days,
+            );
             if !undone.is_empty() {
                 divider(ui);
                 theme::list(ui, "undone", |ui| {
@@ -2308,10 +2349,15 @@ impl Settings {
                 },
             );
             theme::path(ui, &paths::word_pairs_file());
+            forget_rows(
+                ui,
+                &mut forgetting.pairs_learning_days,
+                &mut forgetting.pairs_learned_days,
+            );
             if !pairs.is_empty() {
                 divider(ui);
                 theme::list(ui, "pairs", |ui| {
-                    for (i, (prev, next, count)) in pairs.iter().enumerate() {
+                    for (i, (prev, next, count, _)) in pairs.iter().enumerate() {
                         let prev = if prev == "^" {
                             t("(sentence start)")
                         } else {
@@ -2333,6 +2379,7 @@ impl Settings {
             let _ = std::fs::remove_file(paths::word_pairs_file());
             pairs.clear();
         }
+        self.config.forget = forgetting;
 
         let recent = self.recent();
         card(ui, Some(t("Programs you used")), |ui| {

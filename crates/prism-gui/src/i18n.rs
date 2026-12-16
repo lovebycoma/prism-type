@@ -182,6 +182,20 @@ const KO: &[(&str, &str)] = &[
     (r#"(no name)"#, r#"(이름 없음)"#),
     (r#"Refresh"#, r#"새로 고침"#),
     (r#"Convert when you pause"#, r#"기다리면 변환"#),
+    (r#"days"#, r#"일"#),
+    (
+        r#"Forget what is still being learned"#,
+        r#"학습 중인 것 잊기"#,
+    ),
+    (
+        r#"After this many days without use. 0 keeps it."#,
+        r#"이 일수만큼 쓰지 않으면 잊습니다. 0이면 잊지 않습니다."#,
+    ),
+    (r#"Forget what is learned"#, r#"학습한 것 잊기"#),
+    (
+        r#"After this many days without being typed or used. 0 keeps it."#,
+        r#"이 일수만큼 입력하거나 쓰이지 않으면 잊습니다. 0이면 잊지 않습니다."#,
+    ),
     (
         r#"A pause in typing counts like Space or a period"#,
         r#"입력을 잠시 멈추면 스페이스나 마침표를 친 것처럼 변환합니다"#,

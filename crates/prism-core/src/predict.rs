@@ -137,6 +137,11 @@ impl WordPairs {
             .collect()
     }
 
+    /// Counts as a change to save, for days that were filled in.
+    pub fn touched(&mut self) {
+        self.changes += 1;
+    }
+
     pub fn set_today(&mut self, day: u32) {
         self.days.set_today(day);
     }
@@ -388,5 +393,17 @@ mod tests {
         assert!(lex.ko_chat(rank));
         assert_eq!(dictionary_rank("가즈아", lex), None);
         assert!(dictionary_rank("밝혔다", lex).is_some());
+    }
+    #[test]
+    fn pairs_unseen_for_long_are_forgotten() {
+        let mut pairs = WordPairs::parse("a\tb\t1\t10\na\tc\t5\t10\nx\ty\t1\n");
+        pairs.set_today(50);
+        // Seen once: after 30 days. The pair without a day starts today.
+        assert_eq!(pairs.forget_unused(30, 0), 1);
+        assert_eq!(pairs.len, 2);
+        assert_eq!(pairs.serialize(), "a\tc\t5\t10\nx\ty\t1\t50\n");
+        pairs.set_today(200);
+        assert_eq!(pairs.forget_unused(30, 100), 2);
+        assert_eq!(pairs.len, 0);
     }
 }
