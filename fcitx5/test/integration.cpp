@@ -875,6 +875,32 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";sig ");
     expect("a snippet still expands with conversion on", f.text, "Best regards ");
+
+    // 한/영 right after a word left as typed that is no word there converts
+    // it. Undone three times, dkssud stays as typed; this comes last, since
+    // the learned revert stays.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "midword = false\n";
+    }
+    for (int i = 0; i < 3; i++) {
+        f.reset("keyboard-us");
+        f.type("dkssud ");
+        f.press(Key(FcitxKey_Hangul));
+    }
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("an undone word stays as typed", f.text, "dkssud ");
+    f.press(Key(FcitxKey_Hangul));
+    expect("한/영 converts a word left as typed", f.text, "안녕 ");
+    expect("and typing goes on in Hangul", instance->inputMethod(ic), "hangul");
+    f.type("gksrmf ");
+    expect("the next word in Hangul", f.text, "안녕 한글 ");
+    f.reset("keyboard-us");
+    f.type("hello ");
+    f.press(Key(FcitxKey_Hangul));
+    expect("after a word 한/영 only switches", f.text, "hello ");
 }
 
 std::string candidates(InputContext *ic) {

@@ -128,7 +128,9 @@ today; unchecked items are planned or open.
 - [x] Learned words you add with a language; they win over the dictionaries but yield to clear context
 - [ ] Undo with Ctrl+Z before a click or Enter
 - [ ] Double-press 한/영 within 0.6 s to revert the previous word after more typing
-- [ ] A missed conversion costs more than a wrong one: people stop pressing 한/영 and trust the conversion, so a word that doesn't convert means many letters to delete (user feedback, 2026-12-13). Let 한/영 right after an unconverted word (or several, a sentence started in the wrong mode) convert them, the mirror of undo, and measure how often words typed in the wrong mode stay unconverted
+- [x] 한/영 right after words left as typed in the wrong mode converts them (several in a row too), the mirror of undo; only words that are no word as typed and a word in the other mode (user feedback, 2026-12-13)
+- [ ] The same for Japanese: words left as romaji or kana before the switch key
+- [ ] Learned reverts block a word's end but not a mid-word switch on its first keys (`dkssud` reverted three times still switches at `dks`)
 - [ ] Forget words still being learned (`typed.tsv`, under the use count) when they go unused for a while since their last use, so typos kept once don't pile up
 
 ### Control

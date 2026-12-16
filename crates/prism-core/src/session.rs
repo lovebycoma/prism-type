@@ -349,7 +349,24 @@ struct Undone {
     lang: Lang,
     /// The word typed after it, as the undo typed it again.
     word: Option<String>,
+    /// Taking it back unlearns a revert; not after a conversion the key
+    /// made itself.
+    unlearn: bool,
 }
+
+/// A word left as typed, which the language key right after it may still
+/// convert.
+#[derive(Debug, Clone)]
+struct Missed {
+    keys: String,
+    lang: Lang,
+    /// Its text on screen, trailing key included.
+    screen: String,
+    trailing: char,
+}
+
+/// How many words left as typed in a row the language key converts at once.
+const MAX_MISSED: usize = 6;
 
 #[derive(Debug, Clone)]
 struct Kept {
@@ -488,6 +505,12 @@ enum Pending {
     Redo {
         keys: String,
         late: bool,
+        unlearn: bool,
+    },
+    /// Words left as typed, converted by the language key.
+    Missed {
+        redo: Undone,
+        lang: Lang,
     },
     /// A fix of an earlier word that can't be undone.
     Retro,
@@ -602,6 +625,8 @@ pub struct Session {
     /// starts, or, when it is held for context, once the next word ends
     /// without flipping it.
     kept: Option<Kept>,
+    /// Words left as typed since the last conversion, for the language key.
+    missed: Vec<Missed>,
     /// See `take_chosen_word`.
     chosen: Option<(String, Lang)>,
     /// A kept word the user moved on from, until taken.
@@ -950,6 +975,7 @@ impl Session {
         self.late = None;
         self.pending = None;
         self.kept = None;
+        self.missed.clear();
     }
 
     /// Takes the language of the word before the cursor as the previous
@@ -1111,6 +1137,7 @@ impl Session {
         }
         self.prev_lang = None;
         self.kept = None;
+        self.missed.clear();
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
@@ -2198,6 +2225,7 @@ impl Session {
                 let korean = detector(settings).bridge_reading(&self.keys);
                 (typed, korean)
             });
+            self.note_missed(ch, lang, settings);
             self.end_word();
             self.last = undo;
             self.kept = kept;
@@ -3089,7 +3117,9 @@ impl Session {
             .take()
             .or_else(|| self.midword_undo(self.start_lang?, None, settings));
         let Some(last) = last else {
-            return self.late_undo(settings);
+            return self
+                .late_undo(settings)
+                .or_else(|| self.convert_missed(settings));
         };
         // An undo says the words around it are not a guide.
         self.prev_lang = None;
@@ -3107,6 +3137,7 @@ impl Session {
             restored,
             lang: last.original_lang,
             word: None,
+            unlearn: true,
         });
         self.pending = Some(Pending::Undo {
             keys: last.keys.clone(),
@@ -3204,6 +3235,7 @@ impl Session {
                 restored: restored.clone(),
                 lang: last.original_lang,
                 word: Some(screen.clone()),
+                unlearn: true,
             });
         self.pending = Some(Pending::LateUndo {
             keys: last.keys,
@@ -3224,6 +3256,96 @@ impl Session {
         })
     }
 
+    /// Remembers a word that ended left as typed, for the language key.
+    fn note_missed(&mut self, ch: char, lang: Lang, settings: &Settings) {
+        let clean = ch == ' '
+            && !self.keys.is_empty()
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && !self.fixed
+            && self.midword_from.is_none()
+            && self.stem == 0
+            && lang != Lang::Kana
+            && self.converting(settings);
+        if !clean {
+            self.missed.clear();
+            return;
+        }
+        if self.missed.len() == MAX_MISSED {
+            self.missed.remove(0);
+        }
+        let shown = self.shown(lang, &settings.layouts);
+        self.missed.push(Missed {
+            keys: self.keys.clone(),
+            lang,
+            screen: shown_after(&shown, lang, ch),
+            trailing: ch,
+        });
+    }
+
+    /// The language key right after words left as typed that are no word
+    /// there but words of the other mode (a sentence started in the wrong
+    /// mode): converts them, the mirror of an undo. A word as typed that is
+    /// a word too stops the run, so the key still just switches after it.
+    fn convert_missed(&mut self, settings: &Settings) -> Option<Action> {
+        if !self.keys.is_empty() || self.token_held.is_some() {
+            return None;
+        }
+        let detector = detector(settings);
+        let target = |lang: Lang| match lang {
+            Lang::Latin => Lang::Hangul,
+            _ => Lang::Latin,
+        };
+        let fits = |m: &Missed| {
+            let to = target(m.lang);
+            settings.pairs.allows(m.lang, to)
+                && settings.langs.has(to)
+                && !detector.is_word(&m.keys, m.lang)
+                && detector.is_word(&m.keys, to)
+        };
+        let lang = self.missed.last()?.lang;
+        let run = self
+            .missed
+            .iter()
+            .rev()
+            .take_while(|m| m.lang == lang && fits(m))
+            .count();
+        if run == 0 {
+            return None;
+        }
+        let words = &self.missed[self.missed.len() - run..];
+        let to = target(lang);
+        let expect: String = words.iter().map(|m| m.screen.as_str()).collect();
+        let text: String = words
+            .iter()
+            .map(|m| format!("{}{}", detector.reading(&m.keys, to), m.trailing))
+            .collect();
+        let keys = words.last().map(|m| m.keys.clone()).unwrap_or_default();
+        self.pending = Some(Pending::Missed {
+            redo: Undone {
+                keys,
+                converted: expect.clone(),
+                restored: text.clone(),
+                lang: to,
+                word: None,
+                unlearn: false,
+            },
+            lang: to,
+        });
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang: to,
+            text,
+            delete: Some(expect.chars().count()),
+            expect,
+            strict: run > 1,
+            prefix: String::new(),
+            pass_key: false,
+            on_screen_after: None,
+        })
+    }
+
     /// The language key pressed again right after an undo: the key was meant
     /// for the text to come, so the conversion comes back and typing goes on
     /// in the mode the undo left.
@@ -3233,6 +3355,7 @@ impl Session {
         self.pending = Some(Pending::Redo {
             keys: undone.keys,
             late: undone.word.is_some(),
+            unlearn: undone.unlearn,
         });
         Action {
             kind: ActionKind::Commit,
@@ -3278,6 +3401,7 @@ impl Session {
         let hint = self.pending_hint.take();
         match self.pending.take()? {
             Pending::Boundary { mut last } => {
+                self.missed.clear();
                 last.hint = hint.clone().unwrap_or_default();
                 self.hint = hint;
                 self.end_word();
@@ -3327,12 +3451,26 @@ impl Session {
                 self.undone = redo;
                 Some(keys)
             }
-            Pending::Redo { keys, late } => {
+            Pending::Redo {
+                keys,
+                late,
+                unlearn,
+            } => {
                 if !late {
                     self.end_word();
                 }
                 self.undone = None;
-                self.unlearned = Some(keys);
+                self.unlearned = unlearn.then_some(keys);
+                None
+            }
+            Pending::Missed { redo, lang } => {
+                self.missed.clear();
+                self.held = None;
+                // A word in no dictionary typed in the wrong mode is no name
+                // to learn.
+                self.kept = None;
+                self.prev_lang = Some(lang);
+                self.undone = Some(redo);
                 None
             }
         }
@@ -4762,6 +4900,50 @@ mod flow_tests {
         assert!(s.undo(&settings).is_none());
         let end = s.key(' ', Lang::Latin, &settings, &learned);
         assert_eq!(end.kind, ActionKind::None);
+    }
+
+    #[test]
+    fn the_language_key_converts_words_left_as_typed() {
+        // Reverted three times, so dkssud stays as typed.
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.midword = false;
+        for _ in 0..3 {
+            f.learned.record("dkssud");
+            f.learned.record("gksrmf");
+        }
+        f.type_latin("dkssud gksrmf ");
+        assert_eq!(f.text, "dkssud gksrmf ");
+        let convert = f.session.undo(&f.settings).expect("convert");
+        assert!(convert.strict);
+        f.apply(convert);
+        assert_eq!((f.text.as_str(), f.lang), ("안녕 한글 ", Lang::Hangul));
+        assert_eq!(f.session.redo_hint(), Some("dkssud gksrmf"));
+        // The key again: it was meant as a switch, so the words come back
+        // and typing goes on in the new mode.
+        let back = f.session.undo(&f.settings).expect("take back");
+        f.apply(back);
+        assert_eq!((f.text.as_str(), f.lang), ("dkssud gksrmf ", Lang::Hangul));
+        assert_eq!(f.session.take_unlearned(), None);
+
+        // A word as typed that is a word stops the run: the key just switches.
+        for typed in ["hello ", "dkssud hello ", "so "] {
+            let mut f = super::tests::Field::new(Lang::Latin);
+            f.settings.midword = false;
+            for _ in 0..3 {
+                f.learned.record("dkssud");
+            }
+            f.type_latin(typed);
+            assert!(f.session.undo(&f.settings).is_none(), "{typed}");
+        }
+
+        // Only right after the words, not once the next word starts.
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.midword = false;
+        for _ in 0..3 {
+            f.learned.record("dkssud");
+        }
+        f.type_latin("dkssud h");
+        assert!(f.session.undo(&f.settings).is_none());
     }
 
     #[test]
