@@ -295,6 +295,12 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] Insights: categories of applied suggestions and common mistakes, stored locally
 - [ ] Kanji (and later Chinese) candidates picked from the context: mozc shows several kanji for one reading, and the text around the word could choose or rank them (user feedback, 2026-12-13)
 
+### Later: Korean spelling and spacing
+A feature of its own in the profile, off by default, Korean only (Japanese has no spaces, and English spacing is a matter of style). It fixes at a word's end like a conversion and the switch key takes it back; it never touches a word it doesn't know, and is measured the way `eval --mixed` is: correct sentences must come out unchanged.
+- [ ] Spellings that are never right, from a table (됬 → 됐, 몇일 → 며칠, 할께 → 할게, 어떻해)
+- [ ] Spacing around dependent nouns and other sure patterns (할수있다 → 할 수 있다): split only when every piece is a common word of the lists and the joined form is almost never written
+- [ ] Spellings that need the ending to decide, sure patterns only (되/돼, 안/않, 데/대, 로서/로써)
+
 ### Out of scope
 - Cloud sync, licensing, crash reports, auto-update: Prism Type is offline and installed through package managers.
 
