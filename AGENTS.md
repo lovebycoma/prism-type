@@ -532,9 +532,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   frequency. Three or more consonants with a capital first and small
   letters after it are any listed English word (Esc, Esc나, not ㄸㄴㅊ):
   chat rarely starts with Shift for one doubled consonant. A word of three
-  keys or more that starts with Shift on a key it doesn't change, whose
-  Hangul is no plausible Korean, is letters though no list has it
-  (`hangul_to_latin`: Fkeys as 라됸, FKeys; Dkssud stays 안녕). One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
+  keys or more with Shift on a key it doesn't change, anywhere in it and
+  not explained by a late release (`stray_capital`), whose Hangul is no
+  plausible Korean, is letters though no list has it (`hangul_to_latin`:
+  Fkeys as 라됸, FKeys, fKeys; Dkssud stays 안녕, 있어 typed as dlTDj stays). One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
   common word: two consonants typed in Hangul mode unless the English is
   within the top 100 (as, we convert; ㄱㄷ, ㅇㄷ, ㅁㅊ stay, though re, de,

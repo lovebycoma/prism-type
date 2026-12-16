@@ -1945,18 +1945,14 @@ impl<'a> Detector<'a> {
         {
             return to_latin();
         }
-        // A word that starts with Shift on a key it doesn't change (F for
-        // ㄹ) was typed as letters when its Hangul is no plausible Korean
-        // (Fkeys as 라됸): nobody holds Shift for ㄹ, and no late release
-        // of Shift explains a word's first key.
-        let korean = self.layouts.korean;
-        let first = keys.chars().next().zip(r.latin.chars().next());
+        // Shift on a key it doesn't change (F for ㄹ, K for ㅏ), with no
+        // late release of Shift to explain it, was typed for a letter when
+        // the Hangul is no plausible Korean (Fkeys as 라됸, myKey): nobody
+        // holds Shift for ㄹ.
         if ko_clean(ko)
             && !ko_plausible
             && keys.chars().count() >= 3
-            && first.is_some_and(|(k, c)| {
-                c.is_ascii_uppercase() && korean.is_jamo_key(k) && !korean.shift_matters(k)
-            })
+            && self.stray_capital(keys)
             && !self.typo_of(keys, &r, Lang::Hangul)
         {
             return to_latin();

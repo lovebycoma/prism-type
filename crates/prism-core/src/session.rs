@@ -6079,6 +6079,10 @@ mod flow_tests {
         // Hangul that is no plausible Korean: letters.
         assert_eq!(texts("Fkeys ", Lang::Hangul), ["Fkeys"]);
         assert_eq!(texts("FKeys ", Lang::Hangul), ["FKeys"]);
+        // Such a capital inside the word counts too, unless Shift was
+        // released late after a doubled consonant (있어).
+        assert_eq!(texts("fKeys ", Lang::Hangul), ["fKeys"]);
+        assert!(texts("dlTDj ", Lang::Hangul).is_empty());
         assert!(texts("Dkssud ", Lang::Hangul).is_empty());
         assert!(texts("esc ", Lang::Hangul).is_empty());
         // In Latin mode a particle after digits needs Korean before it.
