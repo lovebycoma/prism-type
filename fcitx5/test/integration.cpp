@@ -208,6 +208,12 @@ struct Field {
     // key's BackSpaces apply after its commits, and the field then reports
     // its text.
     bool gtk = false;
+    // Like Chromium on Wayland: commits go through text-input and keys
+    // through the keyboard, so a key forwarded in a batch reaches the client
+    // before the batch's commits. The field reports its text after each batch.
+    bool lateCommits = false;
+    // The text when Enter last reached the client, which may send it away.
+    std::string submitted;
     int pendingBackspaces = 0;
     std::string pendingCommits;
 
@@ -216,6 +222,19 @@ struct Field {
             pendingCommits += s;
         } else {
             text += s;
+        }
+    }
+
+    // Enter reaches the client: with late commits, before those of its batch.
+    void enter() {
+        submitted = text;
+        if (batching) {
+            for (int i = 0; i < pendingBackspaces; i++) {
+                popChar(submitted);
+            }
+            if (!lateCommits) {
+                submitted += pendingCommits;
+            }
         }
     }
 
@@ -236,6 +255,9 @@ struct Field {
         }
         batching = true;
         const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
+        if (!handled && key.sym() == FcitxKey_Return) {
+            enter();
+        }
         return sendBatch(key, true) || handled;
     }
 
@@ -253,7 +275,7 @@ struct Field {
             text += pendingCommits;
         }
         pendingCommits.clear();
-        if (gtk) {
+        if (gtk || lateCommits) {
             const auto cursor = static_cast<unsigned>(utf8::length(text));
             ic->surroundingText().setText(text, cursor, cursor);
             ic->updateSurroundingText();
@@ -368,6 +390,9 @@ void run(Instance *instance, const std::string &korean) {
                              auto &fk = static_cast<ForwardKeyEvent &>(e);
                              if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_BackSpace) {
                                  f.backspace();
+                             }
+                             if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_Return) {
+                                 f.enter();
                              }
                          })
         .release();
@@ -636,6 +661,21 @@ void run(Instance *instance, const std::string &korean) {
     }
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
+
+    // Enter that sends a form waits until the client shows the conversion
+    // (vusgoka was posted instead of 편함).
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.type("rk");
+    // A report that doesn't show the word, so it goes with BackSpace.
+    ic->surroundingText().setText("..", 2, 2);
+    ic->updateSurroundingText();
+    f.lateCommits = true;
+    f.submitted.clear();
+    f.press(Key(FcitxKey_Return));
+    f.lateCommits = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("Enter waits for the conversion", f.submitted, "가");
 
     // Zen: BackSpaces for Korean text must land before the English commit.
     f.reset("hangul");

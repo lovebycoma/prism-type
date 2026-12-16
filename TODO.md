@@ -84,9 +84,10 @@ today; unchecked items are planned or open.
 - [ ] Use the previous word's language to decide an ambiguous current word
 - [x] A Korean word followed by an acronym in one token (`캐시OS`, `감사OS에`) converts in both modes
 - [x] English that ends in an acronym takes a particle (`postmarketOS라고`, `webOS에`), also after a mid-word switch to English
-- [ ] Enter that sends a form (a web comment box) can go out before the conversion lands: `vusgoka` was posted instead of 편함 (user feedback, 2026-12-13); check the order of the commit and the forwarded Enter, as `AfterKeys` does for BackSpace
+- [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 
 ### Detection
+- [ ] Jamo chat or an acronym: decide by the context, not by Shift, since acronyms are often typed without Shift (ㅇㅋ vs dk, ㄱㄷ vs re typed in small letters)
 - [x] Read each keystroke both as English and as Korean, pick the reading that makes sense
 - [x] Built-in word lists with frequency statistics, fully on-device
 - [x] Character models for words missing from the lists

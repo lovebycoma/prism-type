@@ -33,6 +33,7 @@ namespace prismtype {
 struct AfterKeys {
     std::function<void()> run;
     std::unique_ptr<fcitx::EventSourceTime> timer;
+    std::unique_ptr<fcitx::EventSourceTime> commitTimer;
     // A surrounding report shows the keys applied once its cursor is at most
     // `cursor` (or, when only text after the cursor goes, its length at most
     // `length`).
@@ -40,6 +41,11 @@ struct AfterKeys {
     bool byCursor = true;
     size_t cursor = 0;
     size_t length = 0;
+    // Waiting for a commit instead: a report shows it once the text before
+    // the cursor ends with it. A key release says nothing then.
+    std::string shows;
+    // Tells a timer of an earlier wait from the current one.
+    uint64_t generation = 0;
 };
 
 class State : public fcitx::InputContextProperty {
@@ -166,6 +172,7 @@ private:
     // delete `before` chars before the cursor and `after` chars after it.
     void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
                    std::function<void()> work);
+    void afterCommit(State *state, const std::string &text, std::function<void()> work);
     void flushAfterKeys(State *state, const char *why);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);

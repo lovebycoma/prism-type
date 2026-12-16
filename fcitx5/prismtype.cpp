@@ -325,9 +325,18 @@ PrismType::PrismType(Instance *instance)
             state->reported = true;
             learnPair(ic, state);
             const auto &after = state->after;
-            if (after.run && after.known &&
-                (after.byCursor ? surrounding.cursor() <= after.cursor
-                                : utf8::length(surrounding.text()) <= after.length)) {
+            if (after.run && !after.shows.empty()) {
+                const auto &text = surrounding.text();
+                const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
+                const std::string before(text.begin(), utf8::nextNChar(text.begin(), cursor));
+                if (before.size() >= after.shows.size() &&
+                    before.compare(before.size() - after.shows.size(), after.shows.size(),
+                                   after.shows) == 0) {
+                    flushAfterKeys(state, "the client committed");
+                }
+            } else if (after.run && after.known &&
+                       (after.byCursor ? surrounding.cursor() <= after.cursor
+                                       : utf8::length(surrounding.text()) <= after.length)) {
                 flushAfterKeys(state, "the client deleted");
             }
         }));
@@ -599,7 +608,9 @@ void PrismType::onKey(KeyEvent &event) {
     }
     // A key is released well after the client handled keys forwarded at its press.
     if (event.isRelease()) {
-        flushAfterKeys(state, "key release");
+        if (state->after.shows.empty()) {
+            flushAfterKeys(state, "key release");
+        }
         return;
     }
     state->lastKey = now(CLOCK_MONOTONIC);
@@ -867,6 +878,8 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     flushAfterKeys(state, "more keys");
     auto &pending = state->after;
     pending.run = std::move(work);
+    pending.shows.clear();
+    const uint64_t generation = ++pending.generation;
     const auto &surrounding = ic->surroundingText();
     pending.known =
         ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid();
@@ -882,8 +895,32 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     // Clients that don't report, or report something else, get a moment.
     pending.timer = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kAfterKeysUsec, 0,
-        [this, state](EventSourceTime *, uint64_t) {
-            flushAfterKeys(state, "timeout");
+        [this, state, generation](EventSourceTime *, uint64_t) {
+            if (state->after.generation == generation) {
+                flushAfterKeys(state, "timeout");
+            }
+            return true;
+        });
+}
+
+// Enter that follows a commit could reach the client first and send a form
+// (a web comment box) with the word as typed: on Wayland, commits go through
+// text-input and keys through the keyboard, in no fixed order. It waits until
+// a report shows the commit, or for a moment.
+void PrismType::afterCommit(State *state, const std::string &text, std::function<void()> work) {
+    flushAfterKeys(state, "more keys");
+    auto &pending = state->after;
+    pending.run = std::move(work);
+    pending.known = false;
+    pending.shows = text;
+    const uint64_t generation = ++pending.generation;
+    // A separate timer: this may run inside the callback of the other one.
+    pending.commitTimer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kAfterKeysUsec, 0,
+        [this, state, generation](EventSourceTime *, uint64_t) {
+            if (state->after.generation == generation) {
+                flushAfterKeys(state, "timeout");
+            }
             return true;
         });
 }
@@ -894,6 +931,7 @@ void PrismType::flushAfterKeys(State *state, const char *why) {
     }
     auto run = std::move(state->after.run);
     state->after.run = nullptr;
+    state->after.shows.clear();
     debugLog(std::string("after forwarded keys: ") + why);
     run();
 }
@@ -1004,15 +1042,31 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
             prism_session_set_on_screen(state->session, onScreen);
         }
     };
+    // Enter after a commit waits until the commit shows, since it may send
+    // the text away.
+    const bool enter = action.pass_key && passed &&
+                       (passed->sym() == FcitxKey_Return || passed->sym() == FcitxKey_KP_Enter) &&
+                       action.kind == PRISM_COMMIT && !text.empty();
+    auto enterAfter = [this, ic, state, text, key = passed ? *passed : Key()]() {
+        afterCommit(state, text, [this, ic, state, key]() { resend(ic, state, key); });
+    };
     if (!keys) {
         rest();
+        if (enter) {
+            enterAfter();
+            return true;
+        }
         return false;
     }
     // The key would reach the client before the held text, so it waits too.
     if (action.pass_key && passed) {
-        afterKeys(ic, state, remove, 0, [this, ic, state, rest, key = *passed]() {
+        afterKeys(ic, state, remove, 0, [this, ic, state, rest, enter, enterAfter, key = *passed]() {
             rest();
-            resend(ic, state, key);
+            if (enter) {
+                enterAfter();
+            } else {
+                resend(ic, state, key);
+            }
         });
         return true;
     }

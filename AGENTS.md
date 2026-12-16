@@ -213,6 +213,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
   surrounding report shows the deletion, a key is pressed or released, or
   100 ms pass. The integration test's `gtk` field models this order.
+- Enter that follows a commit may send the text away (a web form), and on
+  Wayland it can reach the client before the commit (Chromium). It waits
+  (`afterCommit`) until a report shows the commit before the cursor, the
+  next key, or 100 ms; a key release doesn't end that wait. The test's
+  `lateCommits` field models this order.
 - Without a selection, presets work on the current line. The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
   text for ASCII), then commits. Some clients (Zen) report no selection
