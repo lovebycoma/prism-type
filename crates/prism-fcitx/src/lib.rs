@@ -313,6 +313,7 @@ impl PrismEngine {
             .iter()
             .map(|p| {
                 let mut s = Config::core_settings(detected, self.langs, p);
+                self.config.share_words(&mut s);
                 s.enabled &= !self.paused;
                 if p.conversion.learn_typed_words {
                     s.user_words = typed.known(p.conversion.learn_typed_after);

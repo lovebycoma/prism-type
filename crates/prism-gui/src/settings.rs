@@ -96,7 +96,6 @@ pub struct Settings {
     new_word: (String, Lang),
     /// A key being recorded for "English after these keys".
     new_key: String,
-    new_typed: (String, Lang),
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count), read when shown.
     pairs: Option<Vec<(String, String, u32)>>,
@@ -293,7 +292,6 @@ impl Settings {
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             new_key: String::new(),
-            new_typed: (String::new(), Lang::Hangul),
             downloads: Vec::new(),
             confirm_delete: None,
             purge_confirm: false,
@@ -307,8 +305,8 @@ impl Settings {
     /// The config as it would be saved, or why it can't be.
     fn synced(&self) -> Result<Config, String> {
         let mut c = self.config.clone();
+        clean_lines(&mut c.never_convert);
         for p in &mut c.profiles {
-            clean_lines(&mut p.conversion.never_convert);
             clean_lines(&mut p.assistant.dictionary);
         }
         let unique = |names: Vec<String>, what: &str| -> Result<(), String> {
@@ -2065,27 +2063,9 @@ impl Settings {
         }
     }
 
-    /// Words added by hand, with the profile they belong to.
+    /// Words added by hand, shared by every profile.
     fn words_card(&mut self, ui: &mut egui::Ui) {
-        let names: Vec<String> = self
-            .config
-            .profiles
-            .iter()
-            .map(|p| p.name.clone())
-            .collect();
-        if names.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("Profile")).weak());
-                egui::ComboBox::from_id_salt("words-profile")
-                    .selected_text(&names[self.profile])
-                    .show_ui(ui, |ui| {
-                        for (i, n) in names.iter().enumerate() {
-                            ui.selectable_value(&mut self.profile, i, n);
-                        }
-                    });
-            });
-        }
-        let c = &mut self.config.profiles[self.profile].conversion;
+        let c = &mut self.config;
         card(ui, Some(t("Your words")), |ui| {
             theme::note(
                 ui,
@@ -2093,7 +2073,6 @@ impl Settings {
                     "Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise.",
                 ),
             );
-            theme::own_mark(ui, "conversion.words");
             ui.add_space(4.0);
             let mut remove = None;
             for (word, lang) in c.words.iter_mut() {
@@ -2151,7 +2130,6 @@ impl Settings {
             divider(ui);
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(t("Never convert these words")).size(theme::BODY));
-                theme::own_mark(ui, "conversion.never_convert");
             });
             ui.add_space(4.0);
             lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
@@ -2201,7 +2179,6 @@ impl Settings {
         words.sort_by_key(|(w, _, n)| !known(typed, w, *n));
         let mut forget = None;
         let mut forget_all = false;
-        let mut add = None;
         card(ui, Some(t("Words you type")), |ui| {
             row(
                 ui,
@@ -2239,31 +2216,8 @@ impl Settings {
                     }
                 });
             }
-            divider(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_typed.0)
-                        .hint_text(t("Word"))
-                        .desired_width(180.0),
-                );
-                for lang in [Lang::Latin, Lang::Hangul] {
-                    ui.selectable_value(&mut self.new_typed.1, lang, lang_label(lang));
-                }
-                let filled = !self.new_typed.0.trim().is_empty();
-                if ui
-                    .add_enabled(filled, egui::Button::new(t("Add")))
-                    .clicked()
-                {
-                    add = Some(self.new_typed.clone());
-                }
-            });
-            theme::note(ui, t("A word you add is known at once."));
         });
-        if forget.is_some() || forget_all || add.is_some() {
-            if let Some((word, lang)) = add {
-                typed.add(word.trim(), lang);
-                self.new_typed.0.clear();
-            }
+        if forget.is_some() || forget_all {
             match forget {
                 Some(word) => typed.remove(&word),
                 None if forget_all => typed.clear(),

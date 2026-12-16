@@ -138,7 +138,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Odds from word use shares across the two languages were tried and lost on
   the full lists: they overrate common English starts (`the` over 소다) and
   rare English words have too little share to switch early.
-- Learned words (`conversion.words`) map a word to a language. They beat the
+- Words added by hand (`words` at the top of the config, shared by every
+  profile like the learned data; `Config::share_words`) map a word to a language. They beat the
   dictionaries; a clear previous word in another language beats them, and
   they are held so a clear next word can flip them.
 - Words in no dictionary that the user types and keeps (confirmed when the
@@ -766,8 +767,9 @@ so run these locally before merging.
   feature page. Its entries are seen and removed only on the Learned data
   page (`Settings::data_page`): one card per file with what it is, which
   profiles learn it, the file's path, a `theme::list`, and Forget all.
-  Words added by hand (`conversion.words`, `never_convert`) are there too
-  (`Settings::words_card`, with the profile they belong to). A new kind of
+  Words added by hand (`words`, `never_convert`: global, not a profile's)
+  are there too (`Settings::words_card`), and it is the only place a word is
+  added by hand: the typed words card only lists what was learned. A new kind of
   learned data gets a switch on the Learning page and a card there; no page
   links to Learned data with a button, since the menu has it.
 - Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),

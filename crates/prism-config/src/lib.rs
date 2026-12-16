@@ -28,6 +28,12 @@ pub struct Config {
     /// Keeps the last programs and fields typed in (`recent`) for the
     /// Rules page, until logout. Off by default.
     pub recent_fields: bool,
+    /// Keys or words that are never converted, in any profile.
+    pub never_convert: Vec<String>,
+    /// Words with the language they should end up in: `en`, `ko`, or `ja`.
+    /// They win over the dictionaries, but not over clear context. Shared
+    /// by every profile, like the learned words.
+    pub words: BTreeMap<String, String>,
     /// The models presets can use, shared by every profile: local GGUF
     /// files, CLI tools, and APIs.
     pub models: Vec<Model>,
@@ -216,10 +222,11 @@ pub struct Conversion {
     pub learn_typed_words: bool,
     /// How many times a word is typed and kept before it is learned.
     pub learn_typed_after: u32,
-    /// Keys or words that are never converted.
+    /// Where `Config::never_convert` and `Config::words` lived when each
+    /// profile had its own; read only.
+    #[serde(skip_serializing)]
     pub never_convert: Vec<String>,
-    /// Words with the language they should end up in: `en`, `ko`, or `ja`.
-    /// They win over the dictionaries, but not over clear context.
+    #[serde(skip_serializing)]
     pub words: BTreeMap<String, String>,
     /// Where snippets lived before they moved to the profile; read only.
     #[serde(skip_serializing)]
@@ -770,6 +777,8 @@ impl Default for Config {
             idle_exit_minutes: 30,
             debug_log: false,
             recent_fields: false,
+            never_convert: Vec::new(),
+            words: BTreeMap::new(),
             models: Vec::new(),
             providers: Providers::default(),
             profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
@@ -1244,6 +1253,23 @@ impl Config {
                 }
             }
         }
+        // Words added by hand were kept by profile; they are shared now. The
+        // default profile's choice wins where two differ.
+        let order = std::iter::once(base).chain((0..config.profiles.len()).filter(|&i| i != base));
+        for i in order.collect::<Vec<_>>() {
+            let c = &mut config.profiles[i].conversion;
+            for (word, lang) in std::mem::take(&mut c.words) {
+                config.words.entry(word).or_insert(lang);
+            }
+            for word in std::mem::take(&mut c.never_convert) {
+                if !config.never_convert.contains(&word) {
+                    config.never_convert.push(word);
+                }
+            }
+            let own = &mut config.profiles[i].overrides;
+            own.remove("conversion.words");
+            own.remove("conversion.never_convert");
+        }
         for p in &mut config.profiles {
             p.conversion.skip_fields = None;
             if let Some(old) = p.conversion.snippets.take()
@@ -1425,6 +1451,17 @@ impl Config {
         toml::to_string_pretty(&doc).map_err(|e| e.to_string())
     }
 
+    /// Puts the words every profile shares into a profile's settings.
+    pub fn share_words(&self, settings: &mut prism_core::Settings) {
+        settings.never_convert = self.never_convert.iter().cloned().collect();
+        settings.words = self
+            .words
+            .iter()
+            .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
+            .filter(|(word, _)| !word.is_empty())
+            .collect();
+    }
+
     /// Writes the config atomically, readable only by the user.
     pub fn save(&self) -> Result<(), String> {
         let path = paths::config_file();
@@ -1463,13 +1500,9 @@ impl Config {
             } else {
                 u32::MAX
             },
-            never_convert: c.never_convert.iter().cloned().collect(),
-            words: c
-                .words
-                .iter()
-                .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
-                .filter(|(word, _)| !word.is_empty())
-                .collect(),
+            // `Config::share_words` fills these.
+            never_convert: Default::default(),
+            words: Default::default(),
             // The addon fills these from the typed words file.
             user_words: Default::default(),
             snippet_prefix: if profile.snippets.enabled {
@@ -1957,8 +1990,8 @@ route = "Fast"
             ..Profile::default()
         };
         code.presets.truncate(2);
-        code.conversion.words.insert("뜸".into(), "ko".into());
-        code.overrides = ["presets", "conversion.words"].map(String::from).into();
+        code.conversion.midword = !code.conversion.midword;
+        code.overrides = ["presets", "conversion.midword"].map(String::from).into();
         config.profiles.push(code);
         let text = config.to_toml().unwrap();
         let back = Config::parse(&text).unwrap();
@@ -1985,5 +2018,32 @@ route = "Fast"
         let again = Config::parse(&saved).unwrap();
         assert_eq!(again.profiles[0].input, config.profiles[0].input);
         assert!(again.profiles[1].input.english_after.is_empty());
+    }
+
+    #[test]
+    fn words_added_by_hand_are_shared_by_every_profile() {
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nnever_convert = [\"gg\"]\n\
+             [profiles.conversion.words]\ncmd = \"en\"\n\
+             [[profiles]]\nname = \"Chat\"\n[profiles.conversion.words]\ncmd = \"ko\"\nqq = \"en\"\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Chat\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.words.get("cmd").map(String::as_str), Some("en"));
+        assert_eq!(config.words.get("qq").map(String::as_str), Some("en"));
+        assert_eq!(config.never_convert, ["gg"]);
+        assert!(
+            config
+                .profiles
+                .iter()
+                .all(|p| p.conversion.words.is_empty())
+        );
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("profiles.conversion.words"), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap(), config);
+        let mut settings = prism_core::Settings::default();
+        config.share_words(&mut settings);
+        assert_eq!(settings.words.get("cmd"), Some(&prism_core::Lang::Latin));
+        assert!(settings.never_convert.contains("gg"));
     }
 }

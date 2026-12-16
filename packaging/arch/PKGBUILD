@@ -3,7 +3,7 @@
 # `PRISM_WORKTREE=1 makepkg -si` builds the working tree as it is, uncommitted
 # changes included.
 pkgname=prism-type
-pkgver=0.3.7
+pkgver=0.3.7.r86.43f66e7.w202612161218
 pkgrel=1
 pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5"
 arch=('x86_64' 'aarch64')
