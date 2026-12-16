@@ -803,11 +803,19 @@ fn doc_words(before: &str) -> HashSet<String> {
         .rev()
         .nth(DOC_CHARS - 1)
         .map_or(0, |(i, _)| i);
-    before[start..]
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().nth(1).is_some())
-        .map(str::to_lowercase)
-        .collect()
+    let mut words = HashSet::new();
+    for token in before[start..].split(|c: char| !c.is_alphanumeric()) {
+        if token.chars().nth(1).is_some() {
+            words.insert(token.to_lowercase());
+        }
+        // Latin letters joined to Hangul are a word of their own too (AWS에서).
+        for latin in token.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if latin.len() >= 2 && latin.len() < token.len() {
+                words.insert(latin.to_lowercase());
+            }
+        }
+    }
+    words
 }
 
 /// True when a space typed in a romaji engine with nothing to convert should
@@ -2630,8 +2638,11 @@ impl Session {
             return true;
         }
         let hangul = settings.layouts.korean.compose(stem).text;
+        // Two letters only when they type jamo alone, which is no word (tv
+        // as ㅅㅍ, not rm as 그).
+        let jamo = hangul.chars().all(crate::hangul::is_jamo);
         // The word itself on the page says more than the words around it.
-        stem.len() >= 3
+        (stem.len() >= 3 || stem.len() == 2 && jamo)
             && self.doc_words.contains(&small)
             && detector(settings).is_word(stem, Lang::Latin)
             && !self.doc_words.iter().any(|w| w.contains(&hangul))
@@ -5028,6 +5039,22 @@ mod flow_tests {
         f.session.focus_in();
         f.type_latin("rm hello dkssud ");
         assert_eq!(f.text, "rm hello dkssud ");
+    }
+
+    #[test]
+    fn letters_joined_to_hangul_are_words_of_the_text() {
+        let words = super::doc_words("배포는 AWS에서, GitHub를 v2로");
+        for w in [
+            "aws",
+            "aws에서",
+            "github",
+            "github를",
+            "v2",
+            "v2로",
+            "배포는",
+        ] {
+            assert!(words.contains(w), "{w}: {words:?}");
+        }
     }
 
     #[test]

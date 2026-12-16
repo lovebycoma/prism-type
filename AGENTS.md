@@ -432,6 +432,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   while no word there has the Hangul its keys type, stays English, alone or
   with a particle (`known_stem`: cmd, cmd에 after `cmd 창을`; 층에 once 층
   is there too). Mid-word such a word waits instead of switching to Hangul.
+  Latin letters joined to Hangul count as a word of the text (AWS에서 gives
+  aws), and two letters do when they type jamo alone (tv as ㅅㅍ), so an
+  acronym typed in small letters in Hangul mode follows the document.
   This is the general answer to neutral cases: follow the document, never a
   per-word rule.
 - Keys that are an English word and a Korean or Japanese word too follow

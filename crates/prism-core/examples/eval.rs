@@ -285,6 +285,14 @@ const AFTER_TEXT: &[(&str, &str)] = &[
     ("it is ", "so"),
     ("설정을 바꾸려면\n", "CLI 모드"),
     ("Please open the ", "CLI so"),
+    // Acronyms typed in small letters follow the context, and chat stays.
+    ("I moved the files to ", "aws"),
+    ("the old ", "tv is"),
+    ("insert the ", "sd card"),
+    ("배포는 AWS에서 하고 ", "aws 설정은"),
+    ("거실 TV가 고장 나서 ", "tv를 샀다"),
+    ("좋아 ", "ㅇㅋ"),
+    ("그래 ", "ㄱㄱ 가자"),
 ];
 
 /// Keys someone types for `sentence` without looking at the input mode.
