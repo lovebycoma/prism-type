@@ -363,7 +363,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   conversion since) converts them, the mirror of an undo
   (`Session::convert_missed`, up to `MAX_MISSED` in a row, Latin and
   Hangul only): only words that are no word as typed and a word in the
-  other mode, so after `hello` the key just switches. The key again takes
+  other mode, so after `hello` the key just switches. A particle typed
+  alone stays though no list has it (에 is not dp), and jamo before it
+  still turn into letters (ㅇ 에 → d 에). The key again takes
   it back without unlearning anything, and the mode stays switched.
   A word converted mid-word stays undoable until it ends
   (`Session::midword_undo`, shared with the word end), not only until the

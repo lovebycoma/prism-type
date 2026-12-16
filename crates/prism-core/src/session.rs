@@ -3978,22 +3978,34 @@ impl Session {
                 && !detector.is_word(&m.keys, m.lang)
                 && detector.is_word(&m.keys, to)
         };
+        // A particle typed alone is meant, though no list has it (에 is
+        // not dp): it stays, and jamo before it may be letters (ㅇ 에).
+        let stays = |m: &Missed| m.lang == Lang::Hangul && detector.particle_keys(&m.keys);
         let lang = self.missed.last()?.lang;
         let run = self
             .missed
             .iter()
             .rev()
-            .take_while(|m| m.lang == lang && fits(m))
+            .take_while(|m| m.lang == lang && (stays(m) || fits(m)))
             .count();
+        let words = &self.missed[self.missed.len() - run..];
+        // From the first word that changes on.
+        let words = &words[words.iter().position(|m| !stays(m)).unwrap_or(run)..];
+        let run = words.len();
         if run == 0 {
             return None;
         }
-        let words = &self.missed[self.missed.len() - run..];
         let to = target(lang);
         let expect: String = words.iter().map(|m| m.screen.as_str()).collect();
         let text: String = words
             .iter()
-            .map(|m| format!("{}{}", detector.reading(&m.keys, to), m.trailing))
+            .map(|m| {
+                if stays(m) {
+                    m.screen.clone()
+                } else {
+                    format!("{}{}", detector.reading(&m.keys, to), m.trailing)
+                }
+            })
             .collect();
         let keys = words.last().map(|m| m.keys.clone()).unwrap_or_default();
         self.pending = Some(Pending::Missed {
@@ -6061,6 +6073,21 @@ mod flow_tests {
         assert!(texts("esc ", Lang::Hangul).is_empty());
         // In Latin mode a particle after digits needs Korean before it.
         assert!(texts("fcitx5sms ", Lang::Latin).is_empty());
+    }
+
+    #[test]
+    fn the_switch_key_leaves_a_particle_typed_alone() {
+        let settings = Settings::default();
+        let mut s = Session::new();
+        type_keys(&mut s, "vkswjdtldp d dp ", Lang::Hangul, &settings);
+        let action = s.undo(&settings).expect("converts the letter");
+        assert_eq!(
+            (action.expect.as_str(), action.text.as_str()),
+            ("ㅇ 에 ", "d 에 ")
+        );
+        let mut s = Session::new();
+        type_keys(&mut s, "vkswjdtldp dp ", Lang::Hangul, &settings);
+        assert!(s.undo(&settings).is_none());
     }
 
     #[test]
