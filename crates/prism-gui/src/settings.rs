@@ -1938,30 +1938,34 @@ impl Settings {
             self.rule_keys.resize(count, String::new());
             let mut remove = None;
             let mut swap = None;
+            // Fields, keys, buttons, and pickers of one height.
+            ui.spacing_mut().interact_size.y = 24.0;
+            let button = |ui: &mut egui::Ui, text: RichText| {
+                ui.add(egui::Button::new(text).min_size(egui::vec2(24.0, 24.0)))
+            };
             for (i, rule) in self.config.key_rules.iter_mut().enumerate() {
                 divider(ui);
                 ui.horizontal_wrapped(|ui| {
                     pattern_field(ui, &mut rule.program, t("any program"), 170.0);
                     pattern_field(ui, &mut rule.field, t("any field"), 120.0);
-                    if ui.small_button("↑").clicked() && i > 0 {
+                    if button(ui, "↑".into()).clicked() && i > 0 {
                         swap = Some((i, i - 1));
                     }
-                    if ui.small_button("↓").clicked() && i + 1 < count {
+                    if button(ui, "↓".into()).clicked() && i + 1 < count {
                         swap = Some((i, i + 1));
                     }
-                    if ui.small_button("×").on_hover_text(t("Remove")).clicked() {
+                    if button(ui, "×".into()).on_hover_text(t("Remove")).clicked() {
                         remove = Some(i);
                     }
                 });
-                let mut add = Vec::new();
                 ui.add_space(4.0);
+                let mut add = Vec::new();
                 ui.horizontal_wrapped(|ui| {
                     ui.label(t("Keys"));
                     let mut gone = None;
                     for (k, key) in rule.keys.iter().enumerate() {
-                        let chip = egui::Button::new(RichText::new(format!("{key} ×")).monospace())
-                            .small();
-                        if ui.add(chip).on_hover_text(t("Remove")).clicked() {
+                        let chip = RichText::new(format!("{} ×", keys::label(key))).monospace();
+                        if button(ui, chip).on_hover_text(t("Remove")).clicked() {
                             gone = Some(k);
                         }
                     }
@@ -1969,25 +1973,30 @@ impl Settings {
                         rule.keys.remove(k);
                     }
                 });
-                row(ui, t("Add a key"), None, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if keys::field(ui, ("key-rule", i), &mut self.rule_keys[i])
-                            && !self.rule_keys[i].is_empty()
-                        {
-                            add.push(plain_key(&std::mem::take(&mut self.rule_keys[i])));
-                        }
-                        // Esc ends recording a key, so it has a button.
-                        if ui.small_button("Esc").clicked() {
-                            add.push("Escape".to_string());
-                        }
-                    });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if keys::field_named(
+                        ui,
+                        ("key-rule", i),
+                        &mut self.rule_keys[i],
+                        t("Add a key"),
+                    ) && !self.rule_keys[i].is_empty()
+                    {
+                        add.push(plain_key(&std::mem::take(&mut self.rule_keys[i])));
+                    }
+                    // Esc ends recording a key, so it has a button.
+                    if button(ui, RichText::new("+ Esc")).clicked() {
+                        add.push("Escape".to_string());
+                    }
                 });
                 for key in add {
                     if !rule.keys.contains(&key) {
                         rule.keys.push(key);
                     }
                 }
-                row(ui, t("Profile from then on"), None, |ui| {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Profile"));
                     profile_combo_named(
                         ui,
                         ("key-rule-profile", i),
@@ -1996,8 +2005,8 @@ impl Settings {
                         Some(t("The usual one")),
                         true,
                     );
-                });
-                row(ui, t("Input method"), None, |ui| {
+                    ui.add_space(8.0);
+                    ui.label(t("Input method"));
                     lang_combo(ui, ("key-rule-im", i), &mut rule.input_method, langs);
                 });
             }

@@ -168,7 +168,6 @@ const KO: &[(&str, &str)] = &[
         r#"fcitx5는 키만 볼 수 있고 프로그램의 모드는 볼 수 없어서 서로 어긋날 수 있습니다. 게임 채팅을 마우스로 닫거나, vim 명령 안에 i가 들어 있는 경우입니다. 규칙의 키를 다음에 누르면 다시 맞춰집니다."#,
     ),
     (r#"Add a key"#, r#"키 추가"#),
-    (r#"Profile from then on"#, r#"그때부터 쓸 프로필"#),
     (r#"The usual one"#, r#"평소 프로필"#),
     (r#"Add key rule"#, r#"키 규칙 추가"#),
     (r#"Add vim in a terminal"#, r#"터미널의 vim 추가"#),

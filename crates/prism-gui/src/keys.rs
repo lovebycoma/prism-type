@@ -64,11 +64,50 @@ pub fn binding(key: Key, modifiers: Modifiers) -> Option<String> {
     Some(out)
 }
 
+/// A binding as people read it: `Control+bracketleft` is Ctrl+[.
+pub fn label(binding: &str) -> String {
+    binding
+        .split('+')
+        .map(|part| match part {
+            "Control" => "Ctrl",
+            "Escape" => "Esc",
+            "Return" => "Enter",
+            "KP_Enter" => "Num Enter",
+            "space" => "Space",
+            "Page_Up" => "PgUp",
+            "Page_Down" => "PgDn",
+            "minus" => "-",
+            "equal" => "=",
+            "comma" => ",",
+            "period" => ".",
+            "slash" => "/",
+            "backslash" => "\\",
+            "semicolon" => ";",
+            "apostrophe" => "'",
+            "bracketleft" => "[",
+            "bracketright" => "]",
+            "grave" => "`",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 /// A shortcut field. Returns true when the binding changed.
 pub fn field(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     value: &mut String,
+) -> bool {
+    field_named(ui, id, value, t("Not set"))
+}
+
+/// A shortcut field that shows `empty` while it holds no binding.
+pub fn field_named(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    empty: &str,
 ) -> bool {
     let id = ui.make_persistent_id(id);
     let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
@@ -81,7 +120,7 @@ pub fn field(
         let text = if capturing {
             RichText::new(t("Press keys…")).italics()
         } else if value.is_empty() {
-            RichText::new(t("Not set")).weak()
+            RichText::new(empty).weak()
         } else {
             RichText::new(value.as_str()).monospace()
         };
