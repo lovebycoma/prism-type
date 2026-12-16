@@ -345,7 +345,7 @@ PrismType::PrismType(Instance *instance)
         EventType::InputContextFocusIn, EventWatcherPhase::PreInputMethod, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
             debugLog("reset: focus in, program=\"" + ic->program() + "\"");
-            prism_session_reset(ic->propertyFor(&factory_)->session);
+            prism_session_focus_in(ic->propertyFor(&factory_)->session);
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
             startInputMethod(ic);

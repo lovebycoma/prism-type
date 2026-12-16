@@ -146,7 +146,7 @@ today; unchecked items are planned or open.
 - [x] Starting input method per rule: one of the group's languages (Korean, English, Japanese)
 - [x] An Input fields profile for email and number fields in a new setup, instead of the Fields list in Auto-conversion
 - [x] Profiles follow the default profile; settings changed in a profile are marked and can follow again
-- [ ] Option "First word only": a profile setting that converts only the first word after focus comes in, since the mode is mostly unknown there; after that the user's 한/영 rules and nothing converts until focus comes in again. A first word that reads well in both languages is held, and the second word decides it. Turning wrong conversions into rare ones for people who trust their own 한/영 habit (see the user feedback above)
+- [x] Option "First word only": only the first word after focus comes in converts; a held first word is decided by the second word, which converts only with it (user feedback, 2026-12-13)
 - [ ] Rules by window title or web address (needs more than fcitx5 reports)
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [x] Turn each language pair on or off (English ↔ Korean, English ↔ Japanese, Korean ↔ Japanese)

@@ -511,6 +511,11 @@ const KO: &[(&str, &str)] = &[
         r#"This profile sets this itself. Click to follow the default profile again."#,
         r#"이 프로필에서 직접 정한 설정입니다. 누르면 기본 프로필을 다시 따릅니다."#,
     ),
+    (r#"First word only"#, r#"첫 단어만"#),
+    (
+        r#"Only the first word after you come into a field converts, where the mode is unknown; after that 한/영 is up to you"#,
+        r#"입력란에 들어온 뒤 첫 단어만 바꿉니다. 그때는 입력 모드를 알 수 없기 때문입니다. 그다음부터는 직접 한/영으로 바꿉니다"#,
+    ),
     (
         r#"Keep the mode you switch to"#,
         r#"직접 바꾼 입력 모드 유지"#,

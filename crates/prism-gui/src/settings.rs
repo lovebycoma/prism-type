@@ -1548,6 +1548,15 @@ impl Settings {
                 Some(t("A pause in typing counts like Space or a period")),
                 |ui| toggle(ui, &mut c.convert_on_pause),
             );
+            row_for(
+                ui,
+                "conversion.first_word_only",
+                t("First word only"),
+                Some(t(
+                    "Only the first word after you come into a field converts, where the mode is unknown; after that 한/영 is up to you",
+                )),
+                |ui| toggle(ui, &mut c.first_word_only),
+            );
         });
         card(ui, Some(t("Undo")), |ui| {
             row_for(

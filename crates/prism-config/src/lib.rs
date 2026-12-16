@@ -190,6 +190,9 @@ pub struct Conversion {
     /// taken as meant: that word never converts as a whole, though a Korean
     /// particle after English still does (Code를).
     pub lock_after_switch: bool,
+    /// Only the first word after focus comes into a field converts, where
+    /// the mode is mostly unknown; after that your switch key rules.
+    pub first_word_only: bool,
     /// In a terminal, Esc or Ctrl+[ selects the English input method, so
     /// the commands of vim and other modal programs are typed as letters.
     pub escape_to_english: bool,
@@ -591,6 +594,7 @@ impl Default for Conversion {
             pause_ms: 800,
             protect_code: true,
             lock_after_switch: true,
+            first_word_only: false,
             escape_to_english: false,
             skip_fields: None,
             undo_with_language_key: true,
@@ -1410,6 +1414,7 @@ impl Config {
             convert_on_enter: c.convert_on_enter,
             protect_code: c.protect_code,
             lock_after_switch: c.lock_after_switch,
+            first_word_only: c.first_word_only,
             learn_after_reverts: if c.learn_reverts {
                 c.learn_after_reverts.max(1)
             } else {

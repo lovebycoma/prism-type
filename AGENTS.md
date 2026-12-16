@@ -512,6 +512,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   English on screen that make a complete particle switch to Hangul
   (`Detector::joined_particle`, Magisk|sms → Magisk는) unless the letters
   together are English (ta|sk).
+- With `conversion.first_word_only` (off by default) only the first word
+  since focus came in converts (`Session::words_since_focus`, reset by
+  `focus_in`, not by a click). A held first word is decided by the second,
+  which converts only together with it and never mid-word; after that
+  nothing converts, and the switch key just switches.
 - With `conversion.escape_to_english` (off by default), Esc or Ctrl+[ in a
   terminal field selects the English input method once the key is done
   (`prism_engine_escape_to_english`, `selectLanguageLater`), so the

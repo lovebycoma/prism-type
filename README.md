@@ -182,6 +182,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 
 - Each language pair (Korean↔English, English↔Japanese, Korean↔Japanese) can be turned on or off.
 - "Convert when you pause": a short pause counts like Space, for those who don't want to wait for the end of the word.
+- "First word only": only the first word after you come into a field converts, since that is where the mode is unknown; after that the switch key is up to you and nothing converts until you come back. A first word that reads well both ways waits for the second word, which converts only to settle it. For those who trust their own switch key and want wrong conversions to be rare.
 
 The details are in [How it works](#how-does-auto-conversion-work).
 

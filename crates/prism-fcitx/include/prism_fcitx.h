@@ -85,6 +85,9 @@ void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
 void prism_session_reset(PrismSession *session);
+/* Focus came into the field: like reset, and with first_word_only the next
+ * word may convert again. */
+void prism_session_focus_in(PrismSession *session);
 /* True while a word is being typed. */
 bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */

@@ -25,6 +25,9 @@ pub struct Settings {
     /// as meant: that word never converts as a whole, though a Korean
     /// particle after English still does (Code를).
     pub lock_after_switch: bool,
+    /// Only the first word after focus comes in converts, where the mode is
+    /// unknown; after that the user's switch key rules.
+    pub first_word_only: bool,
     pub learn_after_reverts: u32,
     pub never_convert: HashSet<String>,
     /// Words with the language they should end up in, written in that language.
@@ -52,6 +55,7 @@ impl Default for Settings {
             convert_on_enter: true,
             protect_code: true,
             lock_after_switch: true,
+            first_word_only: false,
             learn_after_reverts: 3,
             never_convert: HashSet::new(),
             words: HashMap::new(),
@@ -625,6 +629,9 @@ pub struct Session {
     /// starts, or, when it is held for context, once the next word ends
     /// without flipping it.
     kept: Option<Kept>,
+    /// Words started since focus came in, for `first_word_only`. A click
+    /// doesn't reset it.
+    words_since_focus: u32,
     /// Words left as typed since the last conversion, for the language key.
     missed: Vec<Missed>,
     /// See `take_chosen_word`.
@@ -1054,7 +1061,22 @@ impl Session {
     }
 
     fn converting(&self, settings: &Settings) -> bool {
-        settings.enabled && !self.conversion_off
+        settings.enabled && !self.conversion_off && !self.past_first_word(settings)
+    }
+
+    /// With `first_word_only`, a word after the first one since focus came
+    /// in. The second one may still decide a held first word, and converts
+    /// only together with it.
+    fn past_first_word(&self, settings: &Settings) -> bool {
+        settings.first_word_only
+            && (self.words_since_focus > 2 || self.words_since_focus == 2 && self.held.is_none())
+    }
+
+    /// Focus came into a field: everything is forgotten, and with
+    /// `first_word_only` the next word may convert again.
+    pub fn focus_in(&mut self) {
+        self.reset();
+        self.words_since_focus = 0;
     }
 
     /// Keeps the first `chars` of the visible text, after the frontend
@@ -1411,6 +1433,7 @@ impl Session {
         self.leave_snippet(ch, settings);
         if self.keys.is_empty() {
             self.late = self.last.take().filter(|l| !l.midword);
+            self.words_since_focus = self.words_since_focus.saturating_add(1);
         }
         self.last = None;
         self.undone = None;
@@ -1480,6 +1503,8 @@ impl Session {
             }
         }
         let blocked = self.dirty
+            // The second word may decide a held first one only at its end.
+            || settings.first_word_only && self.words_since_focus >= 2
             || self.code
             || self.locked
             || self.fixed
@@ -2181,6 +2206,13 @@ impl Session {
             self.prev_lang = (ch == ' ').then_some(action.lang);
             return action;
         }
+        // With `first_word_only` the second word converts only together with
+        // a held first word, and is held by nothing.
+        let later = settings.first_word_only && self.words_since_focus >= 2;
+        if later {
+            judgement = None;
+            self.held = None;
+        }
         // A held word that the word after it left alone was meant as typed.
         if let Some(k) = prior.filter(|k| k.held) {
             self.typed = Some((k.word, k.lang));
@@ -2199,7 +2231,7 @@ impl Session {
             // A learned word can still be flipped by the next word.
             Some(_) if by_context => None,
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
-            _ if convertible && !self.snippet && judgement.is_none() && ch == ' ' => {
+            _ if convertible && !later && !self.snippet && judgement.is_none() && ch == ' ' => {
                 self.hold(lang, settings)
             }
             _ => None,
@@ -4944,6 +4976,58 @@ mod flow_tests {
         }
         f.type_latin("dkssud h");
         assert!(f.session.undo(&f.settings).is_none());
+    }
+
+    #[test]
+    fn first_word_only_converts_the_first_word_after_focus() {
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.midword = false;
+        f.settings.first_word_only = true;
+        f.session.focus_in();
+        f.type_latin("dkssud ");
+        assert_eq!(f.text, "안녕 ");
+        f.lang = Lang::Latin;
+        f.type_latin("dkssud ");
+        assert_eq!(f.text, "안녕 dkssud ");
+        // A click keeps the count; focus coming in starts it again.
+        f.session.reset();
+        f.type_latin("dkssud ");
+        assert_eq!(f.text, "안녕 dkssud dkssud ");
+        f.session.focus_in();
+        f.type_latin("dkssud ");
+        assert_eq!(f.text, "안녕 dkssud dkssud 안녕 ");
+
+        // A held first word is still decided by the second, which stays.
+        let settings = Settings {
+            midword: false,
+            first_word_only: true,
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        let mut s = Session::new();
+        s.focus_in();
+        for ch in "rm ".chars() {
+            assert_eq!(
+                s.key(ch, Lang::Latin, &settings, &learned).kind,
+                ActionKind::None
+            );
+        }
+        assert!(s.holding());
+        let mut last = Action::none();
+        for ch in "tkfkd ".chars() {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!(
+            (last.kind, last.text.as_str()),
+            (ActionKind::Commit, "그 사랑")
+        );
+        // A second word that decides nothing stays as typed, and so does the third.
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.midword = false;
+        f.settings.first_word_only = true;
+        f.session.focus_in();
+        f.type_latin("rm hello dkssud ");
+        assert_eq!(f.text, "rm hello dkssud ");
     }
 
     #[test]
