@@ -559,7 +559,7 @@ impl<'a> Detector<'a> {
     }
 
     /// True when a word typed in `from` may be converted to `to`.
-    fn can(&self, from: Lang, to: Lang) -> bool {
+    pub(crate) fn can(&self, from: Lang, to: Lang) -> bool {
         self.langs.has(to) && self.pairs.allows(from, to)
     }
 
@@ -1258,7 +1258,15 @@ impl<'a> Detector<'a> {
     /// should stay as typed.
     pub fn judge_word(&self, keys: &str, current: Lang) -> Option<Judgement> {
         if keys.chars().count() < 2 {
-            return None;
+            // One capital on a key Shift doesn't change is a letter (U, G):
+            // nobody holds Shift for ㅕ. Typing stays in Hangul.
+            return (current == Lang::Hangul
+                && self.can(Lang::Hangul, Lang::Latin)
+                && self.latin_capital(keys))
+            .then(|| Judgement {
+                text: self.layouts.latin.text(keys),
+                lang: Lang::Hangul,
+            });
         }
         let has = |l| self.can(current, l);
         match current {

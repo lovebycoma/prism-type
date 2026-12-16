@@ -572,6 +572,25 @@ packaging/           PKGBUILD, Nix package, desktop entry
   keys in terminals. With `input.show_mode`, the addon shows the mode (A,
   한, あ) at the cursor when focus comes in and at the first key after
   10 s without one (`showModeLater`), so the mode never has to be guessed.
+- Letters and commands inside prose (vimtutor: `x 를 누르면`, `Use :wq to`):
+  one capital on a key Shift doesn't change is a letter at its end, with
+  typing still in Hangul (`judge_word` for one key: U, G; ㄲ stays), and
+  decides held words when it is common English (so I); one or two jamo
+  left standing before a particle typed alone were letters
+  (`Session::letters_before_particle`: ㅌ 를 → x 를, ㅇㅈ 라고 → dw 라고; only
+  particles that are no words of their own); letters that became jamo
+  chat in Latin mode with no Korean around are held, so English after them
+  brings them back (yy yanks, wq to save). Punctuation that leads a word
+  keeps the previous word's language (`Use :wq`), and so does a word in no
+  list left as typed (`goes_on`: thhe mooon), so an English sentence stays
+  one across typos and names.
+- Capitals typed in Hangul mode that became letters at a dot (AGENTS.) are
+  a file name or an address: the part joined to the dot is not code to
+  leave alone, and converts when the result starts with letters
+  (`Session::after_latin_dot`: AGENTS.md에; TODO.안녕 stays).
+- A pause ends an acronym typed in Hangul mode (`Session::acronym_typed`:
+  UI, KTX): the letters replace the jamo and typing stays in Hangul, so
+  there is no mode to switch to mid-word. One capital waits (U of URL).
 - One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the word alone
   (`token_parts` returns `None`), not by its case: jamo chat stays and an
   ambiguous word is held for the next one.

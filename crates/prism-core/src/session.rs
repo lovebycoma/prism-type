@@ -673,6 +673,13 @@ pub struct Session {
     /// Something in the token already converted, so the field no longer
     /// shows it as typed.
     token_converted: bool,
+    /// Capitals typed in Hangul mode became letters at a dot (AGENTS.): what
+    /// joins the dot is a file name's ending or an address, not code to
+    /// leave alone.
+    latin_dot: bool,
+    /// The current word follows such a dot, so it converts only to text
+    /// that starts with letters (md, md에).
+    after_latin_dot: bool,
     /// What the field shows for the words of the token before the current
     /// one, from the engine's commits: its composition can differ from ours
     /// (fcitx5-hangul's AutoReorder makes 뭎 from ㅜㅁㅍ).
@@ -1114,6 +1121,7 @@ impl Session {
         self.screen.clear();
         self.screen_after.clear();
         self.code = false;
+        self.after_latin_dot = false;
         self.dirty = false;
         self.locked = false;
         self.snippet = false;
@@ -1439,6 +1447,15 @@ impl Session {
             self.token_converted = true;
             self.late = None;
         }
+        let dot = !settings.layouts.korean.is_jamo_key(physical)
+            && settings.layouts.latin.output(physical) == '.';
+        if dot || matches!(physical, ' ' | '\n' | '\t') {
+            self.latin_dot = dot
+                && lang == Lang::Hangul
+                && action.kind == ActionKind::Commit
+                && action.lang == Lang::Hangul
+                && is_acronym(&action.text);
+        }
         if matches!(physical, ' ' | '\n' | '\t') {
             self.token_converted = false;
         }
@@ -1542,12 +1559,17 @@ impl Session {
         }
         // Punctuation that leads a word doesn't use up the switch key: the
         // letters after it are still meant in that mode ("cmd에).
+        // Nor does it end the sentence so far: the word after it still
+        // follows the word before (Use :wq to save).
         let switched = (self.keys.is_empty() && !ch.is_whitespace() && !ch.is_alphanumeric())
-            .then_some((self.manual, self.keyed));
+            .then_some((self.manual, self.keyed, self.prev_lang));
         let action = self.boundary(ch, lang, settings, learned);
-        if let Some((manual, keyed)) = switched {
+        if let Some((manual, keyed, prev_lang)) = switched {
             self.manual = manual;
             self.keyed = keyed;
+            if action.kind == ActionKind::None {
+                self.prev_lang = prev_lang;
+            }
         }
         if let Some(held) = rejoin
             && action.kind == ActionKind::None
@@ -1640,7 +1662,8 @@ impl Session {
             {
                 return self.midword(Some(ch), lang, target, settings);
             }
-            self.code |= self.attached && settings.protect_code;
+            self.after_latin_dot = self.attached && std::mem::take(&mut self.latin_dot);
+            self.code |= self.attached && settings.protect_code && !self.after_latin_dot;
             self.attached = false;
             // Converting would also discard what the preedit holds before this word.
             self.dirty |= lang == Lang::Kana && self.kana_composing;
@@ -1918,7 +1941,9 @@ impl Session {
         self.settle_screen();
         let before = self.clone();
         let action = match self.pause_midword(lang, settings, learned) {
-            None if sure || self.midline => self.pause_end(lang, settings, learned),
+            None if sure || self.midline || self.acronym_typed(lang, settings) => {
+                self.pause_end(lang, settings, learned)
+            }
             action => action,
         }?;
         // A pause may come in the middle of a word: keys that still start a
@@ -1928,6 +1953,17 @@ impl Session {
             return None;
         }
         Some(action)
+    }
+
+    /// True for capitals typed in Hangul mode that are an acronym (UI, KTX):
+    /// the letters replace the jamo and typing stays in Hangul, so a pause
+    /// has no mode to switch to and ends the word instead.
+    fn acronym_typed(&self, lang: Lang, settings: &Settings) -> bool {
+        lang == Lang::Hangul
+            && self.keys.chars().count() >= 2
+            && detector(settings)
+                .judge_word(&self.keys, lang)
+                .is_some_and(|j| j.lang == lang && is_acronym(&j.text))
     }
 
     /// True when a pause should not convert yet: the keys still start a
@@ -1942,8 +1978,9 @@ impl Session {
             .filter(|_| self.inserting)
             .and_then(|c| text_lang(&c.to_string()));
         // One key says too little to leave for a romaji engine, which
-        // would keep what follows.
-        if target == Lang::Kana && self.keys.chars().count() < 2 {
+        // would keep what follows, or to be a capital standing alone (U on
+        // the way to URL).
+        if (target == Lang::Kana || target == lang) && self.keys.chars().count() < 2 {
             return true;
         }
         // Letters of the target language on either side decide.
@@ -2306,6 +2343,13 @@ impl Session {
                 judgement = None;
             }
         }
+        if self.after_latin_dot
+            && judgement
+                .as_ref()
+                .is_some_and(|(text, _)| !text.starts_with(|c: char| c.is_ascii_alphabetic()))
+        {
+            judgement = None;
+        }
         // An acronym keeps typing in Hangul (KTX 탔음), except in an
         // English sentence (open the CLI so).
         if let Some((text, to)) = &mut judgement
@@ -2456,7 +2500,15 @@ impl Session {
         // so it says nothing about the next word.
         let acronym =
             final_lang == Lang::Latin && is_acronym(&settings.layouts.latin.text(&self.keys));
-        let prev_lang = (ch == ' ' && confident && !acronym).then_some(final_lang);
+        // A word left as typed that no list knows (thhe, a name) doesn't end
+        // the sentence it is in: the word before it still counts.
+        let goes_on = ch == ' '
+            && judgement.is_none()
+            && !acronym
+            && !self.dirty
+            && self.prev_lang == Some(lang)
+            && detector(settings).alternative(&self.keys, lang).is_none();
+        let prev_lang = (ch == ' ' && (confident || goes_on) && !acronym).then_some(final_lang);
         let after_acronym = ch == ' ' && acronym;
         let held = match user {
             // A learned word can still be flipped by the next word.
@@ -2469,6 +2521,37 @@ impl Session {
                 && (ch == ' ' || lang != Lang::Kana && SENTENCE_PUNCTUATION.contains(ch)) =>
             {
                 self.hold(ch, lang, settings)
+            }
+            // Letters that became jamo chat with no Korean around them may
+            // have been letters: English after them says so (yy yanks).
+            _ if ch == ' '
+                && lang == Lang::Latin
+                && convertible
+                && !later
+                && !self.snippet
+                && self.prev_lang != Some(Lang::Hangul)
+                && self.doc_lang != Some(Lang::Hangul) =>
+            {
+                judgement
+                    .as_ref()
+                    .filter(|(text, to)| {
+                        *to == Lang::Hangul && text.chars().all(crate::hangul::is_jamo)
+                    })
+                    .map(|(text, _)| Held {
+                        lang: Lang::Hangul,
+                        screen: format!("{text} "),
+                        shown_text: text.clone(),
+                        alt: Judgement {
+                            text: settings.layouts.latin.text(&self.keys),
+                            lang: Lang::Latin,
+                        },
+                        trailing: ' ',
+                        in_token: false,
+                        kana_pending: false,
+                        words: 1,
+                        bridged: 0,
+                        before_nouns: false,
+                    })
             }
             _ => None,
         };
@@ -3369,6 +3452,18 @@ impl Session {
         if target == Lang::Kana || lang == Lang::Kana && judgement.is_none() {
             return None;
         }
+        // One capital that is a common English word (I, A) goes on as an
+        // English sentence, though alone it would keep typing in Hangul.
+        let target = if target == lang
+            && lang == Lang::Hangul
+            && self.keys.chars().count() == 1
+            && self.held.as_ref().is_some_and(Held::awaits_english)
+            && detector(settings).sentence_english(&self.keys)
+        {
+            Lang::Latin
+        } else {
+            target
+        };
         // Korean sentences borrow English nouns (내 github), so only English
         // that shows an English sentence flips held Korean words.
         if target == Lang::Latin
@@ -3612,6 +3707,9 @@ impl Session {
             .last()
             .filter(|m| m.lang == lang && m.trailing == ' ')?;
         let d = detector(settings);
+        if let Some(letters) = self.letters_before_particle(ch, lang, before, settings) {
+            return self.turn_before(letters, ch, lang, settings);
+        }
         if ch != ' '
             || self.held.is_some()
             || !before.keys.is_ascii()
@@ -3660,8 +3758,60 @@ impl Session {
                 _ => format!("{native}{particle}"),
             })
         })?;
+        self.turn_before(text, ch, lang, settings)
+    }
+
+    /// One or two jamo standing alone before a particle typed alone were
+    /// letters (ㅌ 를 → x 를, ㅇㅈ 라고 → dw 라고): Korean joins a particle to
+    /// its word, and jamo chat takes none. Only particles that are no words
+    /// of their own.
+    fn letters_before_particle(
+        &self,
+        ch: char,
+        lang: Lang,
+        before: &Missed,
+        settings: &Settings,
+    ) -> Option<String> {
+        const ALONE: [&str; 9] = [
+            "를",
+            "을",
+            "는",
+            "은",
+            "라고",
+            "이라고",
+            "라는",
+            "이라는",
+            "으로",
+        ];
+        if ch != ' '
+            || lang != Lang::Hangul
+            || self.held.as_ref().is_some_and(|h| h.words > 1)
+            || !detector(settings).can(Lang::Hangul, Lang::Latin)
+            || !before.keys.bytes().all(|b| b.is_ascii_alphabetic())
+            || before.keys.len() > 2
+        {
+            return None;
+        }
+        let korean = &settings.layouts.korean;
+        let jamo = korean.compose(&before.keys);
+        let particle = korean.compose(&self.keys);
+        (jamo.syllables == 0 && ALONE.contains(&particle.text.as_str()))
+            .then(|| settings.layouts.latin.text(&before.keys))
+    }
+
+    /// Replaces the word before, left as typed, with `text`; the word just
+    /// typed stays.
+    fn turn_before(
+        &mut self,
+        text: String,
+        ch: char,
+        lang: Lang,
+        settings: &Settings,
+    ) -> Option<Action> {
+        let current = self.shown(lang, &settings.layouts);
         let before = self.missed.pop()?;
         self.missed.clear();
+        self.held = None;
         let text = format!("{text}{}{current}", before.trailing);
         let expect = format!("{}{}", before.screen, self.screen);
         let original = format!(
@@ -4090,8 +4240,13 @@ mod tests {
             [(ActionKind::Commit, "그 애가".into(), Some(7))]
         );
         assert_eq!(
+            actions("so do go to the end ", Lang::Hangul),
+            [(ActionKind::Commit, "so do go to the".into(), Some(8))]
+        );
+        // A capital I is a letter, and decides at once.
+        assert_eq!(
             actions("so I did go to the end ", Lang::Hangul),
-            [(ActionKind::Commit, "so I did go to the".into(), Some(10))]
+            [(ActionKind::Commit, "so I".into(), Some(2))]
         );
         // Typed in their own mode, they stay.
         assert!(actions("so I did go to the end ", Lang::Latin).is_empty());
@@ -5743,6 +5898,46 @@ mod flow_tests {
         assert_eq!(run("이거 is the release ", "rr "), Vec::<String>::new());
         assert_eq!(run("삼성 smart ", "tv "), Vec::<String>::new());
         assert_eq!(run("", "rr "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn commands_and_letters_in_prose() {
+        let settings = Settings::default();
+        let texts = |keys: &str, lang: Lang| {
+            let mut s = Session::new();
+            let actions = type_keys(&mut s, keys, lang, &settings);
+            actions.iter().map(|a| a.text.clone()).collect::<Vec<_>>()
+        };
+        // Punctuation that leads a word doesn't end the English sentence.
+        assert_eq!(texts("The :wq ", Lang::Latin), Vec::<String>::new());
+        // Letters that became jamo chat come back when English follows.
+        assert_eq!(
+            texts("yy yanks ", Lang::Latin).last().map(String::as_str),
+            Some("yy yanks")
+        );
+        // Jamo before a particle typed alone were letters.
+        assert_eq!(texts("x fmf ", Lang::Hangul), ["x 를"]);
+        assert_eq!(texts("dw fkrh ", Lang::Hangul), ["dw 라고"]);
+        // One capital on a key Shift doesn't change is a letter; ㄲ stays.
+        assert_eq!(texts("U ", Lang::Hangul), ["U"]);
+        assert_eq!(texts("R ", Lang::Hangul), Vec::<String>::new());
+        // A file name's ending after capitals that became letters at a dot.
+        assert_eq!(texts("AGENTS.mddp ", Lang::Hangul), ["AGENTS", "md에"]);
+        assert_eq!(texts("TODO.dkssud ", Lang::Hangul), ["TODO"]);
+    }
+
+    #[test]
+    fn a_pause_ends_an_acronym_typed_in_hangul_mode() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        type_keys(&mut s, "UI", Lang::Hangul, &settings);
+        let action = s.pause(Lang::Hangul, &settings, &learned).unwrap();
+        assert_eq!((action.text.as_str(), action.lang), ("UI", Lang::Hangul));
+        // One capital may be the start of more (URL).
+        let mut s = Session::new();
+        type_keys(&mut s, "U", Lang::Hangul, &settings);
+        assert!(s.pause(Lang::Hangul, &settings, &learned).is_none());
     }
 
     #[test]

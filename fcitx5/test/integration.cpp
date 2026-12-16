@@ -537,6 +537,14 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("so... what is ");
     expect("next word fixes a word before punctuation", f.text, "so... what is ");
+    // A file name: the ending joins capitals that became letters at the dot.
+    f.reset("hangul");
+    f.type("rmflrh AGENTS.mddp dlrj ");
+    expect("a file name with a particle", f.text, "그리고 AGENTS.md에 이거 ");
+    // Jamo before a particle typed alone were letters.
+    f.reset("hangul");
+    f.type("x fmf snfmaus ");
+    expect("a letter before a particle typed alone", f.text, "x 를 누르면 ");
     f.reset("keyboard-us");
     f.type("rm. dkssud ");
     expect("also from Latin mode", f.text, "그. 안녕 ");
