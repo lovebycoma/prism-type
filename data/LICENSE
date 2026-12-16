@@ -35,6 +35,19 @@ Statistics derived from these texts, licensed under CC BY-SA 4.0
   contributors), CC BY 2.0 FR.
 - Naver sentiment movie corpus (https://github.com/e9t/nsmc; Lucy Park),
   CC0 1.0. Korean only.
+- Global Voices in Korean and Japanese (https://globalvoices.org; its
+  authors and translators), CC BY 3.0, as collected in OPUS
+  (https://opus.nlpl.eu/GlobalVoices.php; J. Tiedemann: Parallel Data, Tools
+  and Interfaces in OPUS, LREC 2012).
+- Voice of America Korean (https://www.voakorea.com), whose own text is in
+  the public domain; articles drawing on news agencies were left out.
+  Korean only.
+- Policy news of 대한민국 정책브리핑 (https://www.korea.kr), the articles
+  marked 공공누리 제1유형 (KOGL type 1: attribution, commercial use and
+  changes allowed; https://www.kogl.or.kr). Korean only.
+- KLUE (https://klue-benchmark.com; S. Park et al.: KLUE: Korean Language
+  Understanding Evaluation, NeurIPS 2021 Datasets and Benchmarks), the news
+  headlines of YNAT and the news passages of MRC, CC BY-SA 4.0. Korean only.
 - The unlabeled news comments of the Korean hate speech dataset
   (https://github.com/kocohub/korean-hate-speech; J. Moon, W. I. Cho,
   J. Lee: BEEP! Korean Corpus of Online News Comments for Toxic Speech

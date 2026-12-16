@@ -54,7 +54,8 @@ language. Keep languages pluggable.
   downloads the user starts. Cloud AI only runs through CLI tools the user
   installs and signs in to.
 - **Data licenses.** Word lists, tables, and anything else built from
-  outside text may only come from sources under CC0, CC BY, or CC BY-SA;
+  outside text may only come from sources under CC0, CC BY, or CC BY-SA,
+  the public domain, or KOGL type 0 or 1 (공공누리; never its AI type alone);
   never a non-commercial (NC) or no-derivatives (ND) license, not even for
   a benchmark. Read the license on the source's own page, quote the line
   to the user before building on it, and record the source in
@@ -446,6 +447,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   acronym typed in small letters in Hangul mode follows the document.
   This is the general answer to neutral cases: follow the document, never a
   per-word rule.
+- The word after a word is its context too: at a word's end, when the
+  word before was left as typed and the tables know it (alone or before a
+  particle), it is read again with the word just typed and may turn
+  (`Session::fix_by_following`: 눈에 사진을 → sns에 사진을; never a
+  particle typed alone, 집 으로). Only Latin and Hangul: a romaji engine's
+  text can't be put back. The tables count the three words after a word
+  as features for this (`AFTER` in gen-context.py) and leave out words in
+  more than one sentence in a hundred (`MAX_RATE`: 에서, 대한 only tell
+  kinds of text apart).
 - Keys that are an English word and a Korean or Japanese word too follow
   the text before the cursor (`prism_core::context`, `Session::context_lang`):
   sns after 블로그, 눈 after 겨울; ai after 人工知能, あい after 映画.

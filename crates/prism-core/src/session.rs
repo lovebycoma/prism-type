@@ -367,6 +367,10 @@ struct Missed {
     /// Its text on screen, trailing key included.
     screen: String,
     trailing: char,
+    /// What the text before it said when it was typed, for the word after
+    /// it to add to (`fix_by_following`).
+    features: Vec<String>,
+    after_english: bool,
 }
 
 /// How many words left as typed in a row the language key converts at once.
@@ -2214,9 +2218,19 @@ impl Session {
             self.prev_lang = (ch == ' ').then_some(action.lang);
             return action;
         }
+        let later = settings.first_word_only && self.words_since_focus >= 2;
+        if fixable
+            && !later
+            && judgement.is_none()
+            && user.is_none()
+            && let Some(action) = self.fix_by_following(ch, lang, settings)
+        {
+            self.attached = attached;
+            self.prev_lang = Some(lang);
+            return action;
+        }
         // With `first_word_only` the second word converts only together with
         // a held first word, and is held by nothing.
-        let later = settings.first_word_only && self.words_since_focus >= 2;
         if later {
             judgement = None;
             self.held = None;
@@ -2601,6 +2615,10 @@ impl Session {
             return None;
         }
         let d = detector(settings);
+        // A particle typed alone (집 으로) is no stem with a particle (dm로).
+        if d.particle_keys(&self.keys) {
+            return None;
+        }
         (2..=self.keys.len().saturating_sub(2)).rev().find_map(|i| {
             let particle = d.particle_text(&self.keys[i..])?;
             self.known_stem(&self.keys[..i], settings)
@@ -3329,7 +3347,107 @@ impl Session {
             lang,
             screen: shown_after(&shown, lang, ch),
             trailing: ch,
+            features: self.doc_features.clone(),
+            after_english: self.prev_lang == Some(Lang::Latin),
         });
+    }
+
+    /// The word before, left as typed, read again with the word just typed
+    /// as context: what follows a word says as much as what comes before it
+    /// (눈에 사진을 → sns에 사진을). Only a word the context tables know,
+    /// alone or before a particle, and only when the word after it is
+    /// clearly of the mode both were typed in.
+    fn fix_by_following(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Action> {
+        let other = match lang {
+            Lang::Latin => Lang::Hangul,
+            Lang::Hangul => Lang::Latin,
+            Lang::Kana => return None,
+        };
+        let before = self
+            .missed
+            .last()
+            .filter(|m| m.lang == lang && m.trailing == ' ')?;
+        let d = detector(settings);
+        if ch != ' '
+            || self.held.is_some()
+            || !before.keys.is_ascii()
+            || d.particle_keys(&before.keys)
+            || !settings.langs.has(other)
+            || !settings.pairs.allows(lang, other)
+            || !d.is_confident(&self.keys, lang)
+        {
+            return None;
+        }
+        let current = self.shown(lang, &settings.layouts);
+        let mut features = before.features.clone();
+        features.extend(crate::context::features(&current));
+        let korean = features
+            .iter()
+            .filter(|f| matches!(f.chars().next(), Some('가'..='힣')))
+            .count();
+        if before.after_english || korean * 2 <= features.len() {
+            return None;
+        }
+        let table = crate::context::table(Lang::Hangul)?;
+        let latin = &settings.layouts.latin;
+        // The whole word, or a stem before a particle (snsdp for sns에).
+        let stems = std::iter::once(before.keys.len())
+            .chain((2..before.keys.len()).filter(|&i| d.particle_keys(&before.keys[i..])));
+        let text = stems.into_iter().find_map(|i| {
+            let (stem, tail) = before.keys.split_at(i);
+            let english = latin.text(stem);
+            if !english.bytes().all(|b| b.is_ascii_lowercase()) {
+                return None;
+            }
+            let native = d.reading(stem, Lang::Hangul);
+            let was = table.score(&english, &native, &before.features)?;
+            let (prior, evidence) = table.odds(&english, &native, &features)?;
+            let score = prior + evidence;
+            // The word after must add to it: the word alone was left as typed.
+            let turned = match other {
+                Lang::Latin => {
+                    score >= CONTEXT_TO_ENGLISH && evidence >= CONTEXT_STAY && score > was
+                }
+                _ => score <= -CONTEXT_FROM_ENGLISH && score < was,
+            };
+            let particle = d.reading(tail, Lang::Hangul);
+            turned.then(|| match other {
+                Lang::Latin => format!("{english}{particle}"),
+                _ => format!("{native}{particle}"),
+            })
+        })?;
+        let before = self.missed.pop()?;
+        self.missed.clear();
+        let text = format!("{text}{}{current}", before.trailing);
+        let expect = format!("{}{}", before.screen, self.screen);
+        let original = format!(
+            "{}{}{current}",
+            settings.layouts.text(&before.keys, lang),
+            before.trailing
+        );
+        self.pending_hint = Some(format!("{original} → {text}"));
+        self.pending = Some(Pending::Boundary {
+            last: LastConversion {
+                keys: self.keys.clone(),
+                original_text: original,
+                original_lang: lang,
+                screen: shown_after(&text, lang, ch),
+                trailing: ch.to_string(),
+                midword: false,
+                hint: String::new(),
+            },
+        });
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang,
+            text,
+            delete: Some(expect.chars().count()),
+            expect,
+            strict: false,
+            prefix: String::new(),
+            pass_key: true,
+            on_screen_after: None,
+        })
     }
 
     /// The language key right after words left as typed that are no word

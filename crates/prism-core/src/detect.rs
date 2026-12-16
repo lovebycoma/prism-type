@@ -757,6 +757,12 @@ impl<'a> Detector<'a> {
         ko_clean(&word) && known
     }
 
+    /// True when the keys type one complete Korean particle (dp for 에).
+    pub fn particle_keys(&self, keys: &str) -> bool {
+        let r = self.layouts.korean.compose(keys);
+        ko_clean(&r) && PARTICLES.contains(&r.text.as_str())
+    }
+
     /// True when a capital is typed on a key Shift doesn't change in Hangul
     /// (A for ㅁ): English, since ㄲ or ㅆ need Shift but ㅁ doesn't.
     fn latin_capital(&self, keys: &str) -> bool {

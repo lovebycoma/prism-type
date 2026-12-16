@@ -212,7 +212,11 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] Context: held-out English inside Korean text typed in Hangul mode is right 26% of the time (2% before), inside Japanese in Kana mode 20% (5% before); raise without losing own-mode words (99.6% / 99.6%)
 - [ ] Context for a stem with a Japanese particle (nodeで) and for capitals (the tables are lowercase only)
 - [x] The Leipzig Corpora Collection is CC BY-NC, not CC BY: `ko-web.txt` and the context tables are rebuilt from Wikipedia, Wikinews, Tatoeba, NSMC, and news comments (CC0, CC BY, CC BY-SA), and so is the benchmark
-- [ ] With the new context tables one word before is no longer enough for `공식 sns에` typed in Hangul mode (it stays 눈에; two words, `공식 계정 sns에`, still turn it): news text is thinner in the new sources
+- [x] News text for the lists and tables (VOA Korean, korea.kr policy news marked KOGL type 1, KLUE, Global Voices), and a news benchmark (`ko-news`: Korean typed in Hangul mode 99.99%)
+- [x] The word after a word is context too: the word before is read again once the next is typed (`공식 sns에 사진을` works again), the tables count the three words after, drop words too common to be about a topic, keep 240 features a pair, and take 150 neighbors from the vectors
+- [ ] The word after as context for Japanese too (a romaji engine's text can't be put back today), and two or three words after instead of one
+- [ ] Japanese news text: government sites are under the Public Data License 1.0 (CC BY 4.0 terms), but 首相官邸 has no sitemap, so reading it needs its index pages; Korean ministry press releases on korea.kr mostly carry no KOGL mark and hold their text in attachments, so only its policy news is used
+- [ ] The Japanese context table lost a little on held-out English (66% → 64% typed in Latin mode) when common words were dropped as features; tune `MAX_RATE` per language
 - [ ] `Leipzigfh` stayed as typed once in the VS Code chat box although the engine converts it in every simulation; needs a debug log
 - [x] A capital that starts the second word of a compound takes a particle (fastText로)
 - [ ] Two-letter stems (db에) are left out of the document rule; check on the history before allowing them

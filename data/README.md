@@ -61,6 +61,14 @@ for l in kor jpn eng; do                      # Tatoeba, CC BY 2.0 FR
 done
 # NSMC, Naver movie reviews, CC0 1.0
 curl -sL https://raw.githubusercontent.com/e9t/nsmc/master/ratings.txt | tail -n +2 | cut -f1,2 > nsmc-sentences.txt
+# Global Voices, CC BY 3.0 (OPUS)
+curl -sL https://object.pouta.csc.fi/OPUS-GlobalVoices/v2018q4/mono/ko.txt.gz | gunzip | awk '{print NR "\t" $0}' > globalvoices-ko-sentences.txt
+curl -sL https://object.pouta.csc.fi/OPUS-GlobalVoices/v2018q4/mono/jp.txt.gz | gunzip | awk '{print NR "\t" $0}' > globalvoices-ja-sentences.txt
+# VOA Korean (public domain) and korea.kr policy news (KOGL type 1); slow, a few pages at a time
+python3 ../scripts/news-sentences.py voa 4500 > voa-sentences.txt
+python3 ../scripts/news-sentences.py korea-kr > koreakr-sentences.txt
+# KLUE, CC BY-SA 4.0: the titles of ynat-v1.1_train.json and the news contexts of klue-mrc-v1.1_train.json,
+# split into sentences, as klue-ynat-sentences.txt and klue-mrc-sentences.txt
 # News comments of the Korean hate speech dataset (the unlabeled ones), CC BY-SA 4.0
 for i in 1 2 3 4 5; do curl -sL https://raw.githubusercontent.com/kocohub/korean-hate-speech/master/unlabeled/unlabeled_comments_$i.txt; done | awk '{print NR "\t" $0}' > comments-sentences.txt
 ```
@@ -68,8 +76,8 @@ for i in 1 2 3 4 5; do curl -sL https://raw.githubusercontent.com/kocohub/korean
 `dict/ko-web.txt` adds the Korean words of encyclopedia, news, review, and comment text that both lack (밝혔다, 맘, 뫼비우스), with their counts in the Korean files above, kept from 27 uses. Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. A `c` after the count marks a word that only the comments supply: it converts like any word, but word suggestions don't count it as a dictionary word. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
 
 ```sh
-KO="kowiki-sentences.txt kowikinews-sentences.txt tatoeba-kor-sentences.txt nsmc-sentences.txt comments-sentences.txt"
-JA="jawiki-sentences.txt jawikinews-sentences.txt tatoeba-jpn-sentences.txt"
+KO="kowiki-sentences.txt kowikinews-sentences.txt tatoeba-kor-sentences.txt nsmc-sentences.txt voa-sentences.txt koreakr-sentences.txt klue-ynat-sentences.txt klue-mrc-sentences.txt globalvoices-ko-sentences.txt comments-sentences.txt"
+JA="jawiki-sentences.txt jawikinews-sentences.txt tatoeba-jpn-sentences.txt globalvoices-ja-sentences.txt"
 python3 ../scripts/gen-ko-web.py list dict/ko.txt dict/ko-more.txt $KO > dict/ko-web.txt
 python3 ../scripts/gen-ko-web.py heldout $KO > ko-heldout.txt
 cargo run --release -p prism-core --example eval -- --text ko-heldout.txt 3000
@@ -81,7 +89,7 @@ hand for brand names, technical terms, and slang (밈) the other lists lack
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
 after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 
-`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, ai and あい) by the text before the cursor: `english native prior feature:weight ...` lines, built from the sentence files above:
+`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, ai and あい) by the text before the cursor: `english native prior feature:weight ...` lines, built from the sentence files above. The words before a word and the three after it are its context (the session reads the word before again once the next is typed), and words in more than one sentence in a hundred are left out, since they only tell the kinds of text apart:
 
 ```sh
 (cut -d' ' -f1 dict/en.txt; grep -v '^#' dict/en-extra.txt | cut -d' ' -f1; cat dict/en-more.txt) \
@@ -107,9 +115,11 @@ g en enwikinews-sentences.txt tatoeba-eng-sentences.txt > bench-en.txt
 g ko kowiki-sentences.txt kowikinews-sentences.txt tatoeba-kor-sentences.txt > bench-ko.txt
 g ko-mixed kowiki-sentences.txt kowikinews-sentences.txt > bench-ko-mixed.txt
 (g ko nsmc-sentences.txt comments-sentences.txt; g ko-mixed nsmc-sentences.txt comments-sentences.txt) > bench-ko-chat.txt
+NEWS="voa-sentences.txt koreakr-sentences.txt klue-ynat-sentences.txt klue-mrc-sentences.txt globalvoices-ko-sentences.txt"
+(g ko $NEWS; g ko-mixed $NEWS) > bench-ko-news.txt
 g ja $JA > bench-ja.txt
 g ja-mixed $JA > bench-ja-mixed.txt
-for k in en ko ko-mixed ko-chat ja ja-mixed; do cargo run --release -p prism-core --example eval -- --mixed bench-$k.txt 3000; done
+for k in en ko ko-mixed ko-chat ko-news ja ja-mixed; do cargo run --release -p prism-core --example eval -- --mixed bench-$k.txt 3000; done
 ```
 
 See `LICENSE` in this directory for the data licenses.
