@@ -720,18 +720,23 @@ so run these locally before merging.
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
   on gets a page under it (AI, Auto-conversion, Snippets, Word suggestions),
-  and pages of features that are off are hidden. What every profile shares
-  has pages of its own: Models, Rules, Learned data. Every feature page
-  runs in one order: the main card, the feature's sections, Learning, and
-  last `theme::advanced` (folded) for what few people change.
+  and pages of features that are off are hidden. A profile also has an
+  Input method page (what follows the input method itself: the mode shown at
+  the cursor, English after keys) and a Learning page. What every profile
+  shares has pages of its own: Models, Rules, Learned data. Every feature
+  page runs in one order: the main card, the feature's sections, and last
+  `theme::advanced` (folded) for what few people change.
 - Learning is handled the same way everywhere. Each kind has a switch in
   the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
-  `prediction.learn`), shown in the feature page's Learning section, and
-  its entries are seen and removed only on the Learned data page
-  (`Settings::data_page`): one card per file with what it is, which
-  profiles learn it, the file's path, a `theme::list`, and Forget all. A
-  new kind of learned data gets a switch and a card there, never a list of
-  its own on a feature page.
+  `prediction.learn`), shown on the profile's Learning page
+  (`Settings::learning_page`, one card per feature that is on), never on a
+  feature page. Its entries are seen and removed only on the Learned data
+  page (`Settings::data_page`): one card per file with what it is, which
+  profiles learn it, the file's path, a `theme::list`, and Forget all.
+  Words added by hand (`conversion.words`, `never_convert`) are there too
+  (`Settings::words_card`, with the profile they belong to). A new kind of
+  learned data gets a switch on the Learning page and a card there; no page
+  links to Learned data with a button, since the menu has it.
 - Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),
   and paths `theme::path`.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work

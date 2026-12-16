@@ -603,7 +603,6 @@ const KO: &[(&str, &str)] = &[
         r#"Names and terms in no dictionary that you keep typing, and the reading you choose with the switch key for keys that are a word in two languages."#,
         r#"사전에 없는 이름이나 용어를 계속 쓰면 배웁니다. 두 언어 모두 단어가 되는 키를 한/영 등 전환 키로 골라 쓴 쪽도 기억합니다."#,
     ),
-    (r#"Open"#, r#"열기"#),
     (
         r#"Recording is off; it is turned on in About."#,
         r#"지금은 기록하지 않습니다. 정보 페이지에서 켭니다."#,
@@ -611,10 +610,6 @@ const KO: &[(&str, &str)] = &[
     (
         r#"Recording is on; turn it off in About when done."#,
         r#"지금 기록 중입니다. 다 쓰면 정보 페이지에서 끄세요."#,
-    ),
-    (
-        r#"See and remove what was learned"#,
-        r#"배운 내용을 보고 지웁니다"#,
     ),
     (
         r#"The models presets run on. Every profile shares them."#,
@@ -627,8 +622,8 @@ const KO: &[(&str, &str)] = &[
         r#"Prism Type이 입력에서 배운 내용입니다. 이 컴퓨터의 파일에만 있고 어디로도 보내지 않습니다."#,
     ),
     (
-        r#"What is learned from your typing stays in files on this computer."#,
-        r#"입력에서 배운 내용은 이 컴퓨터의 파일에만 저장됩니다."#,
+        r#"What is learned from your typing stays in files on this computer. See and remove it under Learned data."#,
+        r#"입력에서 배운 내용은 이 컴퓨터의 파일에만 저장됩니다. 학습 데이터에서 보고 지울 수 있습니다."#,
     ),
     (r#"When to convert"#, r#"변환 시점"#),
     (

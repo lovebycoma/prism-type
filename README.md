@@ -175,7 +175,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 
 - Names and new words that are in no list are learned once you have typed and kept them twice.
 - A word you take back several times (3 by default) stops converting.
-- In the Auto-conversion menu you can add a word with its language, or list words that must never convert.
+- Under Learned data you can add a word with its language, or list words that must never convert.
 - Each kind of learning has its own switch, and Settings → Learned data shows everything it has learned and removes one entry or all of it.
 
 **Settings worth knowing**
@@ -296,7 +296,7 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 - A word that is in no list and that you keep as typed is remembered as your own word from the second time on.
 - A word you undo with the switch key several times (3 by default) stops converting.
 - A word typed right after you switch modes yourself, whose keys are a word in the other mode too, is remembered as your choice (`cmd` over `층`), and forgotten when you undo a conversion of those keys.
-- In the Auto-conversion menu you can set the language of any word yourself.
+- Under Learned data you can set the language of any word yourself.
 
 **7. Digits and symbols:** Digits or symbols before a word stand apart from it (`100마리`, `#태그`, `"ㅃㅃㅃ`). A word with digits or a hyphen between letters is judged part by part at Space: single letters and capitalized parts stay English, the rest are read as words (`ㅏ-vkq` → `K-팝`, `ㄴㄴS26U`). Symbols used in code, as in `build.sh` or `a/b`, keep it as typed. An address typed in Hangul mode (`ㅈㅈㅈ.해해디.채ㅡ`) becomes English as a whole.
 
@@ -332,7 +332,7 @@ Measured on a Ryzen desktop with `cargo run --release -p prism-core --example be
 | Problem | What to do |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
-| A word converts wrongly | Press the switch key (한/영) to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can add words in the Auto-conversion menu. If it looks like a mistake others would hit too, [send a debug log](#send-a-debug-log). |
+| A word converts wrongly | Press the switch key (한/영) to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can add words under Learned data. If it looks like a mistake others would hit too, [send a debug log](#send-a-debug-log). |
 | Keys stop working in a game, or vim commands come out in Korean | See [When it gets in the way](#when-it-gets-in-the-way). |
 | Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Rules. |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |

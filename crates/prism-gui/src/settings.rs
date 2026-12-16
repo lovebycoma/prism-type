@@ -27,14 +27,16 @@ enum Part {
     Conversion,
     Snippets,
     Prediction,
+    Learning,
 }
 
 /// Feature pages under a profile, shown while their feature is on.
-const PARTS: [(Part, &str); 4] = [
+const PARTS: [(Part, &str); 5] = [
     (Part::Ai, "AI"),
     (Part::Conversion, "Auto-conversion"),
     (Part::Snippets, "Snippets"),
     (Part::Prediction, "Word suggestions"),
+    (Part::Learning, "Learning"),
 ];
 
 impl Part {
@@ -45,6 +47,8 @@ impl Part {
             Part::Conversion => profile.conversion.enabled,
             Part::Snippets => profile.snippets.enabled,
             Part::Prediction => profile.prediction.enabled,
+            // Only features that learn something.
+            Part::Learning => profile.conversion.enabled || profile.prediction.enabled,
         }
     }
 }
@@ -178,6 +182,7 @@ fn initial_page() -> Page {
         "features" | "profile" | "profiles" => Page::Profile(Part::Overview),
         "ai" | "presets" => Page::Profile(Part::Ai),
         "models" => Page::Models,
+        "learning" => Page::Profile(Part::Learning),
         "data" | "learned" | "privacy" => Page::Data,
         "conversion" | "auto" => Page::Profile(Part::Conversion),
         "snippets" => Page::Profile(Part::Snippets),
@@ -1486,7 +1491,6 @@ impl Settings {
     fn conversion_page(&mut self, ui: &mut egui::Ui) {
         let p = &mut self.config.profiles[self.profile];
         let c = &mut p.conversion;
-        let mut open_data = false;
         card(ui, None, |ui| {
             row_for(
                 ui,
@@ -1597,114 +1601,6 @@ impl Settings {
             );
         });
 
-        card(ui, Some(t("Your words")), |ui| {
-            theme::note(
-                ui,
-                t(
-                    "Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise.",
-                ),
-            );
-            theme::own_mark(ui, "conversion.words");
-            ui.add_space(4.0);
-            let mut remove = None;
-            for (word, lang) in c.words.iter_mut() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(word.as_str()).size(theme::BODY));
-                    ui.label(RichText::new("→").weak());
-                    let mut chosen = lang_from_code(lang).unwrap_or(Lang::Latin);
-                    egui::ComboBox::from_id_salt(("word", word.as_str()))
-                        .selected_text(lang_label(chosen))
-                        .width(110.0)
-                        .show_ui(ui, |ui| {
-                            for l in Lang::ALL {
-                                ui.selectable_value(&mut chosen, l, lang_label(l));
-                            }
-                        });
-                    *lang = lang_code(chosen).to_string();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::remove_button(ui) {
-                            remove = Some(word.clone());
-                        }
-                    });
-                });
-            }
-            if let Some(word) = remove {
-                c.words.remove(&word);
-            }
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.new_word.0)
-                        .hint_text(t("Word"))
-                        .desired_width(180.0),
-                );
-                egui::ComboBox::from_id_salt("new-word-lang")
-                    .selected_text(lang_label(self.new_word.1))
-                    .width(110.0)
-                    .show_ui(ui, |ui| {
-                        for l in Lang::ALL {
-                            ui.selectable_value(&mut self.new_word.1, l, lang_label(l));
-                        }
-                    });
-                let word = self.new_word.0.trim().to_string();
-                if ui
-                    .add_enabled(!word.is_empty(), egui::Button::new(t("Add")))
-                    .clicked()
-                {
-                    c.words.insert(word, lang_code(self.new_word.1).to_string());
-                    self.new_word.0.clear();
-                }
-            });
-            theme::note(
-                ui,
-                t("Write the word the way it should end up: 뜸, github, ありがとう."),
-            );
-            divider(ui);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("Never convert these words")).size(theme::BODY));
-                theme::own_mark(ui, "conversion.never_convert");
-            });
-            ui.add_space(4.0);
-            lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
-        });
-
-        card(ui, Some(t("Learning")), |ui| {
-            theme::note(
-                ui,
-                t("What is learned from your typing stays in files on this computer."),
-            );
-            row_for(
-                ui,
-                "conversion.learn_typed_words",
-                t("Learn words I type"),
-                Some(t(
-                    "Names and terms in no dictionary that you keep typing, and the reading you choose with the switch key for keys that are a word in two languages.",
-                )),
-                |ui| toggle(ui, &mut c.learn_typed_words),
-            );
-            row_for(
-                ui,
-                "conversion.learn_reverts",
-                t("Learn from conversions I undo"),
-                Some(t(
-                    "A word you undo several times is left alone from then on.",
-                )),
-                |ui| toggle(ui, &mut c.learn_reverts),
-            );
-            row(
-                ui,
-                t("Learned data"),
-                Some(t("See and remove what was learned")),
-                |ui| {
-                    open_data = ui.button(t("Open")).clicked();
-                },
-            );
-        });
-
-        if open_data {
-            self.page = Page::Data;
-        }
-
         let profile = self.config.profiles[self.profile].clone();
         card(ui, Some(t("Try it")), |ui| {
             theme::note(ui, t("Type keys as if in English mode"));
@@ -1764,24 +1660,6 @@ impl Settings {
                     t("Leave code alone"),
                     Some(t("build.sh, v2, URLs")),
                     |ui| toggle(ui, &mut c.protect_code),
-                );
-                row_for(
-                    ui,
-                    "conversion.learn_typed_after",
-                    t("Learn after this many uses"),
-                    Some(t("For words you type")),
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
-                    },
-                );
-                row_for(
-                    ui,
-                    "conversion.learn_after_reverts",
-                    t("Undos before a word is left alone"),
-                    None,
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
-                    },
                 );
             });
             card(ui, Some(t("Keyboard layouts")), |ui| {
@@ -2019,7 +1897,6 @@ impl Settings {
 
     fn prediction_page(&mut self, ui: &mut egui::Ui) {
         let w = &mut self.config.profiles[self.profile].prediction;
-        let mut open_data = false;
         card(ui, None, |ui| {
             row_for(ui, "prediction.count", t("Suggestions"), None, |ui| {
                 ui.add(egui::Slider::new(&mut w.count, 1..=5));
@@ -2030,29 +1907,6 @@ impl Settings {
                 t("Insert the first suggestion"),
                 Some(t("Alt+1 to Alt+9 pick any suggestion")),
                 |ui| keys::field(ui, "accept", &mut w.accept_key),
-            );
-        });
-        card(ui, Some(t("Learning")), |ui| {
-            theme::note(
-                ui,
-                t("What is learned from your typing stays in files on this computer."),
-            );
-            row_for(
-                ui,
-                "prediction.learn",
-                t("Learn word pairs I type"),
-                Some(t(
-                    "Which word you type after which. With this off, suggestions come only from pairs learned before.",
-                )),
-                |ui| toggle(ui, &mut w.learn),
-            );
-            row(
-                ui,
-                t("Learned data"),
-                Some(t("See and remove what was learned")),
-                |ui| {
-                    open_data = ui.button(t("Open")).clicked();
-                },
             );
         });
         theme::advanced(ui, |ui| {
@@ -2068,9 +1922,174 @@ impl Settings {
                 );
             });
         });
-        if open_data {
-            self.page = Page::Data;
+    }
+
+    /// What this profile learns from typing, one card per feature that is
+    /// on. What was learned is on the Learned data page.
+    fn learning_page(&mut self, ui: &mut egui::Ui) {
+        let p = &mut self.config.profiles[self.profile];
+        theme::note(
+            ui,
+            t(
+                "What is learned from your typing stays in files on this computer. See and remove it under Learned data.",
+            ),
+        );
+        ui.add_space(8.0);
+        if p.conversion.enabled {
+            let c = &mut p.conversion;
+            card(ui, Some(t("Auto-conversion")), |ui| {
+                row_for(
+                    ui,
+                    "conversion.learn_typed_words",
+                    t("Learn words I type"),
+                    Some(t(
+                        "Names and terms in no dictionary that you keep typing, and the reading you choose with the switch key for keys that are a word in two languages.",
+                    )),
+                    |ui| toggle(ui, &mut c.learn_typed_words),
+                );
+                row_for(
+                    ui,
+                    "conversion.learn_reverts",
+                    t("Learn from conversions I undo"),
+                    Some(t(
+                        "A word you undo several times is left alone from then on.",
+                    )),
+                    |ui| toggle(ui, &mut c.learn_reverts),
+                );
+            });
         }
+        if p.prediction.enabled {
+            let w = &mut p.prediction;
+            card(ui, Some(t("Word suggestions")), |ui| {
+                row_for(
+                    ui,
+                    "prediction.learn",
+                    t("Learn word pairs I type"),
+                    Some(t(
+                        "Which word you type after which. With this off, suggestions come only from pairs learned before.",
+                    )),
+                    |ui| toggle(ui, &mut w.learn),
+                );
+            });
+        }
+        if p.conversion.enabled {
+            let c = &mut p.conversion;
+            theme::advanced(ui, |ui| {
+                card(ui, None, |ui| {
+                    row_for(
+                        ui,
+                        "conversion.learn_typed_after",
+                        t("Learn after this many uses"),
+                        Some(t("For words you type")),
+                        |ui| {
+                            ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
+                        },
+                    );
+                    row_for(
+                        ui,
+                        "conversion.learn_after_reverts",
+                        t("Undos before a word is left alone"),
+                        None,
+                        |ui| {
+                            ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
+                        },
+                    );
+                });
+            });
+        }
+    }
+
+    /// Words added by hand, with the profile they belong to.
+    fn words_card(&mut self, ui: &mut egui::Ui) {
+        let names: Vec<String> = self
+            .config
+            .profiles
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        if names.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(t("Profile")).weak());
+                egui::ComboBox::from_id_salt("words-profile")
+                    .selected_text(&names[self.profile])
+                    .show_ui(ui, |ui| {
+                        for (i, n) in names.iter().enumerate() {
+                            ui.selectable_value(&mut self.profile, i, n);
+                        }
+                    });
+            });
+        }
+        let c = &mut self.config.profiles[self.profile].conversion;
+        card(ui, Some(t("Your words")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise.",
+                ),
+            );
+            theme::own_mark(ui, "conversion.words");
+            ui.add_space(4.0);
+            let mut remove = None;
+            for (word, lang) in c.words.iter_mut() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(word.as_str()).size(theme::BODY));
+                    ui.label(RichText::new("→").weak());
+                    let mut chosen = lang_from_code(lang).unwrap_or(Lang::Latin);
+                    egui::ComboBox::from_id_salt(("word", word.as_str()))
+                        .selected_text(lang_label(chosen))
+                        .width(110.0)
+                        .show_ui(ui, |ui| {
+                            for l in Lang::ALL {
+                                ui.selectable_value(&mut chosen, l, lang_label(l));
+                            }
+                        });
+                    *lang = lang_code(chosen).to_string();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::remove_button(ui) {
+                            remove = Some(word.clone());
+                        }
+                    });
+                });
+            }
+            if let Some(word) = remove {
+                c.words.remove(&word);
+            }
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_word.0)
+                        .hint_text(t("Word"))
+                        .desired_width(180.0),
+                );
+                egui::ComboBox::from_id_salt("new-word-lang")
+                    .selected_text(lang_label(self.new_word.1))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        for l in Lang::ALL {
+                            ui.selectable_value(&mut self.new_word.1, l, lang_label(l));
+                        }
+                    });
+                let word = self.new_word.0.trim().to_string();
+                if ui
+                    .add_enabled(!word.is_empty(), egui::Button::new(t("Add")))
+                    .clicked()
+                {
+                    c.words.insert(word, lang_code(self.new_word.1).to_string());
+                    self.new_word.0.clear();
+                }
+            });
+            theme::note(
+                ui,
+                t("Write the word the way it should end up: 뜸, github, ありがとう."),
+            );
+            divider(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(t("Never convert these words")).size(theme::BODY));
+                theme::own_mark(ui, "conversion.never_convert");
+            });
+            ui.add_space(4.0);
+            lines_editor(ui, &mut c.never_convert, 2, t("One per line"));
+        });
     }
 
     /// The names of the profiles that learn something, for the data page.
@@ -2100,6 +2119,7 @@ impl Settings {
                 "What Prism Type learned from your typing. It stays in files on this computer and is never sent anywhere.",
             ),
         );
+        self.words_card(ui);
         let base = &self.config.profiles[self.config.base_index()].conversion;
         let (typed_after, undo_after) = (base.learn_typed_after.max(1), base.learn_after_reverts);
 
@@ -2764,6 +2784,7 @@ impl eframe::App for Settings {
                                 Part::Conversion => self.conversion_page(ui),
                                 Part::Snippets => self.snippets_page(ui),
                                 Part::Prediction => self.prediction_page(ui),
+                                Part::Learning => self.learning_page(ui),
                             }
                         }
                         Page::Models => self.models_page(ui),
