@@ -382,7 +382,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the sentence being written is mostly Korean or English
   (`prism_core::half_width_space`; earlier sentences, then lines above,
   count only while what is counted is too short to tell), the addon commits
-  a plain space instead (彼女 라고); in Japanese text the engine's space stays.
+  a plain space instead (彼女 라고); in Japanese text the engine's space stays,
+  but the addon tells the session (`prism_session_wide_space`), and when the
+  word after it leaves Kana, the action deletes the 　 and commits a plain
+  space first (`Session::narrow_space`, in `Action::prefix`: 大冒険 꼭). A
+  word typed after a manual switch keeps the wide space: it may be meant.
 - One real Hangul syllable that is no listed word (덤) never turns into kana
   that is no Japanese word (えじゃ), from either Hangul or Latin mode.
 - The addon loads the word lists of the group's languages in a background

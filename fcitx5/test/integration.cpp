@@ -78,6 +78,12 @@ public:
             event.filterAndAccept();
             return;
         }
+        // Space with nothing to convert types the wide space.
+        if (sym == FcitxKey_space) {
+            ic->commitString("\u3000");
+            event.filterAndAccept();
+            return;
+        }
         if (sym == FcitxKey_BackSpace && !romaji_.empty()) {
             romaji_.pop_back();
             update(ic);
@@ -461,6 +467,18 @@ void run(Instance *instance, const std::string &korean) {
         f.reset("hangul");
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        // The engine's wide space stays between Japanese words and becomes a
+        // plain one when the next word leaves Kana.
+        f.reset("mozc");
+        f.type("arigatou  arigatou ");
+        expect("a wide space between Japanese words", f.text, "ありがとう\u3000ありがとう");
+        f.reset("mozc");
+        f.type("arigatou  dkssud ");
+        expect("a plain space before Korean", f.text, "ありがとう 안녕 ");
+        f.reset("mozc");
+        f.type("arigatou  hello ");
+        expect("a plain space before English", f.text, "ありがとう hello ");
 
         // English that reads as romaji too (あまじんg) switches once it is
         // far more common than the Japanese its letters start, and such a

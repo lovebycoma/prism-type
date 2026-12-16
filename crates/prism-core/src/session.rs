@@ -679,6 +679,8 @@ pub struct Session {
     /// mid-word, the token's only conversion: from there on the screen
     /// shows the keys as English, as if typed that way.
     token_latin_from: Option<usize>,
+    /// A romaji engine's wide space sits right before the word being typed.
+    wide_space: bool,
     /// Letters typed in Hangul mode became English before a dot (AGENTS.,
     /// llama.): what joins the dot is a file name's ending or an address,
     /// not code to leave alone.
@@ -1145,6 +1147,7 @@ impl Session {
     /// Forgets everything, e.g. after a click, focus change, or cursor key.
     pub fn reset(&mut self) {
         self.end_word();
+        self.wide_space = false;
         self.attached = false;
         self.kana_composing = false;
         self.held = None;
@@ -1348,6 +1351,7 @@ impl Session {
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
     pub fn backspace(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
         let before = self.keys.len();
+        self.wide_space = false;
         self.token_latin_from = None;
         self.backspace_keys(lang, preedit_empty, layouts);
         let gone = before - self.keys.len().min(before);
@@ -1483,6 +1487,37 @@ impl Session {
         if matches!(physical, ' ' | '\n' | '\t') {
             self.token_converted = false;
             self.token_latin_from = None;
+        }
+        let action = self.narrow_space(lang, action);
+        if self.keys.is_empty() {
+            self.wide_space = false;
+        }
+        action
+    }
+
+    /// A romaji engine just typed its wide space (　) for a Space with
+    /// nothing to convert, right before the cursor.
+    pub fn after_wide_space(&mut self) {
+        self.wide_space = true;
+    }
+
+    /// Between Japanese and another language a plain space fits: when the
+    /// word after a romaji engine's wide space leaves Kana, the space is
+    /// typed again as a plain one.
+    fn narrow_space(&mut self, lang: Lang, mut action: Action) -> Action {
+        if !self.wide_space || action.kind == ActionKind::None {
+            return action;
+        }
+        self.wide_space = false;
+        if lang == Lang::Kana
+            && action.lang != Lang::Kana
+            && action.delete.is_none_or(|n| n == 0)
+            && action.expect.is_empty()
+            && self.on_screen() == 0
+        {
+            action.delete = Some(1);
+            action.expect = "\u{3000}".to_string();
+            action.prefix.insert(0, ' ');
         }
         action
     }
@@ -1950,13 +1985,15 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
-        self.word_end(lang, settings, learned, false)
+        let action = self.word_end(lang, settings, learned, false)?;
+        Some(self.narrow_space(lang, action))
     }
 
     /// The cursor is about to leave the word (a movement key): the word has
     /// ended for sure, so it is judged as Space would judge it.
     pub fn leave(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
-        self.word_end(lang, settings, learned, true)
+        let action = self.word_end(lang, settings, learned, true)?;
+        Some(self.narrow_space(lang, action))
     }
 
     fn word_end(
@@ -6004,6 +6041,29 @@ mod flow_tests {
         assert_eq!(texts("llama.cppfmf ", Lang::Hangul), ["lla", "cpp를"]);
         assert_eq!(texts("llama.cpp ", Lang::Hangul), ["lla"]);
         assert_eq!(texts("llama.dkssud ", Lang::Hangul), ["lla"]);
+    }
+
+    #[test]
+    fn a_wide_space_before_a_word_that_leaves_kana_becomes_plain() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let run = |keys: &str, wide: bool| {
+            let mut s = Session::new();
+            if wide {
+                s.after_wide_space();
+            }
+            keys.chars()
+                .map(|k| s.key(k, Lang::Kana, &settings, &learned))
+                .find(|a| a.kind != ActionKind::None)
+        };
+        let a = run("dkssud ", true).unwrap();
+        assert_eq!((a.delete, a.expect.as_str()), (Some(1), "\u{3000}"));
+        assert_eq!((a.prefix.as_str(), a.text.as_str()), (" ", "dks"));
+        assert_eq!((a.kind, a.lang), (ActionKind::Replay, Lang::Hangul));
+        let a = run("dkssud ", false).unwrap();
+        assert_eq!((a.delete, a.prefix.as_str()), (None, ""));
+        // Japanese keeps the engine's space.
+        assert!(run("arigatou ", true).is_none());
     }
 
     #[test]

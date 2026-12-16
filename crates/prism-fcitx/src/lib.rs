@@ -1045,6 +1045,15 @@ pub unsafe extern "C" fn prism_session_holding(session: *const PrismSession) -> 
     guard(false, || s.session.holding())
 }
 
+/// A romaji engine is about to type its wide space (　) for this Space: if
+/// the next word leaves Kana, the space becomes a plain one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_wide_space(session: *mut PrismSession) {
+    // SAFETY: a valid pointer from the addon.
+    let s = unsafe { &mut *session };
+    guard((), || s.session.after_wide_space());
+}
+
 /// The undo note again while the next word is typed and the conversion
 /// before it can still be undone. NULL otherwise.
 #[unsafe(no_mangle)]

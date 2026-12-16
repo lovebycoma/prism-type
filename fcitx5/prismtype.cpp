@@ -773,6 +773,8 @@ void PrismType::onKey(KeyEvent &event) {
                 before && prism_half_width_space(before->c_str())) {
                 commit(ic, state, " ");
                 event.filterAndAccept();
+            } else {
+                prism_session_wide_space(state->session);
             }
         }
         return;

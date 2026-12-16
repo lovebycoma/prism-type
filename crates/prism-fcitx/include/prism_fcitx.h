@@ -138,6 +138,9 @@ bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction 
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
 /* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
 const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
+/* A romaji engine is about to type its wide space for this Space; a next
+ * word that leaves Kana makes it a plain one. */
+void prism_session_wide_space(PrismSession *session);
 /* Whether the last words may still change with the next word. */
 bool prism_session_holding(const PrismSession *session);
 /* The same note while the next word is typed and the language key can still

@@ -164,7 +164,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 - Korean chat written in jamo (`ㅇㅇ`, `ㄱㅅ`, `ㅋㅋㅋ`) and stretched words (`아녀ㅕㅕㅕ`) stay as typed.
 - Words mixed with digits or symbols are read part by part: `100마리`, `#태그`, `K-팝`, `S26U`.
 - A typo still shows in the language you meant: `thakn` typed in Korean mode becomes `thakn`, not `소마ㅜ`, and `dkdsud` typed in English mode becomes `앙녕`, so you see what went wrong and fix it there.
-- In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`.
+- In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`. A wide space typed after Japanese turns into a plain one when the next word is converted to Korean or English.
 
 **Editing text that is already there**
 
