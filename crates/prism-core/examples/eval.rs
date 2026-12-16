@@ -152,6 +152,7 @@ const SENTENCES: &[&str] = &[
     "숫자 G 해당 줄로 이동합니다",
     "그리고 AGENTS.md에 이거 적어둡시다",
     "이제 fcitx5가 설치된 곳에서 fcitx5는 그대로 둔다",
+    "애드온 불러오기(fcitx5가 한다)는 fcitx5용. 그리고 llama.cpp를 쓴다",
     "겨울 아침에 내린 눈 때문에",
     "아침에 눈을 떴다",
     "아니다. Leipzig로 가자. 이게 맞다",

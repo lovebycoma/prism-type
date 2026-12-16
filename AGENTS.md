@@ -600,7 +600,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Capitals typed in Hangul mode that became letters at a dot (AGENTS.) are
   a file name or an address: the part joined to the dot is not code to
   leave alone, and converts when the result starts with letters
-  (`Session::after_latin_dot`: AGENTS.md에; TODO.안녕 stays).
+  (`Session::after_latin_dot`: AGENTS.md에; TODO.안녕 stays). The same goes
+  for a word that switched to English mid-word before the dot
+  (llama.cpp를), and the part after such a dot never switches mid-word.
 - A token whose only conversion was its word switching to English
   mid-word is on screen as if typed in English from its start, so
   `finish_token` judges its parts all the same (`switched`: fcitx5rk typed
@@ -610,7 +612,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   when they spell an English word (fcitx5sms → fcitx5는). A token's
   action leaves on screen the start that doesn't change (only rk of
   fcitx5rk is deleted), so it is rarely `strict` and also works where the
-  field reports no text.
+  field reports no text. What the token holds before the switched word
+  stays as it is on screen (`Session::token_latin_from`: 불러오기(fcitx5가),
+  and what follows the digits may be any word (fcitx5용.).
 - A pause ends an acronym typed in Hangul mode (`Session::acronym_typed`:
   UI, KTX): the letters replace the jamo and typing stays in Hangul, so
   there is no mode to switch to mid-word. One capital waits (U of URL).

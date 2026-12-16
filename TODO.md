@@ -108,7 +108,7 @@ Right from the first day, with no learning period: people don't put up with the 
 - Left out: a faint preview of the conversion at the cursor (one more thing to watch), and switching the mode before typing (it turns the 한/영 habit around)
 
 ### Detection
-- [ ] README misses (`eval --readme`): a word with a digit behind other text of its token or before a word that is no particle (`불러오기(fcitx5가`, `fcitx5용.`), a particle after a name with a dot (`llama.cpp를`), `Esc` → `ㄸㄴㅊ`, a file name with a dot (`AGENTS.md` → `AGENTS.ㅡㅇ`), `BY-SA` → `BY-ㄴㅁ`, `jamo` → `じゃも` with Japanese on, `약` → `dir` in Latin mode
+- [ ] README misses (`eval --readme`): `Esc` → `ㄸㄴㅊ`, a file name with a dot (`AGENTS.md` → `AGENTS.ㅡㅇ`), `BY-SA` → `BY-ㄴㅁ`, `jamo` → `じゃも` with Japanese on, `약` → `dir` in Latin mode
 - [ ] vimtutor misses (`eval --tutor`) that remain: a command behind punctuation with no English word before it (`<ESC> :wq` → `:ㅈㅂ`, `:w` → `:ㅈ`, `:q!` → `:ㅂ!`, `:!dir` → `:!약`), `oon` → `おおん` with Japanese on, small letters typed in Hangul mode with no particle typed alone after them (`c 대상`, `j 키를`, `d의`, `'c'를`, `(j)를`, `gg`, `dd`), capitals that need Shift in Hangul (`R` → `ㄲ`, `CTRL-R` → `CTRL-ㄲ`, `T`, `E`, `W`), `CTRL-G` → `CTRL-ㅎ` in some sentences, `<F1>` → `<ㄹ1>`, `cmd` → `층`, `xxx를` → `ㅌㅌㅌ를`; Korean words are 100% in both modes
 - [x] An acronym typed in small letters in Hangul mode follows the text before the cursor: after English (`the old tv`), and when the text uses it (`AWS에서 … aws`, `TV가 … tv를`)
 - [ ] Jamo chat or an acronym with no context (`tv로` alone, `ㅇㄷ야`): English frequency can't tell tv (613) from de (553); needs how often the letters are an acronym in Korean text against how often the jamo are chat (Leipzig Korean web text)

@@ -673,9 +673,15 @@ pub struct Session {
     /// Something in the token already converted, so the field no longer
     /// shows it as typed.
     token_converted: bool,
-    /// Capitals typed in Hangul mode became letters at a dot (AGENTS.): what
-    /// joins the dot is a file name's ending or an address, not code to
-    /// leave alone.
+    /// Where in `token` the current word began.
+    word_at: usize,
+    /// Where in `token` a word began that switched from Hangul to English
+    /// mid-word, the token's only conversion: from there on the screen
+    /// shows the keys as English, as if typed that way.
+    token_latin_from: Option<usize>,
+    /// Letters typed in Hangul mode became English before a dot (AGENTS.,
+    /// llama.): what joins the dot is a file name's ending or an address,
+    /// not code to leave alone.
     latin_dot: bool,
     /// The current word follows such a dot, so it converts only to text
     /// that starts with letters (md, md에).
@@ -1342,6 +1348,7 @@ impl Session {
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
     pub fn backspace(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
         let before = self.keys.len();
+        self.token_latin_from = None;
         self.backspace_keys(lang, preedit_empty, layouts);
         let gone = before - self.keys.len().min(before);
         // The token loses the same keys, so a later phrase or part check
@@ -1442,8 +1449,24 @@ impl Session {
         learned: &Learned,
     ) -> Action {
         self.undone = None;
+        let (at, started) = (self.token.len(), self.keys.is_empty());
+        // A word that switched from Hangul to English mid-word (llama of
+        // llama.cpp).
+        let switched_word = lang == Lang::Latin
+            && self.locked
+            && self.midword_from == Some(Lang::Hangul)
+            && !self.dirty
+            && !self.keys.is_empty();
         let action = self.key_inner(physical, lang, settings, learned);
+        if started && !self.keys.is_empty() {
+            self.word_at = at.min(self.token.len());
+        }
         if action.kind != ActionKind::None {
+            let switched = !self.token_converted
+                && lang == Lang::Hangul
+                && action.lang == Lang::Latin
+                && matches!(self.pending, Some(Pending::Midword { .. }));
+            self.token_latin_from = switched.then_some(self.word_at);
             self.token_converted = true;
             self.late = None;
         }
@@ -1451,13 +1474,15 @@ impl Session {
             && settings.layouts.latin.output(physical) == '.';
         if dot || matches!(physical, ' ' | '\n' | '\t') {
             self.latin_dot = dot
-                && lang == Lang::Hangul
-                && action.kind == ActionKind::Commit
-                && action.lang == Lang::Hangul
-                && is_acronym(&action.text);
+                && (switched_word && action.kind == ActionKind::None
+                    || lang == Lang::Hangul
+                        && action.kind == ActionKind::Commit
+                        && action.lang == Lang::Hangul
+                        && is_acronym(&action.text));
         }
         if matches!(physical, ' ' | '\n' | '\t') {
             self.token_converted = false;
+            self.token_latin_from = None;
         }
         action
     }
@@ -1741,6 +1766,9 @@ impl Session {
                 && !(target == Lang::Latin && self.romaji_after_japanese(&candidate, settings))
                 // In an English sentence romaji waits for the word's end.
                 && !(target == Lang::Kana && self.after_english(lang))
+                // After a name and a dot only letters follow (llama.cpp),
+                // maybe a particle at the end.
+                && !(self.after_latin_dot && target != Lang::Latin)
                 && !(lang == Lang::Latin && rare_english_ahead(&candidate, settings))
                 && !(target == Lang::Hangul && self.known_stem_alive(&candidate, settings))
                 && !(lang == Lang::Latin && self.context_alive(&candidate, target, settings))
@@ -3205,37 +3233,31 @@ impl Session {
         // Parts the code protection kept whole, each judged on its own (K-팝,
         // ㅖ-스팟 → P-스팟, ㄴㄴ26임, S26U). A `-` inside the word is romaji's
         // long vowel mark (ko-hi-), not a join.
-        // A token whose only conversion was its word switching to English
-        // mid-word is on screen as if typed in English from the start, so
-        // its parts are judged the same way (fcitx5rk → fcitx5가).
-        let switched = lang == Lang::Latin
-            && self.locked
-            && self.midword_from.is_some_and(|from| from != Lang::Kana)
-            && self.stem == 0
-            && !self.dirty
-            && self
-                .token
-                .chars()
-                .filter(|k| !k.is_ascii_digit())
-                .eq(self.keys.chars());
+        // A token whose only conversion was a word switching to English
+        // mid-word is on screen, from that word on, as if typed in English,
+        // so those keys are judged by parts all the same (fcitx5rk →
+        // fcitx5가, 불러오기(fcitx5rk). What came before the word stays.
+        let from = self
+            .token_latin_from
+            .filter(|&at| lang == Lang::Latin && self.token.is_char_boundary(at));
+        let tail = &self.token[from.unwrap_or(0)..];
         // Typing began in Hangul mode there, so keys after the digits that
         // type a whole particle are the particle, though they spell an
         // English word too (fcitx5sms is fcitx5는).
-        let particle = switched
-            .then(|| self.token.rfind(|k: char| k.is_ascii_digit()))
-            .flatten()
-            .map(|digit| self.token.split_at(digit + 1))
-            .filter(|(_, tail)| d.particle_keys(tail))
-            .map(|(stem, tail)| {
+        let particle = from
+            .and_then(|_| tail.rfind(|k: char| k.is_ascii_digit()))
+            .map(|digit| tail.split_at(digit + 1))
+            .filter(|(_, end)| d.particle_keys(end))
+            .map(|(stem, end)| {
                 let text = format!(
                     "{}{}",
                     layouts.latin.text(stem),
-                    layouts.korean.compose(tail).text
+                    layouts.korean.compose(end).text
                 );
                 (text, Lang::Hangul, true)
             });
-        let parts = ((!self.token_converted || switched) && !self.keys.contains('-'))
-            .then(|| particle.or_else(|| d.token_parts(&self.token, lang)))
+        let parts = ((!self.token_converted || from.is_some()) && !self.keys.contains('-'))
+            .then(|| particle.or_else(|| d.token_parts(tail, lang)))
             .flatten();
         let (phrase, target, korean) = match d.token_phrase(&self.token) {
             Some(p) => (p.to_string(), Lang::Hangul, true),
@@ -3243,13 +3265,19 @@ impl Session {
             None => parts?,
         };
         let mut phrase = phrase.as_str();
-        let shown = token_text(&self.token, lang, layouts);
+        let shown = token_text(tail, lang, layouts);
         let mut shown = shown.as_str();
         if shown == phrase {
             return None;
         }
         // What the engine committed; the preedit is dropped before deleting.
         let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
+        if from.is_some() {
+            if !on_screen.ends_with(shown) {
+                return None;
+            }
+            on_screen = shown.to_string();
+        }
         // Punctuation and digits typed before the word began (;rand32, 3D,
         // 18-year-old) are not counted on screen, so they stay where they
         // are: all of the unchanged start that the screen doesn't hold.
@@ -5967,6 +5995,15 @@ mod flow_tests {
         assert_eq!(texts("fcitx5rk ", Lang::Hangul), ["fcitx", "가"]);
         assert_eq!(texts("fcitx5sms ", Lang::Hangul), ["fcitx", "는"]);
         assert_eq!(texts("fcitx5 ", Lang::Hangul), ["fcitx"]);
+        // Also behind other text of the token and before a word that is
+        // no particle: only what follows the switched word is judged.
+        assert_eq!(texts("qnffjdhrl(fcitx5rk ", Lang::Hangul), ["fcitx", "가"]);
+        assert_eq!(texts("fcitx5dyd. ", Lang::Hangul), ["fcitx", "용."]);
+        // A name with a dot that switched to English mid-word: the part
+        // after the dot takes a particle and never switches mid-word.
+        assert_eq!(texts("llama.cppfmf ", Lang::Hangul), ["lla", "cpp를"]);
+        assert_eq!(texts("llama.cpp ", Lang::Hangul), ["lla"]);
+        assert_eq!(texts("llama.dkssud ", Lang::Hangul), ["lla"]);
     }
 
     #[test]

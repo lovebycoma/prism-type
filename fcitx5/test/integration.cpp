@@ -545,6 +545,11 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("dlwp fcitx5rk ");
     expect("a particle after a digit", f.text, "이제 fcitx5가 ");
+    // Behind other text of its token, and a particle after a name with a dot.
+    f.reset("hangul");
+    f.type("qnffjdhrl(fcitx5rk gksek)sms llama.cppfmf Tmsek ");
+    expect("a switched word inside a token", f.text,
+           "불러오기(fcitx5가 한다)는 llama.cpp를 쓴다 ");
     // Jamo before a particle typed alone were letters.
     f.reset("hangul");
     f.type("x fmf snfmaus ");
