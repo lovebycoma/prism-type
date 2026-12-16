@@ -154,6 +154,7 @@ const SENTENCES: &[&str] = &[
     "이제 fcitx5가 설치된 곳에서 fcitx5는 그대로 둔다",
     "애드온 불러오기(fcitx5가 한다)는 fcitx5용. 그리고 llama.cpp를 쓴다",
     "라이선스는 CC BY-SA 4.0 이고 Esc나 다른 키로 닫는다",
+    "키보드의 Fkeys 줄과 FKeys 설정을 본다",
     "이제 mp3는 그대로 두고 fcitx5는 다시 시작한다",
     "겨울 아침에 내린 눈 때문에",
     "아침에 눈을 떴다",

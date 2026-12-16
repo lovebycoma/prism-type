@@ -6075,6 +6075,11 @@ mod flow_tests {
         assert_eq!(texts("Esc ", Lang::Hangul), ["Esc"]);
         assert_eq!(texts("Escsk ", Lang::Hangul), ["Esc나"]);
         assert!(texts("Efd ", Lang::Hangul).is_empty());
+        // Shift on a word's first key, on a key it doesn't change, with
+        // Hangul that is no plausible Korean: letters.
+        assert_eq!(texts("Fkeys ", Lang::Hangul), ["Fkeys"]);
+        assert_eq!(texts("FKeys ", Lang::Hangul), ["FKeys"]);
+        assert!(texts("Dkssud ", Lang::Hangul).is_empty());
         assert!(texts("esc ", Lang::Hangul).is_empty());
         // In Latin mode a particle after digits needs Korean before it.
         assert!(texts("fcitx5sms ", Lang::Latin).is_empty());
