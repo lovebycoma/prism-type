@@ -391,4 +391,4 @@ See [AGENTS.md](AGENTS.md) for the structure and [TODO.md](TODO.md) for the feat
 
 ## License
 
-The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), the context tables are CC BY-SA 3.0, and the Korean web word list is CC BY. See [data/LICENSE](data/LICENSE) for details.
+The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), and the context tables and the Korean web word list are CC BY-SA 4.0 too (from Wikipedia, Wikinews, Tatoeba, and two Korean review and comment sets). See [data/LICENSE](data/LICENSE) for details.

@@ -88,8 +88,8 @@ today; unchecked items are planned or open.
 
 ### Accuracy plan
 Right from the first day, with no learning period: people don't put up with the program while it learns. The two costs to drive to zero are a meant word being changed, and keys beyond the habit of pressing 한/영.
-- [x] 1. Labeled data from public text: `scripts/gen-bench.py` takes the held-out tenth of Leipzig sentences (English, Korean, Korean with English in it, Japanese, Japanese with English in it) and `eval --mixed FILE` types them from every mode, punctuation and mixed tokens included, with the words right by language. First numbers, 3000 sentences each: English typed in Latin mode 99.99%, from Hangul mode 99.88%; Korean in Korean text 99.9% from either mode; in Korean text with English, Korean words 99.9%, English words 95%, tokens of both (`API를`, `120mm`) 87%
-- [ ] 1a. Still to add to the benchmark: chat (short lines, jamo, no punctuation) and technical writing, which news and web text lack
+- [x] 1. Labeled data from public text: `scripts/gen-bench.py` takes the held-out tenth of the sentence files (Wikipedia, Wikinews, Tatoeba, reviews, comments; English, Korean, Korean with English in it, chat, Japanese, Japanese with English in it) and `eval --mixed FILE` types them from every mode, punctuation and mixed tokens included, with the words right by language. First numbers, 3000 sentences each, en+ko+ja: English typed in Latin mode 99.97%, from Hangul mode 99.0% (short Tatoeba sentences: `I'm`, `I`); Korean words 99.9% from Latin mode and 99.93 to 99.97% in Hangul mode, chat included; in Korean text with English, English words 93%, tokens of both (`API를`, `120mm`) 87%; hiragana 98.6 to 100%, English between Japanese 99% from Latin and Kana mode and 88% from Hangul mode
+- [ ] 1a. Still to add to the benchmark: jamo in chat (ㅋㅋ, ㅇㅇ: the eval can't type them yet, so such runs are cut) and technical writing
 - [ ] From the benchmark, own-mode text damaged (fix first): English in Latin mode `10ths` → `10손`, `Reks,` → `ㄲ단,`, `guddle?` → `형읻?`; Japanese in Kana mode `をご` → `재해`; Korean in Hangul mode `또` → `Eh`, `윤` → `dbs`, `약` → `dir` from Latin mode
 - [ ] From the benchmark, tokens of both scripts in Korean text (87% right): units after digits (`120mm` → `120ㅡㅡ`, `10km이내`, `0.25%p씩`, `125t의`), a capital before Korean (`K리그1`, `E클래스의`, `S뱅킹에`), letters in brackets or quotes (`(G20)`, `(AD512년)`, `"적용(A)"`), Korean before capitals (`워싱턴DC에서`), a file ending (`뷔페.gif`), `SNS에` → `눈에`, `CU는` → `쳐는`, `SK의` → `나의`
 - [ ] From the benchmark, English typed in Hangul mode at the start of a sentence: `I'm` → `ㅑ'm`, `I'll`, `I've`, `didn't` → `야우't` (an English ending after an apostrophe), `I` → `ㅑ`, `A` → `ㅁ`, `So` → `내`
@@ -211,7 +211,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] Single Korean syllables that are English letters typed in Latin mode (윤/dbs, 현/gus, 모/ah) need context
 - [ ] Context: held-out English inside Korean text typed in Hangul mode is right 26% of the time (2% before), inside Japanese in Kana mode 20% (5% before); raise without losing own-mode words (99.6% / 99.6%)
 - [ ] Context for a stem with a Japanese particle (nodeで) and for capitals (the tables are lowercase only)
-- [ ] Replace the CC BY-SA word lists (wordfreq, FrequencyWords) with lists built from Leipzig corpora (CC BY), then retune the rank thresholds in detect.rs
+- [x] The Leipzig Corpora Collection is CC BY-NC, not CC BY: `ko-web.txt` and the context tables are rebuilt from Wikipedia, Wikinews, Tatoeba, NSMC, and news comments (CC0, CC BY, CC BY-SA), and so is the benchmark
+- [ ] With the new context tables one word before is no longer enough for `공식 sns에` typed in Hangul mode (it stays 눈에; two words, `공식 계정 sns에`, still turn it): news text is thinner in the new sources
 - [ ] `Leipzigfh` stayed as typed once in the VS Code chat box although the engine converts it in every simulation; needs a debug log
 - [x] A capital that starts the second word of a compound takes a particle (fastText로)
 - [ ] Two-letter stems (db에) are left out of the document rule; check on the history before allowing them

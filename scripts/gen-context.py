@@ -7,9 +7,10 @@ which words before the cursor point to which reading.
   gen-context.py cases ko|ja ambiguous.txt FILE... >> cases.tsv
   gen-context.py vectors ko|ja ambiguous.txt cc.LANG.300.vec TABLE > context-ko.txt
 
-FILE is a `*-sentences.txt` of the Leipzig Corpora Collection
-(https://wortschatz.uni-leipzig.de, CC BY; no Wikipedia corpora, whose text
-is CC BY-SA). `ambiguous.txt` comes from the `ambiguous` example. One
+FILE is a `*-sentences.txt` of `number<TAB>sentence` lines (Wikipedia and
+Wikinews text from `scripts/wiki-sentences.py`, Tatoeba, and the other
+sources `data/README.md` lists; nothing under a non-commercial license).
+`ambiguous.txt` comes from the `ambiguous` example. One
 sentence in ten is kept out of the table; `cases` writes those for
 `eval --context`: `lang label english native text`, tab separated.
 

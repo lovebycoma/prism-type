@@ -235,7 +235,7 @@ fn dictionary_rank(word: &str, lex: &Lexicon) -> Option<u32> {
     if word.chars().all(|c| c.is_ascii_alphabetic() || c == '\'') {
         lex.en_rank(&word.to_ascii_lowercase())
     } else {
-        lex.ko_rank(word)
+        lex.ko_rank(word).filter(|&rank| !lex.ko_chat(rank))
     }
 }
 
@@ -344,5 +344,15 @@ mod tests {
             }
         }
         assert!(pairs.len <= MAX_PAIRS);
+    }
+
+    #[test]
+    fn words_only_comments_supply_are_no_dictionary_words_here() {
+        let lex = Lexicon::global();
+        // Slang the comments added: it converts, but is not suggested early.
+        let rank = lex.ko_rank("가즈아").expect("listed");
+        assert!(lex.ko_chat(rank));
+        assert_eq!(dictionary_rank("가즈아", lex), None);
+        assert!(dictionary_rank("밝혔다", lex).is_some());
     }
 }

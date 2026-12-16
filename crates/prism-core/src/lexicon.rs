@@ -298,6 +298,8 @@ struct Korean {
     scarce: u32,
     /// Where those words start in the table.
     scarce_at: usize,
+    /// Ranks of words that only comments supply, ascending.
+    chat: Vec<u32>,
 }
 
 struct Japanese {
@@ -376,12 +378,23 @@ impl Korean {
         }
         let mut scarce = u32::MAX;
         let mut scarce_at = usize::MAX;
+        let mut chat = Vec::new();
         if limit.is_none() {
-            for (word, count) in parse(KO_WEB) {
+            for line in KO_WEB.lines() {
+                let mut fields = line.split(' ');
+                let (Some(word), Some(count)) = (fields.next(), fields.next()) else {
+                    continue;
+                };
+                let Ok(count) = count.parse::<u32>() else {
+                    continue;
+                };
                 let at = ranks.words.len();
                 let rank = at as u32 + 1;
                 if ranks.add(word, u32::MAX) {
                     ranks.ranks[at] = rank;
+                    if fields.next() == Some("c") {
+                        chat.push(rank);
+                    }
                     if count < KO_SCARCE_COUNT && scarce == u32::MAX {
                         scarce = rank;
                         scarce_at = at;
@@ -395,6 +408,7 @@ impl Korean {
             model,
             scarce,
             scarce_at,
+            chat,
         }
     }
 }
@@ -607,6 +621,12 @@ impl Lexicon {
     /// Frequency rank of a Korean word (1 is most common).
     pub fn ko_rank(&self, word: &str) -> Option<u32> {
         self.ko().ranks.get(word)
+    }
+
+    /// True for the rank of a Korean word that only comments supply: it
+    /// converts like any word, but word suggestions don't count it as one.
+    pub fn ko_chat(&self, rank: u32) -> bool {
+        self.ko().chat.binary_search(&rank).is_ok()
     }
 
     /// True for the rank of a Korean word that web text uses only now and

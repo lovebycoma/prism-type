@@ -53,6 +53,15 @@ language. Keep languages pluggable.
 - **Offline and private.** No telemetry, no network calls except model
   downloads the user starts. Cloud AI only runs through CLI tools the user
   installs and signs in to.
+- **Data licenses.** Word lists, tables, and anything else built from
+  outside text may only come from sources under CC0, CC BY, or CC BY-SA;
+  never a non-commercial (NC) or no-derivatives (ND) license, not even for
+  a benchmark. Read the license on the source's own page, quote the line
+  to the user before building on it, and record the source in
+  `data/LICENSE`, `data/README.md`, and the READMEs. (The Leipzig Corpora
+  Collection is CC BY-NC; 0.3.1 to 0.3.6 used it by mistake.) Words that
+  only the comment corpus supplies are marked in `ko-web.txt`
+  (`Lexicon::ko_chat`): they convert, but word suggestions leave them out.
 - **Never touch system settings.** Don't edit fcitx5 profiles, environment
   variables, systemd/OpenRC/dinit services, or autostart entries. fcitx5-hangul's
   config may be *read* to detect the layout, never written. The daemon starts
@@ -258,7 +267,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - `en.txt` and `ja.txt` come from wordfreq; `ko.txt` stays on subtitle
   eojeol (밥을), since wordfreq counts Korean morphemes, and `ko-more.txt`
   adds wordfreq's Korean words that it lacks, ranked last. `ko-web.txt`
-  (`scripts/gen-ko-web.py`, Leipzig web and news text) adds the words both
+  (`scripts/gen-ko-web.py`: Wikipedia, Wikinews, reviews, comments) adds the words both
   lack (밝혔다, 맘), ranked after them by count; those seen under 100 times
   are scarce (`Lexicon::ko_scarce`): English within rank 10000 beats them
   at a word's end and doesn't wait for them mid-word (`english_over`,
@@ -442,7 +451,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   sns after 블로그, 눈 after 겨울; ai after 人工知能, あい after 映画.
   `data/dict/context-ko.txt` and `context-ja.txt` hold, per pair, how often
   each is used and the words seen before one more than the other, as log
-  odds (`scripts/gen-context.py`, from Leipzig sentence files; the pairs
+  odds (`scripts/gen-context.py`, from the sentence files of `data/README.md`; the pairs
   come from the `ambiguous` example). They describe English inside Korean
   or Japanese text, so they count only there (`text_in_language`), and
   turning a word typed in its own mode into English takes the most
@@ -668,12 +677,12 @@ Japanese one through `insert_japanese`. It is real mixed text; read its
 wrong words after a change, and keep them from growing.
 `eval --mixed FILE [N]` is the benchmark on public text: sentences with
 everything in them (mixed scripts, digits, punctuation), the held-out tenth
-of Leipzig files by kind (`scripts/gen-bench.py`: en, ko, ko-mixed, ja,
-ja-mixed; see `data/README.md`), typed from every mode, with the words right
+of the sentence files by kind (`scripts/gen-bench.py`: en, ko, ko-mixed,
+ja, ja-mixed, and reviews and comments as ko-chat; see `data/README.md`), typed from every mode, with the words right
 by language (English, Korean, tokens of both) and the wrong ones listed.
-Run all five kinds before and after a conversion change and compare; a
+Run every kind before and after a conversion change and compare; a
 change that fixes one kind and costs another is not done.
-`eval --text FILE [N]` types real sentences (a Leipzig sentence file: its
+`eval --text FILE [N]` types real sentences (a sentence file: its
 all-English and all-Hangul lines) straight through in every mode and lists
 the wrong words (`EVAL_TRACE=1` prints the sentences). Use English news and
 the held-out Korean sentences of `gen-ko-web.py heldout`; text typed in its

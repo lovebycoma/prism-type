@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Builds data/dict/ko-web.txt: Korean words of web and news text that
-ko.txt and ko-more.txt lack, as `word count` lines, most frequent first.
+ko.txt and ko-more.txt lack, as `word count` lines, most frequent first,
+with a `c` after the count for words that only files named `*comments*`
+supply.
 
 Usage:
   gen-ko-web.py list data/dict/ko.txt data/dict/ko-more.txt SENTENCES... > data/dict/ko-web.txt
   gen-ko-web.py heldout SENTENCES... > heldout.txt
 
-SENTENCES are `*-sentences.txt` files of the Leipzig Corpora Collection
-(https://wortschatz.uni-leipzig.de, CC BY). One sentence in ten is left out
+SENTENCES are `*-sentences.txt` files of `number<TAB>sentence` lines: Wikipedia and
+Wikinews text (`scripts/wiki-sentences.py`), Tatoeba, and the other sources
+`data/README.md` lists, none under a non-commercial license. One sentence in ten is left out
 of the counts; `heldout` prints those, for `eval --text`.
 
 A word followed by a particle that fits it is left out when it is scarce
@@ -21,7 +24,7 @@ import re
 import sys
 import zlib
 
-MIN_COUNT = 20
+MIN_COUNT = 27
 # One syllable alone is often a piece of a name or a typo.
 MIN_SYLLABLE_COUNT = 150
 SCARCE = 100
@@ -67,9 +70,16 @@ def main():
     have = set()
     for path in sys.argv[2:4]:
         have.update(l.split()[0] for l in open(path, encoding="utf-8") if l.strip())
-    counts = collections.Counter()
-    for s in sentences(sys.argv[4:], False):
-        counts.update(WORD.findall(s))
+    # Words that only comment files supply are marked: they convert like
+    # any word, but word suggestions leave them out.
+    counts, prose = collections.Counter(), collections.Counter()
+    for path in sys.argv[4:]:
+        into = collections.Counter()
+        for s in sentences([path], False):
+            into.update(WORD.findall(s))
+        counts.update(into)
+        if "comments" not in os.path.basename(path):
+            prose.update(into)
     rows = [(w, n) for w, n in counts.most_common()
             if n >= MIN_COUNT and w not in have and (len(w) > 1 or n >= MIN_SYLLABLE_COUNT)]
     known = have | {w for w, _ in rows}
@@ -81,7 +91,7 @@ def main():
 
     for word, n in rows:
         if n >= SCARCE or not derived(word):
-            print(word, n)
+            print(word, n, *(["c"] if prose[word] < MIN_COUNT else []))
 
 
 if __name__ == "__main__":

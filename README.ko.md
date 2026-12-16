@@ -391,4 +391,4 @@ make test
 
 ## 라이선스
 
-코드는 MIT, 단어 목록은 CC BY-SA 4.0(기술 용어는 Stack Overflow 태그에서 가져왔습니다), 문맥 표는 CC BY-SA 3.0, 한국어 웹 단어 목록은 CC BY입니다. 자세한 내용은 [data/LICENSE](data/LICENSE)에 있습니다.
+코드는 MIT, 단어 목록은 CC BY-SA 4.0(기술 용어는 Stack Overflow 태그에서 가져왔습니다), 문맥 표와 한국어 웹 단어 목록도 CC BY-SA 4.0입니다(위키백과, 위키뉴스, Tatoeba, 한국어 영화평·댓글 말뭉치에서 만들었습니다). 자세한 내용은 [data/LICENSE](data/LICENSE)에 있습니다.

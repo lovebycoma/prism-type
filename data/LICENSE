@@ -24,30 +24,36 @@ syllables, the 100,000 most frequent of the full list.
 
 data/dict/context-ko.txt, data/dict/context-ja.txt, data/dict/ko-web.txt
 ----------------------------------------------------------------------
-Statistics derived from corpora of the Leipzig Corpora Collection
-(https://wortschatz.uni-leipzig.de; D. Goldhahn, T. Eckart, U. Quasthoff:
-Building Large Monolingual Dictionaries at the Leipzig Corpora Collection:
-From 100 to 200 Languages, LREC 2012; © Universität Leipzig / Sächsische
-Akademie der Wissenschaften / InfAI). Its terms of usage
-(https://wortschatz.uni-leipzig.de/en/usage) put the corpora offered for
-download under the Creative Commons Attribution license (CC BY), without
-naming a version:
-kor-kr_web_2015_1M, kor-kr_web_2020_1M, kor_news_2007_1M, kor_news_2019_1M,
-kor_news_2020_1M, kor_news_2022_1M, kor_newscrawl_2015_1M,
-kor_newscrawl_2016_1M, jpn-jp_web_2020_1M, jpn_news_2011_1M,
-jpn_newscrawl_2015_1M, jpn_newscrawl_2016_1M, jpn_newscrawl_2018_1M,
-jpn_newscrawl_2019_1M. Changes: for pairs of an English
-word and a Korean or Japanese word typed with the same keys, counts of the
-words before each were turned into weights (scripts/gen-context.py), and
-words near each of the two in fastText's word vectors for Korean and
-Japanese (https://fasttext.cc/docs/en/crawl-vectors.html; E. Grave,
-P. Bojanowski, P. Gupta, A. Joulin, T. Mikolov: Learning Word Vectors for 157
-Languages, LREC 2018; Creative Commons Attribution-ShareAlike 3.0,
-https://creativecommons.org/licenses/by-sa/3.0/) were added as further
-weights, which puts the two context tables under CC BY-SA; for
-ko-web, the words of the Korean corpora made of Hangul syllables were counted
-and those seen 20 times or more that ko.txt and ko-more.txt lack were kept
-(scripts/gen-ko-web.py).
+Statistics derived from these texts, licensed under CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/):
+
+- Korean and Japanese Wikipedia (https://ko.wikipedia.org,
+  https://ja.wikipedia.org; their contributors), CC BY-SA 4.0.
+- Korean and Japanese Wikinews (https://ko.wikinews.org,
+  https://ja.wikinews.org; their contributors), CC BY.
+- Tatoeba sentences in Korean and Japanese (https://tatoeba.org; its
+  contributors), CC BY 2.0 FR.
+- Naver sentiment movie corpus (https://github.com/e9t/nsmc; Lucy Park),
+  CC0 1.0. Korean only.
+- The unlabeled news comments of the Korean hate speech dataset
+  (https://github.com/kocohub/korean-hate-speech; J. Moon, W. I. Cho,
+  J. Lee: BEEP! Korean Corpus of Online News Comments for Toxic Speech
+  Detection, SocialNLP 2020), CC BY-SA 4.0. Korean only.
+
+Changes: for pairs of an English word and a Korean or Japanese word typed
+with the same keys, counts of the words before each were turned into weights
+(scripts/gen-context.py), and words near each of the two in fastText's word
+vectors for Korean and Japanese (https://fasttext.cc/docs/en/crawl-vectors.html;
+E. Grave, P. Bojanowski, P. Gupta, A. Joulin, T. Mikolov: Learning Word
+Vectors for 157 Languages, LREC 2018; Creative Commons Attribution-ShareAlike
+3.0, https://creativecommons.org/licenses/by-sa/3.0/) were added as further
+weights; for ko-web, the words of the Korean texts made of Hangul syllables
+were counted and those seen 27 times or more that ko.txt and ko-more.txt lack
+were kept (scripts/gen-ko-web.py). No sentence of these texts is included.
+
+Versions 0.3.1 to 0.3.6 built these three files from the Leipzig Corpora
+Collection and named its license as CC BY; it is CC BY-NC. From 0.3.7 on
+nothing here comes from it.
 
 data/dict/en-tech.txt
 ---------------------

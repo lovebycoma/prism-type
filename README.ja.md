@@ -391,4 +391,4 @@ make test
 
 ## ライセンス
 
-コードは MIT、単語リストは CC BY-SA 4.0(技術用語は Stack Overflow のタグから取りました)、文脈の表は CC BY-SA 3.0、韓国語のウェブ単語リストは CC BY です。くわしくは [data/LICENSE](data/LICENSE) にあります。
+コードは MIT、単語リストは CC BY-SA 4.0(技術用語は Stack Overflow のタグから取りました)、文脈の表と韓国語のウェブ単語リストも CC BY-SA 4.0 です(Wikipedia、ウィキニュース、Tatoeba、韓国語の映画レビューとコメントのコーパスから作りました)。くわしくは [data/LICENSE](data/LICENSE) にあります。

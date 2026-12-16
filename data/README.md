@@ -50,11 +50,28 @@ python3 ../scripts/gen-en-tech.py Tags.xml dict/en.txt dict/en-more.txt dict/en-
   | cargo run --release -p prism-core --example en-more -- 4 > dict/en-tech.txt
 ```
 
-`dict/ko-web.txt` adds the Korean words of web and news text that both lack (밝혔다, 맘, 뫼비우스), with their counts in eight Leipzig corpora (the Korean ones listed below). Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
+The sentence files these scripts read are `number<TAB>sentence` lines, kept outside the repository. None of the sources has a non-commercial license (the Leipzig Corpora Collection, used up to 0.3.6, is CC BY-NC and is no longer used):
 
 ```sh
-python3 ../scripts/gen-ko-web.py list dict/ko.txt dict/ko-more.txt kor*/*-sentences.txt > dict/ko-web.txt
-python3 ../scripts/gen-ko-web.py heldout kor*/*-sentences.txt > ko-heldout.txt
+w() { curl -sL https://dumps.wikimedia.org/$1/latest/$1-latest-pages-articles.xml.bz2 | bzip2 -dc | python3 ../scripts/wiki-sentences.py $2 $3 > $1-sentences.txt; }
+w kowiki ko; w jawiki ja 9000000              # Wikipedia, CC BY-SA 4.0
+w kowikinews ko; w jawikinews ja; w enwikinews en   # Wikinews, CC BY
+for l in kor jpn eng; do                      # Tatoeba, CC BY 2.0 FR
+  curl -sL https://downloads.tatoeba.org/exports/per_language/$l/${l}_sentences.tsv.bz2 | bzip2 -dc | cut -f1,3 > tatoeba-$l-sentences.txt
+done
+# NSMC, Naver movie reviews, CC0 1.0
+curl -sL https://raw.githubusercontent.com/e9t/nsmc/master/ratings.txt | tail -n +2 | cut -f1,2 > nsmc-sentences.txt
+# News comments of the Korean hate speech dataset (the unlabeled ones), CC BY-SA 4.0
+for i in 1 2 3 4 5; do curl -sL https://raw.githubusercontent.com/kocohub/korean-hate-speech/master/unlabeled/unlabeled_comments_$i.txt; done | awk '{print NR "\t" $0}' > comments-sentences.txt
+```
+
+`dict/ko-web.txt` adds the Korean words of encyclopedia, news, review, and comment text that both lack (밝혔다, 맘, 뫼비우스), with their counts in the Korean files above, kept from 27 uses. Words seen under 100 times are scarce: common English typed with the same keys beats them (flavor, not 림팩), and a scarce word with a particle is left out, since the detector reads it from its stem. A `c` after the count marks a word that only the comments supply: it converts like any word, but word suggestions don't count it as a dictionary word. One sentence in ten stays out of the counts; `heldout` prints those for `eval --text`:
+
+```sh
+KO="kowiki-sentences.txt kowikinews-sentences.txt tatoeba-kor-sentences.txt nsmc-sentences.txt comments-sentences.txt"
+JA="jawiki-sentences.txt jawikinews-sentences.txt tatoeba-jpn-sentences.txt"
+python3 ../scripts/gen-ko-web.py list dict/ko.txt dict/ko-more.txt $KO > dict/ko-web.txt
+python3 ../scripts/gen-ko-web.py heldout $KO > ko-heldout.txt
 cargo run --release -p prism-core --example eval -- --text ko-heldout.txt 3000
 ```
 
@@ -64,38 +81,35 @@ hand for brand names, technical terms, and slang (밈) the other lists lack
 Japanese entries are hiragana readings. Run the eval with `--dict 100000`
 after changing any list, and leave out words that cost more than they fix. Korean entries may mix in letters or jamo (`T야`, `ㄹㅇㅋㅋ`); those match as whole phrases, in any mode. Run `make tidy` before committing: it sorts the lists, drops duplicates, and drops words the main lists already have.
 
-`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, ai and あい) by the text before the cursor: `english native prior feature:weight ...` lines, built from sentence files of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de) (web and news corpora; not the Wikipedia ones, whose text is CC BY-SA):
+`dict/context-ko.txt` and `dict/context-ja.txt` tell apart keys that are an English word and a Korean or Japanese word too (sns and 눈, ai and あい) by the text before the cursor: `english native prior feature:weight ...` lines, built from the sentence files above:
 
 ```sh
 (cut -d' ' -f1 dict/en.txt; grep -v '^#' dict/en-extra.txt | cut -d' ' -f1; cat dict/en-more.txt) \
   | cargo run --release -p prism-core --example ambiguous > ambiguous.txt
-for c in kor-kr_web_2015_1M kor-kr_web_2020_1M kor_news_2007_1M kor_news_2019_1M kor_news_2020_1M kor_news_2022_1M kor_newscrawl_2015_1M kor_newscrawl_2016_1M \
-    jpn-jp_web_2020_1M jpn_news_2011_1M jpn_newscrawl_2015_1M jpn_newscrawl_2016_1M jpn_newscrawl_2018_1M jpn_newscrawl_2019_1M; do
-  curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
-done
-python3 ../scripts/gen-context.py table ko ambiguous.txt kor*/*-sentences.txt > corpus-ko.txt
-python3 ../scripts/gen-context.py table ja ambiguous.txt jpn*/*-sentences.txt > corpus-ja.txt
+python3 ../scripts/gen-context.py table ko ambiguous.txt $KO > corpus-ko.txt
+python3 ../scripts/gen-context.py table ja ambiguous.txt $JA > corpus-ja.txt
 for l in ko ja; do
   curl -sL https://dl.fbaipublicfiles.com/fasttext/vectors-crawl/cc.$l.300.vec.gz | gunzip | head -400001 > cc.$l.vec
   python3 ../scripts/gen-context.py vectors $l ambiguous.txt cc.$l.vec corpus-$l.txt > dict/context-$l.txt
 done
-(python3 ../scripts/gen-context.py cases ko ambiguous.txt kor*/*-sentences.txt
- python3 ../scripts/gen-context.py cases ja ambiguous.txt jpn*/*-sentences.txt) > cases.tsv
+(python3 ../scripts/gen-context.py cases ko ambiguous.txt $KO
+ python3 ../scripts/gen-context.py cases ja ambiguous.txt $JA) > cases.tsv
 cargo run --release -p prism-core --example eval -- --context cases.tsv
 ```
 
 The `vectors` step (needs numpy) adds what news and web text rarely show: for each pair, the words nearest to each of the two in [fastText's word vectors](https://fasttext.cc/docs/en/crawl-vectors.html) (CC BY-SA 3.0) become features (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line. `CONTEXT_KO=FILE` and `CONTEXT_JA=FILE` make the eval use another table, to compare settings without a rebuild. One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
 
-The benchmark of `eval --mixed` is real sentences with everything in them, mixed scripts, digits, and punctuation included: the tenth of each Leipzig file that the lists and tables above leave out, by what a sentence holds (English, Korean, Korean with English words, Japanese, Japanese with English words). Nothing of it is kept in the repository:
+The benchmark of `eval --mixed` is real sentences with everything in them, mixed scripts, digits, and punctuation included: the tenth of each sentence file that the lists and tables above leave out, by what a sentence holds (English, Korean, Korean with English words, Japanese, Japanese with English words), and the reviews and comments apart as chat. Nothing of it is kept in the repository:
 
 ```sh
-for c in eng_news_2020_1M eng-com_web-public_2018_1M kor-kr_web_2020_1M kor_news_2022_1M jpn-jp_web_2020_1M jpn_news_2011_1M; do
-  curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
-done
-python3 ../scripts/gen-bench.py en eng*/*-sentences.txt > bench-en.txt
-for k in ko ko-mixed; do python3 ../scripts/gen-bench.py $k kor*/*-sentences.txt > bench-$k.txt; done
-for k in ja ja-mixed; do python3 ../scripts/gen-bench.py $k jpn*/*-sentences.txt > bench-$k.txt; done
-for k in en ko ko-mixed ja ja-mixed; do cargo run --release -p prism-core --example eval -- --mixed bench-$k.txt 3000; done
+g() { python3 ../scripts/gen-bench.py "$@"; }
+g en enwikinews-sentences.txt tatoeba-eng-sentences.txt > bench-en.txt
+g ko kowiki-sentences.txt kowikinews-sentences.txt tatoeba-kor-sentences.txt > bench-ko.txt
+g ko-mixed kowiki-sentences.txt kowikinews-sentences.txt > bench-ko-mixed.txt
+(g ko nsmc-sentences.txt comments-sentences.txt; g ko-mixed nsmc-sentences.txt comments-sentences.txt) > bench-ko-chat.txt
+g ja $JA > bench-ja.txt
+g ja-mixed $JA > bench-ja-mixed.txt
+for k in en ko ko-mixed ko-chat ja ja-mixed; do cargo run --release -p prism-core --example eval -- --mixed bench-$k.txt 3000; done
 ```
 
 See `LICENSE` in this directory for the data licenses.

@@ -4,8 +4,9 @@ and punctuation included.
 
   gen-bench.py KIND SENTENCES... > bench-KIND.txt
 
-SENTENCES are `*-sentences.txt` files of the Leipzig Corpora Collection
-(https://wortschatz.uni-leipzig.de, CC BY). Only the one sentence in ten
+SENTENCES are `*-sentences.txt` files of `number<TAB>sentence` lines: Wikipedia and
+Wikinews text (`scripts/wiki-sentences.py`), Tatoeba, and the other sources
+`data/README.md` lists, none under a non-commercial license. Only the one sentence in ten
 that gen-ko-web.py and gen-context.py leave out of their counts is printed,
 so the benchmark never tests on text the lists and tables were built from.
 
