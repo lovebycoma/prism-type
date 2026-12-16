@@ -1938,6 +1938,13 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut input.show_mode),
             );
+            ui.add_space(4.0);
+            theme::note(
+                ui,
+                t(
+                    "fcitx5 can show the mode itself when you switch or come into a field (fcitx5 settings, Global options, Behavior), for every program alike. This one also shows after a long pause and follows the profile. Use only one of the two: with both on, fcitx5's own label (en) shows instead of A.",
+                ),
+            );
         });
         card(ui, Some(t("English after these keys")), |ui| {
             theme::note(

@@ -150,6 +150,10 @@ const KO: &[(&str, &str)] = &[
         r#"A, 한, or あ at the cursor when you come into a field and when you type again after a long pause"#,
         r#"입력란에 들어올 때와 한참 쉬었다가 다시 칠 때 커서 옆에 A, 한, あ를 보여 줍니다"#,
     ),
+    (
+        r#"fcitx5 can show the mode itself when you switch or come into a field (fcitx5 settings, Global options, Behavior), for every program alike. This one also shows after a long pause and follows the profile. Use only one of the two: with both on, fcitx5's own label (en) shows instead of A."#,
+        r#"fcitx5에도 전환하거나 입력란에 들어올 때 모드를 보여 주는 기능이 있습니다(fcitx5 설정 → 전역 옵션 → 동작). 그쪽은 모든 프로그램에 똑같이 적용됩니다. 이 옵션은 한참 쉰 뒤에도 보여 주고 프로필을 따릅니다. 둘 중 하나만 쓰세요. 둘 다 켜면 A 대신 fcitx5의 표시(en)가 나옵니다."#,
+    ),
     (r#"English after these keys"#, r#"이 키 뒤에는 영어"#),
     (
         r#"After one of these keys the English input method is selected, and the key still does its job: Esc for the commands of vim, Enter that closes a game's chat. Use a profile and a rule to keep it to some programs."#,

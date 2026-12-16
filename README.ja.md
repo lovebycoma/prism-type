@@ -195,7 +195,7 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | ゲーム | Settings → Rules で、そのゲーム(または `steam`)にプロファイルを Off にしたルールを追加します。 |
 | ターミナルの vim、neovim、helix | プロファイルの Input method ページで "English after these keys" に Esc と Ctrl+[ を追加し、"Only in terminals" をオンのままにします。Esc か Ctrl+[ を押すと英語の入力メソッドに切り替わるので、`jk` や `dd` がかなやハングルで入力されることがありません。挿入モードではほかの場所と同じように動き、また日本語や韓国語を書くときは自分で切り替えます。 |
 | チャットのあるゲーム | ゲームにプロファイルを割り当て(Rules)、そのプロファイルの Input method ページで "English after these keys" に Enter を追加します。Enter でチャットを送ると英語の入力メソッドに切り替わり、移動キーがまた文字として入力されます。 |
-| いまのモードがわからないとき | Input method ページで "Show the input mode" をオンにします。入力欄に入ったときと、しばらく休んでからまた打つときに、カーソルのそばに A、한、あ が出ます。 |
+| いまのモードがわからないとき | Input method ページで "Show the input mode" をオンにします。入力欄に入ったときと、しばらく休んでからまた打つときに、カーソルのそばに A、한、あ が出ます。fcitx5 にも切り替えとフォーカスのときに表示する機能があるので(全体の設定 → 動作)、どちらか一方だけを使ってください。両方オンにすると、A ではなく fcitx5 の表示(en)が出ます。 |
 | コードエディター | エディターに、自動変換をオフにしたプロファイルか、英語で始まるだけのプロファイルを割り当てます。`build.sh`、`a/b`、`x_y` のようにコードに見える言葉は、どこでも触りません。 |
 | メールや数字の入力欄 | 最初の設定に、こうした欄で使う、自動変換がオフの "Input fields" プロファイルがすでに入っています。 |
 
