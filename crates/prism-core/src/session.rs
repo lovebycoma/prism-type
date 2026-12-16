@@ -539,6 +539,10 @@ struct Held {
     /// held en stays. Never for rare syllables that letters explain better
     /// (버 for qj).
     before_nouns: bool,
+    /// The word ended in punctuation that still belongs to the token being
+    /// typed (dud, before the space): when the token converts as a whole,
+    /// it converts this word too.
+    in_token: bool,
 }
 
 /// At most this many English words may sit between held words and the word
@@ -574,6 +578,9 @@ impl Held {
         self.alt.text.push(self.trailing);
         self.trailing = ch;
         self.screen.push(ch);
+        if ch == ' ' {
+            self.in_token = false;
+        }
     }
 
     /// True for words left in Hangul whose English reading is a function
@@ -608,6 +615,7 @@ impl Held {
             words: self.words + 1,
             bridged: self.bridged.max(next.bridged),
             before_nouns: self.before_nouns && next.before_nouns,
+            in_token: next.in_token,
         }
     }
 }
@@ -2156,7 +2164,7 @@ impl Session {
         // Held words wait across punctuation that ends them and the space
         // after it (github, gitlab 에서; 내... what → so... what).
         if self.keys.is_empty()
-            && (ch == ' ' || lang == Lang::Hangul && SENTENCE_PUNCTUATION.contains(ch))
+            && (ch == ' ' || lang != Lang::Kana && SENTENCE_PUNCTUATION.contains(ch))
             && let Some(h) = self
                 .held
                 .as_mut()
@@ -2458,9 +2466,7 @@ impl Session {
                 && !later
                 && !self.snippet
                 && judgement.is_none()
-                // Only in Hangul mode: Latin mode keeps the punctuation in
-                // the token and judges that whole at the space (dud, → 영,).
-                && (ch == ' ' || lang == Lang::Hangul && SENTENCE_PUNCTUATION.contains(ch)) =>
+                && (ch == ' ' || lang != Lang::Kana && SENTENCE_PUNCTUATION.contains(ch)) =>
             {
                 self.hold(ch, lang, settings)
             }
@@ -3152,6 +3158,9 @@ impl Session {
         // The phrase is clearly Korean, so a held word meant in Korean flips
         // with it (그 G-스팟).
         let token_held = self.token_held.take();
+        // A word of this token that waited at its punctuation (dud,) is
+        // part of the phrase.
+        self.held.take_if(|h| h.in_token);
         let held = if korean {
             self.take_held(Lang::Hangul).or_else(|| {
                 token_held.filter(|h| {
@@ -3289,6 +3298,7 @@ impl Session {
                 lang: alt_lang,
             },
             trailing: ' ',
+            in_token: false,
             kana_pending: false,
             words: 1,
             bridged: 0,
@@ -3322,6 +3332,7 @@ impl Session {
             shown_text,
             alt,
             trailing: end,
+            in_token: end != ' ',
             kana_pending: kana,
             words: 1,
             bridged: 0,

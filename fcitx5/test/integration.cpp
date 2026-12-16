@@ -537,6 +537,17 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("so... what is ");
     expect("next word fixes a word before punctuation", f.text, "so... what is ");
+    f.reset("keyboard-us");
+    f.type("rm. dkssud ");
+    expect("also from Latin mode", f.text, "그. 안녕 ");
+    // A token of several characters is replaced only in a field that shows it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.lateCommits = true;
+    f.type("dud, dlf ");
+    f.lateCommits = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("a word the token converts is not typed twice", f.text, "영, 일 ");
 
     f.reset("keyboard-us");
     f.type("rm tkfkadms ");
