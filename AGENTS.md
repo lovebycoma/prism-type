@@ -706,6 +706,14 @@ text without code blocks, inline code (keys shown typed in the wrong mode),
 or link targets, each paragraph from Latin and from Hangul mode, and the
 Japanese one through `insert_japanese`. It is real mixed text; read its
 wrong words after a change, and keep them from growing.
+`eval --tutor [DIR]` (also at the end of the plain `eval` when Vim is
+installed) types vimtutor in English, Korean, and Japanese the same way:
+prose full of key names, commands (`:wq`, `dd`), and words misspelled on
+purpose, the hardest text for single letters and short commands. Its files
+are read from the installed Vim (`/usr/share/vim/vim*/tutor`, or `DIR`),
+never copied into the repository: the Vim license is not one data may come
+from. Read its wrong words like the README's; text typed in its own mode
+comes first.
 `eval --mixed FILE [N]` is the benchmark on public text: sentences with
 everything in them (mixed scripts, digits, punctuation), the held-out tenth
 of the sentence files by kind (`scripts/gen-bench.py`: en, ko, ko-mixed,

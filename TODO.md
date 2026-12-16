@@ -109,6 +109,7 @@ Right from the first day, with no learning period: people don't put up with the 
 
 ### Detection
 - [ ] README misses (`eval --readme`): a particle after a stem ending in a digit (`fcitx5가` → `fcitx5rk`), `Esc` → `ㄸㄴㅊ`, a file name with a dot (`AGENTS.md` → `AGENTS.ㅡㅇ`), `BY-SA` → `BY-ㄴㅁ`, `jamo` → `じゃも` with Japanese on, `약` → `dir` in Latin mode
+- [ ] vimtutor misses (`eval --tutor`), own mode first: English typed in Latin mode turns into jamo or kana (`:wq` → `:ㅈㅂ`, `yy` → `ㅛㅛ`, `"cdd,` → `"ㅊㅇㅇ,`, and with Japanese on `mooon.` → `もおおn.`, `oon` → `おおん`); in Korean text, commands and single letters typed in Latin mode become jamo (`dd` → `ㅇㅇ`, `dw` → `ㅇㅈ`, `u` → `ㅕ`, `:w` → `:ㅈ`, `cmd` → `층`, `:!dir` → `:!약`) and from Hangul mode stay jamo (`p`, `v`, `:r`, `CTRL-G` → `CTRL-ㅎ`, `<F1>` → `<ㄹ1>`); Korean words are 100% in both modes
 - [x] An acronym typed in small letters in Hangul mode follows the text before the cursor: after English (`the old tv`), and when the text uses it (`AWS에서 … aws`, `TV가 … tv를`)
 - [ ] Jamo chat or an acronym with no context (`tv로` alone, `ㅇㄷ야`): English frequency can't tell tv (613) from de (553); needs how often the letters are an acronym in Korean text against how often the jamo are chat (Leipzig Korean web text)
 - [ ] Letters typed in Latin mode before a particle after Korean text read as chat (`어디야 ㅇㄷ야` typed as `ed` + `dk` becomes `de야`)

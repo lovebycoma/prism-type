@@ -1430,6 +1430,14 @@ fn insert(path: &str, limit: usize, quiet: bool) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--tutor") {
+        let dir = args.get(at + 1).filter(|a| !a.starts_with("--"));
+        if !tutor(dir.map(String::as_str), args.iter().any(|a| a == "--quiet")) {
+            eprintln!("no vimtutor files found; pass their folder: eval --tutor DIR");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--readme") {
         readme(args.iter().any(|a| a == "--quiet"));
         return;
@@ -1619,6 +1627,7 @@ fn main() {
     println!("\nConversions made before Space (midword on): {early_total}/{converted_total}");
     sentences(quiet);
     readme(true);
+    tutor(None, true);
     println!("Words wrongly converted in their own mode: {failures}");
 }
 
@@ -1832,4 +1841,63 @@ fn readme(quiet: bool) {
         let lines: Vec<&str> = text.iter().map(String::as_str).collect();
         insert_japanese(&lines, 1, usize::MAX, quiet);
     }
+}
+
+/// The folder of Vim's tutor files: the one given, or the newest installed.
+fn tutor_dir(given: Option<&str>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = given {
+        return Some(dir.into());
+    }
+    let mut found: Vec<std::path::PathBuf> = ["/usr/share/vim", "/usr/local/share/vim"]
+        .iter()
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flat_map(|dir| dir.flatten().map(|e| e.path().join("tutor")))
+        .filter(|p| p.is_dir())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// Types vimtutor as installed with Vim (its files are read where they
+/// are, never copied here: the Vim license is not one data may come from),
+/// in English, Korean, and Japanese, without watching the mode. Its lines
+/// mix prose with key names, commands, and words misspelled on purpose.
+/// Returns false when no tutor is installed.
+fn tutor(dir: Option<&str>, quiet: bool) -> bool {
+    let Some(dir) = tutor_dir(dir) else {
+        return false;
+    };
+    // Vim 9.1 and later, then the names before it.
+    let read = |names: &[&str]| -> Option<(String, String)> {
+        names.iter().find_map(|name| {
+            let text = std::fs::read_to_string(dir.join(name)).ok()?;
+            Some((name.to_string(), text))
+        })
+    };
+    let files: Vec<(String, String)> = [
+        &["tutor1", "tutor"][..],
+        &["tutor2"],
+        &["tutor1.ko", "tutor.ko.utf-8"],
+        &["tutor2.ko"],
+    ]
+    .iter()
+    .filter_map(|names| read(names))
+    .collect();
+    let japanese: Vec<(String, String)> = [&["tutor1.ja", "tutor.ja.utf-8"][..], &["tutor2.ja"]]
+        .iter()
+        .filter_map(|names| read(names))
+        .collect();
+    if files.is_empty() && japanese.is_empty() {
+        return false;
+    }
+    for (name, text) in &files {
+        let runs: Vec<String> = text.lines().flat_map(typable_runs).collect();
+        type_runs(name, &runs, if quiet { 8 } else { 40 });
+    }
+    for (name, text) in &japanese {
+        println!("{name}:");
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        insert_japanese(&lines, 1, usize::MAX, quiet);
+    }
+    true
 }
