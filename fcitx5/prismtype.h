@@ -193,6 +193,7 @@ private:
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
     void showHintAfterKey(fcitx::InputContext *ic, const std::string &text);
+    void showModeLater(fcitx::InputContext *ic);
     void debugLog(const std::string &message);
     void copyToClipboard(const std::string &text);
     void loadHotkeys();
@@ -222,6 +223,9 @@ private:
         int profile;
     };
     std::vector<Hotkey> hotkeys_;
+    // The selected profile's keys that select English, parsed once.
+    std::string englishAfterText_;
+    fcitx::KeyList englishAfter_;
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;

@@ -51,6 +51,8 @@ constexpr int kXkbOffset = 8;
 
 // How long after a key the client's reports still count as its echo.
 constexpr uint64_t kKeyEchoUsec = 100000;
+// Typing that goes on after this long shows the input mode again.
+constexpr uint64_t kModeIdleUsec = 10000000;
 
 // `key()` is normalized and drops Shift from printable keys, so read
 // modifiers from the raw key.
@@ -349,6 +351,7 @@ PrismType::PrismType(Instance *instance)
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
             startInputMethod(ic);
+            showModeLater(ic);
             if (waiting_.empty()) {
                 return;
             }
@@ -613,7 +616,12 @@ void PrismType::onKey(KeyEvent &event) {
         }
         return;
     }
-    state->lastKey = now(CLOCK_MONOTONIC);
+    const uint64_t pressed = now(CLOCK_MONOTONIC);
+    if (state->lastKey != 0 && pressed - state->lastKey > kModeIdleUsec &&
+        !event.key().isModifier()) {
+        showModeLater(ic);
+    }
+    state->lastKey = pressed;
     state->pauseTimer.reset();
     state->ignore.clear();
     flushAfterKeys(state, "next key");
@@ -636,12 +644,22 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
-    // Leaving insert mode in a terminal (vim): the commands that follow are
-    // letters. The engine commits its preedit for the key first.
-    if ((key.sym() == FcitxKey_Escape || key.check(FcitxKey_bracketleft, KeyState::Ctrl)) &&
-        profile >= 0 && prism_engine_escape_to_english(engine_, capsOf(ic))) {
-        debugLog("escape in a terminal: English");
-        selectLanguageLater(ic, PRISM_LATIN);
+    // Keys after which what follows is letters: Esc leaving insert mode in
+    // vim, Enter closing a game's chat. The engine commits its preedit for
+    // the key first.
+    if (profile >= 0) {
+        const std::string wanted = prism_engine_english_after(engine_, capsOf(ic));
+        if (wanted != englishAfterText_) {
+            englishAfterText_ = wanted;
+            englishAfter_.clear();
+            for (const auto &k : Key::keyListFromString(wanted)) {
+                englishAfter_.push_back(k.normalize());
+            }
+        }
+        if (!englishAfter_.empty() && key.checkKeyList(englishAfter_)) {
+            debugLog("English after " + key.toString());
+            selectLanguageLater(ic, PRISM_LATIN);
+        }
     }
     state->selecting = isSelectionKey(key);
     const int mode = modeOf(ic);
@@ -760,6 +778,32 @@ void PrismType::showHintAfterKey(InputContext *ic, const std::string &text) {
     dispatcher_.schedule([this, ref = ic->watch(), text]() {
         if (auto *target = ref.get()) {
             showInfo(target, text);
+        }
+    });
+}
+
+// The input mode as a note at the cursor (A, 한, あ), once the current event
+// is done: a focus change may still restore an input method, and a key may
+// switch it. Only where the profile asks for it.
+void PrismType::showModeLater(InputContext *ic) {
+    dispatcher_.schedule([this, ref = ic->watch()]() {
+        auto *target = ref.get();
+        if (!target || !target->hasFocus() || isPrivateField(target)) {
+            return;
+        }
+        if (prism_engine_select(engine_, target->program().c_str(), capsOf(target)) < 0 ||
+            !prism_engine_show_mode(engine_)) {
+            return;
+        }
+        const auto *entry = instance_->inputMethodEntry(target);
+        if (!entry) {
+            return;
+        }
+        static const char *const labels[] = {"A", "한", "あ"};
+        const int lang =
+            prism_engine_lang_of_im(engine_, entry->uniqueName().c_str(), entry->isKeyboard());
+        if (lang >= 0 && lang <= static_cast<int>(PRISM_KANA)) {
+            showInfo(target, labels[lang]);
         }
     });
 }

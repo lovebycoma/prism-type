@@ -65,7 +65,7 @@ today; unchecked items are planned or open.
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
 - [x] Edits inside text judged by the text on both sides: a pause before following text ends the word like a space, waits while the word may go on, and word starts and ends follow the word on screen (`eval --insert`, English, Korean, Japanese)
 - [x] One capital before a Korean word (A씨, B형)
-- [x] English after Esc in a terminal, for vim and other modal programs (`escape_to_english`)
+- [x] English after chosen keys (`input.english_after`: Esc in a terminal for vim, Enter after a game's chat), on the Input method page
 - [ ] After Esc in a terminal: pause conversion until the user switches back, and an integration test with a terminal field
 - [ ] Editing inside text, still open: a token of both languages typed in Hangul mode part by part (LG|디스플레이는, about half right), English between Japanese that reads as romaji (nano, mixi), `to` typed in Kana mode in English text (새), and a pause after one letter of romaji
 - [ ] Clicking away right after typing an inserted word, before the pause
@@ -95,7 +95,7 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] 5. Wait for the next words for every uncertain word, not only held ones, and fix it then (`de는 역시 kde`: a later word that starts or ends with the letters and is no common word decides them; alone, `ㅇㄷ임` stays)
 - [ ] 6. 한/영 as "do what I meant": one judgement of "the word before looks wrong" behind undo and the conversion of words left as typed
 - [ ] 7. Defaults by kind of program, shipped: terminals and editors lean English, messengers lean Korean chat
-- [ ] 8. Show the input mode at the cursor when focus comes in and after a long pause (Input method page)
+- [x] 8. Show the input mode at the cursor when focus comes in and after a long pause (Input method page)
 - [ ] 9. Personal learning only on top of the above, never something they depend on
 - Left out: a faint preview of the conversion at the cursor (one more thing to watch), and switching the mode before typing (it turns the 한/영 habit around)
 

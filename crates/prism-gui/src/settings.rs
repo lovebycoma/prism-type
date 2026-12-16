@@ -27,15 +27,17 @@ enum Part {
     Conversion,
     Snippets,
     Prediction,
+    Input,
     Learning,
 }
 
 /// Feature pages under a profile, shown while their feature is on.
-const PARTS: [(Part, &str); 5] = [
+const PARTS: [(Part, &str); 6] = [
     (Part::Ai, "AI"),
     (Part::Conversion, "Auto-conversion"),
     (Part::Snippets, "Snippets"),
     (Part::Prediction, "Word suggestions"),
+    (Part::Input, "Input method"),
     (Part::Learning, "Learning"),
 ];
 
@@ -47,6 +49,7 @@ impl Part {
             Part::Conversion => profile.conversion.enabled,
             Part::Snippets => profile.snippets.enabled,
             Part::Prediction => profile.prediction.enabled,
+            Part::Input => true,
             // Only features that learn something.
             Part::Learning => profile.conversion.enabled || profile.prediction.enabled,
         }
@@ -91,6 +94,8 @@ pub struct Settings {
     /// The `{random}` variable being put together on the snippets page.
     random: prism_core::snippet::Random,
     new_word: (String, Lang),
+    /// A key being recorded for "English after these keys".
+    new_key: String,
     new_typed: (String, Lang),
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count), read when shown.
@@ -183,6 +188,7 @@ fn initial_page() -> Page {
         "ai" | "presets" => Page::Profile(Part::Ai),
         "models" => Page::Models,
         "learning" => Page::Profile(Part::Learning),
+        "input" => Page::Profile(Part::Input),
         "data" | "learned" | "privacy" => Page::Data,
         "conversion" | "auto" => Page::Profile(Part::Conversion),
         "snippets" => Page::Profile(Part::Snippets),
@@ -286,6 +292,7 @@ impl Settings {
             new_snippet: Default::default(),
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
+            new_key: String::new(),
             new_typed: (String::new(), Lang::Hangul),
             downloads: Vec::new(),
             confirm_delete: None,
@@ -1590,15 +1597,6 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.lock_after_switch),
             );
-            row_for(
-                ui,
-                "conversion.escape_to_english",
-                t("English after Esc in a terminal"),
-                Some(t(
-                    "Esc or Ctrl+[ selects the English input method there, so the commands of vim and other modal programs are typed as letters",
-                )),
-                |ui| toggle(ui, &mut c.escape_to_english),
-            );
         });
 
         let profile = self.config.profiles[self.profile].clone();
@@ -1921,6 +1919,74 @@ impl Settings {
                     },
                 );
             });
+        });
+    }
+
+    /// What follows the input method itself, with any feature on or off.
+    fn input_page(&mut self, ui: &mut egui::Ui) {
+        let input = &mut self.config.profiles[self.profile].input;
+        card(ui, None, |ui| {
+            row_for(
+                ui,
+                "input.show_mode",
+                t("Show the input mode"),
+                Some(t(
+                    "A, 한, or あ at the cursor when you come into a field and when you type again after a long pause",
+                )),
+                |ui| toggle(ui, &mut input.show_mode),
+            );
+        });
+        card(ui, Some(t("English after these keys")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "After one of these keys the English input method is selected, and the key still does its job: Esc for the commands of vim, Enter that closes a game's chat. Use a profile and a rule to keep it to some programs.",
+                ),
+            );
+            theme::own_mark(ui, "input.english_after");
+            let mut remove = None;
+            for (i, key) in input.english_after.iter().enumerate() {
+                if theme::list_row(ui, key, "") {
+                    remove = Some(i);
+                }
+            }
+            if let Some(i) = remove {
+                input.english_after.remove(i);
+            }
+            ui.add_space(6.0);
+            let mut add = |keys: &[&str]| {
+                for k in keys {
+                    if !input.english_after.iter().any(|have| have == k) {
+                        input.english_after.push(k.to_string());
+                    }
+                }
+            };
+            ui.horizontal_wrapped(|ui| {
+                // Esc ends recording a key, so it has a button of its own.
+                if ui.button(t("Add Esc and Ctrl+[")).clicked() {
+                    add(&prism_config::ESCAPE_KEYS);
+                }
+                if ui.button(t("Add Enter")).clicked() {
+                    add(&["Return", "KP_Enter"]);
+                }
+            });
+            let mut recorded = false;
+            row(ui, t("Another key"), None, |ui| {
+                recorded = keys::field(ui, "english-after", &mut self.new_key);
+            });
+            if recorded && !self.new_key.is_empty() {
+                add(&[self.new_key.as_str()]);
+                self.new_key.clear();
+            }
+            if !input.english_after.is_empty() {
+                row_for(
+                    ui,
+                    "input.english_after_terminal",
+                    t("Only in terminals"),
+                    None,
+                    |ui| toggle(ui, &mut input.english_after_terminal),
+                );
+            }
         });
     }
 
@@ -2784,6 +2850,7 @@ impl eframe::App for Settings {
                                 Part::Conversion => self.conversion_page(ui),
                                 Part::Snippets => self.snippets_page(ui),
                                 Part::Prediction => self.prediction_page(ui),
+                                Part::Input => self.input_page(ui),
                                 Part::Learning => self.learning_page(ui),
                             }
                         }

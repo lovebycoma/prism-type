@@ -193,7 +193,9 @@ An input method sees keys, not what you are doing. In a game or in vim's normal 
 | Where | What to do |
 | --- | --- |
 | Games | Settings → Rules: add a rule for the game (or `steam`) with the profile set to Off. |
-| vim, neovim, helix in a terminal | Turn on "English after Esc in a terminal" (Auto-conversion → Undo). Esc or Ctrl+[ then selects English, so `jk` and `dd` are never typed as `ㅓㅏ` and `ㅇㅇ`. Insert mode works as everywhere else; switch back yourself when you write Korean or Japanese again. |
+| vim, neovim, helix in a terminal | Add Esc and Ctrl+[ under "English after these keys" (the profile's Input method page) and keep "Only in terminals" on. Esc or Ctrl+[ then selects English, so `jk` and `dd` are never typed as `ㅓㅏ` and `ㅇㅇ`. Insert mode works as everywhere else; switch back yourself when you write Korean or Japanese again. |
+| A game with chat | Give the game a profile (Rules) and add Enter under "English after these keys" on its Input method page: Enter sends the chat line and selects English, so the movement keys are letters again. |
+| Not sure which mode you are in | Turn on "Show the input mode" on the Input method page: A, 한, or あ shows at the cursor when you enter a field and when you type again after a while. |
 | Code editors | Give the editor a profile with auto-conversion off, or one that only starts in English. Code-like words (`build.sh`, `a/b`, `x_y`) are left alone in any case. |
 | Email and number fields | A new setup already has an "Input fields" profile without auto-conversion for these. |
 

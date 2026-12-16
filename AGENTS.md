@@ -520,11 +520,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `focus_in`, not by a click). A held first word is decided by the second,
   which converts only together with it and never mid-word; after that
   nothing converts, and the switch key just switches.
-- With `conversion.escape_to_english` (off by default), Esc or Ctrl+[ in a
-  terminal field selects the English input method once the key is done
-  (`prism_engine_escape_to_english`, `selectLanguageLater`), so the
-  commands of vim and other modal programs are letters. fcitx5 can't see
-  which program runs in a terminal or its mode, so nothing switches back.
+- A profile's `input` section holds what follows the input method itself,
+  with conversion on or off. A key in `input.english_after` (fcitx5 key
+  names, empty by default) selects the English input method once the key
+  is done (`prism_engine_english_after`, `selectLanguageLater`): Esc and
+  Ctrl+[ so the commands of vim and other modal programs are letters,
+  Enter that closes a game's chat. `english_after_terminal` limits it to
+  terminal fields; other programs get a profile and a rule. fcitx5 can't
+  see which program runs in a terminal or its mode, so nothing switches
+  back. Older configs' `conversion.escape_to_english` becomes those two
+  keys in terminals. With `input.show_mode`, the addon shows the mode (A,
+  한, あ) at the cursor when focus comes in and at the first key after
+  10 s without one (`showModeLater`), so the mode never has to be guessed.
 - One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the word alone
   (`token_parts` returns `None`), not by its case: jamo chat stays and an
   ambiguous word is held for the next one.

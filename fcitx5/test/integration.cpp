@@ -1006,6 +1006,7 @@ int main(int argc, char **argv) {
             if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
                 std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
                     << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+                       "[profiles.input]\nenglish_after = [\"Return\"]\nshow_mode = true\n"
                        "[[rules]]\nfield = \"name\"\nprofile = \"off\"\n"
                        "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n";
             }
@@ -1024,6 +1025,19 @@ int main(int argc, char **argv) {
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 20000, 0,
                 [&instance, &waited](EventSourceTime *source, uint64_t) {
                     Field &f = *field;
+                    static bool entered = false;
+                    if (entered) {
+                        // English once the key is done.
+                        if (instance.inputMethod(f.ic) != "keyboard-us" && ++waited < 50) {
+                            source->setNextInterval(20000);
+                            source->setOneShot();
+                            return true;
+                        }
+                        expect("Enter selects English", instance.inputMethod(f.ic),
+                               "keyboard-us");
+                        instance.exit();
+                        return true;
+                    }
                     if (instance.inputMethod(f.ic) != "hangul" && ++waited < 50) {
                         source->setNextInterval(20000);
                         source->setOneShot();
@@ -1040,7 +1054,14 @@ int main(int argc, char **argv) {
                     f.ic->focusIn();
                     expect("a field without a rule keeps the input method",
                            instance.inputMethod(f.ic), "keyboard-us");
-                    instance.exit();
+                    // A key of the profile's list selects English (Enter
+                    // closing a game's chat).
+                    instance.setCurrentInputMethod(f.ic, "hangul", false);
+                    f.press(Key(FcitxKey_Return));
+                    entered = true;
+                    waited = 0;
+                    source->setNextInterval(20000);
+                    source->setOneShot();
                     return true;
                 });
             return;

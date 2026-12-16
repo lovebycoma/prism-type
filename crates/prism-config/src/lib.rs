@@ -54,6 +54,8 @@ pub struct Profile {
     pub snippets: Snippets,
     /// Next-word suggestions after a space and a pause.
     pub prediction: Prediction,
+    /// What follows the input method itself, with any feature on or off.
+    pub input: Input,
     /// Settings this profile sets itself, as `section.key` or `presets`; the
     /// rest follow the default profile. The file holds only these, so this
     /// is read from the keys it has. Unused in the default profile.
@@ -70,6 +72,7 @@ impl Default for Profile {
             presets: default_presets(),
             snippets: Snippets::default(),
             prediction: Prediction::default(),
+            input: Input::default(),
             overrides: BTreeSet::new(),
         }
     }
@@ -193,9 +196,10 @@ pub struct Conversion {
     /// Only the first word after focus comes into a field converts, where
     /// the mode is mostly unknown; after that your switch key rules.
     pub first_word_only: bool,
-    /// In a terminal, Esc or Ctrl+[ selects the English input method, so
-    /// the commands of vim and other modal programs are typed as letters.
-    pub escape_to_english: bool,
+    /// Older files: Esc or Ctrl+[ in a terminal selects English. Read only,
+    /// and moved to `input.english_after`.
+    #[serde(skip_serializing)]
+    pub escape_to_english: Option<bool>,
     /// Field kinds where conversion stayed off before rules could match
     /// fields; read only, and turned into a rule.
     #[serde(skip_serializing)]
@@ -262,6 +266,24 @@ impl Default for Prediction {
         }
     }
 }
+
+/// What follows the input method itself, whatever features are on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Input {
+    /// Keys, in fcitx5 key syntax, after which the English input method is
+    /// selected: Esc for the commands of vim, Enter that closes a game's
+    /// chat. The key itself still reaches the program.
+    pub english_after: Vec<String>,
+    /// Those keys count only in terminal fields.
+    pub english_after_terminal: bool,
+    /// Shows the input mode at the cursor when focus comes in and when
+    /// typing goes on after a long pause.
+    pub show_mode: bool,
+}
+
+/// The keys older files meant by `conversion.escape_to_english`.
+pub const ESCAPE_KEYS: [&str; 2] = ["Escape", "Control+bracketleft"];
 
 /// The local model server, plus the CLI tool older configs kept here, which
 /// moves into `Config::models` when read and is never written back. Older
@@ -595,7 +617,7 @@ impl Default for Conversion {
             protect_code: true,
             lock_after_switch: true,
             first_word_only: false,
-            escape_to_english: false,
+            escape_to_english: None,
             skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,
@@ -777,7 +799,7 @@ fn fields_profile(name: &str) -> Profile {
 }
 
 /// Sections of a profile whose keys other profiles inherit one by one.
-const SECTIONS: [&str; 4] = ["conversion", "assistant", "snippets", "prediction"];
+const SECTIONS: [&str; 5] = ["conversion", "assistant", "snippets", "prediction", "input"];
 /// The preset list is inherited as a whole.
 const PRESETS: &str = "presets";
 
@@ -1200,6 +1222,27 @@ impl Config {
                     ..Rule::default()
                 },
             );
+        }
+        // `conversion.escape_to_english` became keys of the Input method page.
+        let base = config.base_index();
+        let mut moved = false;
+        for p in &mut config.profiles {
+            if let Some(on) = p.conversion.escape_to_english.take() {
+                moved = true;
+                if on && p.input.english_after.is_empty() {
+                    p.input.english_after = ESCAPE_KEYS.map(String::from).to_vec();
+                    p.input.english_after_terminal = true;
+                }
+            }
+        }
+        if moved {
+            let default = config.profiles[base].input.clone();
+            for (i, p) in config.profiles.iter_mut().enumerate() {
+                if i != base && p.input.english_after != default.english_after {
+                    p.overrides.insert("input.english_after".into());
+                    p.overrides.insert("input.english_after_terminal".into());
+                }
+            }
         }
         for p in &mut config.profiles {
             p.conversion.skip_fields = None;
@@ -1921,5 +1964,26 @@ route = "Fast"
         let back = Config::parse(&text).unwrap();
         assert_eq!(config, back);
         assert_eq!(config.profile_named(Some("code")).presets.len(), 2);
+    }
+
+    #[test]
+    fn escape_to_english_moves_to_the_input_keys() {
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nescape_to_english = true\n\
+             [[profiles]]\nname = \"Chat\"\n[profiles.conversion]\nescape_to_english = false\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Chat\"\n",
+        )
+        .unwrap();
+        let input = &config.profiles[0].input;
+        assert_eq!(input.english_after, ESCAPE_KEYS);
+        assert!(input.english_after_terminal);
+        // The profile that had it off keeps it off, as its own setting.
+        assert!(config.profiles[1].input.english_after.is_empty());
+        assert!(config.profiles[1].overrides.contains("input.english_after"));
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("escape_to_english"), "{saved}");
+        let again = Config::parse(&saved).unwrap();
+        assert_eq!(again.profiles[0].input, config.profiles[0].input);
+        assert!(again.profiles[1].input.english_after.is_empty());
     }
 }

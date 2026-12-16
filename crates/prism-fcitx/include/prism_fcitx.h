@@ -72,9 +72,12 @@ int32_t prism_engine_hotkey_profile(PrismEngine *engine, uint32_t index);
 /* Selects the field's profile for the calls that follow (presets, panel,
    session). Returns its index, or -1 when Prism Type is off there. */
 int32_t prism_engine_select(PrismEngine *engine, const char *program, uint64_t caps);
-/* True when Esc in this field should select the English input method (the
-   selected profile's escape_to_english, in a terminal). */
-bool prism_engine_escape_to_english(PrismEngine *engine, uint64_t caps);
+/* The keys after which this field selects the English input method, as a
+   fcitx5 key list, or "" (the selected profile's input.english_after). Valid
+   until the next call that returns text. */
+const char *prism_engine_english_after(PrismEngine *engine, uint64_t caps);
+/* True when the selected profile shows the input mode at the cursor. */
+bool prism_engine_show_mode(PrismEngine *engine);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */

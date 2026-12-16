@@ -41,6 +41,8 @@ pub struct PrismEngine {
     ai: Arc<AiQueue>,
     next_id: u64,
     reply_text: CString,
+    /// The keys `prism_engine_english_after` last returned.
+    english_after: CString,
     /// Preset names per profile, for the palette.
     preset_names: Vec<Vec<CString>>,
     display: panel::Display,
@@ -221,6 +223,7 @@ impl PrismEngine {
             }),
             next_id: 1,
             reply_text: CString::default(),
+            english_after: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
             rules: prism_config::RuleMatcher::new(&[]),
@@ -704,13 +707,40 @@ pub unsafe extern "C" fn prism_engine_start_lang(
     })
 }
 
-/// True when Esc in this field should select the English input method:
-/// the selected profile asks for it and the field is a terminal.
+/// The keys after which this field selects the English input method, as a
+/// fcitx5 key list, or an empty string: the selected profile's
+/// `input.english_after`, in a terminal only when it says so.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_escape_to_english(
+pub unsafe extern "C" fn prism_engine_english_after(
     engine: *mut PrismEngine,
     caps: u64,
-) -> bool {
+) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard(c"".as_ptr(), || {
+        let Some(input) = e.config.profiles.get(e.current).map(|p| &p.input) else {
+            return c"".as_ptr();
+        };
+        if !e.config.enabled
+            || input.english_after.is_empty()
+            || input.english_after_terminal && !field_kinds(caps).contains(&"terminal")
+        {
+            return c"".as_ptr();
+        }
+        let keys: Vec<&str> = input
+            .english_after
+            .iter()
+            .map(|k| k.trim())
+            .filter(|k| !k.is_empty())
+            .collect();
+        e.english_after = CString::new(keys.join(" ")).unwrap_or_default();
+        e.english_after.as_ptr()
+    })
+}
+
+/// True when the selected profile shows the input mode at the cursor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_show_mode(engine: *mut PrismEngine) -> bool {
     // SAFETY: valid engine pointer.
     let e = unsafe { &*engine };
     guard(false, || {
@@ -718,8 +748,7 @@ pub unsafe extern "C" fn prism_engine_escape_to_english(
             && e.config
                 .profiles
                 .get(e.current)
-                .is_some_and(|p| p.conversion.enabled && p.conversion.escape_to_english)
-            && field_kinds(caps).contains(&"terminal")
+                .is_some_and(|p| p.input.show_mode)
     })
 }
 
