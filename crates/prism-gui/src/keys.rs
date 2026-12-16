@@ -115,7 +115,11 @@ pub fn field_named(
     let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
     let mut changed = false;
     ui.horizontal(|ui| {
-        if !value.is_empty() && ui.small_button("✕").on_hover_text(t("Remove")).clicked() {
+        if !value.is_empty()
+            && crate::theme::icon_button(ui, "✕")
+                .on_hover_text(t("Remove"))
+                .clicked()
+        {
             value.clear();
             changed = true;
         }

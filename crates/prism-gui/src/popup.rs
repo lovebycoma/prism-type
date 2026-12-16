@@ -395,27 +395,23 @@ impl eframe::App for Popup {
                     self.finish(&ctx, true);
                 }
                 let can_copy = self.runner.result.is_some();
-                if ui
-                    .add_enabled(can_copy, egui::Button::new(t("Copy")))
-                    .clicked()
+                if crate::theme::button_enabled(ui, can_copy, t("Copy")).clicked()
                     || (copy_key && can_copy)
                 {
                     ctx.copy_text(self.runner.output());
                 }
                 if self.runner.shows_diff()
                     && can_apply
-                    && (ui.button(t("Explain changes")).clicked() || explain_key)
+                    && (crate::theme::button(ui, t("Explain changes")).clicked() || explain_key)
                 {
                     self.runner.explain_changes(&ctx);
                 }
-                if ui
-                    .add_enabled(!self.runner.busy(), egui::Button::new(t("Retry")))
-                    .clicked()
+                if crate::theme::button_enabled(ui, !self.runner.busy(), t("Retry")).clicked()
                     || retry_key
                 {
                     self.runner.start(&self.input, &ctx);
                 }
-                if ui.button(t("Close")).clicked() {
+                if crate::theme::button(ui, t("Close")).clicked() {
                     self.finish(&ctx, false);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -436,12 +432,12 @@ impl eframe::App for Popup {
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(4),
                         );
-                        if ui
-                            .add_enabled(
-                                !self.runner.preset.is_empty(),
-                                egui::Button::new(t("Run")),
-                            )
-                            .clicked()
+                        if crate::theme::button_enabled(
+                            ui,
+                            !self.runner.preset.is_empty(),
+                            t("Run"),
+                        )
+                        .clicked()
                         {
                             self.runner.start(&self.input, &ctx);
                         }

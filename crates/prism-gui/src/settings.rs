@@ -549,15 +549,18 @@ impl Settings {
             .map(|p| p.name.clone())
             .collect();
         ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("profile-pick")
-                .selected_text(&names[self.profile])
-                .show_ui(ui, |ui| {
+            theme::combo(
+                ui,
+                "profile-pick",
+                &names[self.profile],
+                theme::COMBO,
+                |ui| {
                     for (i, n) in names.iter().enumerate() {
                         ui.selectable_value(&mut self.profile, i, n);
                     }
-                });
-            if ui
-                .small_button("+")
+                },
+            );
+            if theme::icon_button(ui, "+")
                 .on_hover_text(t("Add profile"))
                 .clicked()
             {
@@ -637,17 +640,15 @@ impl Settings {
                         .find(|(id, _)| *id == self.config.ui_language)
                         .map(|(_, l)| *l)
                         .unwrap_or(t("Automatic"));
-                    egui::ComboBox::from_id_salt("ui-language")
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            for (id, label) in choices {
-                                ui.selectable_value(
-                                    &mut self.config.ui_language,
-                                    id.to_string(),
-                                    label,
-                                );
-                            }
-                        });
+                    theme::combo(ui, "ui-language", shown, theme::COMBO, |ui| {
+                        for (id, label) in choices {
+                            ui.selectable_value(
+                                &mut self.config.ui_language,
+                                id.to_string(),
+                                label,
+                            );
+                        }
+                    });
                 },
             );
         });
@@ -721,10 +722,8 @@ impl Settings {
             });
             card(ui, None, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    duplicate = ui.button(t("Duplicate")).clicked();
-                    remove = ui
-                        .add_enabled(count > 1, egui::Button::new(t("Delete profile")))
-                        .clicked();
+                    duplicate = theme::button(ui, t("Duplicate")).clicked();
+                    remove = theme::button_enabled(ui, count > 1, t("Delete profile")).clicked();
                 });
                 theme::note(ui, t("Rules decide where each profile is used."));
             });
@@ -804,9 +803,10 @@ impl Settings {
         }
         card(ui, Some(t("Presets")), |ui| {
             theme::own_mark(ui, "presets");
+            let side = theme::split_side(ui, 620.0);
             ui.with_layout(theme::split_layout(ui, 620.0), |ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(180.0);
+                    ui.set_width(side);
                     let mut swap = None;
                     for (i, preset) in presets.iter().enumerate() {
                         let (mut item, moved) =
@@ -831,7 +831,7 @@ impl Settings {
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button(t("Add")).clicked() {
+                        if theme::button(ui, t("Add")).clicked() {
                             presets.push(Preset {
                                 name: tf("Preset {}", &(presets.len() + 1).to_string()),
                                 prompt: "Improve the text below.\n\n<text>\n{{text}}\n</text>"
@@ -842,19 +842,19 @@ impl Settings {
                             });
                             self.selected_preset = presets.len() - 1;
                         }
-                        if !presets.is_empty() && ui.button(t("Duplicate")).clicked() {
+                        if !presets.is_empty() && theme::button(ui, t("Duplicate")).clicked() {
                             let mut copy = presets[self.selected_preset].clone();
                             copy.name = tf("{} copy", &copy.name);
                             copy.hotkey.clear();
                             presets.insert(self.selected_preset + 1, copy);
                             self.selected_preset += 1;
                         }
-                        if !presets.is_empty() && ui.button(t("Remove")).clicked() {
+                        if !presets.is_empty() && theme::button(ui, t("Remove")).clicked() {
                             presets.remove(self.selected_preset);
                             self.selected_preset = self.selected_preset.saturating_sub(1);
                         }
                     });
-                    if ui.button(t("Restore defaults")).clicked() {
+                    if theme::button(ui, t("Restore defaults")).clicked() {
                         *presets = prism_config::default_presets();
                         self.selected_preset = 0;
                     }
@@ -873,13 +873,17 @@ impl Settings {
                             ui.text_edit_singleline(&mut preset.name);
                             ui.end_row();
                             ui.label(t("Result"));
-                            egui::ComboBox::from_id_salt("output")
-                                .selected_text(t(preset.output.label()))
-                                .show_ui(ui, |ui| {
+                            theme::combo(
+                                ui,
+                                "output",
+                                t(preset.output.label()),
+                                theme::COMBO,
+                                |ui| {
                                     for o in Output::ALL {
                                         ui.selectable_value(&mut preset.output, o, t(o.label()));
                                     }
-                                });
+                                },
+                            );
                             ui.end_row();
                             ui.label(t("Shortcut"));
                             keys::field(ui, ("preset", self.selected_preset), &mut preset.hotkey);
@@ -917,7 +921,7 @@ impl Settings {
                     .desired_rows(3),
             );
             if a.system_prompt != Assistant::default().system_prompt
-                && ui.button(t("Restore default")).clicked()
+                && theme::button(ui, t("Restore default")).clicked()
             {
                 a.system_prompt = Assistant::default().system_prompt;
             }
@@ -1059,9 +1063,10 @@ impl Settings {
         let mut renamed = None;
         let mut removed = None;
         card(ui, Some(t("Models")), |ui| {
+            let side = theme::split_side(ui, 620.0);
             ui.with_layout(theme::split_layout(ui, 620.0), |ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(180.0);
+                    ui.set_width(side);
                     let mut swap = None;
                     for (i, m) in models.iter().enumerate() {
                         let (item, moved) =
@@ -1087,7 +1092,7 @@ impl Settings {
                     ui.horizontal_wrapped(|ui| {
                         ui.menu_button(t("Add"), |ui| {
                             for kind in ModelKind::ALL {
-                                if ui.button(t(kind.label())).clicked() {
+                                if theme::button(ui, t(kind.label())).clicked() {
                                     let name = prism_config::unique_name(
                                         t(kind.label()),
                                         models.iter().map(|m| m.name.as_str()),
@@ -1098,7 +1103,7 @@ impl Settings {
                                 }
                             }
                         });
-                        if !models.is_empty() && ui.button(t("Duplicate")).clicked() {
+                        if !models.is_empty() && theme::button(ui, t("Duplicate")).clicked() {
                             let i = self.selected_model;
                             let mut copy = models[i].clone();
                             copy.name = prism_config::unique_name(
@@ -1108,7 +1113,7 @@ impl Settings {
                             models.insert(i + 1, copy);
                             self.selected_model += 1;
                         }
-                        if !models.is_empty() && ui.button(t("Remove")).clicked() {
+                        if !models.is_empty() && theme::button(ui, t("Remove")).clicked() {
                             let i = self.selected_model;
                             removed = Some(models.remove(i).name);
                             self.selected_model = i.saturating_sub(1);
@@ -1134,10 +1139,7 @@ impl Settings {
                             ui.end_row();
                             ui.label(t("Type"));
                             let mut kind = m.kind;
-                            egui::ComboBox::from_id_salt("model-kind")
-                                .selected_text(t(kind.label()))
-                                .width(220.0)
-                                .show_ui(ui, |ui| {
+                            theme::combo(ui, "model-kind", t(kind.label()), 220.0, |ui| {
                                     for k in ModelKind::ALL {
                                         ui.selectable_value(&mut kind, k, t(k.label()));
                                     }
@@ -1218,63 +1220,62 @@ impl Settings {
             .collect();
         if !files.is_empty() || !pending.is_empty() {
             ui.add_space(8.0);
-            egui::Grid::new("linked-models")
-                .num_columns(3)
-                .striped(true)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    for (path, bytes) in &files {
-                        let id = path.to_string_lossy().to_string();
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        ui.label(name.as_ref()).on_hover_text(&id);
-                        ui.label(RichText::new(catalog::human_size(*bytes)).weak());
-                        if self.confirm_delete.as_deref() == Some(id.as_str()) {
-                            ui.horizontal(|ui| {
-                                if ui.button(t("Really delete")).clicked() {
-                                    if let Err(e) = download::remove_file(path) {
-                                        self.status = e;
-                                    }
-                                    self.confirm_delete = None;
-                                }
-                                if ui.button(t("Keep")).clicked() {
-                                    self.confirm_delete = None;
-                                }
-                            });
-                        } else if ui.button(t("Delete")).clicked() {
-                            self.confirm_delete = Some(id);
+            for (path, bytes) in &files {
+                let id = path.to_string_lossy().to_string();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let size = catalog::human_size(*bytes);
+                // The buttons and the size keep their place; a long name is
+                // cut short.
+                theme::list_row_with(ui, &name, "", |ui| {
+                    if self.confirm_delete.as_deref() == Some(id.as_str()) {
+                        if theme::button(ui, t("Keep")).clicked() {
+                            self.confirm_delete = None;
                         }
-                        ui.end_row();
-                    }
-                    for (id, state) in &pending {
-                        let mut s = state.lock().unwrap();
-                        ui.label(id.trim_start_matches("link:"));
-                        if let Some(e) = s.error.clone() {
-                            ui.colored_label(theme::error(ui), e);
-                            ui.label("");
-                        } else {
-                            let label = if s.total > 0 {
-                                format!(
-                                    "{} / {}",
-                                    catalog::human_size(s.done),
-                                    catalog::human_size(s.total)
-                                )
-                            } else {
-                                catalog::human_size(s.done)
-                            };
-                            ui.add(
-                                egui::ProgressBar::new(s.done as f32 / s.total.max(1) as f32)
-                                    .text(label)
-                                    .desired_width(200.0),
-                            );
-                            if ui.button(t("Cancel")).clicked() {
-                                s.cancel = true;
+                        if theme::button(ui, t("Really delete")).clicked() {
+                            if let Err(e) = download::remove_file(path) {
+                                self.status = e;
                             }
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_millis(250));
+                            self.confirm_delete = None;
                         }
-                        ui.end_row();
+                    } else if theme::button(ui, t("Delete")).clicked() {
+                        self.confirm_delete = Some(id);
                     }
+                    ui.label(RichText::new(size).weak());
                 });
+            }
+            for (id, state) in &pending {
+                let mut s = state.lock().unwrap();
+                let name = id.trim_start_matches("link:");
+                if let Some(e) = s.error.clone() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(name);
+                        ui.colored_label(theme::error(ui), e);
+                    });
+                    continue;
+                }
+                let label = if s.total > 0 {
+                    format!(
+                        "{} / {}",
+                        catalog::human_size(s.done),
+                        catalog::human_size(s.total)
+                    )
+                } else {
+                    catalog::human_size(s.done)
+                };
+                let part = s.done as f32 / s.total.max(1) as f32;
+                theme::list_row_with(ui, name, "", |ui| {
+                    if theme::button(ui, t("Cancel")).clicked() {
+                        s.cancel = true;
+                    }
+                    ui.add(
+                        egui::ProgressBar::new(part)
+                            .text(label)
+                            .desired_width(160.0),
+                    );
+                });
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
+            }
         }
         ui.add_space(8.0);
         ui.label(t("Download any GGUF model"));
@@ -1284,7 +1285,7 @@ impl Settings {
                     .hint_text("https://…/model.gguf")
                     .desired_width(320.0),
             );
-            if ui.button(t("Download")).clicked() {
+            if theme::button(ui, t("Download")).clicked() {
                 match download::Link::parse(&self.model_link) {
                     Ok(link) => {
                         self.link_error = None;
@@ -1452,10 +1453,7 @@ impl Settings {
                         .small(),
                 );
             }
-            if ui
-                .add_enabled(!name.is_empty() && !taken, egui::Button::new(t("Add")))
-                .clicked()
-            {
+            if theme::button_enabled(ui, !name.is_empty() && !taken, t("Add")).clicked() {
                 s.items.insert(name, std::mem::take(new_text));
                 new_name.clear();
             }
@@ -1527,10 +1525,10 @@ impl Settings {
             let variable = r.variable();
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(&variable).monospace().strong());
-                if ui.button(t("Copy")).clicked() {
+                if theme::button(ui, t("Copy")).clicked() {
                     ui.ctx().copy_text(variable.clone());
                 }
-                if ui.button(t("Add to the new snippet")).clicked() {
+                if theme::button(ui, t("Add to the new snippet")).clicked() {
                     self.new_snippet.1.push_str(&variable);
                 }
             });
@@ -1793,13 +1791,16 @@ impl Settings {
                                 );
                                 lang_combo(ui, ("rule-im", i), &mut rule.input_method, &langs);
                                 ui.horizontal(|ui| {
-                                    if ui.small_button("↑").clicked() && i > 0 {
+                                    if theme::icon_button(ui, "↑").clicked() && i > 0 {
                                         swap = Some((i, i - 1));
                                     }
-                                    if ui.small_button("↓").clicked() && i + 1 < count {
+                                    if theme::icon_button(ui, "↓").clicked() && i + 1 < count {
                                         swap = Some((i, i + 1));
                                     }
-                                    if ui.small_button("×").on_hover_text(t("Remove")).clicked() {
+                                    if theme::icon_button(ui, "×")
+                                        .on_hover_text(t("Remove"))
+                                        .clicked()
+                                    {
                                         remove = Some(i);
                                     }
                                 });
@@ -1813,7 +1814,7 @@ impl Settings {
             if let Some(i) = remove {
                 self.config.rules.remove(i);
             }
-            if ui.button(t("Add rule")).clicked() {
+            if theme::button(ui, t("Add rule")).clicked() {
                 self.config.rules.push(Rule::default());
             }
         });
@@ -1846,15 +1847,11 @@ impl Settings {
                         kinds.join(", "),
                         self.profile_label(&matcher, &f.program, &kinds)
                     );
-                    ui.horizontal(|ui| {
-                        ui.label(recent_name(f));
-                        ui.label(RichText::new(detail).weak().size(theme::SMALL));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button(t("Add rule")).clicked() {
-                                add = Some(i);
-                            }
-                        });
-                    });
+                    if theme::list_row_with(ui, &recent_name(f), &detail, |ui| {
+                        theme::button(ui, t("Add rule")).clicked()
+                    }) {
+                        add = Some(i);
+                    }
                 }
             });
             if let Some(f) = add.and_then(|i| recent.fields.get(i)) {
@@ -1947,23 +1944,21 @@ impl Settings {
             self.rule_keys.resize(count, String::new());
             let mut remove = None;
             let mut swap = None;
-            // Fields, keys, buttons, and pickers of one height.
-            ui.spacing_mut().interact_size.y = 24.0;
-            let button = |ui: &mut egui::Ui, text: RichText| {
-                ui.add(egui::Button::new(text).min_size(egui::vec2(24.0, 24.0)))
-            };
             for (i, rule) in self.config.key_rules.iter_mut().enumerate() {
                 divider(ui);
                 ui.horizontal_wrapped(|ui| {
                     pattern_field(ui, &mut rule.program, t("any program"), 170.0);
                     pattern_field(ui, &mut rule.field, t("any field"), 120.0);
-                    if button(ui, "↑".into()).clicked() && i > 0 {
+                    if theme::icon_button(ui, "↑").clicked() && i > 0 {
                         swap = Some((i, i - 1));
                     }
-                    if button(ui, "↓".into()).clicked() && i + 1 < count {
+                    if theme::icon_button(ui, "↓").clicked() && i + 1 < count {
                         swap = Some((i, i + 1));
                     }
-                    if button(ui, "×".into()).on_hover_text(t("Remove")).clicked() {
+                    if theme::icon_button(ui, "×")
+                        .on_hover_text(t("Remove"))
+                        .clicked()
+                    {
                         remove = Some(i);
                     }
                 });
@@ -1973,8 +1968,7 @@ impl Settings {
                     ui.label(t("Keys"));
                     let mut gone = None;
                     for (k, key) in rule.keys.iter().enumerate() {
-                        let chip = RichText::new(format!("{} ×", keys::label(key))).monospace();
-                        if button(ui, chip).on_hover_text(t("Remove")).clicked() {
+                        if theme::chip(ui, &keys::label(key)).clicked() {
                             gone = Some(k);
                         }
                     }
@@ -2026,14 +2020,13 @@ impl Settings {
             }
             divider(ui);
             ui.horizontal_wrapped(|ui| {
-                if ui.button(t("Add key rule")).clicked() {
+                if theme::button(ui, t("Add key rule")).clicked() {
                     self.config.key_rules.push(KeyRule::default());
                 }
-                if ui.button(t("Add vim in a terminal")).clicked() {
+                if theme::button(ui, t("Add vim in a terminal")).clicked() {
                     self.config.key_rules.extend(KeyRule::vim());
                 }
-                if ui
-                    .button(t("Add a game's chat"))
+                if theme::button(ui, t("Add a game's chat"))
                     .on_hover_text(t("Put the game's program name in both rules."))
                     .clicked()
                 {
@@ -2041,12 +2034,17 @@ impl Settings {
                         .key_rules
                         .extend(KeyRule::game_chat("game-name", ""));
                 }
-                ui.add_space(8.0);
-                // Esc ends recording a key unless this is on.
-                toggle(ui, &mut self.record_esc);
-                ui.label(t("Record Esc too")).on_hover_text(t(
-                    "While this is on, Esc pressed in \"Add a key\" is added as a key instead of ending the recording. Click elsewhere to end it.",
-                ));
+                // Esc ends recording a key unless this is on. The switch
+                // and its label wrap together.
+                ui.allocate_ui(egui::vec2(0.0, theme::CONTROL), |ui| {
+                    ui.horizontal(|ui| {
+                        toggle(ui, &mut self.record_esc);
+                        ui.add(egui::Label::new(t("Record Esc too")).extend())
+                            .on_hover_text(t(
+                                "While this is on, Esc pressed in \"Add a key\" is added as a key instead of ending the recording. Click elsewhere to end it.",
+                            ));
+                    });
+                });
             });
         });
     }
@@ -2161,14 +2159,17 @@ impl Settings {
                     ui.label(RichText::new(word.as_str()).size(theme::BODY));
                     ui.label(RichText::new("→").weak());
                     let mut chosen = lang_from_code(lang).unwrap_or(Lang::Latin);
-                    egui::ComboBox::from_id_salt(("word", word.as_str()))
-                        .selected_text(lang_label(chosen))
-                        .width(110.0)
-                        .show_ui(ui, |ui| {
+                    theme::combo(
+                        ui,
+                        ("word", word.as_str()),
+                        lang_label(chosen),
+                        110.0,
+                        |ui| {
                             for l in Lang::ALL {
                                 ui.selectable_value(&mut chosen, l, lang_label(l));
                             }
-                        });
+                        },
+                    );
                     *lang = lang_code(chosen).to_string();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::remove_button(ui) {
@@ -2187,19 +2188,19 @@ impl Settings {
                         .hint_text(t("Word"))
                         .desired_width(180.0),
                 );
-                egui::ComboBox::from_id_salt("new-word-lang")
-                    .selected_text(lang_label(self.new_word.1))
-                    .width(110.0)
-                    .show_ui(ui, |ui| {
+                theme::combo(
+                    ui,
+                    "new-word-lang",
+                    lang_label(self.new_word.1),
+                    110.0,
+                    |ui| {
                         for l in Lang::ALL {
                             ui.selectable_value(&mut self.new_word.1, l, lang_label(l));
                         }
-                    });
+                    },
+                );
                 let word = self.new_word.0.trim().to_string();
-                if ui
-                    .add_enabled(!word.is_empty(), egui::Button::new(t("Add")))
-                    .clicked()
-                {
+                if theme::button_enabled(ui, !word.is_empty(), t("Add")).clicked() {
                     c.words.insert(word, lang_code(self.new_word.1).to_string());
                     self.new_word.0.clear();
                 }
@@ -2272,9 +2273,8 @@ impl Settings {
                     ),
                 )),
                 |ui| {
-                    forget_all = ui
-                        .add_enabled(!words.is_empty(), egui::Button::new(t("Forget all")))
-                        .clicked();
+                    forget_all =
+                        theme::button_enabled(ui, !words.is_empty(), t("Forget all")).clicked();
                 },
             );
             theme::path(ui, &paths::typed_words_file());
@@ -2337,9 +2337,8 @@ impl Settings {
                     ),
                 )),
                 |ui| {
-                    forget_all = ui
-                        .add_enabled(!undone.is_empty(), egui::Button::new(t("Forget all")))
-                        .clicked();
+                    forget_all =
+                        theme::button_enabled(ui, !undone.is_empty(), t("Forget all")).clicked();
                 },
             );
             theme::path(ui, &paths::learned_file());
@@ -2391,10 +2390,9 @@ impl Settings {
                     t("Which word you typed after which, for word suggestions."),
                 )),
                 |ui| {
-                    forget_all = ui
-                        .add_enabled(!pairs.is_empty(), egui::Button::new(t("Forget all")))
-                        .clicked();
-                    if ui.button(t("Refresh")).clicked() {
+                    forget_all =
+                        theme::button_enabled(ui, !pairs.is_empty(), t("Forget all")).clicked();
+                    if theme::button(ui, t("Refresh")).clicked() {
                         *pairs = read_pairs();
                     }
                 },
@@ -2446,12 +2444,9 @@ impl Settings {
                     t("Not recorded; it is turned on in Rules.")
                 }),
                 |ui| {
-                    forget_all = ui
-                        .add_enabled(
-                            !recent.fields.is_empty(),
-                            egui::Button::new(t("Forget all")),
-                        )
-                        .clicked();
+                    forget_all =
+                        theme::button_enabled(ui, !recent.fields.is_empty(), t("Forget all"))
+                            .clicked();
                 },
             );
             theme::path(ui, &paths::recent_fields_file());
@@ -2492,10 +2487,7 @@ impl Settings {
                     ),
                 )),
                 |ui| {
-                    if ui
-                        .add_enabled(size > 0, egui::Button::new(t("Forget all")))
-                        .clicked()
-                    {
+                    if theme::button_enabled(ui, size > 0, t("Forget all")).clicked() {
                         self.status = match std::fs::write(&log, "") {
                             Ok(()) => t("Debug log cleared").into(),
                             Err(e) => tf("Could not clear the debug log: {}", &e.to_string()),
@@ -2550,10 +2542,7 @@ impl Settings {
                     )
                 }),
                 |ui| {
-                    if ui
-                        .add_enabled(size > 0, egui::Button::new(t("Copy")))
-                        .clicked()
-                    {
+                    if theme::button_enabled(ui, size > 0, t("Copy")).clicked() {
                         match debug_report(&log) {
                             Ok(text) => {
                                 ui.ctx().copy_text(text);
@@ -2562,10 +2551,7 @@ impl Settings {
                             Err(e) => self.status = e,
                         }
                     }
-                    if ui
-                        .add_enabled(size > 0, egui::Button::new(t("Clear")))
-                        .clicked()
-                    {
+                    if theme::button_enabled(ui, size > 0, t("Clear")).clicked() {
                         self.status = match std::fs::write(&log, "") {
                             Ok(()) => t("Debug log cleared").into(),
                             Err(e) => tf("Could not clear the debug log: {}", &e.to_string()),
@@ -2584,7 +2570,7 @@ impl Settings {
                     "Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save.",
                 )),
                 |ui| {
-                    reset = ui.button(t("Reset settings")).clicked();
+                    reset = theme::button(ui, t("Reset settings")).clicked();
                 },
             );
             row(
@@ -2674,20 +2660,17 @@ fn profile_combo_named(
     } else {
         tf("{} (missing)", value)
     };
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(150.0)
-        .show_ui(ui, |ui| {
-            if let Some(unset) = unset {
-                ui.selectable_value(value, String::new(), unset);
-            }
-            if allow_off {
-                ui.selectable_value(value, PROFILE_OFF.to_string(), t("Off"));
-            }
-            for name in names {
-                ui.selectable_value(value, name.clone(), name);
-            }
-        });
+    theme::combo(ui, id, shown, 150.0, |ui| {
+        if let Some(unset) = unset {
+            ui.selectable_value(value, String::new(), unset);
+        }
+        if allow_off {
+            ui.selectable_value(value, PROFILE_OFF.to_string(), t("Off"));
+        }
+        for name in names {
+            ui.selectable_value(value, name.clone(), name);
+        }
+    });
 }
 
 /// A rule's pattern over program names or field kinds.
@@ -2727,18 +2710,15 @@ fn lang_combo(
 ) {
     let current = lang_from_code(value);
     let shown = current.map_or(t("No change"), lang_label);
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(110.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(value, String::new(), t("No change"));
-            // A language no longer in the group stays listed while picked.
-            for lang in Lang::ALL {
-                if langs.contains(&lang) || current == Some(lang) {
-                    ui.selectable_value(value, lang_code(lang).to_string(), lang_label(lang));
-                }
+    theme::combo(ui, id, shown, 110.0, |ui| {
+        ui.selectable_value(value, String::new(), t("No change"));
+        // A language no longer in the group stays listed while picked.
+        for lang in Lang::ALL {
+            if langs.contains(&lang) || current == Some(lang) {
+                ui.selectable_value(value, lang_code(lang).to_string(), lang_label(lang));
             }
-        });
+        }
+    });
 }
 
 /// The names presets can pick.
@@ -2757,17 +2737,16 @@ fn local_file_picker(ui: &mut egui::Ui, model: &mut String) {
     } else {
         model.clone()
     };
-    egui::ComboBox::from_id_salt("local-file")
-        .selected_text(shown)
-        .width(260.0)
-        .show_ui(ui, |ui| {
-            for f in &files {
-                ui.selectable_value(model, f.clone(), f);
-            }
-            if files.is_empty() {
-                ui.label(RichText::new(t("No model files yet.")).weak());
-            }
-        });
+    // File names are long; the picker gives way in a narrow window.
+    let width = 260.0_f32.min(ui.available_width() - 30.0).max(120.0);
+    theme::combo(ui, "local-file", shown, width, |ui| {
+        for f in &files {
+            ui.selectable_value(model, f.clone(), f);
+        }
+        if files.is_empty() {
+            ui.label(RichText::new(t("No model files yet.")).weak());
+        }
+    });
 }
 
 /// Picks a model by name. With `allow_default`, empty means the profile's
@@ -2791,15 +2770,12 @@ fn model_picker(
     } else {
         tf("{} (missing)", route)
     };
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(220.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(route, String::new(), empty);
-            for n in names {
-                ui.selectable_value(route, n.clone(), n);
-            }
-        });
+    theme::combo(ui, id, shown, 220.0, |ui| {
+        ui.selectable_value(route, String::new(), empty);
+        for n in names {
+            ui.selectable_value(route, n.clone(), n);
+        }
+    });
 }
 
 fn layout_combo<'a>(
@@ -2814,15 +2790,12 @@ fn layout_combo<'a>(
         .find(|(i, _)| i == value)
         .map(|(_, l)| *l)
         .unwrap_or(t("Automatic (from fcitx5)"));
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(current)
-        .width(220.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(value, "auto".to_string(), t("Automatic (from fcitx5)"));
-            for (i, label) in options {
-                ui.selectable_value(value, i.to_string(), label);
-            }
-        });
+    theme::combo(ui, id, current, 220.0, |ui| {
+        ui.selectable_value(value, "auto".to_string(), t("Automatic (from fcitx5)"));
+        for (i, label) in options {
+            ui.selectable_value(value, i.to_string(), label);
+        }
+    });
 }
 
 impl eframe::App for Settings {
@@ -2885,10 +2858,7 @@ impl eframe::App for Settings {
                             if ui.add_enabled(dirty, save).clicked() || (save_key && dirty) {
                                 self.save();
                             }
-                            if ui
-                                .add_enabled(dirty, egui::Button::new(t("Revert")))
-                                .clicked()
-                            {
+                            if theme::button_enabled(ui, dirty, t("Revert")).clicked() {
                                 *self = Settings {
                                     page: self.page,
                                     profile: self.profile,
@@ -2902,9 +2872,9 @@ impl eframe::App for Settings {
         let margin = theme::page_margin(ui.available_width());
         egui::CentralPanel::default()
             .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(margin),
+                // The margin is inside the scroll area, so the scroll bar
+                // sits at the window's edge.
+                egui::Frame::new().fill(ui.visuals().panel_fill),
             )
             .show(ui, |ui| {
                 let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -2917,45 +2887,47 @@ impl eframe::App for Settings {
                     scroll = scroll.vertical_scroll_offset(offset);
                 }
                 scroll.show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(880.0));
-                    // Profiles other than the default one mark what they set
-                    // themselves, and edits keep that up to date.
-                    let before = self.config.clone();
-                    let own = (self.profile != self.config.base_index())
-                        .then(|| self.config.profiles[self.profile].overrides.clone());
-                    theme::set_own(own.filter(|_| matches!(self.page, Page::Profile(_))));
-                    let shown = self.profile;
-                    match self.page {
-                        Page::General => self.general_page(ui),
-                        Page::Profile(part) => {
-                            // A page whose feature was turned off goes away.
-                            let part = if part.shown(&self.config.profiles[self.profile]) {
-                                part
-                            } else {
-                                self.page = Page::Profile(Part::Overview);
-                                Part::Overview
-                            };
-                            self.profile_header(ui, narrow, part);
-                            match part {
-                                Part::Overview => self.overview_page(ui),
-                                Part::Ai => self.presets_page(ui),
-                                Part::Conversion => self.conversion_page(ui),
-                                Part::Snippets => self.snippets_page(ui),
-                                Part::Prediction => self.prediction_page(ui),
-                                Part::Input => self.input_page(ui),
-                                Part::Learning => self.learning_page(ui),
+                    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                        ui.set_max_width(ui.available_width().min(880.0));
+                        // Profiles other than the default one mark what they set
+                        // themselves, and edits keep that up to date.
+                        let before = self.config.clone();
+                        let own = (self.profile != self.config.base_index())
+                            .then(|| self.config.profiles[self.profile].overrides.clone());
+                        theme::set_own(own.filter(|_| matches!(self.page, Page::Profile(_))));
+                        let shown = self.profile;
+                        match self.page {
+                            Page::General => self.general_page(ui),
+                            Page::Profile(part) => {
+                                // A page whose feature was turned off goes away.
+                                let part = if part.shown(&self.config.profiles[self.profile]) {
+                                    part
+                                } else {
+                                    self.page = Page::Profile(Part::Overview);
+                                    Part::Overview
+                                };
+                                self.profile_header(ui, narrow, part);
+                                match part {
+                                    Part::Overview => self.overview_page(ui),
+                                    Part::Ai => self.presets_page(ui),
+                                    Part::Conversion => self.conversion_page(ui),
+                                    Part::Snippets => self.snippets_page(ui),
+                                    Part::Prediction => self.prediction_page(ui),
+                                    Part::Input => self.input_page(ui),
+                                    Part::Learning => self.learning_page(ui),
+                                }
                             }
+                            Page::Models => self.models_page(ui),
+                            Page::Rules => self.rules_page(ui),
+                            Page::Data => self.data_page(ui),
+                            Page::About => self.about_page(ui),
                         }
-                        Page::Models => self.models_page(ui),
-                        Page::Rules => self.rules_page(ui),
-                        Page::Data => self.data_page(ui),
-                        Page::About => self.about_page(ui),
-                    }
-                    theme::set_own(None);
-                    self.config.track_overrides(&before);
-                    if let Some(key) = theme::take_reset() {
-                        self.config.reset_override(shown, &key);
-                    }
+                        theme::set_own(None);
+                        self.config.track_overrides(&before);
+                        if let Some(key) = theme::take_reset() {
+                            self.config.reset_override(shown, &key);
+                        }
+                    });
                 });
             });
     }

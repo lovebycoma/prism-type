@@ -877,7 +877,16 @@ so run these locally before merging.
   learned word typed again (`Session::take_used`, `Used`), and the addon
   marks them (`mark_used`, one save a day per entry). Words added by hand
   are never forgotten. A new kind of learned data keeps days the same way.
-- Lists use `theme::list` and `theme::list_row` (or `theme::remove_button`),
-  and paths `theme::path`.
+- Lists use `theme::list` and `theme::list_row` (or `theme::list_row_with`
+  for other controls at the row's end, `theme::remove_button`), and paths
+  `theme::path`.
+- Buttons and pickers are the theme's components, never `ui.button`,
+  `small_button`, or `egui::ComboBox` at a call: `theme::button`,
+  `button_enabled`, `icon_button` (one symbol: ↑ ↓ ×), `chip` (a value
+  that a click removes), and `combo` (cuts a long choice short). They share
+  one height (`theme::CONTROL`); change a size or padding there, not per
+  page. A button with its own look (selected, filled) may still be built
+  from `egui::Button`. The list side of a split view takes
+  `theme::split_side`, so names use the whole card when the view is stacked.
 - The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
   from about 360 px wide: rows stack and split views use `theme::split_layout`.
