@@ -3205,8 +3205,37 @@ impl Session {
         // Parts the code protection kept whole, each judged on its own (K-팝,
         // ㅖ-스팟 → P-스팟, ㄴㄴ26임, S26U). A `-` inside the word is romaji's
         // long vowel mark (ko-hi-), not a join.
-        let parts = (!self.token_converted && !self.keys.contains('-'))
-            .then(|| d.token_parts(&self.token, lang))
+        // A token whose only conversion was its word switching to English
+        // mid-word is on screen as if typed in English from the start, so
+        // its parts are judged the same way (fcitx5rk → fcitx5가).
+        let switched = lang == Lang::Latin
+            && self.locked
+            && self.midword_from.is_some_and(|from| from != Lang::Kana)
+            && self.stem == 0
+            && !self.dirty
+            && self
+                .token
+                .chars()
+                .filter(|k| !k.is_ascii_digit())
+                .eq(self.keys.chars());
+        // Typing began in Hangul mode there, so keys after the digits that
+        // type a whole particle are the particle, though they spell an
+        // English word too (fcitx5sms is fcitx5는).
+        let particle = switched
+            .then(|| self.token.rfind(|k: char| k.is_ascii_digit()))
+            .flatten()
+            .map(|digit| self.token.split_at(digit + 1))
+            .filter(|(_, tail)| d.particle_keys(tail))
+            .map(|(stem, tail)| {
+                let text = format!(
+                    "{}{}",
+                    layouts.latin.text(stem),
+                    layouts.korean.compose(tail).text
+                );
+                (text, Lang::Hangul, true)
+            });
+        let parts = ((!self.token_converted || switched) && !self.keys.contains('-'))
+            .then(|| particle.or_else(|| d.token_parts(&self.token, lang)))
             .flatten();
         let (phrase, target, korean) = match d.token_phrase(&self.token) {
             Some(p) => (p.to_string(), Lang::Hangul, true),
@@ -3281,6 +3310,15 @@ impl Session {
         self.held = None;
         self.prev_lang = Some(target);
         self.context_known = true;
+        // What stays the same at the start stays on screen (fcitx5 of
+        // fcitx5rk): less to delete, and less to find in the field first.
+        let same: usize = text
+            .chars()
+            .zip(on_screen.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let (text, on_screen) = (text[same..].to_string(), on_screen[same..].to_string());
         Some(Action {
             kind: ActionKind::Commit,
             lang: target,
@@ -5924,6 +5962,11 @@ mod flow_tests {
         // A file name's ending after capitals that became letters at a dot.
         assert_eq!(texts("AGENTS.mddp ", Lang::Hangul), ["AGENTS", "md에"]);
         assert_eq!(texts("TODO.dkssud ", Lang::Hangul), ["TODO"]);
+        // A particle after a digit, in a word that switched to English:
+        // only the particle's keys are replaced.
+        assert_eq!(texts("fcitx5rk ", Lang::Hangul), ["fcitx", "가"]);
+        assert_eq!(texts("fcitx5sms ", Lang::Hangul), ["fcitx", "는"]);
+        assert_eq!(texts("fcitx5 ", Lang::Hangul), ["fcitx"]);
     }
 
     #[test]

@@ -541,6 +541,10 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("rmflrh AGENTS.mddp dlrj ");
     expect("a file name with a particle", f.text, "그리고 AGENTS.md에 이거 ");
+    // A particle after a digit, in a word that switched to English mid-word.
+    f.reset("hangul");
+    f.type("dlwp fcitx5rk ");
+    expect("a particle after a digit", f.text, "이제 fcitx5가 ");
     // Jamo before a particle typed alone were letters.
     f.reset("hangul");
     f.type("x fmf snfmaus ");
