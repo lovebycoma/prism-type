@@ -148,7 +148,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Words added by hand (`words` at the top of the config, shared by every
   profile like the learned data; `Config::share_words`) map a word to a language. They beat the
   dictionaries; a clear previous word in another language beats them, and
-  they are held so a clear next word can flip them.
+  they are held so a clear next word can flip them. One typed in the
+  mode it is registered for is held only as the lists alone would hold it
+  (`Session::hold`), so learning a choice never makes it easier to flip (a
+  learned 에 before English is not dp).
 - Words in no dictionary that the user types and keeps (confirmed when the
   next word starts) are counted in `typed.tsv` (`TypedWords`); after two they
   join `Settings::user_words`, which the detector treats as dictionary words.

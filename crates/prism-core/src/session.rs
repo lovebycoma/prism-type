@@ -2579,6 +2579,11 @@ impl Session {
         let held = match user {
             // A learned word can still be flipped by the next word.
             Some(_) if by_context => None,
+            // Typed in the mode it was learned for, it is no easier to flip
+            // than before it was learned (a learned 에 is not dp).
+            Some(_) if ch == ' ' && judgement.is_none() => (convertible && !later)
+                .then(|| self.hold(ch, lang, settings))
+                .flatten(),
             Some(_) if ch == ' ' => self.hold_user_word(final_lang, judgement.as_ref(), settings),
             _ if convertible
                 && !later
@@ -6073,6 +6078,16 @@ mod flow_tests {
         assert!(texts("esc ", Lang::Hangul).is_empty());
         // In Latin mode a particle after digits needs Korean before it.
         assert!(texts("fcitx5sms ", Lang::Latin).is_empty());
+    }
+
+    #[test]
+    fn a_learned_word_typed_in_its_mode_is_no_easier_to_flip() {
+        // 에 learned as a choice: English after it must not turn it into dp.
+        let settings = with_word("에", Lang::Hangul);
+        let mut s = Session::new();
+        let actions = type_keys(&mut s, "dkssud d dp Shift ", Lang::Hangul, &settings);
+        let texts: Vec<&str> = actions.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(texts, ["Shift"]);
     }
 
     #[test]
