@@ -10,10 +10,7 @@ use prism_config::{
     Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile, Rule,
     lang_code, lang_from_code, paths,
 };
-use prism_core::{
-    Detector, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, TypedWords,
-    lexicon::Lexicon, romaji,
-};
+use prism_core::{KoreanLayout, Lang, LatinLayout, Learned, TypedWords};
 
 use crate::i18n::{t, tf};
 use crate::keys;
@@ -89,7 +86,6 @@ pub struct Settings {
     selected_model: usize,
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
-    try_keys: String,
     new_snippet: (String, String),
     /// The `{random}` variable being put together on the snippets page.
     random: prism_core::snippet::Random,
@@ -317,7 +313,6 @@ impl Settings {
             input_methods: prism_config::fcitx_input_methods(),
             selected_preset: 0,
             selected_model: 0,
-            try_keys: String::new(),
             new_snippet: Default::default(),
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
@@ -1573,6 +1568,16 @@ impl Settings {
                 Some(t("Before the word ends, once the other language is clear")),
                 |ui| toggle(ui, &mut c.midword),
             );
+            theme::row_when(
+                ui,
+                c.midword,
+                "conversion.midword_min_keys",
+                t("Keys before converting mid-word"),
+                None,
+                |ui| {
+                    ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
+                },
+            );
             row_for(
                 ui,
                 "conversion.convert_on_enter",
@@ -1586,6 +1591,16 @@ impl Settings {
                 t("Convert when you pause"),
                 Some(t("A pause in typing counts like Space or a period")),
                 |ui| toggle(ui, &mut c.convert_on_pause),
+            );
+            theme::row_when(
+                ui,
+                c.convert_on_pause,
+                "conversion.pause_ms",
+                t("Pause (ms)"),
+                Some(t("How long a pause counts as the end of a word")),
+                |ui| {
+                    ui.add(egui::Slider::new(&mut c.pause_ms, 200..=3000).step_by(100.0));
+                },
             );
             row_for(
                 ui,
@@ -1607,15 +1622,14 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.undo_with_language_key),
             );
-            if c.undo_with_language_key {
-                row_for(
-                    ui,
-                    "conversion.show_undo_hint",
-                    t("Show what changed"),
-                    Some(t("A brief note at the cursor after each conversion")),
-                    |ui| toggle(ui, &mut c.show_undo_hint),
-                );
-            }
+            theme::row_when(
+                ui,
+                c.undo_with_language_key,
+                "conversion.show_undo_hint",
+                t("Show what changed"),
+                Some(t("A brief note at the cursor after each conversion")),
+                |ui| toggle(ui, &mut c.show_undo_hint),
+            );
             row_for(
                 ui,
                 "conversion.lock_after_switch",
@@ -1627,59 +1641,9 @@ impl Settings {
             );
         });
 
-        let profile = self.config.profiles[self.profile].clone();
-        card(ui, Some(t("Try it")), |ui| {
-            theme::note(ui, t("Type keys as if in English mode"));
-            ui.add(egui::TextEdit::singleline(&mut self.try_keys).desired_width(f32::INFINITY));
-            if !self.try_keys.is_empty() {
-                let detected = Layouts {
-                    latin: LatinLayout::Qwerty,
-                    korean: prism_config::fcitx_hangul_layout(),
-                };
-                let layouts = Config::core_settings(detected, Langs::NONE, &profile).layouts;
-                let known = self.typed.known(profile.conversion.learn_typed_after);
-                let detector = Detector::new(Lexicon::global(), layouts)
-                    .with_langs(Langs::of(&Lang::ALL))
-                    .with_user_words(&known);
-                let out: Vec<String> = self
-                    .try_keys
-                    .split_whitespace()
-                    .map(|w| {
-                        let keys = layouts.latin.keys_for(w);
-                        match detector.judge_word(&keys, Lang::Latin) {
-                            Some(j) if j.lang == Lang::Kana => {
-                                romaji::reading(&j.text).complete().unwrap_or(j.text)
-                            }
-                            Some(j) => j.text,
-                            None => w.to_string(),
-                        }
-                    })
-                    .collect();
-                ui.label(RichText::new(out.join(" ")).strong().size(17.0));
-            }
-        });
-
         let c = &mut self.config.profiles[self.profile].conversion;
         theme::advanced(ui, |ui| {
             card(ui, Some(t("Detection")), |ui| {
-                row_for(
-                    ui,
-                    "conversion.midword_min_keys",
-                    t("Keys before converting mid-word"),
-                    None,
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.midword_min_keys, 2..=6));
-                    },
-                );
-                row_for(
-                    ui,
-                    "conversion.pause_ms",
-                    t("Pause (ms)"),
-                    Some(t("For \"Convert when you pause\"")),
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut c.pause_ms, 200..=3000).step_by(100.0));
-                    },
-                );
                 row_for(
                     ui,
                     "conversion.protect_code",
@@ -1934,19 +1898,15 @@ impl Settings {
                 Some(t("Alt+1 to Alt+9 pick any suggestion")),
                 |ui| keys::field(ui, "accept", &mut w.accept_key),
             );
-        });
-        theme::advanced(ui, |ui| {
-            card(ui, None, |ui| {
-                row_for(
-                    ui,
-                    "prediction.delay_ms",
-                    t("Wait before suggesting (ms)"),
-                    None,
-                    |ui| {
-                        ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
-                    },
-                );
-            });
+            row_for(
+                ui,
+                "prediction.delay_ms",
+                t("Wait before suggesting (ms)"),
+                None,
+                |ui| {
+                    ui.add(egui::Slider::new(&mut w.delay_ms, 200..=3000).step_by(100.0));
+                },
+            );
         });
     }
 
@@ -2006,15 +1966,14 @@ impl Settings {
                 add(&[self.new_key.as_str()]);
                 self.new_key.clear();
             }
-            if !input.english_after.is_empty() {
-                row_for(
-                    ui,
-                    "input.english_after_terminal",
-                    t("Only in terminals"),
-                    None,
-                    |ui| toggle(ui, &mut input.english_after_terminal),
-                );
-            }
+            theme::row_when(
+                ui,
+                !input.english_after.is_empty(),
+                "input.english_after_terminal",
+                t("Only in terminals"),
+                None,
+                |ui| toggle(ui, &mut input.english_after_terminal),
+            );
         });
     }
 
@@ -2041,6 +2000,16 @@ impl Settings {
                     )),
                     |ui| toggle(ui, &mut c.learn_typed_words),
                 );
+                theme::row_when(
+                    ui,
+                    c.learn_typed_words,
+                    "conversion.learn_typed_after",
+                    t("Learn after this many uses"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
+                    },
+                );
                 row_for(
                     ui,
                     "conversion.learn_reverts",
@@ -2049,6 +2018,16 @@ impl Settings {
                         "A word you undo several times is left alone from then on.",
                     )),
                     |ui| toggle(ui, &mut c.learn_reverts),
+                );
+                theme::row_when(
+                    ui,
+                    c.learn_reverts,
+                    "conversion.learn_after_reverts",
+                    t("Undos before a word is left alone"),
+                    None,
+                    |ui| {
+                        ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
+                    },
                 );
             });
         }
@@ -2064,31 +2043,6 @@ impl Settings {
                     )),
                     |ui| toggle(ui, &mut w.learn),
                 );
-            });
-        }
-        if p.conversion.enabled {
-            let c = &mut p.conversion;
-            theme::advanced(ui, |ui| {
-                card(ui, None, |ui| {
-                    row_for(
-                        ui,
-                        "conversion.learn_typed_after",
-                        t("Learn after this many uses"),
-                        Some(t("For words you type")),
-                        |ui| {
-                            ui.add(egui::Slider::new(&mut c.learn_typed_after, 1..=5));
-                        },
-                    );
-                    row_for(
-                        ui,
-                        "conversion.learn_after_reverts",
-                        t("Undos before a word is left alone"),
-                        None,
-                        |ui| {
-                            ui.add(egui::Slider::new(&mut c.learn_after_reverts, 1..=10));
-                        },
-                    );
-                });
             });
         }
     }

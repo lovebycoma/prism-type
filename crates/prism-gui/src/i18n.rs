@@ -426,11 +426,6 @@ const KO: &[(&str, &str)] = &[
         r#"Japanese uses romaji on the English layout."#,
         r#"일본어는 영문 자판의 로마자 입력을 씁니다."#,
     ),
-    (r#"Try it"#, r#"시험해 보기"#),
-    (
-        r#"Type keys as if in English mode"#,
-        r#"영문 모드에서 치듯이 입력하세요"#,
-    ),
     (r#"Snippets"#, r#"스니펫"#),
     (r#"Prefix"#, r#"접두사"#),
     (
@@ -596,10 +591,9 @@ const KO: &[(&str, &str)] = &[
     (r#"Conversions you undid"#, r#"되돌린 변환"#),
     (r#"Detection"#, r#"판단"#),
     (
-        r#"For "Convert when you pause""#,
-        r#""기다리면 변환"에 쓰는 시간"#,
+        r#"How long a pause counts as the end of a word"#,
+        r#"이만큼 멈추면 단어가 끝난 것으로 봅니다"#,
     ),
-    (r#"For words you type"#, r#"입력한 단어 배우기에 적용"#),
     (
         r#"How often you undid the conversion of a word; undone often enough, it is left alone."#,
         r#"단어마다 변환을 되돌린 횟수입니다. 충분히 되돌리면 그 단어는 바꾸지 않습니다."#,

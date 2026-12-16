@@ -312,6 +312,20 @@ pub fn row_for<R>(
     row(ui, label, description, control)
 }
 
+/// A row for a setting that only counts while another is on (`on`). It
+/// sits right under that setting, dimmed and locked while it is off.
+pub fn row_when<R>(
+    ui: &mut egui::Ui,
+    on: bool,
+    key: &str,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.add_enabled_ui(on, |ui| row_for(ui, key, label, description, control))
+        .inner
+}
+
 /// A setting: label and description on the left, the control on the right.
 /// On narrow screens the control goes below the label. Rows after the first
 /// in a card get a line above them.
@@ -416,21 +430,16 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
     response
 }
 
-/// The settings few people change, folded away at the end of a page under
-/// the same heading everywhere.
+/// The settings few people change, at the end of a page under the same
+/// heading everywhere.
 pub fn advanced(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let title = RichText::new(crate::i18n::t("Advanced"))
-        .strong()
-        .size(SECTION);
-    // PRISM_GUI_ADVANCED opens it, for screenshots.
-    let open = cfg!(feature = "screenshot") && std::env::var_os("PRISM_GUI_ADVANCED").is_some();
-    egui::CollapsingHeader::new(title)
-        .id_salt("advanced")
-        .default_open(open)
-        .show_unindented(ui, |ui| {
-            ui.add_space(8.0);
-            add(ui);
-        });
+    ui.label(
+        RichText::new(crate::i18n::t("Advanced"))
+            .strong()
+            .size(SECTION),
+    );
+    ui.add_space(8.0);
+    add(ui);
     ui.add_space(SECTION_GAP);
 }
 
