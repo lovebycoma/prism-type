@@ -156,6 +156,10 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Keys"#, r#"키"#),
     (
+        r#"A terminal reports its own name, not the program running in it. To give one program rules of its own, start it in a window with its own name: foot --app-id=nvim nvim, kitty --class yazi yazi. That name is then the program here and under Keys."#,
+        r#"터미널은 자기 이름만 알려 주고 그 안에서 도는 프로그램은 알려 주지 않습니다. 특정 프로그램에만 규칙을 주려면 창에 이름을 따로 붙여 띄우세요: foot --app-id=nvim nvim, kitty --class yazi yazi. 그러면 여기와 아래 "키"에서 그 이름이 프로그램 이름이 됩니다."#,
+    ),
+    (
         r#"A key here changes the profile of the matching programs and fields from then on, until another key changes it, and selects an input method if you pick one. The key still does its job. A key whose profile is already in use does nothing, not even to the input method, so one key in two rules switches back and forth."#,
         r#"여기 있는 키를 누르면, 맞는 프로그램과 입력란의 프로필이 그때부터 바뀌고 다른 키가 다시 바꿀 때까지 유지됩니다. 입력기를 골라 두면 함께 바꿉니다. 키는 원래 하던 일도 그대로 합니다. 이미 그 프로필을 쓰는 중이면 아무 일도 하지 않고 입력기도 그대로 둡니다. 그래서 같은 키를 두 규칙에 넣으면 누를 때마다 오갑니다."#,
     ),

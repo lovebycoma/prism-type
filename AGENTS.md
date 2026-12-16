@@ -575,7 +575,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   starts with vim in a terminal (`KeyRule::vim`: Esc and Ctrl+[ → off and
   English, i a o I A O s S c C R → the usual profile). fcitx5 can't see
   which program runs in a terminal or its mode, only keys, so the state
-  can be wrong until the next key of a rule; the page says so. The addon
+  can be wrong until the next key of a rule; the page says so, and the
+  READMEs and the page tell how to give one program in a terminal a name
+  of its own (`foot --app-id=nvim nvim`, `kitty --class yazi yazi`). The addon
   only matches keys (`prism_engine_rule_keys`, `prism_engine_rule_key`).
   Older files' `conversion.escape_to_english` and `input.english_after`
   are read and become key rules. A profile's `input` section holds what

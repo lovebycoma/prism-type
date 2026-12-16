@@ -1743,6 +1743,12 @@ impl Settings {
             );
             theme::note(
                 ui,
+                t(
+                    "A terminal reports its own name, not the program running in it. To give one program rules of its own, start it in a window with its own name: foot --app-id=nvim nvim, kitty --class yazi yazi. That name is then the program here and under Keys.",
+                ),
+            );
+            theme::note(
+                ui,
                 &tf(
                     "Fields go by what the app says they are for: {}. number also covers phone numbers, dates, and times; text is any other field.",
                     &prism_config::FIELD_KINDS.join(", "),
