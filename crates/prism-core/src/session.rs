@@ -1953,22 +1953,26 @@ impl Session {
             // A word that switched to English mid-word, or started in English
             // by a manual switch, may still end in a Korean particle
             // (mac에서는).
-            let switched = (self.locked && self.midword_from.is_some() || self.fixed)
-                && lang == Lang::Latin
-                && self.stem == 0
+            let clean = self.stem == 0
                 && !self.dirty
                 && !self.code
                 && !self.snippet
                 && self.converting(settings)
                 && (ch != '\n' || settings.convert_on_enter);
-            switched
-                .then(|| {
-                    detector(settings)
-                        .particle_split(&self.keys)
-                        .map(|j| (j.text, j.lang))
-                        .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
-                })
-                .flatten()
+            let midword = self.locked && self.midword_from.is_some();
+            if clean && (midword || self.fixed) && lang == Lang::Latin {
+                detector(settings)
+                    .particle_split(&self.keys)
+                    .map(|j| (j.text, j.lang))
+                    .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
+            } else if clean && midword && lang == Lang::Hangul {
+                // Switched to Korean mid-word, then an acronym (캐시OS).
+                detector(settings)
+                    .korean_then_acronym(&self.keys)
+                    .map(|j| (j.text, j.lang))
+            } else {
+                None
+            }
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
         } else if let Some(target) = self

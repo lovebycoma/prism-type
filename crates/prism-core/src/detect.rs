@@ -671,6 +671,55 @@ impl<'a> Detector<'a> {
             .find(|&stem| self.acronym_stem_at(keys, &latin, stem))
     }
 
+    /// A Korean word followed by an acronym without a space, and maybe a
+    /// particle after it (캐시OS typed as zotlOS, 감사OS에): the Hangul and
+    /// then the letters, with typing still in Hangul.
+    pub fn korean_then_acronym(&self, keys: &str) -> Option<Judgement> {
+        let latin = self.layouts.latin.text(keys);
+        if !self.can(Lang::Hangul, Lang::Latin) || !keys.is_ascii() || latin.len() != keys.len() {
+            return None;
+        }
+        let korean = self.layouts.korean;
+        // The particle: small letters after the capitals, or nothing.
+        let after = latin
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_lowercase)
+            .count();
+        let end = keys.len() - after;
+        let particle = korean.compose(&keys[end..]);
+        if after > 0 && !(ko_clean(&particle) && PARTICLES.contains(&particle.text.as_str())) {
+            return None;
+        }
+        let tail = latin[..end]
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_uppercase)
+            .count();
+        let stem = end - tail;
+        let (head, acronym) = (&keys[..stem], &keys[stem..end]);
+        // A capital on a key Shift doesn't change (the S of OS) shows the
+        // letters; a late Shift release (RJwnj, 꺼줘) would leave the whole
+        // word Korean.
+        if stem < 2 || !self.capitals(acronym) || !self.latin_capital(acronym) {
+            return None;
+        }
+        let whole = korean.compose(keys);
+        if ko_clean(&whole) && self.ko_rank(&whole.text).is_some() {
+            return None;
+        }
+        let word = korean.compose(head);
+        // The head must be a Korean word and no English one (macOS, dataOS).
+        let english = self
+            .lex
+            .en_rank(&latin[..stem].to_lowercase())
+            .is_some_and(|rank| rank <= EN_RARE_RANK);
+        (ko_clean(&word) && self.ko_rank(&word.text).is_some() && !english).then(|| Judgement {
+            text: format!("{}{}{}", word.text, &latin[stem..end], particle.text),
+            lang: Lang::Hangul,
+        })
+    }
+
     fn acronym_stem_at(&self, keys: &str, latin: &str, stem: usize) -> bool {
         let (head, rest) = (&keys[..stem], &keys[stem..]);
         let korean = self.layouts.korean;
@@ -1240,6 +1289,9 @@ impl<'a> Detector<'a> {
                         text: r.latin.clone(),
                         lang: Lang::Hangul,
                     });
+                }
+                if let Some(j) = self.korean_then_acronym(keys) {
+                    return Some(j);
                 }
                 if ko_clean(&r.ko)
                     && self.ko_rank(&r.ko.text).is_none()
@@ -2599,6 +2651,28 @@ mod tests {
             ("dlqfurtl", "입력시"),
         ] {
             assert_eq!(word(keys, Lang::Latin).as_deref(), Some(expected), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_korean_word_then_an_acronym() {
+        let d = Detector::default();
+        for (keys, expected) in [
+            ("zotlOS", "캐시OS"),
+            ("dkssudTV", "안녕TV"),
+            ("rkatkOSdp", "감사OS에"),
+        ] {
+            let j = d.korean_then_acronym(keys);
+            assert_eq!(j.map(|j| j.text).as_deref(), Some(expected), "{keys}");
+            assert_eq!(
+                word(keys, Lang::Hangul).as_deref(),
+                Some(expected),
+                "{keys}"
+            );
+        }
+        // English before the capitals, and capitals Hangul types (ㅆㅆ).
+        for keys in ["macOS", "iOS", "dataOS", "eotkdTT"] {
+            assert!(d.korean_then_acronym(keys).is_none(), "{keys}");
         }
     }
 
