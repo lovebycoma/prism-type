@@ -7,8 +7,8 @@ use eframe::egui::{self, Color32, RichText, Sense};
 use prism_ai::{catalog, download};
 use prism_config::recent::Recent;
 use prism_config::{
-    Assistant, Config, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile, Rule,
-    lang_code, lang_from_code, paths,
+    Assistant, Config, KeyRule, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile,
+    Rule, lang_code, lang_from_code, paths,
 };
 use prism_core::{KoreanLayout, Lang, LatinLayout, Learned, TypedWords};
 
@@ -93,8 +93,8 @@ pub struct Settings {
     /// The `{random}` variable being put together on the snippets page.
     random: prism_core::snippet::Random,
     new_word: (String, Lang),
-    /// A key being recorded for "English after these keys".
-    new_key: String,
+    /// The key being recorded for each key rule.
+    rule_keys: Vec<String>,
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count, the rest of the
     /// line: the day last seen), read when shown.
@@ -320,7 +320,7 @@ impl Settings {
             snippet_rename: None,
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
-            new_key: String::new(),
+            rule_keys: Vec::new(),
             downloads: Vec::new(),
             confirm_delete: None,
             purge_confirm: false,
@@ -1704,7 +1704,9 @@ impl Settings {
         theme::page_title(
             ui,
             t("Rules"),
-            t("Which profile and input method each program and field starts with."),
+            t(
+                "Which profile and input method each program and field starts with, and the keys that change them.",
+            ),
         );
         let names: Vec<String> = self
             .config
@@ -1756,21 +1758,6 @@ impl Settings {
             let mut remove = None;
             let mut swap = None;
             let count = self.config.rules.len();
-            let pattern = |ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32| {
-                ui.vertical(|ui| {
-                    ui.add_sized(
-                        [width, 24.0],
-                        egui::TextEdit::singleline(value).hint_text(hint),
-                    );
-                    if let Some(e) = prism_config::rule_pattern_error(value) {
-                        ui.colored_label(
-                            theme::error(ui),
-                            t("Not a valid pattern; matching the exact name"),
-                        )
-                        .on_hover_text(e);
-                    }
-                });
-            };
             egui::ScrollArea::horizontal()
                 .id_salt("rules-scroll")
                 .max_width(ui.available_width())
@@ -1785,8 +1772,8 @@ impl Settings {
                             ui.label("");
                             ui.end_row();
                             for (i, rule) in self.config.rules.iter_mut().enumerate() {
-                                pattern(ui, &mut rule.program, t("any program"), 190.0);
-                                pattern(ui, &mut rule.field, t("any field"), 130.0);
+                                pattern_field(ui, &mut rule.program, t("any program"), 190.0);
+                                pattern_field(ui, &mut rule.field, t("any field"), 130.0);
                                 profile_combo(
                                     ui,
                                     ("rule", i),
@@ -1821,6 +1808,7 @@ impl Settings {
                 self.config.rules.push(Rule::default());
             }
         });
+        self.key_rules_card(ui, &names, &langs);
         let recent = self.recent();
         card(ui, Some(t("Recently used")), |ui| {
             row(
@@ -1925,6 +1913,123 @@ impl Settings {
         });
     }
 
+    /// Keys that change the profile of a program's fields from then on.
+    fn key_rules_card(&mut self, ui: &mut egui::Ui, names: &[String], langs: &[Lang]) {
+        card(ui, Some(t("Keys")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "A key here changes the profile of the matching programs and fields from then on, until another key changes it, and selects an input method if you pick one. The key still does its job. A key whose profile is already in use does nothing, not even to the input method, so one key in two rules switches back and forth.",
+                ),
+            );
+            theme::note(
+                ui,
+                t(
+                    "vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back in Korean.",
+                ),
+            );
+            theme::note(
+                ui,
+                t(
+                    "fcitx5 sees the keys, not the program's mode, so the two can get out of step: a game's chat closed with the mouse, i inside a vim command. The next key of a rule sets it right.",
+                ),
+            );
+            let count = self.config.key_rules.len();
+            self.rule_keys.resize(count, String::new());
+            let mut remove = None;
+            let mut swap = None;
+            for (i, rule) in self.config.key_rules.iter_mut().enumerate() {
+                divider(ui);
+                ui.horizontal_wrapped(|ui| {
+                    pattern_field(ui, &mut rule.program, t("any program"), 170.0);
+                    pattern_field(ui, &mut rule.field, t("any field"), 120.0);
+                    if ui.small_button("↑").clicked() && i > 0 {
+                        swap = Some((i, i - 1));
+                    }
+                    if ui.small_button("↓").clicked() && i + 1 < count {
+                        swap = Some((i, i + 1));
+                    }
+                    if ui.small_button("×").on_hover_text(t("Remove")).clicked() {
+                        remove = Some(i);
+                    }
+                });
+                let mut add = Vec::new();
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t("Keys"));
+                    let mut gone = None;
+                    for (k, key) in rule.keys.iter().enumerate() {
+                        let chip = egui::Button::new(RichText::new(format!("{key} ×")).monospace())
+                            .small();
+                        if ui.add(chip).on_hover_text(t("Remove")).clicked() {
+                            gone = Some(k);
+                        }
+                    }
+                    if let Some(k) = gone {
+                        rule.keys.remove(k);
+                    }
+                });
+                row(ui, t("Add a key"), None, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if keys::field(ui, ("key-rule", i), &mut self.rule_keys[i])
+                            && !self.rule_keys[i].is_empty()
+                        {
+                            add.push(plain_key(&std::mem::take(&mut self.rule_keys[i])));
+                        }
+                        // Esc ends recording a key, so it has a button.
+                        if ui.small_button("Esc").clicked() {
+                            add.push("Escape".to_string());
+                        }
+                    });
+                });
+                for key in add {
+                    if !rule.keys.contains(&key) {
+                        rule.keys.push(key);
+                    }
+                }
+                row(ui, t("Profile from then on"), None, |ui| {
+                    profile_combo_named(
+                        ui,
+                        ("key-rule-profile", i),
+                        &mut rule.profile,
+                        names,
+                        Some(t("The usual one")),
+                        true,
+                    );
+                });
+                row(ui, t("Input method"), None, |ui| {
+                    lang_combo(ui, ("key-rule-im", i), &mut rule.input_method, langs);
+                });
+            }
+            if let Some((a, b)) = swap {
+                self.config.key_rules.swap(a, b);
+                self.rule_keys.swap(a, b);
+            }
+            if let Some(i) = remove {
+                self.config.key_rules.remove(i);
+                self.rule_keys.remove(i);
+            }
+            divider(ui);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t("Add key rule")).clicked() {
+                    self.config.key_rules.push(KeyRule::default());
+                }
+                if ui.button(t("Add vim in a terminal")).clicked() {
+                    self.config.key_rules.extend(KeyRule::vim());
+                }
+                if ui
+                    .button(t("Add a game's chat"))
+                    .on_hover_text(t("Put the game's program name in both rules."))
+                    .clicked()
+                {
+                    self.config
+                        .key_rules
+                        .extend(KeyRule::game_chat("game-name", "ko"));
+                }
+            });
+        });
+    }
+
     /// What follows the input method itself, with any feature on or off.
     fn input_page(&mut self, ui: &mut egui::Ui) {
         let input = &mut self.config.profiles[self.profile].input;
@@ -1944,57 +2049,6 @@ impl Settings {
                 t(
                     "fcitx5 can show the mode itself when you switch or come into a field (fcitx5 settings, Global options, Behavior), for every program alike. This one also shows after a long pause and follows the profile. Use only one of the two: with both on, fcitx5's own label (en) shows instead of A.",
                 ),
-            );
-        });
-        card(ui, Some(t("English after these keys")), |ui| {
-            theme::note(
-                ui,
-                t(
-                    "After one of these keys the English input method is selected, and the key still does its job: Esc for the commands of vim, Enter that closes a game's chat. Use a profile and a rule to keep it to some programs.",
-                ),
-            );
-            theme::own_mark(ui, "input.english_after");
-            let mut remove = None;
-            for (i, key) in input.english_after.iter().enumerate() {
-                if theme::list_row(ui, key, "") {
-                    remove = Some(i);
-                }
-            }
-            if let Some(i) = remove {
-                input.english_after.remove(i);
-            }
-            ui.add_space(6.0);
-            let mut add = |keys: &[&str]| {
-                for k in keys {
-                    if !input.english_after.iter().any(|have| have == k) {
-                        input.english_after.push(k.to_string());
-                    }
-                }
-            };
-            ui.horizontal_wrapped(|ui| {
-                // Esc ends recording a key, so it has a button of its own.
-                if ui.button(t("Add Esc and Ctrl+[")).clicked() {
-                    add(&prism_config::ESCAPE_KEYS);
-                }
-                if ui.button(t("Add Enter")).clicked() {
-                    add(&["Return", "KP_Enter"]);
-                }
-            });
-            let mut recorded = false;
-            row(ui, t("Another key"), None, |ui| {
-                recorded = keys::field(ui, "english-after", &mut self.new_key);
-            });
-            if recorded && !self.new_key.is_empty() {
-                add(&[self.new_key.as_str()]);
-                self.new_key.clear();
-            }
-            theme::row_when(
-                ui,
-                !input.english_after.is_empty(),
-                "input.english_after_terminal",
-                t("Only in terminals"),
-                None,
-                |ui| toggle(ui, &mut input.english_after_terminal),
             );
         });
     }
@@ -2576,11 +2630,24 @@ fn profile_combo(
     allow_unset: bool,
     allow_off: bool,
 ) {
+    let unset = allow_unset.then(|| t("No change"));
+    profile_combo_named(ui, id, value, names, unset, allow_off);
+}
+
+/// A profile picker; `unset` names the empty choice, when there is one.
+fn profile_combo_named(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut String,
+    names: &[String],
+    unset: Option<&str>,
+    allow_off: bool,
+) {
     let off = value.eq_ignore_ascii_case(PROFILE_OFF);
     let shown = if off {
         t("Off").to_string()
     } else if value.trim().is_empty() {
-        t("No change").to_string()
+        unset.unwrap_or(t("No change")).to_string()
     } else if names.iter().any(|n| n.eq_ignore_ascii_case(value.trim())) {
         value.clone()
     } else {
@@ -2590,8 +2657,8 @@ fn profile_combo(
         .selected_text(shown)
         .width(150.0)
         .show_ui(ui, |ui| {
-            if allow_unset {
-                ui.selectable_value(value, String::new(), t("No change"));
+            if let Some(unset) = unset {
+                ui.selectable_value(value, String::new(), unset);
             }
             if allow_off {
                 ui.selectable_value(value, PROFILE_OFF.to_string(), t("Off"));
@@ -2600,6 +2667,33 @@ fn profile_combo(
                 ui.selectable_value(value, name.clone(), name);
             }
         });
+}
+
+/// A rule's pattern over program names or field kinds.
+fn pattern_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) {
+    ui.vertical(|ui| {
+        ui.add_sized(
+            [width, 24.0],
+            egui::TextEdit::singleline(value).hint_text(hint),
+        );
+        if let Some(e) = prism_config::rule_pattern_error(value) {
+            ui.colored_label(
+                theme::error(ui),
+                t("Not a valid pattern; matching the exact name"),
+            )
+            .on_hover_text(e);
+        }
+    });
+}
+
+/// A recorded key as key rules name it: Shift with a letter is the capital.
+fn plain_key(recorded: &str) -> String {
+    match recorded.strip_prefix("Shift+") {
+        Some(letter) if letter.len() == 1 && letter.as_bytes()[0].is_ascii_lowercase() => {
+            letter.to_ascii_uppercase()
+        }
+        _ => recorded.to_string(),
+    }
 }
 
 /// Picks the language a rule's fields start in, among the group's; empty

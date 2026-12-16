@@ -560,18 +560,29 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `focus_in`, not by a click). A held first word is decided by the second,
   which converts only together with it and never mid-word; after that
   nothing converts, and the switch key just switches.
-- A profile's `input` section holds what follows the input method itself,
-  with conversion on or off. A key in `input.english_after` (fcitx5 key
-  names, empty by default) selects the English input method once the key
-  is done (`prism_engine_english_after`, `selectLanguageLater`): Esc and
-  Ctrl+[ so the commands of vim and other modal programs are letters,
-  Enter that closes a game's chat. `english_after_terminal` limits it to
-  terminal fields; other programs get a profile and a rule. fcitx5 can't
-  see which program runs in a terminal or its mode, so nothing switches
-  back. Older configs' `conversion.escape_to_english` becomes those two
-  keys in terminals. With `input.show_mode`, the addon shows the mode (A,
-  한, あ) at the cursor when focus comes in and at the first key after
-  10 s without one (`showModeLater`), so the mode never has to be guessed.
+- Key rules (`[[key_rules]]`, `KeyRule`, global like `rules`, on the Rules
+  page) change a field's profile at a key: program and field patterns like
+  a rule's, `keys` (fcitx5 key names), a `profile` (a name, `off`, or empty
+  for the one the rules give), and an `input_method` selected with it. The
+  first rule with the key whose profile is not the one in use applies
+  (`PrismEngine::rule_key`); a key whose profile is already in use does
+  nothing, not even to the input method, so one key in two rules switches
+  back and forth (Enter in a game). The profile stays by program and field
+  kind (`key_profiles`) until another key changes it, across focus changes
+  and reloads that leave rules and profiles alone. The key still reaches
+  the program, and the session is reset, so a key that turns Prism Type on
+  is not part of a word. A new config, and a file without `key_rules`,
+  starts with vim in a terminal (`KeyRule::vim`: Esc and Ctrl+[ → off and
+  English, i a o I A O s S c C R → the usual profile). fcitx5 can't see
+  which program runs in a terminal or its mode, only keys, so the state
+  can be wrong until the next key of a rule; the page says so. The addon
+  only matches keys (`prism_engine_rule_keys`, `prism_engine_rule_key`).
+  Older files' `conversion.escape_to_english` and `input.english_after`
+  are read and become key rules. A profile's `input` section holds what
+  follows the input method itself: with `input.show_mode`, the addon shows
+  the mode (A, 한, あ) at the cursor when focus comes in and at the first
+  key after 10 s without one (`showModeLater`), so the mode never has to
+  be guessed.
 - Letters and commands inside prose (vimtutor: `x 를 누르면`, `Use :wq to`):
   one capital on a key Shift doesn't change is a letter at its end, with
   typing still in Hangul (`judge_word` for one key: U, G; ㄲ stays), and
@@ -634,7 +645,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
   `conversion`, `assistant`, `snippets`, and its own `presets`). Only the master switch, UI
   language, default `profile`, `idle_exit_minutes`, `models`, `providers`
-  (the llama.cpp server), and `[[rules]]` are global. Rules (regular expressions over
+  (the llama.cpp server), `[[rules]]`, and `[[key_rules]]` are global. Rules (regular expressions over
   the program name and the field kind, `FIELD_KINDS`, from fcitx5's capability
   flags) pick a profile or `off`, and a starting input method
   (`prism_engine_start_lang`, applied at focus-in when focus comes from another
@@ -803,7 +814,7 @@ so run these locally before merging.
   on gets a page under it (AI, Auto-conversion, Snippets, Word suggestions),
   and pages of features that are off are hidden. A profile also has an
   Input method page (what follows the input method itself: the mode shown at
-  the cursor, English after keys) and a Learning page. What every profile
+  the cursor) and a Learning page. What every profile
   shares has pages of its own: Models, Rules, Learned data. Every feature
   page runs in one order: the main card, then the feature's sections. There
   is no "Advanced" section, folded or not: a setting few people change

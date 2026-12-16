@@ -154,15 +154,29 @@ const KO: &[(&str, &str)] = &[
         r#"fcitx5 can show the mode itself when you switch or come into a field (fcitx5 settings, Global options, Behavior), for every program alike. This one also shows after a long pause and follows the profile. Use only one of the two: with both on, fcitx5's own label (en) shows instead of A."#,
         r#"fcitx5에도 전환하거나 입력란에 들어올 때 모드를 보여 주는 기능이 있습니다(fcitx5 설정 → 전역 옵션 → 동작). 그쪽은 모든 프로그램에 똑같이 적용됩니다. 이 옵션은 한참 쉰 뒤에도 보여 주고 프로필을 따릅니다. 둘 중 하나만 쓰세요. 둘 다 켜면 A 대신 fcitx5의 표시(en)가 나옵니다."#,
     ),
-    (r#"English after these keys"#, r#"이 키 뒤에는 영어"#),
+    (r#"Keys"#, r#"키"#),
     (
-        r#"After one of these keys the English input method is selected, and the key still does its job: Esc for the commands of vim, Enter that closes a game's chat. Use a profile and a rule to keep it to some programs."#,
-        r#"이 키를 누르면 영어 입력기로 바꿉니다. 키는 원래 하던 일도 그대로 합니다. vim 명령을 위한 Esc, 게임 채팅을 닫는 Enter 등에 씁니다. 특정 프로그램에서만 쓰려면 프로필과 규칙을 이용하세요."#,
+        r#"A key here changes the profile of the matching programs and fields from then on, until another key changes it, and selects an input method if you pick one. The key still does its job. A key whose profile is already in use does nothing, not even to the input method, so one key in two rules switches back and forth."#,
+        r#"여기 있는 키를 누르면, 맞는 프로그램과 입력란의 프로필이 그때부터 바뀌고 다른 키가 다시 바꿀 때까지 유지됩니다. 입력기를 골라 두면 함께 바꿉니다. 키는 원래 하던 일도 그대로 합니다. 이미 그 프로필을 쓰는 중이면 아무 일도 하지 않고 입력기도 그대로 둡니다. 그래서 같은 키를 두 규칙에 넣으면 누를 때마다 오갑니다."#,
     ),
-    (r#"Add Esc and Ctrl+["#, r#"Esc와 Ctrl+[ 추가"#),
-    (r#"Another key"#, r#"다른 키"#),
-    (r#"Add Enter"#, r#"Enter 추가"#),
-    (r#"Only in terminals"#, r#"터미널에서만"#),
+    (
+        r#"vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back in Korean."#,
+        r#"터미널의 vim: Esc를 누르면 Prism Type을 끄고 명령을 위해 영어로 바꾸며, i, a, o를 누르면 다시 켭니다. 게임: Enter를 누르면 끄고 영어로 바꾸며, 다시 Enter나 T를 누르면 평소 프로필과 한국어로 돌아옵니다."#,
+    ),
+    (
+        r#"fcitx5 sees the keys, not the program's mode, so the two can get out of step: a game's chat closed with the mouse, i inside a vim command. The next key of a rule sets it right."#,
+        r#"fcitx5는 키만 볼 수 있고 프로그램의 모드는 볼 수 없어서 서로 어긋날 수 있습니다. 게임 채팅을 마우스로 닫거나, vim 명령 안에 i가 들어 있는 경우입니다. 규칙의 키를 다음에 누르면 다시 맞춰집니다."#,
+    ),
+    (r#"Add a key"#, r#"키 추가"#),
+    (r#"Profile from then on"#, r#"그때부터 쓸 프로필"#),
+    (r#"The usual one"#, r#"평소 프로필"#),
+    (r#"Add key rule"#, r#"키 규칙 추가"#),
+    (r#"Add vim in a terminal"#, r#"터미널의 vim 추가"#),
+    (r#"Add a game's chat"#, r#"게임 채팅 추가"#),
+    (
+        r#"Put the game's program name in both rules."#,
+        r#"두 규칙 모두에 게임의 프로그램 이름을 넣으세요."#,
+    ),
     (r#"Recently used"#, r#"최근 사용"#),
     (r#"Remember where you typed last"#, r#"최근 입력한 곳 기억"#),
     (
@@ -511,8 +525,8 @@ const KO: &[(&str, &str)] = &[
     (r#"profile"#, r#"프로필"#),
     (r#"Rules"#, r#"규칙"#),
     (
-        r#"Which profile and input method each program and field starts with."#,
-        r#"프로그램과 입력란마다 어떤 프로필과 입력기로 시작할지 정합니다."#,
+        r#"Which profile and input method each program and field starts with, and the keys that change them."#,
+        r#"프로그램과 입력란마다 어떤 프로필과 입력기로 시작할지, 어떤 키가 그것을 바꿀지 정합니다."#,
     ),
     (
         r#"Used where no rule picks another. The other profiles follow its settings."#,

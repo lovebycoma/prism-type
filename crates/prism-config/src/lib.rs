@@ -47,6 +47,9 @@ pub struct Config {
     /// input method. Older configs call them `apps`.
     #[serde(alias = "apps")]
     pub rules: Vec<Rule>,
+    /// Keys that change a field's profile while it has focus: Esc turning
+    /// Prism Type off for the commands of vim, i turning it back on.
+    pub key_rules: Vec<KeyRule>,
 }
 
 /// Days without use after which learned data is forgotten, for each kind:
@@ -148,6 +151,69 @@ pub struct Rule {
     /// `en`, `ko`, or `ja`. Empty leaves the input method alone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub input_method: String,
+}
+
+/// A key that changes the profile of matching programs and fields from
+/// then on, until another key rule changes it again. The key itself still
+/// reaches the program. fcitx5 can't see a program's mode, only its keys.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KeyRule {
+    /// Like `Rule::program`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// Like `Rule::field`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub field: String,
+    /// The keys, in fcitx5 key syntax.
+    pub keys: Vec<String>,
+    /// The profile from then on: a name, `off`, or empty for the one the
+    /// rules give the field. A key whose profile is already in use does
+    /// nothing, so one key in two rules switches back and forth.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    /// The language whose input method is selected when the key changes
+    /// the profile: `en`, `ko`, or `ja`. Empty leaves it alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub input_method: String,
+}
+
+/// Keys that leave insert mode in vim, and keys that enter it.
+pub const VIM_LEAVE_KEYS: [&str; 2] = ESCAPE_KEYS;
+pub const VIM_INSERT_KEYS: [&str; 11] = ["i", "a", "o", "I", "A", "O", "s", "S", "c", "C", "R"];
+
+impl KeyRule {
+    /// vim in a terminal: off and English for its commands, back on for
+    /// insert mode.
+    pub fn vim() -> [KeyRule; 2] {
+        let rule = |keys: &[&str], profile: &str, input_method: &str| KeyRule {
+            program: String::new(),
+            field: "terminal".into(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            profile: profile.into(),
+            input_method: input_method.into(),
+        };
+        [
+            rule(&VIM_LEAVE_KEYS, PROFILE_OFF, "en"),
+            rule(&VIM_INSERT_KEYS, "", ""),
+        ]
+    }
+
+    /// A game whose chat Enter opens and sends: off and English while
+    /// playing, the usual profile in `chat` while the chat is open.
+    pub fn game_chat(program: &str, chat: &str) -> [KeyRule; 2] {
+        let rule = |keys: &[&str], profile: &str, input_method: &str| KeyRule {
+            program: program.into(),
+            field: String::new(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            profile: profile.into(),
+            input_method: input_method.into(),
+        };
+        [
+            rule(&["Return", "KP_Enter", "Escape"], PROFILE_OFF, "en"),
+            rule(&["Return", "KP_Enter"], "", chat),
+        ]
+    }
 }
 
 /// What the rules say about a program's field.
@@ -294,11 +360,11 @@ impl Default for Prediction {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Input {
-    /// Keys, in fcitx5 key syntax, after which the English input method is
-    /// selected: Esc for the commands of vim, Enter that closes a game's
-    /// chat. The key itself still reaches the program.
+    /// Older files: keys after which the English input method was
+    /// selected. Read only, and moved to `Config::key_rules`.
+    #[serde(skip_serializing)]
     pub english_after: Vec<String>,
-    /// Those keys count only in terminal fields.
+    #[serde(skip_serializing)]
     pub english_after_terminal: bool,
     /// Shows the input mode at the cursor when focus comes in and when
     /// typing goes on after a long pause.
@@ -588,6 +654,51 @@ impl RuleMatcher {
     }
 }
 
+/// Key rules with their patterns compiled, like `RuleMatcher`.
+pub struct KeyRuleMatcher {
+    rules: Vec<(
+        Option<regex_lite::Regex>,
+        Option<regex_lite::Regex>,
+        KeyRule,
+    )>,
+}
+
+impl KeyRuleMatcher {
+    pub fn new(rules: &[KeyRule]) -> Self {
+        let compile = |pattern: &str| {
+            let pattern = pattern.trim();
+            if pattern.is_empty() {
+                return Some(None);
+            }
+            rule_pattern(pattern)
+                .or_else(|_| rule_pattern(&regex_lite::escape(pattern)))
+                .ok()
+                .map(Some)
+        };
+        let rules = rules
+            .iter()
+            .filter(|r| r.keys.iter().any(|k| !k.trim().is_empty()))
+            .filter_map(|r| Some((compile(&r.program)?, compile(&r.field)?, r.clone())))
+            .collect();
+        KeyRuleMatcher { rules }
+    }
+
+    /// The key rules for `program` in a field of these kinds, in order.
+    pub fn matched(&self, program: &str, kinds: &[&str]) -> Vec<&KeyRule> {
+        let program = program.trim();
+        self.rules
+            .iter()
+            .filter(|(p, f, _)| {
+                p.as_ref()
+                    .is_none_or(|re| !program.is_empty() && re.is_match(program))
+                    && f.as_ref()
+                        .is_none_or(|re| kinds.iter().any(|k| re.is_match(k)))
+            })
+            .map(|(_, _, rule)| rule)
+            .collect()
+    }
+}
+
 fn rule_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
     regex_lite::Regex::new(&format!("(?i)^(?:{pattern})$"))
 }
@@ -804,6 +915,7 @@ impl Default for Config {
                 profile: FIELDS_PROFILE.into(),
                 ..Rule::default()
             }],
+            key_rules: KeyRule::vim().to_vec(),
         }
     }
 }
@@ -1206,6 +1318,7 @@ impl Config {
         let mut doc: toml::Table = toml::from_str(text)?;
         // Files from before rules could match fields call them `apps`, or
         // have none.
+        let text_has_key_rules = doc.contains_key("key_rules");
         let legacy = !doc.contains_key("rules");
         let own_profiles = doc.contains_key("profiles");
         let no_rules = legacy && own_profiles && !doc.contains_key("apps");
@@ -1249,29 +1362,41 @@ impl Config {
                 },
             );
         }
-        // `conversion.escape_to_english` became keys of the Input method page.
-        let base = config.base_index();
-        let mut moved = false;
+        // Keys that selected English (`conversion.escape_to_english`, then
+        // `input.english_after`) became key rules. Esc in a terminal is
+        // among the rules a file without any starts with.
+        let keyed = text_has_key_rules;
+        let mut seen: Vec<(Vec<String>, bool)> = Vec::new();
         for p in &mut config.profiles {
-            if let Some(on) = p.conversion.escape_to_english.take() {
-                moved = true;
-                if on && p.input.english_after.is_empty() {
-                    p.input.english_after = ESCAPE_KEYS.map(String::from).to_vec();
-                    p.input.english_after_terminal = true;
-                }
+            p.conversion.escape_to_english = None;
+            let keys = std::mem::take(&mut p.input.english_after);
+            let terminal = std::mem::take(&mut p.input.english_after_terminal);
+            p.overrides.remove("input.english_after");
+            p.overrides.remove("input.english_after_terminal");
+            let vim = terminal && keys.iter().all(|k| ESCAPE_KEYS.contains(&k.as_str()));
+            if !keyed && !keys.is_empty() && !vim && !seen.contains(&(keys.clone(), terminal)) {
+                seen.push((keys, terminal));
             }
         }
-        if moved {
-            let default = config.profiles[base].input.clone();
-            for (i, p) in config.profiles.iter_mut().enumerate() {
-                if i != base && p.input.english_after != default.english_after {
-                    p.overrides.insert("input.english_after".into());
-                    p.overrides.insert("input.english_after_terminal".into());
-                }
-            }
+        for (keys, terminal) in seen {
+            config.key_rules.insert(
+                0,
+                KeyRule {
+                    field: if terminal {
+                        "terminal".into()
+                    } else {
+                        String::new()
+                    },
+                    keys,
+                    profile: PROFILE_OFF.into(),
+                    input_method: "en".into(),
+                    ..KeyRule::default()
+                },
+            );
         }
         // Words added by hand were kept by profile; they are shared now. The
         // default profile's choice wins where two differ.
+        let base = config.base_index();
         let order = std::iter::once(base).chain((0..config.profiles.len()).filter(|&i| i != base));
         for i in order.collect::<Vec<_>>() {
             let c = &mut config.profiles[i].conversion;
@@ -2017,24 +2142,45 @@ route = "Fast"
     }
 
     #[test]
-    fn escape_to_english_moves_to_the_input_keys() {
+    fn keys_for_english_become_key_rules() {
+        // Esc in a terminal is among the rules every file starts with.
         let config = Config::parse(
             "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nescape_to_english = true\n\
-             [[profiles]]\nname = \"Chat\"\n[profiles.conversion]\nescape_to_english = false\n\
-             [[rules]]\nprogram = \"x\"\nprofile = \"Chat\"\n",
+             [[rules]]\nprogram = \"x\"\nprofile = \"Default\"\n",
         )
         .unwrap();
-        let input = &config.profiles[0].input;
-        assert_eq!(input.english_after, ESCAPE_KEYS);
-        assert!(input.english_after_terminal);
-        // The profile that had it off keeps it off, as its own setting.
-        assert!(config.profiles[1].input.english_after.is_empty());
-        assert!(config.profiles[1].overrides.contains("input.english_after"));
+        assert_eq!(config.key_rules, KeyRule::vim());
         let saved = config.to_toml().unwrap();
         assert!(!saved.contains("escape_to_english"), "{saved}");
-        let again = Config::parse(&saved).unwrap();
-        assert_eq!(again.profiles[0].input, config.profiles[0].input);
-        assert!(again.profiles[1].input.english_after.is_empty());
+        assert!(!saved.contains("english_after"), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap().key_rules, config.key_rules);
+        // Other keys get a rule of their own, before those.
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.input]\nenglish_after = [\"Return\"]\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Default\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.key_rules.len(), 3);
+        assert_eq!(config.key_rules[0].keys, ["Return"]);
+        assert_eq!(config.key_rules[0].profile, PROFILE_OFF);
+        assert_eq!(config.key_rules[0].input_method, "en");
+        // A file that says it has none keeps none.
+        let config = Config::parse("key_rules = []\n").unwrap();
+        assert!(config.key_rules.is_empty());
+        let again = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert!(again.key_rules.is_empty());
+    }
+
+    #[test]
+    fn key_rules_match_programs_and_fields() {
+        let mut rules = KeyRule::vim().to_vec();
+        rules.extend(KeyRule::game_chat("game", "ko"));
+        let m = KeyRuleMatcher::new(&rules);
+        assert_eq!(m.matched("kitty", &["terminal"]).len(), 2);
+        assert!(m.matched("firefox", &["text"]).is_empty());
+        let game = m.matched("game", &["text"]);
+        assert_eq!(game.len(), 2);
+        assert_eq!(game[1].input_method, "ko");
     }
 
     #[test]

@@ -644,21 +644,35 @@ void PrismType::onKey(KeyEvent &event) {
     if (key.isModifier()) {
         return;
     }
-    // Keys after which what follows is letters: Esc leaving insert mode in
-    // vim, Enter closing a game's chat. The engine commits its preedit for
-    // the key first.
-    if (profile >= 0) {
-        const std::string wanted = prism_engine_english_after(engine_, capsOf(ic));
-        if (wanted != englishAfterText_) {
-            englishAfterText_ = wanted;
-            englishAfter_.clear();
+    // Key rules: a key that changes the field's profile from now on (Esc
+    // turning Prism Type off for the commands of vim, i turning it back
+    // on). The key still goes where it was going.
+    {
+        const std::string wanted = prism_engine_rule_keys(engine_, ic->program().c_str(), capsOf(ic));
+        if (wanted != ruleKeysText_) {
+            ruleKeysText_ = wanted;
+            ruleKeys_.clear();
             for (const auto &k : Key::keyListFromString(wanted)) {
-                englishAfter_.push_back(k.normalize());
+                ruleKeys_.push_back(k.normalize());
             }
         }
-        if (!englishAfter_.empty() && key.checkKeyList(englishAfter_)) {
-            debugLog("English after " + key.toString());
-            selectLanguageLater(ic, PRISM_LATIN);
+        int index = ruleKeys_.empty() ? -1 : key.keyListIndex(ruleKeys_);
+        if (index < 0 && !ruleKeys_.empty()) {
+            index = key.normalize().keyListIndex(ruleKeys_);
+        }
+        if (index >= 0) {
+            const int lang = prism_engine_rule_key(engine_, ic->program().c_str(), capsOf(ic),
+                                                   static_cast<uint32_t>(index));
+            if (lang != -2) {
+                debugLog("key rule: " + key.toString() + ", profile " +
+                         std::to_string(prism_engine_select(engine_, ic->program().c_str(),
+                                                            capsOf(ic))));
+                prism_session_reset(state->session);
+                if (lang >= 0) {
+                    selectLanguageLater(ic, lang);
+                }
+                return;
+            }
         }
     }
     state->selecting = isSelectionKey(key);

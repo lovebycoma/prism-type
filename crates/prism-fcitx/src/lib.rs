@@ -41,12 +41,18 @@ pub struct PrismEngine {
     ai: Arc<AiQueue>,
     next_id: u64,
     reply_text: CString,
-    /// The keys `prism_engine_english_after` last returned.
-    english_after: CString,
     /// Preset names per profile, for the palette.
     preset_names: Vec<Vec<CString>>,
     display: panel::Display,
     rules: prism_config::RuleMatcher,
+    key_rules: prism_config::KeyRuleMatcher,
+    /// The profile a key rule gave a program's fields (`None` is off),
+    /// until another key changes it. Kept by program and field kind:
+    /// coming back to a terminal, vim is still in the mode it was left in.
+    key_profiles: std::collections::HashMap<(String, u64), Option<usize>>,
+    /// The keys `prism_engine_rule_keys` last returned, joined and apart.
+    rule_keys: CString,
+    rule_key_list: Vec<String>,
     /// The last program and field with what the rules pick for them, since
     /// rules are regular expressions.
     last_target: Option<(String, u64, Target)>,
@@ -232,10 +238,13 @@ impl PrismEngine {
             }),
             next_id: 1,
             reply_text: CString::default(),
-            english_after: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
             rules: prism_config::RuleMatcher::new(&[]),
+            key_rules: prism_config::KeyRuleMatcher::new(&[]),
+            key_profiles: Default::default(),
+            rule_keys: CString::default(),
+            rule_key_list: Vec::new(),
             last_target: None,
             last_start: None,
             gui_path: CString::default(),
@@ -266,7 +275,22 @@ impl PrismEngine {
                 &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
             );
         }
-        self.config = Config::load_or_default();
+        let config = Config::load_or_default();
+        // What keys changed stays while the rules and profiles do.
+        let names = |c: &Config| {
+            c.profiles
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+        if config.key_rules != self.config.key_rules
+            || config.rules != self.config.rules
+            || config.profile != self.config.profile
+            || names(&config) != names(&self.config)
+        {
+            self.key_profiles.clear();
+        }
+        self.config = config;
         if !self.config.recent_fields && !self.recent.fields.is_empty() {
             self.recent = Recent::default();
             self.saver.save(paths::recent_fields_file(), Vec::new());
@@ -278,6 +302,7 @@ impl PrismEngine {
         );
         self.forget_unused();
         self.rules = prism_config::RuleMatcher::new(&self.config.rules);
+        self.key_rules = prism_config::KeyRuleMatcher::new(&self.config.key_rules);
         self.last_target = None;
         let c = &self.config;
         let cstr = |s: &str| CString::new(s).unwrap_or_default();
@@ -660,12 +685,68 @@ impl PrismEngine {
             );
         }
         let matched = self.rules.matched(program, &kinds);
+        let usual = self.config.profile_for(&matched);
         let target = Target {
-            profile: self.config.profile_for(&matched),
+            profile: match self.key_profiles.get(&(program.to_string(), caps)) {
+                Some(keyed) if self.config.enabled => *keyed,
+                _ => usual,
+            },
             input_method: matched.input_method,
         };
         self.last_target = Some((program.to_string(), caps, target));
         target
+    }
+
+    /// The keys of the key rules for this field.
+    fn rule_keys(&self, program: &str, caps: u64) -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        if !self.config.enabled {
+            return keys;
+        }
+        for rule in self.key_rules.matched(program, &field_kinds(caps)) {
+            for key in rule.keys.iter().map(|k| k.trim()) {
+                if !key.is_empty() && !keys.iter().any(|have| have == key) {
+                    keys.push(key.to_string());
+                }
+            }
+        }
+        keys
+    }
+
+    /// A key of a key rule was pressed: the first rule with the key whose
+    /// profile is not the one in use changes the profile from now on.
+    /// Returns the language to select with it, if any, or `None` when no
+    /// rule changed anything.
+    fn rule_key(&mut self, program: &str, caps: u64, key: &str) -> Option<Option<Lang>> {
+        let kinds = field_kinds(caps);
+        let usual = self
+            .config
+            .profile_for(&self.rules.matched(program, &kinds));
+        let current = self.target(program, caps).profile;
+        let (keyed, lang) = self
+            .key_rules
+            .matched(program, &kinds)
+            .into_iter()
+            .filter(|rule| rule.keys.iter().any(|k| k.trim() == key))
+            .find_map(|rule| {
+                let name = rule.profile.trim();
+                let profile = if name.is_empty() {
+                    usual
+                } else if name.eq_ignore_ascii_case(prism_config::PROFILE_OFF) {
+                    None
+                } else {
+                    Some(self.config.profile_index(name)?)
+                };
+                let lang = prism_config::lang_from_code(&rule.input_method);
+                (profile != current).then_some(((!name.is_empty()).then_some(profile), lang))
+            })?;
+        let field = (program.to_string(), caps);
+        match keyed {
+            Some(profile) => self.key_profiles.insert(field, profile),
+            None => self.key_profiles.remove(&field),
+        };
+        self.last_target = None;
+        Some(lang)
     }
 
     fn profile_index(&mut self, program: &str, caps: u64) -> Option<usize> {
@@ -787,34 +868,47 @@ pub unsafe extern "C" fn prism_engine_start_lang(
     })
 }
 
-/// The keys after which this field selects the English input method, as a
-/// fcitx5 key list, or an empty string: the selected profile's
-/// `input.english_after`, in a terminal only when it says so.
+/// The keys of the key rules for this field, as a fcitx5 key list, or an
+/// empty string. Valid until the next call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_english_after(
+pub unsafe extern "C" fn prism_engine_rule_keys(
     engine: *mut PrismEngine,
+    program: *const c_char,
     caps: u64,
 ) -> *const c_char {
-    // SAFETY: valid engine pointer.
-    let e = unsafe { &mut *engine };
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
     guard(c"".as_ptr(), || {
-        let Some(input) = e.config.profiles.get(e.current).map(|p| &p.input) else {
-            return c"".as_ptr();
-        };
-        if !e.config.enabled
-            || input.english_after.is_empty()
-            || input.english_after_terminal && !field_kinds(caps).contains(&"terminal")
-        {
-            return c"".as_ptr();
+        let keys = e.rule_keys(program, caps);
+        if keys != e.rule_key_list {
+            e.rule_keys = CString::new(keys.join(" ")).unwrap_or_default();
+            e.rule_key_list = keys;
         }
-        let keys: Vec<&str> = input
-            .english_after
-            .iter()
-            .map(|k| k.trim())
-            .filter(|k| !k.is_empty())
-            .collect();
-        e.english_after = CString::new(keys.join(" ")).unwrap_or_default();
-        e.english_after.as_ptr()
+        e.rule_keys.as_ptr()
+    })
+}
+
+/// Key number `index` of `prism_engine_rule_keys` was pressed. Returns -2
+/// when no rule changes the profile, or else the language (`Lang` code)
+/// to select, -1 for none. The profile changes for the calls that follow.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_rule_key(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    caps: u64,
+    index: u32,
+) -> i32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(-2, || {
+        let keys = e.rule_keys(program, caps);
+        let Some(key) = keys.get(index as usize) else {
+            return -2;
+        };
+        match e.rule_key(program, caps, key) {
+            None => -2,
+            Some(lang) => lang.map_or(-1, |lang| lang.code() as i32),
+        }
     })
 }
 

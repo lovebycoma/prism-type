@@ -223,9 +223,9 @@ private:
         int profile;
     };
     std::vector<Hotkey> hotkeys_;
-    // The selected profile's keys that select English, parsed once.
-    std::string englishAfterText_;
-    fcitx::KeyList englishAfter_;
+    // The field's key rule keys, parsed once.
+    std::string ruleKeysText_;
+    fcitx::KeyList ruleKeys_;
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;

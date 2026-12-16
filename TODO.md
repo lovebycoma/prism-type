@@ -65,8 +65,8 @@ today; unchecked items are planned or open.
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
 - [x] Edits inside text judged by the text on both sides: a pause before following text ends the word like a space, waits while the word may go on, and word starts and ends follow the word on screen (`eval --insert`, English, Korean, Japanese)
 - [x] One capital before a Korean word (A씨, B형)
-- [x] English after chosen keys (`input.english_after`: Esc in a terminal for vim, Enter after a game's chat), on the Input method page
-- [ ] After Esc in a terminal: pause conversion until the user switches back, and an integration test with a terminal field
+- [x] Key rules on the Rules page (`[[key_rules]]`): a key changes the profile of matching programs and fields from then on and selects an input method; vim in a terminal by default (Esc → off and English, i/a/o → back on), a game's chat as an example
+- [ ] Key rules by window: the state is kept by program and field kind, so two terminals share it
 - [ ] Editing inside text, still open: a token of both languages typed in Hangul mode part by part (LG|디스플레이는, about half right), English between Japanese that reads as romaji (nano, mixi), `to` typed in Kana mode in English text (새), and a pause after one letter of romaji
 - [ ] Clicking away right after typing an inserted word, before the pause
 - [x] A particle after English in no list (`gitlab에서`, `vercel에서`) read the whole word as Korean; the larger English list knows them

@@ -1052,9 +1052,12 @@ int main(int argc, char **argv) {
             if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
                 std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
                     << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
-                       "[profiles.input]\nenglish_after = [\"Return\"]\nshow_mode = true\n"
+                       "[profiles.input]\nshow_mode = true\n"
                        "[[rules]]\nfield = \"name\"\nprofile = \"off\"\n"
-                       "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n";
+                       "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n"
+                       "[[key_rules]]\nkeys = [\"Return\"]\nprofile = \"off\"\n"
+                       "input_method = \"en\"\n"
+                       "[[key_rules]]\nkeys = [\"s\", \"A\"]\n";
             }
             f.reset("keyboard-us");
             f.type("dkssud ");
@@ -1081,6 +1084,15 @@ int main(int argc, char **argv) {
                         }
                         expect("Enter selects English", instance.inputMethod(f.ic),
                                "keyboard-us");
+                        // And turns Prism Type off, until a key of the
+                        // other rule; that key does nothing while it is on.
+                        f.reset("keyboard-us");
+                        f.type("dkdl ");
+                        expect("a key rule turns Prism Type off", f.text, "dkdl ");
+                        f.type("A");
+                        f.reset("keyboard-us");
+                        f.type("dkssud ");
+                        expect("another key turns it back on", f.text, "안녕 ");
                         instance.exit();
                         return true;
                     }
@@ -1100,8 +1112,7 @@ int main(int argc, char **argv) {
                     f.ic->focusIn();
                     expect("a field without a rule keeps the input method",
                            instance.inputMethod(f.ic), "keyboard-us");
-                    // A key of the profile's list selects English (Enter
-                    // closing a game's chat).
+                    // A key rule selects English (Enter closing a game's chat).
                     instance.setCurrentInputMethod(f.ic, "hangul", false);
                     f.press(Key(FcitxKey_Return));
                     entered = true;
