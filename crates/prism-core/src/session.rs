@@ -2881,18 +2881,23 @@ impl Session {
         }
         // What the engine committed; the preedit is dropped before deleting.
         let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
-        // Punctuation typed before the word began (;rand32) is not counted
-        // on screen, so it stays where it is.
-        let lead: usize = shown
+        // Punctuation and digits typed before the word began (;rand32, 3D,
+        // 18-year-old) are not counted on screen, so they stay where they
+        // are: all of the unchanged start that the screen doesn't hold.
+        let same: usize = shown
             .chars()
             .zip(phrase.chars())
-            .take_while(|(a, b)| a == b && !a.is_alphanumeric())
+            .take_while(|(a, b)| a == b && !a.is_alphabetic())
             .map(|(a, _)| a.len_utf8())
             .sum();
-        if lead > 0 && !on_screen.starts_with(&shown[..lead]) {
-            phrase = &phrase[lead..];
-            shown = &shown[lead..];
-        }
+        let lead = shown[..same]
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([same])
+            .find(|&i| on_screen.starts_with(&shown[i..same]))
+            .unwrap_or(0);
+        phrase = &phrase[lead..];
+        shown = &shown[lead..];
         // The phrase is clearly Korean, so a held word meant in Korean flips
         // with it (그 G-스팟).
         let token_held = self.token_held.take();

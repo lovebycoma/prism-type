@@ -503,6 +503,11 @@ void run(Instance *instance, const std::string &korean) {
     f.type("hello ");
     expect("English typed in Hangul mode", f.text, "hello ");
 
+    // A digit typed before the letters is already on screen.
+    f.reset("hangul");
+    f.type("3D 1km ");
+    expect("a digit before letters is not typed twice", f.text, "3D 1km ");
+
     f.reset("hangul");
     f.type("dkssud GUI ");
     expect("English word after Korean leaves no syllable behind", f.text, "안녕 GUI ");
