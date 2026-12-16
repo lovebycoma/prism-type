@@ -99,15 +99,17 @@ pub fn field(
     id: impl std::hash::Hash + std::fmt::Debug,
     value: &mut String,
 ) -> bool {
-    field_named(ui, id, value, t("Not set"))
+    field_named(ui, id, value, t("Not set"), false)
 }
 
 /// A shortcut field that shows `empty` while it holds no binding.
+/// Esc ends recording, or is recorded like any key with `escape`.
 pub fn field_named(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     value: &mut String,
     empty: &str,
+    escape: bool,
 ) -> bool {
     let id = ui.make_persistent_id(id);
     let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
@@ -144,7 +146,7 @@ pub fn field_named(
                 })
             });
             match pressed {
-                Some((Key::Escape, _)) => {
+                Some((Key::Escape, _)) if !escape => {
                     ui.data_mut(|d| d.insert_temp(id, false));
                 }
                 Some((Key::Backspace, m)) if m.is_none() => {

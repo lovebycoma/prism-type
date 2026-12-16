@@ -200,7 +200,7 @@ impl KeyRule {
     }
 
     /// A game whose chat Enter opens and sends: off and English while
-    /// playing, the usual profile in `chat` while the chat is open.
+    /// playing, the usual profile while the chat is open, in `chat` unless it is empty.
     pub fn game_chat(program: &str, chat: &str) -> [KeyRule; 2] {
         let rule = |keys: &[&str], profile: &str, input_method: &str| KeyRule {
             program: program.into(),

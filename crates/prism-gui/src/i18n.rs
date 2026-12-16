@@ -164,8 +164,8 @@ const KO: &[(&str, &str)] = &[
         r#"여기 있는 키를 누르면, 맞는 프로그램과 입력란의 프로필이 그때부터 바뀌고 다른 키가 다시 바꿀 때까지 유지됩니다. 입력기를 골라 두면 함께 바꿉니다. 키는 원래 하던 일도 그대로 합니다. 이미 그 프로필을 쓰는 중이면 아무 일도 하지 않고 입력기도 그대로 둡니다. 그래서 같은 키를 두 규칙에 넣으면 누를 때마다 오갑니다."#,
     ),
     (
-        r#"vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back in Korean."#,
-        r#"터미널의 vim: Esc를 누르면 Prism Type을 끄고 명령을 위해 영어로 바꾸며, i, a, o를 누르면 다시 켭니다. 게임: Enter를 누르면 끄고 영어로 바꾸며, 다시 Enter나 T를 누르면 평소 프로필과 한국어로 돌아옵니다."#,
+        r#"vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back."#,
+        r#"터미널의 vim: Esc를 누르면 Prism Type을 끄고 명령을 위해 영어로 바꾸며, i, a, o를 누르면 다시 켭니다. 게임: Enter를 누르면 끄고 영어로 바꾸며, 다시 Enter나 T를 누르면 평소 프로필로 돌아옵니다."#,
     ),
     (
         r#"fcitx5 sees the keys, not the program's mode, so the two can get out of step: a game's chat closed with the mouse, i inside a vim command. The next key of a rule sets it right."#,
@@ -176,6 +176,11 @@ const KO: &[(&str, &str)] = &[
     (r#"Add key rule"#, r#"키 규칙 추가"#),
     (r#"Add vim in a terminal"#, r#"터미널의 vim 추가"#),
     (r#"Add a game's chat"#, r#"게임 채팅 추가"#),
+    (r#"Record Esc too"#, r#"Esc도 입력"#),
+    (
+        r#"While this is on, Esc pressed in "Add a key" is added as a key instead of ending the recording. Click elsewhere to end it."#,
+        r#"켜 두면 "키 추가"에서 누른 Esc가 입력을 끝내지 않고 키로 추가됩니다. 끝내려면 다른 곳을 누르세요."#,
+    ),
     (
         r#"Put the game's program name in both rules."#,
         r#"두 규칙 모두에 게임의 프로그램 이름을 넣으세요."#,

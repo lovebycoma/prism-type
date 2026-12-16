@@ -95,6 +95,8 @@ pub struct Settings {
     new_word: (String, Lang),
     /// The key being recorded for each key rule.
     rule_keys: Vec<String>,
+    /// Esc is recorded as a key of a key rule instead of ending recording.
+    record_esc: bool,
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count, the rest of the
     /// line: the day last seen), read when shown.
@@ -321,6 +323,7 @@ impl Settings {
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             rule_keys: Vec::new(),
+            record_esc: false,
             downloads: Vec::new(),
             confirm_delete: None,
             purge_confirm: false,
@@ -1931,7 +1934,7 @@ impl Settings {
             theme::note(
                 ui,
                 t(
-                    "vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back in Korean.",
+                    "vim in a terminal: Esc turns Prism Type off and selects English for its commands; i, a, o turn it back on. A game: Enter turns it off and selects English; Enter again, or T, brings the usual profile back.",
                 ),
             );
             theme::note(
@@ -1986,13 +1989,10 @@ impl Settings {
                         ("key-rule", i),
                         &mut self.rule_keys[i],
                         t("Add a key"),
+                        self.record_esc,
                     ) && !self.rule_keys[i].is_empty()
                     {
                         add.push(plain_key(&std::mem::take(&mut self.rule_keys[i])));
-                    }
-                    // Esc ends recording a key, so it has a button.
-                    if button(ui, RichText::new("+ Esc")).clicked() {
-                        add.push("Escape".to_string());
                     }
                 });
                 for key in add {
@@ -2039,8 +2039,14 @@ impl Settings {
                 {
                     self.config
                         .key_rules
-                        .extend(KeyRule::game_chat("game-name", "ko"));
+                        .extend(KeyRule::game_chat("game-name", ""));
                 }
+                ui.add_space(8.0);
+                // Esc ends recording a key unless this is on.
+                toggle(ui, &mut self.record_esc);
+                ui.label(t("Record Esc too")).on_hover_text(t(
+                    "While this is on, Esc pressed in \"Add a key\" is added as a key instead of ending the recording. Click elsewhere to end it.",
+                ));
             });
         });
     }
