@@ -86,4 +86,16 @@ cargo run --release -p prism-core --example eval -- --context cases.tsv
 
 The `vectors` step (needs numpy) adds what news and web text rarely show: for each pair, the words nearest to each of the two in [fastText's word vectors](https://fasttext.cc/docs/en/crawl-vectors.html) (CC BY-SA 3.0) become features (cmd: bash, prompt, 명령), and pairs the sentences never showed get a line. `CONTEXT_KO=FILE` and `CONTEXT_JA=FILE` make the eval use another table, to compare settings without a rebuild. One sentence in ten is kept out of the tables and becomes the test cases. Rebuild the tables when a word list changes, since the pairs come from the lists.
 
+The benchmark of `eval --mixed` is real sentences with everything in them, mixed scripts, digits, and punctuation included: the tenth of each Leipzig file that the lists and tables above leave out, by what a sentence holds (English, Korean, Korean with English words, Japanese, Japanese with English words). Nothing of it is kept in the repository:
+
+```sh
+for c in eng_news_2020_1M eng-com_web-public_2018_1M kor-kr_web_2020_1M kor_news_2022_1M jpn-jp_web_2020_1M jpn_news_2011_1M; do
+  curl -sL https://downloads.wortschatz-leipzig.de/corpora/$c.tar.gz | tar xz --wildcards '*-sentences.txt'
+done
+python3 ../scripts/gen-bench.py en eng*/*-sentences.txt > bench-en.txt
+for k in ko ko-mixed; do python3 ../scripts/gen-bench.py $k kor*/*-sentences.txt > bench-$k.txt; done
+for k in ja ja-mixed; do python3 ../scripts/gen-bench.py $k jpn*/*-sentences.txt > bench-$k.txt; done
+for k in en ko ko-mixed ja ja-mixed; do cargo run --release -p prism-core --example eval -- --mixed bench-$k.txt 3000; done
+```
+
 See `LICENSE` in this directory for the data licenses.

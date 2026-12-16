@@ -151,6 +151,9 @@ const SENTENCES: &[&str] = &[
     "캐시OS 설정을 열었다",
     "postmarketOS라고 들어봤어",
     "감사OS에 올렸다",
+    "영화를 3D 로 봤다",
+    "집에서 1km 떨어진 곳",
+    "she met an 18-year-old man",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
     "새 노트북에 linux를 설치했다",
@@ -1433,6 +1436,11 @@ fn main() {
             }
         }
     }
+    if let Some(i) = args.iter().position(|a| a == "--mixed") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
+        mixed(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--text") {
         let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
         text(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
@@ -1676,13 +1684,125 @@ fn typable_runs(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Types runs of mixed text straight through from Latin and from Hangul
+/// mode, and counts the words that come out as written, by their language.
+fn type_runs(name: &str, runs: &[String], listed: usize) {
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    // English, Korean, and tokens with both or neither (v2, API를, 100).
+    let class = |w: &str| {
+        let ko = w.chars().any(prism_core::hangul::is_syllable);
+        let en = w.chars().any(|c| c.is_ascii_alphabetic());
+        match (en, ko) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => 2,
+        }
+    };
+    for (set, langs) in [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ] {
+        let settings = Settings {
+            layouts,
+            langs,
+            ..Settings::default()
+        };
+        for mode in [Lang::Latin, Lang::Hangul] {
+            let (mut words, mut right) = ([0u64; 3], [0u64; 3]);
+            let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+            for run in runs {
+                let got = type_sentence(&sentence_keys(run, &layouts), mode, &settings);
+                let got: Vec<&str> = got.split_whitespace().collect();
+                let want: Vec<&str> = run.split_whitespace().collect();
+                for w in &want {
+                    words[class(w)] += 1;
+                }
+                if trace && got != want {
+                    println!("  [{name} {mode:?} {set}] {run}\n    → {}", got.join(" "));
+                }
+                if got.len() != want.len() {
+                    *wrong
+                        .entry(format!("({} words for {})", got.len(), want.len()))
+                        .or_default() += 1;
+                    continue;
+                }
+                for (g, w) in got.iter().zip(&want) {
+                    if g == w {
+                        right[class(w)] += 1;
+                    } else {
+                        *wrong.entry(format!("{w} → {g}")).or_default() += 1;
+                    }
+                }
+            }
+            let (all, ok): (u64, u64) = (words.iter().sum(), right.iter().sum());
+            let share = |i: usize| {
+                if words[i] == 0 {
+                    return "none".to_string();
+                }
+                format!(
+                    "{} of {} ({:.2}%)",
+                    right[i],
+                    words[i],
+                    100.0 * right[i] as f64 / words[i] as f64
+                )
+            };
+            println!(
+                "{name} typed from {mode:?} mode, {set}: {ok} of {all} words right ({:.2}%)",
+                100.0 * ok as f64 / all.max(1) as f64
+            );
+            println!(
+                "  English {}, Korean {}, other {}",
+                share(0),
+                share(1),
+                share(2)
+            );
+            let mut wrong: Vec<_> = wrong.into_iter().collect();
+            wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+            let list: Vec<String> = wrong
+                .iter()
+                .take(listed)
+                .map(|(w, n)| format!("{w} ×{n}"))
+                .collect();
+            if !list.is_empty() {
+                println!("  {}", list.join(", "));
+            }
+        }
+    }
+}
+
+/// Types real sentences with everything in them, mixed scripts and
+/// punctuation included (`scripts/gen-bench.py`), up to `limit` spread over
+/// the file. Japanese sentences go through `insert_japanese`.
+fn mixed(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let lines: Vec<&str> = data.lines().filter(|l| !l.trim().is_empty()).collect();
+    let step = (lines.len() / limit.max(1)).max(1);
+    let kana = |c: char| ('\u{3041}'..='\u{30fa}').contains(&c);
+    if lines.iter().take(20).any(|l| l.chars().any(kana)) {
+        insert_japanese(&lines, step, limit, quiet);
+        return;
+    }
+    let runs: Vec<String> = lines
+        .iter()
+        .step_by(step)
+        .take(limit)
+        .flat_map(|l| typable_runs(l))
+        .collect();
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map_or(path.into(), |n| n.to_string_lossy());
+    type_runs(&name, &runs, if quiet { 8 } else { 40 });
+}
+
 /// Types the READMEs as someone would write them, without watching the
 /// mode: real mixed text, English, Korean, and Japanese. The Japanese one
 /// goes through `insert_japanese`, since kanji can't be typed here.
 fn readme(quiet: bool) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let layouts = Layouts::default();
-    let trace = std::env::var_os("EVAL_TRACE").is_some();
     for file in ["README.md", "README.ko.md"] {
         let Ok(md) = std::fs::read_to_string(format!("{root}/{file}")) else {
             continue;
@@ -1691,56 +1811,7 @@ fn readme(quiet: bool) {
             .iter()
             .flat_map(|t| typable_runs(t))
             .collect();
-        for (set, langs) in [
-            ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
-            ("en+ko+ja", Langs::of(&Lang::ALL)),
-        ] {
-            let settings = Settings {
-                layouts,
-                langs,
-                ..Settings::default()
-            };
-            for mode in [Lang::Latin, Lang::Hangul] {
-                let (mut words, mut right) = (0u64, 0u64);
-                let mut wrong: std::collections::HashMap<String, u64> = Default::default();
-                for run in &runs {
-                    let got = type_sentence(&sentence_keys(run, &layouts), mode, &settings);
-                    let got: Vec<&str> = got.split_whitespace().collect();
-                    let want: Vec<&str> = run.split_whitespace().collect();
-                    words += want.len() as u64;
-                    if trace && got != want {
-                        println!("  [{file} {mode:?} {set}] {run}\n    → {}", got.join(" "));
-                    }
-                    if got.len() != want.len() {
-                        *wrong
-                            .entry(format!("({} words for {})", got.len(), want.len()))
-                            .or_default() += 1;
-                        continue;
-                    }
-                    for (g, w) in got.iter().zip(&want) {
-                        if g == w {
-                            right += 1;
-                        } else {
-                            *wrong.entry(format!("{w} → {g}")).or_default() += 1;
-                        }
-                    }
-                }
-                println!(
-                    "{file} typed from {mode:?} mode, {set}: {right} of {words} words right ({:.2}%)",
-                    100.0 * right as f64 / words.max(1) as f64
-                );
-                let mut wrong: Vec<_> = wrong.into_iter().collect();
-                wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
-                let list: Vec<String> = wrong
-                    .iter()
-                    .take(if quiet { 8 } else { 40 })
-                    .map(|(w, n)| format!("{w} ×{n}"))
-                    .collect();
-                if !list.is_empty() {
-                    println!("  {}", list.join(", "));
-                }
-            }
-        }
+        type_runs(file, &runs, if quiet { 8 } else { 40 });
     }
     if let Ok(md) = std::fs::read_to_string(format!("{root}/README.ja.md")) {
         println!("README.ja.md:");

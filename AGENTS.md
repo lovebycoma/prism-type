@@ -288,8 +288,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   code (`a.b`, `x_y`) only after a letter or digit, and digits after letters
   (`v2`, `mp3`) still protect the word. Punctuation that leads such a
   protected token stands apart too (`;rand32`, `(v2)`: `token_parts` skips
-  it, and `finish_token` leaves it on screen when it was typed before the
-  word began).
+  it, and `finish_token` leaves on screen what was typed before the word
+  began, digits too: `3D` typed in Hangul mode once became `33D`).
 - A word switching to Korean mid-word flips held words meant in Korean at
   once, in the same replay (`rm tkf` → `그 살`), instead of at its end; held
   words with bridged English still wait for the word's end.
@@ -666,6 +666,13 @@ text without code blocks, inline code (keys shown typed in the wrong mode),
 or link targets, each paragraph from Latin and from Hangul mode, and the
 Japanese one through `insert_japanese`. It is real mixed text; read its
 wrong words after a change, and keep them from growing.
+`eval --mixed FILE [N]` is the benchmark on public text: sentences with
+everything in them (mixed scripts, digits, punctuation), the held-out tenth
+of Leipzig files by kind (`scripts/gen-bench.py`: en, ko, ko-mixed, ja,
+ja-mixed; see `data/README.md`), typed from every mode, with the words right
+by language (English, Korean, tokens of both) and the wrong ones listed.
+Run all five kinds before and after a conversion change and compare; a
+change that fixes one kind and costs another is not done.
 `eval --text FILE [N]` types real sentences (a Leipzig sentence file: its
 all-English and all-Hangul lines) straight through in every mode and lists
 the wrong words (`EVAL_TRACE=1` prints the sentences). Use English news and
