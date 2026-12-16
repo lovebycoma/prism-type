@@ -87,6 +87,9 @@ pub struct Settings {
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
     new_snippet: (String, String),
+    /// A snippet's name while it is edited: the name it has and the text
+    /// typed so far. It is renamed when the field is left.
+    snippet_rename: Option<(String, String)>,
     /// The `{random}` variable being put together on the snippets page.
     random: prism_core::snippet::Random,
     new_word: (String, Lang),
@@ -314,6 +317,7 @@ impl Settings {
             selected_preset: 0,
             selected_model: 0,
             new_snippet: Default::default(),
+            snippet_rename: None,
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             new_key: String::new(),
@@ -802,27 +806,19 @@ impl Settings {
                     ui.set_width(180.0);
                     let mut swap = None;
                     for (i, preset) in presets.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let mut item =
-                                ui.selectable_label(self.selected_preset == i, &preset.name);
-                            if !preset.hotkey.is_empty() {
-                                item = item.on_hover_text(&preset.hotkey);
-                            }
-                            if item.clicked() {
-                                self.selected_preset = i;
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("↓").clicked() && i + 1 < presets.len() {
-                                        swap = Some((i, i + 1));
-                                    }
-                                    if ui.small_button("↑").clicked() && i > 0 {
-                                        swap = Some((i, i - 1));
-                                    }
-                                },
-                            );
-                        });
+                        let (mut item, moved) =
+                            theme::ordered_item(ui, self.selected_preset == i, &preset.name);
+                        if !preset.hotkey.is_empty() {
+                            item = item.on_hover_text(&preset.hotkey);
+                        }
+                        if item.clicked() {
+                            self.selected_preset = i;
+                        }
+                        match moved {
+                            Some(true) if i + 1 < presets.len() => swap = Some((i, i + 1)),
+                            Some(false) if i > 0 => swap = Some((i, i - 1)),
+                            _ => {}
+                        }
                     }
                     if let Some((a, b)) = swap {
                         presets.swap(a, b);
@@ -932,7 +928,7 @@ impl Settings {
                 t("One per line, such as product names"),
             );
         });
-        theme::advanced(ui, |ui| {
+        {
             card(ui, Some(t("Generation")), |ui| {
                 row_for(
                     ui,
@@ -975,7 +971,7 @@ impl Settings {
                         .desired_rows(4),
                 );
             });
-        });
+        }
     }
 
     fn models_page(&mut self, ui: &mut egui::Ui) {
@@ -999,7 +995,7 @@ impl Settings {
 
         let local = &mut self.config.providers.local;
         let idle = &mut self.config.idle_exit_minutes;
-        theme::advanced(ui, |ui| {
+        {
             card(ui, Some(t("llama.cpp server")), |ui| {
                 row(ui, t("Server program"), None, |ui| {
                     ui.add(egui::TextEdit::singleline(&mut local.server).desired_width(220.0));
@@ -1047,7 +1043,7 @@ impl Settings {
                     },
                 );
             });
-        });
+        }
     }
 
     /// The model list, edited like presets: a list on the left, the selected
@@ -1065,25 +1061,16 @@ impl Settings {
                     ui.set_width(180.0);
                     let mut swap = None;
                     for (i, m) in models.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let item = ui
-                                .selectable_label(self.selected_model == i, &m.name)
-                                .on_hover_text(t(m.kind.label()));
-                            if item.clicked() {
-                                self.selected_model = i;
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("↓").clicked() && i + 1 < models.len() {
-                                        swap = Some((i, i + 1));
-                                    }
-                                    if ui.small_button("↑").clicked() && i > 0 {
-                                        swap = Some((i, i - 1));
-                                    }
-                                },
-                            );
-                        });
+                        let (item, moved) =
+                            theme::ordered_item(ui, self.selected_model == i, &m.name);
+                        if item.on_hover_text(t(m.kind.label())).clicked() {
+                            self.selected_model = i;
+                        }
+                        match moved {
+                            Some(true) if i + 1 < models.len() => swap = Some((i, i + 1)),
+                            Some(false) if i > 0 => swap = Some((i, i - 1)),
+                            _ => {}
+                        }
                     }
                     if let Some((a, b)) = swap {
                         models.swap(a, b);
@@ -1340,6 +1327,7 @@ impl Settings {
 
     fn snippets_page(&mut self, ui: &mut egui::Ui) {
         let now = prism_config::local_time();
+        let renaming = &mut self.snippet_rename;
         let s = &mut self.config.profiles[self.profile].snippets;
         card(ui, None, |ui| {
             row_for(
@@ -1377,16 +1365,44 @@ impl Settings {
                 ui.label(RichText::new(t("No snippets yet.")).weak());
             }
             let mut remove = None;
+            let mut rename = None;
+            let names: Vec<String> = s.items.keys().cloned().collect();
             for (i, (name, text)) in s.items.iter_mut().enumerate() {
                 if i > 0 {
                     divider(ui);
                 }
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{prefix}{name}"))
-                            .monospace()
-                            .strong(),
-                    );
+                    ui.label(RichText::new(prefix.as_str()).monospace().strong());
+                    let editing = renaming.as_ref().is_some_and(|(of, _)| of == name);
+                    let mut typed = match renaming.as_ref() {
+                        Some((of, typed)) if of == name => typed.clone(),
+                        _ => name.clone(),
+                    };
+                    let field = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut typed)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(160.0),
+                        )
+                        .on_hover_text(t("Rename"));
+                    let wanted: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+                    let wanted = wanted.trim_start_matches(prefix.as_str()).to_string();
+                    let taken = wanted != *name && names.contains(&wanted);
+                    if field.changed() {
+                        *renaming = Some((name.clone(), typed));
+                    }
+                    if field.lost_focus() && editing {
+                        if !wanted.is_empty() && !taken && wanted != *name {
+                            rename = Some((name.clone(), wanted));
+                        }
+                        *renaming = None;
+                    } else if editing && taken {
+                        ui.label(
+                            RichText::new(t("A snippet with this name exists."))
+                                .color(theme::error(ui))
+                                .small(),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if theme::remove_button(ui) {
                             remove = Some(name.clone());
@@ -1402,6 +1418,11 @@ impl Settings {
             }
             if let Some(name) = remove {
                 s.items.remove(&name);
+            }
+            if let Some((old, new)) = rename
+                && let Some(text) = s.items.remove(&old)
+            {
+                s.items.insert(new, text);
             }
         });
         let (new_name, new_text) = &mut self.new_snippet;
@@ -1560,6 +1581,36 @@ impl Settings {
                 |ui| toggle(ui, &mut c.korean_japanese),
             );
         });
+        card(ui, Some(t("Keyboard layouts")), |ui| {
+            row_for(
+                ui,
+                "conversion.latin_layout",
+                t("English layout"),
+                None,
+                |ui| {
+                    layout_combo(
+                        ui,
+                        "latin",
+                        &mut c.latin_layout,
+                        LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                    )
+                },
+            );
+            row_for(
+                ui,
+                "conversion.korean_layout",
+                t("Korean layout"),
+                Some(t("Japanese uses romaji on the English layout.")),
+                |ui| {
+                    layout_combo(
+                        ui,
+                        "korean",
+                        &mut c.korean_layout,
+                        KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
+                    )
+                },
+            );
+        });
         card(ui, Some(t("When to convert")), |ui| {
             row_for(
                 ui,
@@ -1611,6 +1662,13 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.first_word_only),
             );
+            row_for(
+                ui,
+                "conversion.protect_code",
+                t("Leave code alone"),
+                Some(t("build.sh, v2, URLs")),
+                |ui| toggle(ui, &mut c.protect_code),
+            );
         });
         card(ui, Some(t("Undo")), |ui| {
             row_for(
@@ -1639,49 +1697,6 @@ impl Settings {
                 )),
                 |ui| toggle(ui, &mut c.lock_after_switch),
             );
-        });
-
-        let c = &mut self.config.profiles[self.profile].conversion;
-        theme::advanced(ui, |ui| {
-            card(ui, Some(t("Detection")), |ui| {
-                row_for(
-                    ui,
-                    "conversion.protect_code",
-                    t("Leave code alone"),
-                    Some(t("build.sh, v2, URLs")),
-                    |ui| toggle(ui, &mut c.protect_code),
-                );
-            });
-            card(ui, Some(t("Keyboard layouts")), |ui| {
-                row_for(
-                    ui,
-                    "conversion.latin_layout",
-                    t("English layout"),
-                    None,
-                    |ui| {
-                        layout_combo(
-                            ui,
-                            "latin",
-                            &mut c.latin_layout,
-                            LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                        )
-                    },
-                );
-                row_for(
-                    ui,
-                    "conversion.korean_layout",
-                    t("Korean layout"),
-                    Some(t("Japanese uses romaji on the English layout.")),
-                    |ui| {
-                        layout_combo(
-                            ui,
-                            "korean",
-                            &mut c.korean_layout,
-                            KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                        )
-                    },
-                );
-            });
         });
     }
 

@@ -430,17 +430,29 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
     response
 }
 
-/// The settings few people change, at the end of a page under the same
-/// heading everywhere.
-pub fn advanced(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    ui.label(
-        RichText::new(crate::i18n::t("Advanced"))
-            .strong()
-            .size(SECTION),
-    );
-    ui.add_space(8.0);
-    add(ui);
-    ui.add_space(SECTION_GAP);
+/// An entry of a list the user orders: its name, cut short where it would
+/// reach the arrows, and the arrows. Returns the name's response and the
+/// move asked for: down (`true`) or up.
+pub fn ordered_item(ui: &mut egui::Ui, selected: bool, name: &str) -> (Response, Option<bool>) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut moved = None;
+            if ui.small_button("↓").clicked() {
+                moved = Some(true);
+            }
+            if ui.small_button("↑").clicked() {
+                moved = Some(false);
+            }
+            let item = ui
+                .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Button::selectable(selected, name).truncate())
+                })
+                .inner;
+            (item, moved)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// A scrolling list of things kept for the user, such as learned words.

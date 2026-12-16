@@ -774,12 +774,13 @@ so run these locally before merging.
   Input method page (what follows the input method itself: the mode shown at
   the cursor, English after keys) and a Learning page. What every profile
   shares has pages of its own: Models, Rules, Learned data. Every feature
-  page runs in one order: the main card, the feature's sections, and last
-  `theme::advanced` (a heading, always open) for what few people change and
-  belongs to no switch. A setting that only counts while a switch is on
-  sits right under that switch as `theme::row_when`: dimmed and locked
-  while the switch is off, never hidden and never in the advanced section
-  (the pause length under "Convert when you pause").
+  page runs in one order: the main card, then the feature's sections. There
+  is no "Advanced" section, folded or not: a setting few people change
+  sits with the settings it belongs to (the keyboard layouts after the
+  language pairs, the llama.cpp server after the model files). A setting
+  that only counts while a switch is on sits right under that switch as
+  `theme::row_when`: dimmed and locked while the switch is off, never
+  hidden (the pause length under "Convert when you pause").
 - Learning is handled the same way everywhere. Each kind has a switch in
   the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
   `prediction.learn`), shown on the profile's Learning page

@@ -346,7 +346,6 @@ const KO: &[(&str, &str)] = &[
         r#"One per line, such as product names"#,
         r#"한 줄에 하나씩, 예: 제품 이름"#,
     ),
-    (r#"Advanced"#, r#"고급"#),
     (r#"Common prompt"#, r#"공통 프롬프트"#),
     (r#"Restore default"#, r#"기본값으로"#),
     (
@@ -427,6 +426,7 @@ const KO: &[(&str, &str)] = &[
         r#"일본어는 영문 자판의 로마자 입력을 씁니다."#,
     ),
     (r#"Snippets"#, r#"스니펫"#),
+    (r#"Rename"#, r#"이름 바꾸기"#),
     (r#"Prefix"#, r#"접두사"#),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
