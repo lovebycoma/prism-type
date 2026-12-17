@@ -14,7 +14,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "prism-type";
-  version = "0.3.7";
+  version = "0.3.8";
 
   src = lib.cleanSource ../..;
   cargoLock.lockFile = ../../Cargo.lock;

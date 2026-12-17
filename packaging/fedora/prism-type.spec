@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.7
+Version:        0.3.8
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,10 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Thu Dec 17 2026 Prism Type contributors - 0.3.8-1
+- Snippet names of more words with placeholders, command snippets, and
+  a local model that stays loaded between requests.
+
 * Wed Dec 16 2026 Prism Type contributors - 0.3.7-1
 - The switch key undoes a word converted mid-word until the word ends.
 
