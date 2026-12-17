@@ -326,7 +326,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - An address or path typed in Hangul mode (ㅈㅈㅈ.해해디.채ㅡ) turns into
   English as a whole at the space (`Detector::latin_address`): parts joined by
   `.`, `/`, `:`, or `@` (keys that type no jamo), none a Korean word, all
-  plausible English, one a known word of three letters or more.
+  plausible English, one a known word of three letters or more. A part
+  whose Hangul Korean typing doesn't leave (a syllable with a stray jamo,
+  lone vowels; not chat or a typo: 홏ㄱ, ㅑㅐ) counts as letters though its
+  English is unknown, and two such parts are enough alone and outweigh a
+  Korean word ranked past `ALT_KO_RANK` among the rest (홏ㄱ.ㅑㅐ/소냐 →
+  ghcr.io/thsi; ghcr.io/안녕 stays).
 - A number or punctuation that leads a word stands apart from it: `100마리`,
   `3時`, `#태그`, `@민수`, `-안녕` judge the letters alone. Punctuation joins
   code (`a.b`, `x_y`) only after a letter or digit, and digits after letters

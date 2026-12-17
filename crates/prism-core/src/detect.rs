@@ -976,19 +976,41 @@ impl<'a> Detector<'a> {
             .filter(|run| !run.is_empty())
             .map(str::to_string)
             .collect();
+        // Hangul Korean typing doesn't leave (홏ㄱ, ㅑㅐ for ghcr.io), neither
+        // chat nor a typo, shows letters even where the English is unknown.
+        let broken = |run: &str, r: &Readings| {
+            run.chars().count() >= 2
+                && !ko_clean(&r.ko)
+                && !self.jamo_chat(run)
+                && !self.korean_typo(&r.ko)
+        };
+        let readings: Vec<Readings> = runs.iter().map(|run| self.readings(run)).collect();
+        // Two such parts outweigh a rare Korean word among the rest
+        // (ghcr.io/thsi, not 소냐).
+        let letters = runs
+            .iter()
+            .zip(&readings)
+            .filter(|(run, r)| broken(run, r))
+            .count()
+            >= 2;
         let mut known = false;
-        for run in &runs {
-            let r = self.readings(run);
-            if ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some() {
+        for (run, r) in runs.iter().zip(&readings) {
+            if let Some(rank) = ko_clean(&r.ko).then(|| self.ko_rank(&r.ko.text)).flatten()
+                && !(letters && rank > ALT_KO_RANK)
+            {
                 return false;
             }
-            let rank = self.en_rank(&r);
-            if rank.is_none() && self.en_score(&r, true) <= EN_PLAUSIBLE_UNKNOWN {
+            let rank = self.en_rank(r);
+            if rank.is_none()
+                && self.en_score(r, true) <= EN_PLAUSIBLE_UNKNOWN
+                && !broken(run, r)
+                && !letters
+            {
                 return false;
             }
             known |= rank.is_some() && r.lower.len() >= 3;
         }
-        known
+        known || letters
     }
 
     /// A token the code protection kept whole (digits or a hyphen in it:
@@ -2809,6 +2831,20 @@ mod tests {
         ] {
             assert_eq!(word(keys, Lang::Latin).as_deref(), Some(expected), "{keys}");
         }
+    }
+
+    #[test]
+    fn an_address_typed_in_hangul_mode() {
+        let d = Detector::default();
+        // Parts whose Hangul Korean typing doesn't leave (홏ㄱ, ㅑㅐ) are
+        // letters, and outweigh a rare Korean word (소냐).
+        assert!(d.latin_address("ghcr.io/thsi"));
+        assert!(d.latin_address("ghcr.io/user"));
+        assert!(d.latin_address("www.naver.com"));
+        // Chat and Korean words joined by a dot stay.
+        assert!(!d.latin_address("zz.bb"));
+        assert!(!d.latin_address("dkssud.gktpdy"));
+        assert!(!d.latin_address("ghcr.io/dkssud"));
     }
 
     #[test]
