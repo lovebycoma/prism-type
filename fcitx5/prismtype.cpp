@@ -134,6 +134,18 @@ bool isMovementKey(const Key &key) {
     }
 }
 
+// Keys that paste: Ctrl+V, Ctrl+Shift+V (terminals), and Shift+Insert.
+bool isPasteKey(const Key &key) {
+    const auto states = key.states() & KeyStates{KeyState::Ctrl, KeyState::Shift, KeyState::Alt,
+                                                 KeyState::Super, KeyState::Hyper};
+    if (key.sym() == FcitxKey_Insert) {
+        return states == KeyStates{KeyState::Shift};
+    }
+    return (key.sym() == FcitxKey_v || key.sym() == FcitxKey_V) &&
+           (states == KeyStates{KeyState::Ctrl} ||
+            states == KeyStates{KeyState::Ctrl, KeyState::Shift});
+}
+
 // Keys that select text: Shift with a movement key, or Ctrl+A.
 bool isSelectionKey(const Key &key) {
     const auto states = key.states();
@@ -706,6 +718,13 @@ void PrismType::onKey(KeyEvent &event) {
         } else {
             debugLog("language key: nothing to undo");
         }
+        return;
+    }
+    // Held words wait past pasted text for the next word (Claude Code fh,
+    // a pasted command, 이거 → 로).
+    if (isPasteKey(key)) {
+        debugLog("paste: " + key.toString());
+        prism_session_paste(state->session, textBeforeCursor(ic).value_or("").c_str());
         return;
     }
     if (key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super,

@@ -1202,6 +1202,15 @@ pub unsafe extern "C" fn prism_session_reset(session: *mut PrismSession) {
     unsafe { &mut *session }.session.reset();
 }
 
+/// The user pasted with `before` the text before the cursor; held words
+/// may wait past the pasted text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_paste(session: *mut PrismSession, before: *const c_char) {
+    // SAFETY: valid pointers from the addon.
+    let (s, before) = unsafe { (&mut *session, str_arg(before)) };
+    guard((), || s.session.paste(before));
+}
+
 /// End moved the cursor to the end of the line past `skipped`; held words
 /// may keep waiting for the next word.
 #[unsafe(no_mangle)]

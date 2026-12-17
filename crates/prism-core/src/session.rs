@@ -544,13 +544,16 @@ struct Held {
     /// it converts this word too.
     in_token: bool,
     /// The cursor sits right after the last bridged word, which the user
-    /// skipped with End: its trailing space is not on screen yet.
+    /// skipped with End or pasted: its trailing space is not on screen yet.
     open: bool,
 }
 
 /// At most this many English words may sit between held words and the word
 /// that decides them (github, gitlab 에서).
 const MAX_BRIDGED: u8 = 8;
+
+/// Held words wait past pasted text of at most this many characters.
+const MAX_PASTED: usize = 200;
 
 /// At most this many ambiguous words in a row wait for a clear word.
 const MAX_HELD_WORDS: usize = 6;
@@ -743,6 +746,9 @@ pub struct Session {
     midline: bool,
     /// The rest of the line after the cursor when the word started.
     following: String,
+    /// The text before the cursor when the user pasted while words were
+    /// held; the next report shows what the paste added.
+    paste_before: Option<String>,
     keys: String,
     start_lang: Option<Lang>,
     /// Text of the current word that is visible in the application.
@@ -1168,6 +1174,49 @@ impl Session {
         self.pending = None;
         self.kept = None;
         self.missed.clear();
+        self.paste_before = None;
+    }
+
+    /// The user pasted (Ctrl+V) after held words, with `before` the text
+    /// before the cursor then. The held words wait past what the paste adds
+    /// (Claude Code fh, a pasted command, then 이거 → 로), which the next
+    /// report of the text before the cursor shows (`seed_context`).
+    pub fn paste(&mut self, before: &str) {
+        let held = self.held.take().filter(|h| {
+            self.keys.is_empty() && !h.open && !h.kana_pending && before.ends_with(&h.screen)
+        });
+        self.reset();
+        if held.is_some() {
+            self.held = held;
+            self.paste_before = Some(before.to_string());
+        }
+    }
+
+    /// Held words wait past `pasted`, text right after them that the user
+    /// pasted: one line of at most `MAX_PASTED` characters. The text stays
+    /// as it is when they flip.
+    fn wait_past_paste(&mut self, pasted: &str) {
+        let Some(h) = self.held.take() else {
+            return;
+        };
+        let (body, closed) = match pasted.strip_suffix(' ') {
+            Some(body) => (body, true),
+            None => (pasted, false),
+        };
+        if body.is_empty()
+            || body.contains('\n')
+            || body.ends_with(char::is_whitespace)
+            || body.chars().count() > MAX_PASTED
+            || h.bridged >= MAX_BRIDGED
+        {
+            return;
+        }
+        let mut h = h.bridge(body, None, ' ');
+        if !closed {
+            h.open = true;
+            h.screen.pop();
+        }
+        self.held = Some(h);
     }
 
     /// The cursor went to the end of the line (End) past `skipped`. Held
@@ -1226,6 +1275,12 @@ impl Session {
     /// hidden buffer's (VS Code). Typing right after a letter edits that
     /// word, so it takes the letter's language.
     pub fn seed_context(&mut self, before: &str, after: &str) {
+        if let Some(old) = self.paste_before.take() {
+            match before.strip_prefix(old.as_str()) {
+                Some(pasted) => self.wait_past_paste(pasted),
+                None => self.held = None,
+            }
+        }
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
             self.doc_english = english_in_korean(before);
@@ -1505,6 +1560,10 @@ impl Session {
         learned: &Learned,
     ) -> Action {
         self.undone = None;
+        // A paste no report showed: what is on screen is not known.
+        if self.paste_before.take().is_some() {
+            self.held = None;
+        }
         if physical != ' ' && self.held.as_ref().is_some_and(|h| h.open) {
             self.held = None;
         }
@@ -6007,6 +6066,43 @@ mod flow_tests {
         // A key joined to the skipped word ends the wait.
         let mut s = inserted("doop");
         type_keys(&mut s, "s", Lang::Latin, &settings);
+        assert!(!s.holding());
+    }
+
+    #[test]
+    fn a_held_word_waits_past_pasted_text() {
+        let settings = Settings::default();
+        let pasted = |before: &str, report: &str| {
+            let mut s = Session::new();
+            s.seed_context("Claude Code ", "");
+            type_keys(&mut s, "fh ", Lang::Latin, &settings);
+            s.paste(before);
+            s.seed_context(report, "");
+            s
+        };
+        // Claude Code 로, a pasted command, then 이거: 로 was meant.
+        let mut s = pasted("Claude Code fh ", "Claude Code fh \"mcp add x\"");
+        type_keys(&mut s, " ", Lang::Latin, &settings);
+        let actions = type_keys(&mut s, "dlrj", Lang::Latin, &settings);
+        assert_eq!(actions[0].lang, Lang::Hangul);
+        s.committed("이거");
+        let a = s.key(' ', Lang::Hangul, &settings, &Learned::default());
+        assert!(a.expect.starts_with("fh \"mcp add x\" "), "{a:?}");
+        assert!(a.text.starts_with("로 \"mcp add x\" "), "{a:?}");
+        // A report that doesn't continue the text before the paste, or a
+        // paste of more than one line, ends the wait.
+        let s = pasted("Claude Code fh ", "other text");
+        assert!(!s.holding());
+        let s = pasted("Claude Code fh ", "Claude Code fh a\nb");
+        assert!(!s.holding());
+        // The text before the cursor must end with the held word.
+        let s = pasted("Claude Code ", "Claude Code x");
+        assert!(!s.holding());
+        // Without a report, nothing is known about the screen.
+        let mut s = Session::new();
+        type_keys(&mut s, "fh ", Lang::Latin, &settings);
+        s.paste("fh ");
+        type_keys(&mut s, " ", Lang::Latin, &settings);
         assert!(!s.holding());
     }
 

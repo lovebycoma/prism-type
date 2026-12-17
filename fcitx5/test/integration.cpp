@@ -719,6 +719,23 @@ void run(Instance *instance, const std::string &korean) {
     f.type(" dlfjgrp ");
     expect("End past English drops a held word", f.text, "db eh to him 이렇게 ");
 
+    // A held word waits past pasted text for the next word typed.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "Claude Code ";
+    ic->surroundingText().setText(f.text, 12, 12);
+    ic->updateSurroundingText();
+    f.type("fh ");
+    ic->surroundingText().setText(f.text, 15, 15);
+    ic->updateSurroundingText();
+    f.press(Key("Control+V"));
+    f.text += "\"mcp add x\"";
+    ic->surroundingText().setText(f.text, 26, 26);
+    ic->updateSurroundingText();
+    f.type(" dlrj ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("a held word waits past a paste", f.text, "Claude Code 로 \"mcp add x\" 이거 ");
+
     // Held words flipped by a word in a Hangul preedit: the preedit is dropped
     // in the same batch, and Chromium then drops a surrounding-text deletion,
     // as the test frontend does.

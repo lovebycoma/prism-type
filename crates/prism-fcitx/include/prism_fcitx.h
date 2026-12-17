@@ -91,6 +91,10 @@ void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
 void prism_session_reset(PrismSession *session);
+/* The user pasted, with `before` the text before the cursor (empty when
+ * unknown): like reset, but held words may wait past the pasted text, which
+ * the next prism_session_context call shows. */
+void prism_session_paste(PrismSession *session, const char *before);
 /* End moved the cursor to the end of the line past `skipped`: like reset,
  * but held words may keep waiting for the next word. */
 void prism_session_end_of_line(PrismEngine *engine, PrismSession *session, const char *skipped);

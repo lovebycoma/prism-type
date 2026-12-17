@@ -198,6 +198,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `이렇게` → `db 도 doop 이렇게`): every skipped word must be one held words
   wait past (borrowed English) or in no list, or the hold ends like at
   any other move.
+- Pasting (Ctrl+V, Ctrl+Shift+V, Shift+Insert) keeps held words waiting
+  past the pasted text (`Session::paste`, `Claude Code fh`, a pasted
+  command, `이거` → 로): the next report of the text before the cursor
+  must continue the text before the paste, which ended with the held
+  words, and what it adds is one line of at most `MAX_PASTED` characters,
+  left as it is when they flip. Without such a report the hold ends.
 - Editing inside text is judged by the text on both sides. A pause while
   text follows on the line (`Session::midline`, a space before it or not)
   is the word's end: `pause_end` runs the whole word-end judgement (the
