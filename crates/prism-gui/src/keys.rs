@@ -47,6 +47,53 @@ fn key_name(key: Key) -> Option<String> {
     Some(name.to_string())
 }
 
+/// fcitx5's names for punctuation, by the character a key typed.
+const PUNCTUATION: [(&str, &str); 32] = [
+    ("!", "exclam"),
+    ("\"", "quotedbl"),
+    ("#", "numbersign"),
+    ("$", "dollar"),
+    ("%", "percent"),
+    ("&", "ampersand"),
+    ("'", "apostrophe"),
+    ("(", "parenleft"),
+    (")", "parenright"),
+    ("*", "asterisk"),
+    ("+", "plus"),
+    (",", "comma"),
+    ("-", "minus"),
+    (".", "period"),
+    ("/", "slash"),
+    (":", "colon"),
+    (";", "semicolon"),
+    ("<", "less"),
+    ("=", "equal"),
+    (">", "greater"),
+    ("?", "question"),
+    ("@", "at"),
+    ("[", "bracketleft"),
+    ("\\", "backslash"),
+    ("]", "bracketright"),
+    ("^", "asciicircum"),
+    ("_", "underscore"),
+    ("`", "grave"),
+    ("{", "braceleft"),
+    ("|", "bar"),
+    ("}", "braceright"),
+    ("~", "asciitilde"),
+];
+
+/// The binding for text a key typed when it is one punctuation character
+/// (`:`, `@`): egui has no key for most characters typed with Shift, and
+/// the character is the same on any layout. fcitx5 matches it with or
+/// without Shift.
+pub fn punctuation_binding(text: &str) -> Option<String> {
+    PUNCTUATION
+        .iter()
+        .find(|&&(p, _)| p == text)
+        .map(|&(_, name)| name.to_string())
+}
+
 /// Builds an fcitx5 binding from a key press.
 pub fn binding(key: Key, modifiers: Modifiers) -> Option<String> {
     let name = key_name(key)?;
@@ -76,18 +123,10 @@ pub fn label(binding: &str) -> String {
             "space" => "Space",
             "Page_Up" => "PgUp",
             "Page_Down" => "PgDn",
-            "minus" => "-",
-            "equal" => "=",
-            "comma" => ",",
-            "period" => ".",
-            "slash" => "/",
-            "backslash" => "\\",
-            "semicolon" => ";",
-            "apostrophe" => "'",
-            "bracketleft" => "[",
-            "bracketright" => "]",
-            "grave" => "`",
-            other => other,
+            other => PUNCTUATION
+                .iter()
+                .find(|&&(_, name)| name == other)
+                .map_or(other, |&(p, _)| p),
         })
         .collect::<Vec<_>>()
         .join("+")
@@ -138,8 +177,8 @@ pub fn field_named(
             ui.data_mut(|d| d.insert_temp(id, !capturing));
         }
         if capturing {
-            let pressed = ui.input(|i| {
-                i.events.iter().find_map(|e| match e {
+            let (pressed, typed) = ui.input(|i| {
+                let pressed = i.events.iter().find_map(|e| match e {
                     Event::Key {
                         key,
                         pressed: true,
@@ -147,8 +186,23 @@ pub fn field_named(
                         ..
                     } => Some((*key, *modifiers)),
                     _ => None,
-                })
+                });
+                let typed = i.events.iter().find_map(|e| match e {
+                    Event::Text(text) => punctuation_binding(text),
+                    _ => None,
+                });
+                (pressed, typed)
             });
+            // Punctuation typed without Ctrl or Alt is named by its
+            // character (Shift+; is `:`).
+            if let Some(b) = typed
+                && pressed.is_none_or(|(_, m)| !(m.ctrl || m.command || m.alt))
+            {
+                *value = b;
+                changed = true;
+                ui.data_mut(|d| d.insert_temp(id, false));
+                return;
+            }
             match pressed {
                 Some((Key::Escape, _)) if !escape => {
                     ui.data_mut(|d| d.insert_temp(id, false));
@@ -193,5 +247,15 @@ mod tests {
         );
         assert_eq!(binding(Key::F5, Modifiers::NONE).as_deref(), Some("F5"));
         assert_eq!(binding(Key::Escape, ctrl_alt), None);
+    }
+
+    #[test]
+    fn names_punctuation_by_its_character() {
+        assert_eq!(punctuation_binding(":").as_deref(), Some("colon"));
+        assert_eq!(punctuation_binding("@").as_deref(), Some("at"));
+        assert_eq!(punctuation_binding("a"), None);
+        assert_eq!(punctuation_binding("::"), None);
+        assert_eq!(label("colon"), ":");
+        assert_eq!(label("Control+question"), "Ctrl+?");
     }
 }
