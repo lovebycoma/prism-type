@@ -731,7 +731,13 @@ void PrismType::onKey(KeyEvent &event) {
             const Key raw = event.rawKey();
             held = apply(ic, state, action, &raw);
         }
-        prism_session_reset(state->session);
+        // End past text that tells nothing keeps held words waiting for the
+        // next word (도| doop, End, 이렇게).
+        if (key.sym() == FcitxKey_End && !key.states().test(KeyState::Shift) && !held) {
+            prism_session_end_of_line(engine_, state->session, textAfterCursor(ic).c_str());
+        } else {
+            prism_session_reset(state->session);
+        }
         if (held) {
             event.filterAndAccept();
         }

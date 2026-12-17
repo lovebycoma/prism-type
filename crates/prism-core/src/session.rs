@@ -543,6 +543,9 @@ struct Held {
     /// typed (dud, before the space): when the token converts as a whole,
     /// it converts this word too.
     in_token: bool,
+    /// The cursor sits right after the last bridged word, which the user
+    /// skipped with End: its trailing space is not on screen yet.
+    open: bool,
 }
 
 /// At most this many English words may sit between held words and the word
@@ -615,6 +618,7 @@ impl Held {
             words: self.words + 1,
             bridged: self.bridged.max(next.bridged),
             before_nouns: self.before_nouns && next.before_nouns,
+            open: false,
             in_token: next.in_token,
         }
     }
@@ -1166,6 +1170,54 @@ impl Session {
         self.missed.clear();
     }
 
+    /// The cursor went to the end of the line (End) past `skipped`. Held
+    /// words keep waiting when every skipped word is one they may wait
+    /// past (English that Korean sentences borrow, or a word in no list),
+    /// so the next word typed still decides them (도| doop, then 이렇게).
+    /// Anything else ends the context like any other move.
+    pub fn end_of_line(&mut self, skipped: &str, settings: &Settings) {
+        let held = self
+            .held
+            .take()
+            .filter(|h| !h.open && h.screen.ends_with(' '));
+        self.reset();
+        let Some(mut h) = held else {
+            return;
+        };
+        // What the held text says is on screen must stay exact: words
+        // joined by single spaces, maybe one after the last.
+        let words = skipped.strip_suffix(' ').unwrap_or(skipped);
+        if words.split(' ').any(str::is_empty) && !words.is_empty() {
+            return;
+        }
+        let d = detector(settings);
+        for word in words.split(' ').filter(|w| !w.is_empty()) {
+            if h.kana_pending
+                || h.bridged >= MAX_BRIDGED
+                || !word.chars().all(|c| c.is_ascii_alphabetic())
+            {
+                return;
+            }
+            let keys = settings.layouts.latin.keys_for(word);
+            // A word in no list says nothing about either language.
+            let unknown = Lang::ALL.iter().all(|&l| !d.is_word(&keys, l));
+            let waits = h.lang == Lang::Latin && h.alt.lang == Lang::Hangul && h.before_nouns
+                || h.awaits_english();
+            if !unknown && (!waits || d.sentence_english(&keys)) {
+                return;
+            }
+            let korean = (h.lang == Lang::Latin)
+                .then(|| d.bridge_reading(&keys))
+                .flatten();
+            h = h.bridge(word, korean, ' ');
+        }
+        if !words.is_empty() && words.len() == skipped.len() {
+            h.open = true;
+            h.screen.pop();
+        }
+        self.held = Some(h);
+    }
+
     /// Takes the language of the word before the cursor as the previous
     /// word's, when the session has no context of its own, e.g. after a click
     /// into an existing sentence. `before` and `after` are the text around
@@ -1453,6 +1505,9 @@ impl Session {
         learned: &Learned,
     ) -> Action {
         self.undone = None;
+        if physical != ' ' && self.held.as_ref().is_some_and(|h| h.open) {
+            self.held = None;
+        }
         let (at, started) = (self.token.len(), self.keys.is_empty());
         // A word that switched from Hangul to English mid-word (llama of
         // llama.cpp).
@@ -2264,6 +2319,15 @@ impl Session {
             self.end_word();
             return Action::none();
         }
+        // The space after words skipped with End (도| doop → 도 doop ).
+        if self.keys.is_empty()
+            && ch == ' '
+            && let Some(h) = self.held.as_mut().filter(|h| h.open)
+        {
+            h.open = false;
+            h.screen.push(' ');
+            return Action::none();
+        }
         // Held words wait across punctuation that ends them and the space
         // after it (github, gitlab 에서; 내... what → so... what).
         if self.keys.is_empty()
@@ -2622,6 +2686,7 @@ impl Session {
                         words: 1,
                         bridged: 0,
                         before_nouns: false,
+                        open: false,
                     })
             }
             _ => None,
@@ -3506,6 +3571,7 @@ impl Session {
             bridged: 0,
             before_nouns: !d.phrase_english(&self.keys)
                 && !(shown_lang == Lang::Hangul && d.rare_reading(&self.keys)),
+            open: false,
         })
     }
 
@@ -3546,6 +3612,7 @@ impl Session {
                     && self.prev_lang != Some(Lang::Hangul)
                     && self.doc_lang != Some(Lang::Hangul)
                     && detector(settings).mashed_jamo(&self.keys)),
+            open: false,
         })
     }
 
@@ -5906,6 +5973,41 @@ mod flow_tests {
             }
         }
         actions
+    }
+
+    #[test]
+    fn end_keeps_a_held_word_waiting_past_words_that_tell_nothing() {
+        let settings = Settings::default();
+        // 도 typed in Latin mode between db and doop, then End, a space,
+        // and 이렇게: the held word flips with doop left as it is.
+        let inserted = |after: &str| {
+            let mut s = Session::new();
+            s.seed_context("db ", after);
+            type_keys(&mut s, "eh ", Lang::Latin, &settings);
+            s.end_of_line(after, &settings);
+            s
+        };
+        let mut s = inserted("doop");
+        type_keys(&mut s, " ", Lang::Latin, &settings);
+        let actions = type_keys(&mut s, "dlfjgrp", Lang::Latin, &settings);
+        assert_eq!(actions[0].lang, Lang::Hangul);
+        // The Hangul engine commits the word at the space.
+        s.committed("이렇게");
+        let a = s.key(' ', Lang::Hangul, &settings, &Learned::default());
+        assert!(a.expect.starts_with("eh doop "), "{a:?}");
+        assert!(a.text.starts_with("도 doop "), "{a:?}");
+        // Common English skipped shows an English sentence: eh stays.
+        let mut s = inserted("to him");
+        type_keys(&mut s, " ", Lang::Latin, &settings);
+        let actions = type_keys(&mut s, "dlfjgrp ", Lang::Latin, &settings);
+        assert!(
+            actions.iter().all(|a| !a.text.contains('도')),
+            "{actions:?}"
+        );
+        // A key joined to the skipped word ends the wait.
+        let mut s = inserted("doop");
+        type_keys(&mut s, "s", Lang::Latin, &settings);
+        assert!(!s.holding());
     }
 
     fn with_word(word: &str, lang: Lang) -> Settings {

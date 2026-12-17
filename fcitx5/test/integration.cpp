@@ -689,6 +689,36 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("particle after English on screen", f.text, "Magisk는 ");
 
+    // A held word inserted into a line keeps waiting when End skips only
+    // words that tell nothing, so the next word typed still decides it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "db ";
+    ic->surroundingText().setText("db doop", 3, 3);
+    ic->updateSurroundingText();
+    f.type("eh ");
+    ic->surroundingText().setText("db eh doop", 6, 6);
+    ic->updateSurroundingText();
+    f.press(Key(FcitxKey_End));
+    f.text = "db eh doop";
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.type(" dlfjgrp ");
+    expect("End keeps a held word for the next word", f.text, "db 도 doop 이렇게 ");
+    // Common English skipped shows an English sentence.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "db ";
+    ic->surroundingText().setText("db to him", 3, 3);
+    ic->updateSurroundingText();
+    f.type("eh ");
+    ic->surroundingText().setText("db eh to him", 6, 6);
+    ic->updateSurroundingText();
+    f.press(Key(FcitxKey_End));
+    f.text = "db eh to him";
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.type(" dlfjgrp ");
+    expect("End past English drops a held word", f.text, "db eh to him 이렇게 ");
+
     // Held words flipped by a word in a Hangul preedit: the preedit is dropped
     // in the same batch, and Chromium then drops a surrounding-text deletion,
     // as the test frontend does.

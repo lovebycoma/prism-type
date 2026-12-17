@@ -192,7 +192,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   The addon passes the rest of the line after the cursor; a word that reads
   well in two languages (would be held) follows its first word that isn't
   borrowed English (`Session::following_alternative`, `Rust alc| Unreal
-  Engine 서버를` → 및), at the space or the pause.
+  Engine 서버를` → 및), at the space or the pause. When those words tell
+  nothing and End then skips them, the word stays held for the next word
+  typed (`Session::end_of_line`, `Held::open`: `db eh| doop`, End,
+  `이렇게` → `db 도 doop 이렇게`): every skipped word must be one held words
+  wait past (borrowed English) or in no list, or the hold ends like at
+  any other move.
 - Editing inside text is judged by the text on both sides. A pause while
   text follows on the line (`Session::midline`, a space before it or not)
   is the word's end: `pause_end` runs the whole word-end judgement (the

@@ -1202,6 +1202,27 @@ pub unsafe extern "C" fn prism_session_reset(session: *mut PrismSession) {
     unsafe { &mut *session }.session.reset();
 }
 
+/// End moved the cursor to the end of the line past `skipped`; held words
+/// may keep waiting for the next word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_end_of_line(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    skipped: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, skipped) = unsafe { (&mut *engine, &mut *session, str_arg(skipped)) };
+    guard((), || match e.profiles.get(e.current) {
+        Some(settings) => {
+            s.session.end_of_line(skipped, settings);
+            if e.config.debug_log && s.session.holding() {
+                e.log(&format!("end of line past {skipped:?}: still held"));
+            }
+        }
+        None => s.session.reset(),
+    });
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_focus_in(session: *mut PrismSession) {
     // SAFETY: valid session pointer.

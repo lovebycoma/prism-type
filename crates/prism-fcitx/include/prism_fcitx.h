@@ -91,6 +91,9 @@ void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
 void prism_session_reset(PrismSession *session);
+/* End moved the cursor to the end of the line past `skipped`: like reset,
+ * but held words may keep waiting for the next word. */
+void prism_session_end_of_line(PrismEngine *engine, PrismSession *session, const char *skipped);
 /* Focus came into the field: like reset, and with first_word_only the next
  * word may convert again. */
 void prism_session_focus_in(PrismSession *session);
