@@ -265,6 +265,8 @@ const SENTENCES: &[&str] = &[
     "새 branch 만들었어",
     "주소는 www.google.com 이야",
     "naver.com 들어가 봐",
+    "이미지는 ghcr.io/thsi 에서 받으세요",
+    "메일은 user@gmail.com 로 보내",
     "했다.그래서 끝",
     "덤 줄게",
     "내가 오늘 치킨을 먹었는데",

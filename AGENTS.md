@@ -332,6 +332,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   English is unknown, and two such parts are enough alone and outweigh a
   Korean word ranked past `ALT_KO_RANK` among the rest (홏ㄱ.ㅑㅐ/소냐 →
   ghcr.io/thsi; ghcr.io/안녕 stays).
+  It doesn't wait for the space: the key that joins the next part
+  (`Session::address_at_join`: the `/` of ghcr.io/) or a pause
+  (`address_at_pause`) turns the address so far into letters and switches
+  to English, and the next part is protected like the part after
+  `AGENTS.` (`latin_dot`). Korean text goes on around an address, so the
+  part after it is not in an English sentence (`after_english`) and takes
+  a particle (www.naver.com에서).
 - A number or punctuation that leads a word stands apart from it: `100마리`,
   `3時`, `#태그`, `@민수`, `-안녕` judge the letters alone. Punctuation joins
   code (`a.b`, `x_y`) only after a letter or digit, and digits after letters

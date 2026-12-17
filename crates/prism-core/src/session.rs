@@ -695,6 +695,9 @@ pub struct Session {
     /// The current word follows such a dot, so it converts only to text
     /// that starts with letters (md, md에).
     after_latin_dot: bool,
+    /// The key just typed joined an address that turned into letters
+    /// (ghcr.io/): the next part is the address's too.
+    address_joined: bool,
     /// What the field shows for the words of the token before the current
     /// one, from the engine's commits: its composition can differ from ours
     /// (fcitx5-hangul's AutoReorder makes 뭎 from ㅜㅁㅍ).
@@ -1591,9 +1594,11 @@ impl Session {
         // A dot, or the hyphen that joins capitals (BY-SA).
         let dot = !settings.layouts.korean.is_jamo_key(physical)
             && matches!(settings.layouts.latin.output(physical), '.' | '-');
+        let address_joined = std::mem::take(&mut self.address_joined);
         if dot || matches!(physical, ' ' | '\n' | '\t') {
             self.latin_dot = dot
-                && (switched_word && action.kind == ActionKind::None
+                && (address_joined
+                    || switched_word && action.kind == ActionKind::None
                     || lang == Lang::Hangul
                         && action.kind == ActionKind::Commit
                         && action.lang == Lang::Hangul
@@ -1663,6 +1668,9 @@ impl Session {
             self.token_tail.clear();
             self.token_held = None;
         } else {
+            if let Some(action) = self.address_at_join(physical, lang, settings) {
+                return action;
+            }
             self.token.push(physical);
         }
         let class = classify(physical, lang, &settings.layouts);
@@ -2100,6 +2108,9 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        if let Some(action) = self.address_at_pause(lang, settings) {
+            return Some(action);
+        }
         let action = self.word_end(lang, settings, learned, false)?;
         Some(self.narrow_space(lang, action))
     }
@@ -3197,9 +3208,11 @@ impl Session {
     }
 
     /// True for a word typed in English mode after an English word: the
-    /// sentence is English, so names and rare words are too.
+    /// sentence is English, so names and rare words are too. Not for the
+    /// part after an address or file name typed in Hangul mode
+    /// (www.naver.com에서): Korean text goes on around it.
     fn after_english(&self, lang: Lang) -> bool {
-        lang == Lang::Latin && self.prev_lang == Some(Lang::Latin)
+        lang == Lang::Latin && self.prev_lang == Some(Lang::Latin) && !self.after_latin_dot
     }
 
     /// Keys of a stem sure enough to take an ending of another language in
@@ -3371,6 +3384,72 @@ impl Session {
                 Some(prev)
             }
             _ => Some(wanted),
+        }
+    }
+
+    /// True when the keys since the last space, typed in Hangul mode, are
+    /// already an address (ghcr.io, www.naver): it turns into letters
+    /// without waiting for the space (`Detector::latin_address`).
+    fn address_typed(&self, lang: Lang, settings: &Settings) -> bool {
+        lang == Lang::Hangul
+            && !self.token_converted
+            && !self.snippet
+            && self.converting(settings)
+            && settings.pairs.allows(Lang::Hangul, Lang::Latin)
+            && detector(settings).latin_address(&self.token)
+    }
+
+    /// A key that joins the parts of an address (`.`, `/`, `:`, `@`) after
+    /// keys that already are one: they turn into letters, and the rest of
+    /// the address is typed in English (ghcr.io/ → ghcr.io/).
+    fn address_at_join(
+        &mut self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+    ) -> Option<Action> {
+        let layouts = &settings.layouts;
+        let typed = layouts.latin.output(physical);
+        if layouts.korean.is_jamo_key(physical)
+            || !matches!(typed, '.' | '/' | ':' | '@')
+            || !self.address_typed(lang, settings)
+        {
+            return None;
+        }
+        let before = self.clone();
+        match self.finish_token(typed, lang, settings) {
+            Some(action) if action.lang == Lang::Latin => {
+                self.attached = true;
+                self.latin_dot = true;
+                self.address_joined = true;
+                Some(action)
+            }
+            _ => {
+                *self = before;
+                None
+            }
+        }
+    }
+
+    /// A pause after keys that already are an address (naver.co|): they
+    /// turn into letters, and typing goes on in English.
+    fn address_at_pause(&mut self, lang: Lang, settings: &Settings) -> Option<Action> {
+        if self.keys.is_empty() || !self.address_typed(lang, settings) {
+            return None;
+        }
+        let before = self.clone();
+        let mut action = self.finish_token(' ', lang, settings)?;
+        match self.pending.as_mut() {
+            Some(Pending::Boundary { last }) if action.lang == Lang::Latin => {
+                last.screen.pop();
+                last.trailing.clear();
+                action.pass_key = false;
+                Some(action)
+            }
+            _ => {
+                *self = before;
+                None
+            }
         }
     }
 
@@ -5445,10 +5524,6 @@ mod flow_tests {
             ('v', ""),
             ('e', "뭎"),
             ('r', "ㄷ"),
-            ('.', "ㄱ"),
-            ('c', ""),
-            ('o', ""),
-            ('m', "채"),
         ];
         for &(k, commit) in steps {
             assert_eq!(key(&mut s, k).kind, ActionKind::None);
@@ -5456,10 +5531,12 @@ mod flow_tests {
                 s.committed(commit);
             }
         }
-        let action = key(&mut s, ' ');
+        // The address turns into letters at the dot that joins its next
+        // part; ㄱ still sits in the preedit, which the addon counts.
+        let action = key(&mut s, '.');
         assert_eq!(
             (action.text.as_str(), action.expect.as_str(), action.strict),
-            ("www.naver.com", "ㅈㅈㅈ.뭎ㄷㄱ.채", true)
+            ("www.naver", "ㅈㅈㅈ.뭎ㄷ", true)
         );
     }
 
@@ -6104,6 +6181,46 @@ mod flow_tests {
         s.paste("fh ");
         type_keys(&mut s, " ", Lang::Latin, &settings);
         assert!(!s.holding());
+    }
+
+    #[test]
+    fn an_address_turns_into_letters_before_the_space() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        let actions = |keys: &str| {
+            let mut s = Session::new();
+            type_keys(&mut s, keys, Lang::Hangul, &settings)
+                .iter()
+                .map(|a| (a.text.clone(), a.lang))
+                .collect::<Vec<_>>()
+        };
+        // At the key that joins the next part, and the rest is English.
+        assert_eq!(
+            actions("ghcr.io/thsi "),
+            [("ghcr.io".to_string(), Lang::Latin)]
+        );
+        assert_eq!(
+            actions("www.naver.com "),
+            [("www.naver".to_string(), Lang::Latin)]
+        );
+        // A particle after it is Korean text going on (www.naver.com에서).
+        assert_eq!(
+            actions("www.naver.comdptj "),
+            [
+                ("www.naver".to_string(), Lang::Latin),
+                ("com에서".to_string(), Lang::Hangul)
+            ]
+        );
+        // Korean joined by a dot stays.
+        assert!(actions("dkssud.gktpdy ").is_empty());
+        // A pause ends the address too, and typing goes on in English.
+        let mut s = Session::new();
+        type_keys(&mut s, "ghcr.io", Lang::Hangul, &settings);
+        let a = s.pause(Lang::Hangul, &settings, &learned).expect("address");
+        assert_eq!(
+            (a.text.as_str(), a.lang, a.pass_key),
+            ("ghcr.io", Lang::Latin, false)
+        );
     }
 
     fn with_word(word: &str, lang: Lang) -> Settings {

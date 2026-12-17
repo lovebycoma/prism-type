@@ -219,6 +219,8 @@ struct Field {
     // through the keyboard, so a key forwarded in a batch reaches the client
     // before the batch's commits. The field reports its text after each batch.
     bool lateCommits = false;
+    // Like most clients: the field reports its text after each key.
+    bool reports = false;
     // The text when Enter last reached the client, which may send it away.
     std::string submitted;
     int pendingBackspaces = 0;
@@ -282,7 +284,7 @@ struct Field {
             text += pendingCommits;
         }
         pendingCommits.clear();
-        if (gtk || lateCommits) {
+        if (gtk || lateCommits || reports) {
             const auto cursor = static_cast<unsigned>(utf8::length(text));
             ic->surroundingText().setText(text, cursor, cursor);
             ic->updateSurroundingText();
@@ -688,6 +690,27 @@ void run(Instance *instance, const std::string &korean) {
     f.type("sms ");
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("particle after English on screen", f.text, "Magisk는 ");
+
+    // An address typed in Hangul mode turns into letters at the key that
+    // joins its next part, and the rest is typed in English.
+    // A field that shows its text: the address is several characters long.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("", 0, 0);
+    ic->updateSurroundingText();
+    f.reports = true;
+    f.type("ghcr.io/");
+    expect("an address converts at its join", f.text, "ghcr.io/");
+    expect("the rest of an address is English", instance->inputMethod(ic), "keyboard-us");
+    f.type("thsi ");
+    expect("the next part stays letters", f.text, "ghcr.io/thsi ");
+    f.reset("hangul");
+    ic->surroundingText().setText("", 0, 0);
+    ic->updateSurroundingText();
+    f.type("www.naver.comdptj ");
+    expect("a particle after an address", f.text, "www.naver.com에서 ");
+    f.reports = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     // A held word inserted into a line keeps waiting when End skips only
     // words that tell nothing, so the next word typed still decides it.
