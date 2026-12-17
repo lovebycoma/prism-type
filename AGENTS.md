@@ -546,7 +546,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   keys or more with Shift on a key it doesn't change, anywhere in it and
   not explained by a late release (`stray_capital`), whose Hangul is no
   plausible Korean, is letters though no list has it (`hangul_to_latin`:
-  Fkeys as 라됸, FKeys, fKeys; Dkssud stays 안녕, 있어 typed as dlTDj stays). One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
+  Fkeys as 라됸, FKeys, fKeys; Dkssud stays 안녕, 있어 typed as dlTDj stays). Such keys that are a listed English word are letters even when the Hangul is a listed word too (`Detector::shifted_english`: Alt, not 밋), unless they are one typo from Korean. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
   (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
   common word: two consonants typed in Hangul mode unless the English is
   within the top 100 (as, we convert; ㄱㄷ, ㅇㄷ, ㅁㅊ stay, though re, de,

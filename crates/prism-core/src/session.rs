@@ -6283,6 +6283,9 @@ mod flow_tests {
         assert!(texts("dlTDj ", Lang::Hangul).is_empty());
         assert!(texts("Dkssud ", Lang::Hangul).is_empty());
         assert!(texts("esc ", Lang::Hangul).is_empty());
+        // A listed English word beats a listed Korean one there (밋).
+        assert_eq!(texts("Alt ", Lang::Hangul), ["Alt"]);
+        assert!(texts("alt ", Lang::Hangul).is_empty());
         // In Latin mode a particle after digits needs Korean before it.
         assert!(texts("fcitx5sms ", Lang::Latin).is_empty());
     }

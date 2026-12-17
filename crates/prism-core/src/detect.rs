@@ -1320,6 +1320,9 @@ impl<'a> Detector<'a> {
                 if let Some(j) = self.korean_then_acronym(keys) {
                     return Some(j);
                 }
+                if has(Lang::Latin) && self.shifted_english(keys) {
+                    return self.hangul_to_latin(keys);
+                }
                 if ko_clean(&r.ko)
                     && self.ko_rank(&r.ko.text).is_none()
                     && self.ko_word_with_particle(&r.ko.text)
@@ -1888,6 +1891,18 @@ impl<'a> Detector<'a> {
         })
     }
 
+    /// Shift on a key it doesn't change in Hangul (A for ㅁ), with no late
+    /// release to explain it, was typed for a capital: keys that are a
+    /// listed English word are English though the Hangul is a word too
+    /// (Alt, not 밋).
+    fn shifted_english(&self, keys: &str) -> bool {
+        if keys.chars().count() < 2 || !self.stray_capital(keys) {
+            return false;
+        }
+        let r = self.readings(keys);
+        self.en_rank(&r).is_some() && !self.typo_of(keys, &r, Lang::Hangul)
+    }
+
     fn hangul_to_latin(&self, keys: &str) -> Option<Judgement> {
         let r = self.readings(keys);
         let ko = &r.ko;
@@ -1896,6 +1911,12 @@ impl<'a> Detector<'a> {
         let slang = self.jamo_chat(keys) || self.stretched_korean(keys).is_some();
         if slang || r.latin_broken && r.latin.trim().len() == r.latin.len() {
             return None;
+        }
+        if self.shifted_english(keys) {
+            return Some(Judgement {
+                text: r.latin.clone(),
+                lang: Lang::Latin,
+            });
         }
         if let Some(ko_rank) = ko_clean(ko).then(|| self.ko_rank(&ko.text)).flatten()
             && !self.english_over(&r, ko_rank)
