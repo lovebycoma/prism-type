@@ -6187,6 +6187,23 @@ mod flow_tests {
                 "{keys}: {actions:?}"
             );
         }
+        // A capitalized word in no list keeps its end: SkyScene is not
+        // SkySce + ね, at the space or at a pause.
+        for keys in ["SkyScene ", "Skyscene "] {
+            let mut s = Session::new();
+            let actions = type_keys(&mut s, keys, Lang::Latin, &settings);
+            assert!(
+                actions.iter().all(|a| a.kind == ActionKind::None),
+                "{keys}: {actions:?}"
+            );
+        }
+        let mut s = Session::new();
+        type_keys(&mut s, "SkyScene", Lang::Latin, &settings);
+        let pause = s.pause(Lang::Latin, &settings, &Learned::default());
+        assert!(
+            pause.as_ref().is_none_or(|a| a.kind == ActionKind::None),
+            "{pause:?}"
+        );
         // English alone with capitals still leaves romaji.
         let mut s = Session::new();
         let actions = type_keys(&mut s, "GitHub ", Lang::Kana, &settings);

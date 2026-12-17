@@ -2127,10 +2127,13 @@ impl<'a> Detector<'a> {
                 return false;
             }
             let short = kana.chars().count() == 1;
-            let common = self
-                .en_rank(&self.readings(stem))
-                .is_some_and(|rank| rank < ALT_EN_RANK);
-            !short || common || self.has_english_case(stem)
+            let r = self.readings(stem);
+            let rank = self.en_rank(&r);
+            let common = rank.is_some_and(|rank| rank < ALT_EN_RANK);
+            // A capital alone doesn't make a stem in no list: SkyScene is
+            // not SkySce + ね.
+            let word = rank.is_some() || self.en_compound(stem, &r);
+            !short || common || word && self.has_english_case(stem)
         })
     }
 
