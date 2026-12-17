@@ -214,6 +214,42 @@ Type the prefix and a name, then Space, and it turns into your saved text: `;sig
 
 The Snippets page builds variants for you, such as `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
 
+**Names of more words.** A name can have spaces and placeholders, typed with the same prefix: `;today date yyyymmdd` + Space. Space expands once the name is typed in full and no longer name could still follow (with `today date {format} utc` also saved, it waits for the next word); Enter expands at any time. A word in braces in the name takes the word you type there, and the same braces in the text put it in. Words that match no snippet stay as typed, and Enter goes on as usual. A snippet expanded by Space keeps the space after its text. Auto-conversion pauses after the first word (a switch on the Snippets page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
+
+| Placeholder | Takes |
+| --- | --- |
+| `{name}` | one word |
+| `{name:number}` | one number, such as `16` or `2.5` |
+| `{name:word}` | one word of letters, digits, `_`, `.`, and `-` after the start |
+| `{name:text}` | a whole sentence; the name needs a word after it that ends the sentence, such as `ai {prompt:text} !` or `claude {prompt:text};`, and the end may join the last word (`…다듬어 줘!`). A name without one never expands, and the Snippets page says so. |
+
+| You save | Under the name | You type | You get |
+| --- | --- | --- | --- |
+| `{date:{format}}` | `today date {format}` | `;today date yyyymmdd` + Enter | `20261217` |
+| `{random:{length} clear}` | `pw {length:number}` | `;pw 16` + Enter | a new 16-character password |
+
+**Commands.** A snippet can run a command instead (turn on "Runs a command" when you add it): its output is typed where the snippet was, or, with "Only run it, type nothing", it only runs. A one-word name works with the plain prefix too (`;up` + Space). While a command runs, a note at the cursor says so, and an error shows there too. A command whose output is typed stops after 30 seconds by default; set the time per command on the Snippets page (0 waits as long as it takes, for slow tools such as AI).
+
+Commands work this way to stay safe:
+
+- **Typed values are never code.** A command runs with `/bin/sh` as you, from your home folder, and every placeholder and variable reaches it only as an argument (`"$1"`), quoted for where it sits. With `echo {x}`, typing `a; rm -rf ~` prints `a; rm -rf ~`.
+- **No surprise options.** A value that starts with `-` is refused in `{x}` and `{x:text}`, since the command could read it as an option (`rm {x}` with `-rf`), and the snippet stays as typed with a note why. Options belong in the command itself; use `{x:number}` or `{x:word}` to accept only those.
+- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, command snippets are off until you fix it (`chmod go-w`), checked again right before each command runs; the Snippets page shows why.
+- **Root asks every time.** "Run as administrator" runs the command through polkit (`pkexec`), which asks for your password each time.
+- **A miss sends nothing.** Words that match no snippet stay as typed, and a sentence placeholder needs its end word, so a half-typed sentence never runs.
+
+A command is still a program you wrote, so write it to take only what you mean it to.
+
+| You save | Under the name | You type | You get |
+| --- | --- | --- | --- |
+| `uptime -p` | `up` | `;up` + Space | `up 3 hours, 12 minutes` |
+| `claude -p {prompt}` (time 0) | `ai {prompt:text} !` | `;ai 이 문장을 더 자연스럽게 다듬어 줘: 회의는 내일로 미뤄졌어요!` + Enter | the AI's answer, typed in place |
+| `trans -b :ko {text}` | `ko {text:text} .` | `;ko see you tomorrow.` + Enter | `내일 봐요` |
+| `notify-send {text}` (only run it) | `note {text:text} !` | `;note call back at 3!` + Enter | a desktop notification, nothing typed |
+| `systemctl restart {unit:word}` (as administrator) | `restart {unit:word}` | `;restart bluetooth` + Enter | the service restarts after polkit asks |
+
+Other uses: an AI tool's headless mode for quick answers (`codex exec`, `gemini -p`, `vibe -p`, `opencode run`), today's commit hash (`git -C ~/project rev-parse --short HEAD`), a unit conversion (`units`), a random UUID (`uuidgen`), or a script of your own that prints what you want to type.
+
 ### AI
 
 Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the rewrite shows up in the candidate window next to the cursor: Enter applies it, Esc cancels. Enter pressed while the result is still being written applies it as soon as it is done. With nothing selected, it works on the current line.

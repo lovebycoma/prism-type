@@ -322,8 +322,62 @@ pub struct Snippets {
     /// Typed before a name, such as `;` in `;sig`.
     pub prefix: String,
     /// Names and their text. Text can hold `{date}`, `{time}`, `{random}`, and
-    /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`).
+    /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`). A name with spaces or
+    /// placeholders (`today date {format}`) goes on past the first word,
+    /// and its placeholders fill the same names in the text.
     pub items: BTreeMap<String, String>,
+    /// Names and the commands they run.
+    pub commands: BTreeMap<String, SnippetCommand>,
+    /// No auto-conversion in the words after a snippet's first one.
+    pub pause_conversion: bool,
+}
+
+/// A snippet that runs a command.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SnippetCommand {
+    /// Run by `/bin/sh -c`; placeholders and variables reach it as
+    /// arguments, never as code.
+    pub command: String,
+    /// Runs the command and types nothing.
+    pub run_only: bool,
+    /// Runs it as root through polkit (`pkexec`).
+    pub root: bool,
+    /// Seconds a command whose output is typed may run; 0 is no limit.
+    pub timeout: u32,
+}
+
+impl Default for SnippetCommand {
+    fn default() -> Self {
+        SnippetCommand {
+            command: String::new(),
+            run_only: false,
+            root: false,
+            timeout: 30,
+        }
+    }
+}
+
+/// Why command snippets may not run from the config file at `path`: a file
+/// or folder someone else owns or can write could hold a command they put
+/// there. `None` when the file is yours alone, or missing.
+pub fn commands_refused(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let file = std::fs::metadata(path).ok()?;
+    let dir = path.parent().and_then(|d| std::fs::metadata(d).ok());
+    let unsafe_meta = |m: &std::fs::Metadata| m.uid() != me || m.mode() & 0o022 != 0;
+    let what = if unsafe_meta(&file) {
+        path.display().to_string()
+    } else if dir.as_ref().is_some_and(unsafe_meta) {
+        path.parent()?.display().to_string()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Prism: command snippets are off: others can change {what} (chmod go-w, and own it yourself)"
+    ))
 }
 
 /// Suggestions for the next word, shown when you pause after a space. They
@@ -772,6 +826,8 @@ impl Default for Snippets {
             enabled: false,
             prefix: ";".into(),
             items: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            pause_conversion: true,
         }
     }
 }
@@ -1658,6 +1714,24 @@ impl Config {
                 .iter()
                 .map(|(name, text)| (name.trim().to_string(), text.clone()))
                 .collect(),
+            snippet_commands: profile
+                .snippets
+                .commands
+                .iter()
+                .filter(|(_, c)| !c.command.trim().is_empty())
+                .map(|(name, c)| {
+                    let command = prism_core::snippet::Command {
+                        command: c.command.clone(),
+                        run_only: c.run_only,
+                        root: c.root,
+                        timeout: c.timeout,
+                    };
+                    (name.trim().to_string(), command)
+                })
+                .collect(),
+            // The addon fills this from the config file's owner.
+            commands_blocked: None,
+            sentence_pauses_conversion: profile.snippets.pause_conversion,
             clock: local_time,
         }
     }
@@ -1862,6 +1936,24 @@ mod tests {
         let saved = config.to_toml().unwrap();
         assert!(!saved.contains("skip_fields"), "{saved}");
         assert_eq!(Config::parse(&saved).unwrap(), config);
+    }
+
+    #[test]
+    fn commands_need_a_config_only_you_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("prism-commands-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(commands_refused(&file), None);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(commands_refused(&file).is_some());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(commands_refused(&file).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

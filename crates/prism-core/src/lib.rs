@@ -8,6 +8,7 @@ mod layout_tables;
 pub mod lexicon;
 pub mod predict;
 pub mod romaji;
+mod sentence;
 pub mod session;
 pub mod snippet;
 

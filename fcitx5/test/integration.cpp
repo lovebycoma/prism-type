@@ -406,6 +406,20 @@ void run(Instance *instance, const std::string &korean) {
                          })
         .release();
 
+    if (korean == "command") {
+        // A command snippet's output is typed once the snippet is gone.
+        if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+            std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+                << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+                   "[profiles.snippets]\nenabled = true\n"
+                   "[profiles.snippets.commands.\"say {x}\"]\ncommand = \"printf '<%s>' {x}\"\n";
+        }
+        f.reset("keyboard-us");
+        f.type("a ;say x;y");
+        f.press(Key(FcitxKey_Return));
+        return;
+    }
+
     if (korean == "pause") {
         // A pause ends the word like Space, without typing one.
         f.reset("keyboard-us");
@@ -1019,6 +1033,34 @@ void run(Instance *instance, const std::string &korean) {
     f.type(";sig ");
     expect("a snippet still expands with conversion on", f.text, "Best regards ");
 
+    // Snippets of more words: placeholders, Enter, and no
+    // conversion inside.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\n"
+               "\"greet {name}\" = \"Hello, {name}!\"\n"
+               "\"say {text:text} !\" = \"<{text}>\"\n";
+    }
+    f.reset("keyboard-us");
+    f.submitted.clear();
+    f.type(";greet dkssud");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet expands at Enter", f.text, "Hello, dkssud!");
+    expect("and Enter stays with it", f.submitted, "");
+    f.reset("hangul");
+    f.type(";greet rlaals");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet expands in Hangul mode", f.text, "Hello, 김민!");
+    f.reset("hangul");
+    f.type(";say dkssud gktpdy!");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence placeholder ends at its end word", f.text, "<안녕 하세요>");
+    f.reset("keyboard-us");
+    f.type(";greet");
+    f.press(Key(FcitxKey_Return));
+    expect("no such snippet stays as typed", f.text, ";greet");
+
     // 한/영 right after a word left as typed that is no word there converts
     // it. Undone three times, dkssud stays as typed; this comes last, since
     // the learned revert stays.
@@ -1216,6 +1258,22 @@ int main(int argc, char **argv) {
                     waited = 0;
                     source->setNextInterval(20000);
                     source->setOneShot();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "command") {
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 50000, 0,
+                [&instance, &waited](EventSourceTime *source, uint64_t) {
+                    if (field->text == "a " && ++waited < 100) {
+                        source->setNextInterval(50000);
+                        source->setOneShot();
+                        return true;
+                    }
+                    expect("a command's output replaces the snippet", field->text,
+                           "a <x;y>");
+                    instance.exit();
                     return true;
                 });
             return;

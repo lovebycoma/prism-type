@@ -440,6 +440,501 @@ pub fn format(fmt: &str, now: &LocalTime) -> String {
     out
 }
 
+/// A snippet that runs a command instead of inserting text.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Command {
+    /// Run by `/bin/sh -c`. Placeholders and variables in it reach the
+    /// shell as arguments, never as code (see `command_script`).
+    pub command: String,
+    /// Runs the command and types nothing.
+    pub run_only: bool,
+    /// Runs it as root through polkit (`pkexec`).
+    pub root: bool,
+    /// Seconds a command whose output is typed may run; 0 is no limit.
+    pub timeout: u32,
+}
+
+/// A command ready to start: the script for `sh -c` and its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Run {
+    pub script: String,
+    pub args: Vec<String>,
+    pub run_only: bool,
+    pub root: bool,
+    /// Seconds before a command whose output is typed is stopped; 0 never.
+    pub timeout: u32,
+}
+
+impl Run {
+    /// The program and arguments that run it.
+    pub fn argv(&self) -> Vec<String> {
+        let mut argv = Vec::with_capacity(self.args.len() + 5);
+        if self.root {
+            argv.push("pkexec".to_string());
+        }
+        argv.extend(["/bin/sh", "-c", &self.script, "prism-type"].map(String::from));
+        argv.extend(self.args.iter().cloned());
+        argv
+    }
+}
+
+/// A word of a sentence snippet as typed: its keys read as Latin letters,
+/// as Hangul, and as the field shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Word {
+    pub latin: String,
+    pub hangul: String,
+    pub shown: String,
+}
+
+impl Word {
+    /// What a placeholder takes from the word: as shown, unless Hangul mode
+    /// left stray jamo (ㅛㅛㅛㅛ typed for yyyy), which were letters.
+    pub fn value(&self) -> &str {
+        let jamo = |c: char| ('\u{3131}'..='\u{318e}').contains(&c);
+        if self.shown.chars().any(jamo) && self.latin.is_ascii() {
+            &self.latin
+        } else {
+            &self.shown
+        }
+    }
+}
+
+/// What a placeholder takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Any word; in a command, not one that starts with `-`, which the
+    /// command could read as an option.
+    Plain,
+    /// Digits, with one dot at most (`{n:number}`).
+    Number,
+    /// Letters, digits, `_`, `.`, and `-` after the start (`{x:word}`).
+    Word,
+    /// The rest of a sentence up to the word after it (`{x:text}`); in a
+    /// command, not one that starts with `-`.
+    Text,
+}
+
+/// A word of a name: literal, or a placeholder that takes one word
+/// (`{name}`, `{name:kind}`) or the words up to the next literal
+/// (`{name:text}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Literal(String),
+    One(String, Kind),
+    Rest(String, Kind),
+}
+
+fn parts(name: &str) -> Vec<Part> {
+    // Punctuation right after a placeholder is the word that ends it
+    // (`{prompt:text};` reads as `{prompt:text} ;`).
+    let words = name.split_whitespace().flat_map(|word| {
+        let split = word
+            .starts_with('{')
+            .then(|| word.rfind('}'))
+            .flatten()
+            .map(|at| word.split_at(at + 1))
+            .filter(|(_, end)| !end.is_empty() && !end.chars().any(char::is_alphanumeric));
+        match split {
+            Some((placeholder, end)) => vec![placeholder, end],
+            None => vec![word],
+        }
+    });
+    words
+        .map(|word| {
+            let inner = word
+                .strip_prefix('{')
+                .and_then(|w| w.strip_suffix('}'))
+                .filter(|w| !w.is_empty() && !w.contains(['{', '}']));
+            let Some(inner) = inner else {
+                return Part::Literal(word.to_string());
+            };
+            let (p, kind) = match inner.split_once(':') {
+                Some((p, "number")) => (p, Kind::Number),
+                Some((p, "word")) => (p, Kind::Word),
+                Some((p, "text")) => (p, Kind::Text),
+                Some(_) => return Part::Literal(word.to_string()),
+                None => (inner, Kind::Plain),
+            };
+            match (p.is_empty(), kind) {
+                (true, _) => Part::Literal(word.to_string()),
+                (false, Kind::Text) => Part::Rest(p.to_string(), kind),
+                (false, _) => Part::One(p.to_string(), kind),
+            }
+        })
+        .collect()
+}
+
+/// The kinds a placeholder may name after a colon.
+const KINDS: [&str; 3] = ["number", "word", "text"];
+
+/// A placeholder in `name` with a kind that doesn't exist (`{x:any}`),
+/// which then stays a literal word of the name.
+pub fn unknown_kind(name: &str) -> Option<String> {
+    name.split_whitespace().find_map(|word| {
+        let inner = word.strip_prefix('{')?;
+        let inner = &inner[..inner.find('}')?];
+        let (p, kind) = inner.split_once(':')?;
+        (!p.is_empty() && !KINDS.contains(&kind)).then(|| word[..inner.len() + 2].to_string())
+    })
+}
+
+/// Whether `name` has placeholders, so it can only be typed as a sentence
+/// snippet.
+pub fn has_placeholders(name: &str) -> bool {
+    parts(name).iter().any(|p| !matches!(p, Part::Literal(_)))
+}
+
+/// Why `value` can't go where a placeholder of `kind` sits.
+fn refusal(name: &str, value: &str, kind: Kind, command: bool) -> Option<String> {
+    let ok = match kind {
+        Kind::Plain | Kind::Text => !(command && value.starts_with('-')),
+        Kind::Number => {
+            !value.is_empty()
+                && value.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && value.matches('.').count() <= 1
+        }
+        Kind::Word => {
+            !value.starts_with('-')
+                && value
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        }
+    };
+    (!ok).then(|| match kind {
+        Kind::Plain | Kind::Text => {
+            format!("Prism: {{{name}}} can't start with - in a command, which could read it as an option")
+        }
+        Kind::Number => format!("Prism: {{{name}}} takes a number"),
+        _ => format!("Prism: {{{name}}} takes one word of letters and digits"),
+    })
+}
+
+/// Placeholder names and the values typed for them.
+pub type Values = Vec<(String, String)>;
+
+/// Whether a sentence placeholder (`{name:text}`) in `name` has nothing
+/// after it, so the snippet never expands: the sentence would have no
+/// end of its own (`AI {prompt:text} !` has one).
+pub fn open_sentence(name: &str) -> bool {
+    let parts = parts(name);
+    parts
+        .iter()
+        .position(|p| matches!(p, Part::Rest(..)))
+        .is_some_and(|i| {
+            i + 1 == parts.len()
+                || parts.iter().filter(|p| matches!(p, Part::Rest(..))).count() > 1
+                || !parts[i + 1..].iter().all(|p| matches!(p, Part::Literal(_)))
+        })
+}
+
+/// Whether `name` ends in a one-word placeholder and punctuation
+/// (`claude {prompt};`), which looks like a sentence but takes one word.
+pub fn one_word_sentence(name: &str) -> bool {
+    let parts = parts(name);
+    matches!(
+        parts.as_slice(),
+        [.., Part::One(..), Part::Literal(end)] if !end.chars().any(char::is_alphanumeric)
+    )
+}
+
+fn literal_fits(lit: &str, w: &Word) -> bool {
+    *lit == w.latin || *lit == w.hangul || *lit == w.shown
+}
+
+/// How `words` fit `name`: the placeholder values with how many literal
+/// words matched (more is a closer match), or why a value doesn't fit.
+/// `command` keeps values that start with `-` out of plain placeholders.
+pub fn match_name(
+    name: &str,
+    words: &[Word],
+    command: bool,
+) -> Option<Result<(usize, Values), String>> {
+    let parts = parts(name);
+    if parts.is_empty() || open_sentence(name) {
+        return None;
+    }
+    let mut words = words.to_vec();
+    // The end of a sentence may be punctuation joined to its last word
+    // (AI 날씨 알려줘!).
+    if parts.iter().any(|p| matches!(p, Part::Rest(..)))
+        && let Some(Part::Literal(end)) = parts.last()
+        && !end.chars().any(char::is_alphanumeric)
+        && let Some(last) = words.last()
+        && last.shown.len() > end.len()
+        && last.shown.ends_with(end.as_str())
+    {
+        let cut = |t: &str| t.strip_suffix(end.as_str()).unwrap_or(t).to_string();
+        let last = words.pop().unwrap_or_default();
+        words.push(Word {
+            latin: cut(&last.latin),
+            hangul: cut(&last.hangul),
+            shown: cut(&last.shown),
+        });
+        words.push(Word {
+            latin: end.clone(),
+            hangul: end.clone(),
+            shown: end.clone(),
+        });
+    }
+    let rest = parts.iter().position(|p| matches!(p, Part::Rest(..)));
+    // Words the sentence placeholder takes: all but those of the other parts.
+    let taken = match rest {
+        Some(_) => words
+            .len()
+            .checked_sub(parts.len() - 1)
+            .filter(|&n| n > 0)?,
+        None if words.len() == parts.len() => 1,
+        None => return None,
+    };
+    let mut values = Vec::new();
+    let mut literals = 0;
+    let mut refused = None;
+    let mut w = 0;
+    for part in &parts {
+        match part {
+            Part::Literal(lit) => {
+                if !literal_fits(lit, &words[w]) {
+                    return None;
+                }
+                literals += 1;
+                w += 1;
+            }
+            Part::One(p, kind) => {
+                let value = words[w].value().to_string();
+                refused = refused.or_else(|| refusal(p, &value, *kind, command));
+                values.push((p.clone(), value));
+                w += 1;
+            }
+            Part::Rest(p, kind) => {
+                let sentence: Vec<&str> = words[w..w + taken]
+                    .iter()
+                    .map(|w| w.shown.as_str())
+                    .collect();
+                let value = sentence.join(" ");
+                refused = refused.or_else(|| refusal(p, &value, *kind, command));
+                values.push((p.clone(), value));
+                w += taken;
+            }
+        }
+    }
+    Some(refused.map_or(Ok((literals, values)), Err))
+}
+
+/// Whether more words typed after `words` could still match `name`, so
+/// Space must not expand a shorter name yet (`today date {format}` while
+/// `today date {format} utc` exists). A sentence placeholder that already
+/// has its end doesn't wait.
+pub fn may_continue(name: &str, words: &[Word]) -> bool {
+    let parts = parts(name);
+    if parts.iter().any(|p| matches!(p, Part::Rest(..))) {
+        if match_name(name, words, true).is_some() {
+            return false;
+        }
+        // The words so far fit the literal words before the sentence.
+        return parts
+            .iter()
+            .zip(words)
+            .take_while(|(p, _)| !matches!(p, Part::Rest(..)))
+            .all(|(p, w)| match p {
+                Part::Literal(lit) => literal_fits(lit, w),
+                _ => true,
+            });
+    }
+    parts.len() > words.len()
+        && parts.iter().zip(words).all(|(p, w)| match p {
+            Part::Literal(lit) => literal_fits(lit, w),
+            _ => true,
+        })
+}
+
+/// Why `words` miss a name whose literal words they start with, for a
+/// note when nothing matched (`ai {prompt};` with a whole sentence).
+pub fn near_miss<'a>(names: impl Iterator<Item = &'a String>, words: &[Word]) -> Option<String> {
+    let name = names
+        .filter(|n| {
+            let parts = parts(n);
+            let literals: Vec<_> = parts
+                .iter()
+                .zip(words)
+                .take_while(|(p, _)| matches!(p, Part::Literal(_)))
+                .collect();
+            !literals.is_empty()
+                && literals.iter().all(|(p, w)| match p {
+                    Part::Literal(lit) => literal_fits(lit, w),
+                    _ => false,
+                })
+        })
+        .max_by_key(|n| parts(n).len())?;
+    Some(if one_word_sentence(name) {
+        format!("Prism: \"{name}\" takes one word there; use {{name:text}} for a sentence")
+    } else if open_sentence(name) {
+        format!("Prism: \"{name}\" needs a word after its {{name:text}} to end the sentence")
+    } else {
+        format!("Prism: the words don't fit \"{name}\"")
+    })
+}
+
+/// The best-matching name among `names` (each with whether it runs a
+/// command) for `words`, or why the closest one refused a value.
+pub fn best_match<'a>(
+    names: impl Iterator<Item = (&'a String, bool)>,
+    words: &[Word],
+) -> Option<Result<(&'a String, Values), String>> {
+    let mut best: Option<(&'a String, usize, Values)> = None;
+    let mut refused: Option<(usize, String)> = None;
+    for (name, command) in names {
+        match match_name(name, words, command) {
+            Some(Ok((score, values))) => {
+                // More literal words first; among equals, the fewest placeholders.
+                let better = best.as_ref().is_none_or(|(n, s, v)| {
+                    (
+                        score,
+                        std::cmp::Reverse(values.len()),
+                        std::cmp::Reverse(name),
+                    ) > (*s, std::cmp::Reverse(v.len()), std::cmp::Reverse(*n))
+                });
+                if better {
+                    best = Some((name, score, values));
+                }
+            }
+            Some(Err(why)) => {
+                let score = parts(name).len();
+                if refused.as_ref().is_none_or(|(s, _)| score > *s) {
+                    refused = Some((score, why));
+                }
+            }
+            None => {}
+        }
+    }
+    match (best, refused) {
+        (Some((name, _, values)), _) => Some(Ok((name, values))),
+        (None, Some((_, why))) => Some(Err(why)),
+        (None, None) => None,
+    }
+}
+
+/// Puts placeholder values in a snippet's text: `{format}` and
+/// `{format:word}` both take the value of `format`.
+pub fn fill(template: &str, values: &[(String, String)]) -> String {
+    let mut out = template.to_string();
+    for (name, value) in values {
+        out = out.replace(&format!("{{{name}}}"), value);
+        for kind in KINDS {
+            out = out.replace(&format!("{{{name}:{kind}}}"), value);
+        }
+    }
+    out
+}
+
+/// Builds the script for `sh -c` from a command snippet. Each placeholder
+/// and variable (`{date}`, `{random}`) becomes a positional argument, quoted
+/// for where it sits, so a typed value never runs as shell code. Other
+/// braces (`${HOME}`, awk's `{print}`) stay as written.
+pub fn command_script(
+    template: &str,
+    values: &[(String, String)],
+    now: &LocalTime,
+    source: &mut dyn FnMut(&mut [u8]),
+) -> (String, Vec<String>) {
+    #[derive(PartialEq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    let mut script = String::with_capacity(template.len());
+    let mut args = Vec::new();
+    let mut quote = Quote::None;
+    let mut chars = template.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' if quote != Quote::Single => {
+                script.push(c);
+                if let Some((_, next)) = chars.next() {
+                    script.push(next);
+                }
+                continue;
+            }
+            '\'' if quote != Quote::Double => {
+                quote = if quote == Quote::Single {
+                    Quote::None
+                } else {
+                    Quote::Single
+                };
+            }
+            '"' if quote != Quote::Single => {
+                quote = if quote == Quote::Double {
+                    Quote::None
+                } else {
+                    Quote::Double
+                };
+            }
+            '{' if !template[..i].ends_with('$') => {
+                if let Some(end) = closing(&template[i + 1..]) {
+                    let inner = &template[i + 1..i + 1 + end];
+                    if let Some(value) = argument(inner, values, now, source) {
+                        args.push(value);
+                        let n = args.len();
+                        match quote {
+                            Quote::None => script.push_str(&format!("\"${{{n}}}\"")),
+                            Quote::Double => script.push_str(&format!("${{{n}}}")),
+                            Quote::Single => script.push_str(&format!("'\"${{{n}}}\"'")),
+                        }
+                        while chars.peek().is_some_and(|&(j, _)| j <= i + 1 + end) {
+                            chars.next();
+                        }
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        script.push(c);
+    }
+    (script, args)
+}
+
+/// Where the `}` that closes a `{` sits in `rest`, the text after it,
+/// counting braces inside (`date:{format}`).
+fn closing(rest: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The value of `{inner}` in a command, when it is a placeholder or a
+/// variable.
+fn argument(
+    inner: &str,
+    values: &[(String, String)],
+    now: &LocalTime,
+    source: &mut dyn FnMut(&mut [u8]),
+) -> Option<String> {
+    let bare = inner.trim();
+    let bare = match bare.split_once(':') {
+        Some((n, kind)) if KINDS.contains(&kind) => n,
+        _ => bare,
+    };
+    if let Some((_, v)) = values.iter().find(|(n, _)| n == bare) {
+        return Some(v.clone());
+    }
+    let name = inner.split(':').next().unwrap_or("").trim();
+    if !matches!(name, "date" | "time" | "random") {
+        return None;
+    }
+    let variable = format!("{{{}}}", fill(inner, values));
+    let value = render_with(&variable, now, source);
+    (value != variable).then_some(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +949,170 @@ mod tests {
         second: 9,
         weekday: 2,
     };
+
+    fn word(text: &str) -> Word {
+        Word {
+            latin: text.to_string(),
+            hangul: String::new(),
+            shown: text.to_string(),
+        }
+    }
+
+    fn words(text: &str) -> Vec<Word> {
+        text.split_whitespace().map(word).collect()
+    }
+
+    #[test]
+    fn names_match_with_placeholders() {
+        let ok = |name: &str, typed: &str, command: bool| {
+            match_name(name, &words(typed), command).and_then(Result::ok)
+        };
+        let (score, values) = ok("today date {format}", "today date yyyymmdd", false).unwrap();
+        assert_eq!(score, 2);
+        assert_eq!(values, [("format".to_string(), "yyyymmdd".to_string())]);
+        assert!(ok("today {format}", "today date yyyymmdd", false).is_none());
+        assert!(ok("today date", "today date yyyymmdd", false).is_none());
+        // The closest name wins.
+        let names = [
+            "today {a} {b}".to_string(),
+            "today date {format}".to_string(),
+        ];
+        let w = words("today date yyyymmdd");
+        let found = best_match(names.iter().map(|n| (n, false)), &w);
+        assert_eq!(found.unwrap().unwrap().0, "today date {format}");
+        // Typed in Hangul mode, a literal matches by its keys.
+        let w = vec![Word {
+            latin: "dhsmf".into(),
+            hangul: "오늘".into(),
+            shown: "오늘".into(),
+        }];
+        assert!(match_name("오늘", &w, false).is_some());
+        // Stray jamo were letters.
+        let w = Word {
+            latin: "yyyy".into(),
+            hangul: "ㅛㅛㅛㅛ".into(),
+            shown: "ㅛㅛㅛㅛ".into(),
+        };
+        assert_eq!(
+            match_name("x {f}", &[word("x"), w], false)
+                .unwrap()
+                .unwrap()
+                .1[0]
+                .1,
+            "yyyy"
+        );
+        assert!(has_placeholders("today date {format}"));
+        assert!(!has_placeholders("sig"));
+    }
+
+    #[test]
+    fn sentence_placeholders_need_an_end() {
+        assert!(open_sentence("ai {prompt:text}"));
+        assert!(!open_sentence("ai {prompt:text} !"));
+        assert!(open_sentence("ai {a:text} x {b:text} !"));
+        assert!(!open_sentence("today {format}"));
+        let ok =
+            |name: &str, typed: &str| match_name(name, &words(typed), true).and_then(Result::ok);
+        assert!(ok("ai {prompt:text}", "ai what is rust").is_none());
+        let (_, values) = ok("ai {prompt:text} !", "ai what is rust !").unwrap();
+        assert_eq!(values[0].1, "what is rust");
+        // The end may join the last word.
+        let (_, values) = ok("ai {prompt:text} !", "ai what is rust!").unwrap();
+        assert_eq!(values[0].1, "what is rust");
+        assert!(ok("ai {prompt:text} !", "ai !").is_none());
+        assert!(ok("ai {prompt:text} !", "ai what is rust").is_none());
+        // The end may follow the placeholder without a space.
+        assert!(!open_sentence("claude {prompt:text};"));
+        let (_, values) = ok("claude {prompt:text};", "claude 안녕 하세요;").unwrap();
+        assert_eq!(values[0].1, "안녕 하세요");
+    }
+
+    #[test]
+    fn longer_names_keep_space_from_expanding() {
+        let w = words("today date yyyy");
+        assert!(may_continue("today date {format} utc", &w));
+        assert!(!may_continue("today date {format}", &w));
+        assert!(!may_continue("today time {format} utc", &w));
+        assert!(may_continue("ai {prompt:text} !", &words("ai what is")));
+        assert!(!may_continue("ai {prompt:text} !", &words("ai what is!")));
+        assert!(!may_continue("ai {prompt:text} !", &words("go what")));
+    }
+
+    #[test]
+    fn near_misses_say_why() {
+        let names = ["ai {prompt};".to_string(), "sig".to_string()];
+        let why = near_miss(names.iter(), &words("ai 테스트 입니다;")).unwrap();
+        assert!(why.contains("one word"), "{why}");
+        assert!(near_miss(names.iter(), &words("go home")).is_none());
+    }
+
+    #[test]
+    fn placeholder_kinds_refuse_what_doesnt_fit() {
+        let refused = |name: &str, typed: &str, command: bool| {
+            matches!(match_name(name, &words(typed), command), Some(Err(_)))
+        };
+        assert!(refused("rm {x}", "rm -rf", true));
+        assert!(!refused("rm {x}", "rm -rf", false));
+        assert!(refused("pw {n:number}", "pw 1a", false));
+        assert!(!refused("pw {n:number}", "pw 16", false));
+        assert!(refused("go {x:word}", "go a/b", false));
+        assert!(!refused("go {x:word}", "go 안녕_1", false));
+        assert!(refused("ai {p:text} !", "ai -rf x !", true));
+        assert_eq!(unknown_kind("ai {p:any};").as_deref(), Some("{p:any}"));
+        assert_eq!(unknown_kind("ai {p:text}; {n:number} {x}"), None);
+        // Kinds don't show in the text.
+        let values = [("n".to_string(), "16".to_string())];
+        assert_eq!(fill("{n} {n:number}", &values), "16 16");
+        let mut zero = |b: &mut [u8]| b.fill(0);
+        let (script, args) = command_script("head -c {n:number}", &values, &NOW, &mut zero);
+        assert_eq!(
+            (script.as_str(), args.as_slice()),
+            ("head -c \"${1}\"", &["16".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn fills_placeholders_before_variables() {
+        let values = [("format".to_string(), "yyyymmdd".to_string())];
+        let text = fill("{date:{format}} ({format})", &values);
+        assert_eq!(render(&text, &NOW), "20240305 (yyyymmdd)");
+    }
+
+    #[test]
+    fn commands_take_values_as_arguments() {
+        let values = [("x".to_string(), "a; rm -rf ~".to_string())];
+        let mut zero = |b: &mut [u8]| b.fill(0);
+        let (script, args) = command_script("echo {x}", &values, &NOW, &mut zero);
+        assert_eq!(script, "echo \"${1}\"");
+        assert_eq!(args, ["a; rm -rf ~"]);
+        let (script, _) = command_script("echo \"[{x}]\" '{x}'", &values, &NOW, &mut zero);
+        assert_eq!(script, "echo \"[${1}]\" ''\"${2}\"''");
+        let (script, args) = command_script(
+            "date -d {date:yyyy-MM-dd} ${HOME} {other}",
+            &[],
+            &NOW,
+            &mut zero,
+        );
+        assert_eq!(script, "date -d \"${1}\" ${HOME} {other}");
+        assert_eq!(args, ["2024-03-05"]);
+        let values = [("f".to_string(), "yyyy".to_string())];
+        let (script, args) = command_script("echo {date:{f}}", &values, &NOW, &mut zero);
+        assert_eq!(
+            (script.as_str(), args[0].as_str()),
+            ("echo \"${1}\"", "2024")
+        );
+        let run = Run {
+            script: "id".into(),
+            args: vec!["a".into()],
+            run_only: true,
+            root: true,
+            timeout: 30,
+        };
+        assert_eq!(
+            run.argv(),
+            ["pkexec", "/bin/sh", "-c", "id", "prism-type", "a"]
+        );
+    }
 
     #[test]
     fn formats_dates_and_times() {

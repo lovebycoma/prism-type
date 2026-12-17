@@ -7,6 +7,7 @@ use crate::detect::{Detector, Judgement, Lang, Langs, Pairs};
 use crate::layout::Layouts;
 use crate::lexicon::Lexicon;
 use crate::romaji;
+use crate::sentence::Sentence;
 use crate::snippet::{self, LocalTime};
 
 #[derive(Debug, Clone)]
@@ -39,6 +40,14 @@ pub struct Settings {
     pub snippet_prefix: Option<char>,
     /// Snippet names, typed in either mode, and their text with variables.
     pub snippets: HashMap<String, String>,
+    /// Snippet names and the commands they run.
+    pub snippet_commands: HashMap<String, snippet::Command>,
+    /// Why command snippets may not run (a config file others could have
+    /// written), shown instead of running one.
+    pub commands_blocked: Option<String>,
+    /// No conversion while a sentence snippet is typed: its words stay as
+    /// typed.
+    pub sentence_pauses_conversion: bool,
     /// The time snippet variables use.
     pub clock: fn() -> LocalTime,
 }
@@ -62,6 +71,9 @@ impl Default for Settings {
             user_words: HashMap::new(),
             snippet_prefix: Some(';'),
             snippets: HashMap::new(),
+            snippet_commands: HashMap::new(),
+            commands_blocked: None,
+            sentence_pauses_conversion: true,
             clock: LocalTime::utc_now,
         }
     }
@@ -809,6 +821,18 @@ pub struct Session {
     typed: Option<(String, Lang)>,
     /// See `take_used`.
     used: Option<Used>,
+    /// A sentence snippet being typed.
+    sentence: Option<Sentence>,
+    /// The text before the cursor and the preedit, for a sentence snippet
+    /// typed while conversion goes on.
+    field_text: Option<(String, String)>,
+    /// See `take_run`.
+    run: Option<snippet::Run>,
+    /// See `take_notice`.
+    notice: Option<String>,
+    /// The word follows a `-` or `--` that starts its token: a command
+    /// line option (`ls -al`, `rm -rf`).
+    option: bool,
 }
 
 /// Learned data a word just typed made use of, so it counts as used today.
@@ -859,6 +883,22 @@ fn typed(physical: char, lang: Lang, layouts: &Layouts) -> char {
     match lang {
         Lang::Hangul => layouts.korean.symbol(physical),
         _ => layouts.latin.output(physical),
+    }
+}
+
+fn command_run(
+    command: &snippet::Command,
+    values: &[(String, String)],
+    now: &LocalTime,
+) -> snippet::Run {
+    let (script, args) =
+        snippet::command_script(&command.command, values, now, &mut snippet::system_random);
+    snippet::Run {
+        script,
+        args,
+        run_only: command.run_only,
+        root: command.root,
+        timeout: command.timeout,
     }
 }
 
@@ -1154,11 +1194,14 @@ impl Session {
         self.manual = false;
         self.keyed = false;
         self.fixed = false;
+        self.option = false;
         self.following.clear();
     }
 
     /// Forgets everything, e.g. after a click, focus change, or cursor key.
     pub fn reset(&mut self) {
+        self.sentence = None;
+        self.field_text = None;
         self.end_word();
         self.wide_space = false;
         self.attached = false;
@@ -1460,6 +1503,11 @@ impl Session {
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
     pub fn backspace(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
+        if let Some(s) = self.sentence.as_mut()
+            && !s.backspace(lang, preedit_empty, layouts)
+        {
+            self.sentence = None;
+        }
         let before = self.keys.len();
         self.wide_space = false;
         self.token_latin_from = None;
@@ -1562,6 +1610,27 @@ impl Session {
         settings: &Settings,
         learned: &Learned,
     ) -> Action {
+        if let Some(action) = self.sentence_key(physical, lang, settings) {
+            return action;
+        }
+        if self.sentence.is_some() {
+            // Conversion goes on inside the sentence; nothing in it ends
+            // the sentence.
+            let sentence = self.sentence.take();
+            let action = self.key_word(physical, lang, settings, learned);
+            self.sentence = sentence;
+            return action;
+        }
+        self.key_word(physical, lang, settings, learned)
+    }
+
+    fn key_word(
+        &mut self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Action {
         self.undone = None;
         // A paste no report showed: what is on screen is not known.
         if self.paste_before.take().is_some() {
@@ -1658,6 +1727,37 @@ impl Session {
             return Action::none();
         }
         let mut rejoin = None;
+        // A name with more words after this one (today date {format})
+        // goes on as a sentence snippet.
+        if physical == ' '
+            && self.snippet
+            && let Some(s) = self.sentence_from_word(lang, settings)
+        {
+            self.reset();
+            self.sentence = Some(s);
+            return Action::none();
+        }
+        if matches!(physical, ' ' | '\n')
+            && self.snippet
+            && !self.keys.is_empty()
+            && let Some(run) = self.snippet_command(settings)
+            && let Ok(run) = run.inspect_err(|why| self.notice = Some(why.clone()))
+        {
+            let action = Action {
+                kind: ActionKind::Commit,
+                lang,
+                text: String::new(),
+                delete: Some(self.on_screen()),
+                pass_key: false,
+                on_screen_after: None,
+                expect: format!("{}{}", self.screen, self.screen_after),
+                strict: false,
+                prefix: String::new(),
+            };
+            self.run = Some(run);
+            self.end_word();
+            return action;
+        }
         if matches!(physical, ' ' | '\n' | '\t') {
             if let Some(action) = self.finish_token(physical, lang, settings) {
                 return action;
@@ -1819,6 +1919,11 @@ impl Session {
                 self.screen.clear();
             }
             self.start_lang = Some(lang);
+            self.option = {
+                let dashes = self.token.chars().rev().skip(1);
+                let n = self.token.chars().count();
+                (2..=3).contains(&n) && dashes.clone().all(|k| k == '-')
+            };
             // Typing into a word already on screen: its letters say the
             // language (어 into 단만 from Latin mode is Korean).
             let neighbor = self.inside_word.take();
@@ -2108,6 +2213,9 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        if self.sentence.is_some() && settings.sentence_pauses_conversion {
+            return None;
+        }
         if let Some(action) = self.address_at_pause(lang, settings) {
             return Some(action);
         }
@@ -2482,6 +2590,12 @@ impl Session {
             }
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
+        } else if self.option_letters(settings) {
+            // A command line option (rm -rf, ls -al) is letters, and the
+            // next word can't change that.
+            user = Some(Lang::Latin);
+            by_context = true;
+            (lang != Lang::Latin).then(|| (self.text_in(Lang::Latin, settings), Lang::Latin))
         } else if let Some(target) = self
             .user_word(settings)
             .filter(|&t| settings.pairs.allows(lang, t))
@@ -3108,6 +3222,7 @@ impl Session {
         let alive = settings
             .snippets
             .keys()
+            .chain(settings.snippet_commands.keys())
             .any(|name| name.starts_with(&latin) || l.korean.decompose(name).starts_with(&keys));
         if alive {
             return;
@@ -3119,6 +3234,208 @@ impl Session {
         {
             self.screen.remove(0);
         }
+    }
+
+    /// Why a snippet typed just now didn't expand, for a note at the cursor.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// A command a snippet started, for the addon to run once the typed
+    /// snippet is deleted.
+    pub fn take_run(&mut self) -> Option<snippet::Run> {
+        self.run.take()
+    }
+
+    /// Whether a sentence snippet is being typed while conversion goes on,
+    /// so the addon should report the field's text before each key.
+    pub fn wants_field_text(&self, settings: &Settings) -> bool {
+        self.sentence.is_some() && !settings.sentence_pauses_conversion
+    }
+
+    /// The text before the cursor and the preedit, for `wants_field_text`.
+    pub fn field_text(&mut self, before: &str, preedit: &str) {
+        self.field_text = Some((before.to_string(), preedit.to_string()));
+    }
+
+    /// Opens, follows, and ends sentence snippets. `Some` when the key is
+    /// theirs alone.
+    fn sentence_key(&mut self, physical: char, lang: Lang, settings: &Settings) -> Option<Action> {
+        if settings.snippet_prefix.is_none() || lang == Lang::Kana {
+            self.sentence = None;
+            return None;
+        }
+        let mut s = self.sentence.take()?;
+        if physical == '\n' {
+            return self.expand_sentence(&s, lang, settings, false);
+        }
+        // Space expands a name typed in full that no longer name could
+        // still continue.
+        if physical == ' ' && self.sentence_complete(&s, settings) {
+            if let Some(action) = self.expand_sentence(&s, lang, settings, true) {
+                return Some(action);
+            }
+            self.notice = None;
+        }
+        s.push(physical, lang);
+        self.sentence = Some(s);
+        settings.sentence_pauses_conversion.then(Action::none)
+    }
+
+    /// The action that replaces a finished sentence snippet with its text,
+    /// or deletes it and leaves a command to `take_run`. `None` leaves it as
+    /// typed, and the key goes on as usual.
+    fn expand_sentence(
+        &mut self,
+        s: &Sentence,
+        lang: Lang,
+        settings: &Settings,
+        space: bool,
+    ) -> Option<Action> {
+        let l = &settings.layouts;
+        let field = self.field_text.take();
+        let mut words = s.words(l);
+        if words.is_empty() {
+            return None;
+        }
+        let expect = if settings.sentence_pauses_conversion {
+            format!("{}{}", s.opener, s.text(l).0)
+        } else {
+            // Words may have converted: the field tells what it shows.
+            let (before, preedit) = field?;
+            let at = before.rfind(&s.opener)?;
+            let text = format!("{}{preedit}", &before[at + s.opener.len()..]);
+            let parts: Vec<&str> = text.split_whitespace().collect();
+            if parts.len() == words.len() {
+                for (w, p) in words.iter_mut().zip(parts) {
+                    w.shown = p.to_string();
+                }
+            }
+            before[at..].to_string()
+        };
+        let names = (settings.snippets.keys().map(|n| (n, false)))
+            .chain(settings.snippet_commands.keys().map(|n| (n, true)));
+        let found = snippet::best_match(names, &words);
+        if found.is_none() && !space {
+            let names = settings
+                .snippets
+                .keys()
+                .chain(settings.snippet_commands.keys());
+            self.notice = snippet::near_miss(names, &words);
+        }
+        let (name, values) = match found? {
+            Ok(found) => found,
+            Err(why) => {
+                self.notice = Some(why);
+                return None;
+            }
+        };
+        let now = (settings.clock)();
+        let (text, command) = match settings.snippets.get(name) {
+            Some(template) => (
+                snippet::render(&snippet::fill(template, &values), &now),
+                false,
+            ),
+            None => {
+                let command = settings.snippet_commands.get(name)?;
+                if let Some(why) = &settings.commands_blocked {
+                    self.notice = Some(why.clone());
+                    return None;
+                }
+                self.run = Some(command_run(command, &values, &now));
+                (String::new(), true)
+            }
+        };
+        self.reset();
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang,
+            text,
+            delete: Some(expect.chars().count()),
+            // Space stays after text, as after a one-word snippet; Enter
+            // and the Space after a command are used up.
+            pass_key: space && !command,
+            on_screen_after: None,
+            expect,
+            strict: false,
+            prefix: String::new(),
+        })
+    }
+
+    /// Whether the word is a command line option that is letters: after
+    /// an English word (ls -al), or whatever came before when its Hangul is
+    /// no Korean word (rm -rf, not -ㄱㄹ). A listed Korean word after a
+    /// hyphen stays (-안녕 in a list), and so does one jamo repeated (-ㅋㅋ).
+    fn option_letters(&self, settings: &Settings) -> bool {
+        if !self.option
+            || self.dirty
+            || self.code
+            || !self.keys.chars().all(|k| k.is_ascii_alphabetic())
+            || self.keys.len() > 12
+            || !settings.langs.has(Lang::Hangul)
+        {
+            return false;
+        }
+        if self.prev_lang == Some(Lang::Latin) {
+            return true;
+        }
+        let hangul = settings.layouts.korean.compose(&self.keys).text;
+        let first = hangul.chars().next();
+        let repeated = hangul.chars().all(|c| Some(c) == first) && hangul.chars().count() > 1;
+        !repeated && !detector(settings).is_word(&self.keys, Lang::Hangul)
+    }
+
+    /// A sentence snippet that goes on from the `;name` word typed so far,
+    /// when a name of more words starts with it.
+    fn sentence_from_word(&self, lang: Lang, settings: &Settings) -> Option<Sentence> {
+        let prefix = settings.snippet_prefix?;
+        if self.keys.is_empty() || lang == Lang::Kana {
+            return None;
+        }
+        let mut s = Sentence::new(&prefix.to_string());
+        for key in self.keys.chars() {
+            s.push(key, lang);
+        }
+        let words = s.words(&settings.layouts);
+        let mut names = settings
+            .snippets
+            .keys()
+            .chain(settings.snippet_commands.keys());
+        names.any(|n| snippet::may_continue(n, &words)).then(|| {
+            s.push(' ', lang);
+            s
+        })
+    }
+
+    /// Whether the sentence typed so far is a name in full that no longer
+    /// name could still continue.
+    fn sentence_complete(&self, s: &Sentence, settings: &Settings) -> bool {
+        let words = s.words(&settings.layouts);
+        let mut names = settings
+            .snippets
+            .keys()
+            .chain(settings.snippet_commands.keys());
+        !words.is_empty()
+            && !names.clone().any(|n| snippet::may_continue(n, &words))
+            && names.any(|n| snippet::match_name(n, &words, false).is_some())
+    }
+
+    /// A command snippet named by the keys of a `;name` word, or why
+    /// commands may not run.
+    fn snippet_command(&self, settings: &Settings) -> Option<Result<snippet::Run, String>> {
+        let l = settings.layouts;
+        let command = settings
+            .snippet_commands
+            .get(&l.latin.text(&self.keys))
+            .or_else(|| {
+                settings
+                    .snippet_commands
+                    .get(&l.korean.compose(&self.keys).text)
+            })?;
+        Some(match &settings.commands_blocked {
+            Some(why) => Err(why.clone()),
+            None => Ok(command_run(command, &[], &(settings.clock)())),
+        })
     }
 
     fn snippet_text(&self, settings: &Settings) -> Option<String> {
@@ -3464,7 +3781,12 @@ impl Session {
     /// converted, so the field shows them as typed in `lang`, except Hangul's
     /// last syllable, which sits in the preedit.
     fn finish_token(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Action> {
-        if lang == Lang::Kana || !self.converting(settings) || self.snippet {
+        // A command line option is one word after its dashes, judged as such.
+        if lang == Lang::Kana
+            || !self.converting(settings)
+            || self.snippet
+            || self.option_letters(settings)
+        {
             return None;
         }
         let layouts = &settings.layouts;
@@ -5284,6 +5606,218 @@ mod tests {
             (a.kind, a.text.as_str(), a.expect.as_str()),
             (ActionKind::Commit, "me@example.com", "!dlapdlf")
         );
+    }
+
+    #[test]
+    fn sentence_snippets_fill_placeholders_at_enter() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
+        f.settings
+            .snippets
+            .insert("today date {format}".into(), "{date:{format}}".into());
+        f.type_latin("hi ;today date yyyymmdd\n");
+        assert_eq!(f.text, "hi 20240305");
+        // No such snippet: left as typed, and Enter goes on.
+        f.text.clear();
+        f.type_latin(";today time x\n");
+        assert_eq!(f.text, ";today time x\n");
+    }
+
+    #[test]
+    fn sentence_snippets_expand_at_space_once_complete() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
+        f.settings
+            .snippets
+            .insert("today date {format}".into(), "{date:{format}}".into());
+        f.settings
+            .snippets
+            .insert("echo {text:text} !".into(), "<{text}>".into());
+        f.type_latin(";today date yyyymmdd and ");
+        assert_eq!(f.text, "20240305 and ");
+        f.text.clear();
+        f.type_latin(";echo it is late! ok ");
+        assert_eq!(f.text, "<it is late> ok ");
+        // A longer name could still follow: Space waits, Enter expands.
+        f.settings.snippets.insert(
+            "today date {format} utc".into(),
+            "UTC {date:{format}}".into(),
+        );
+        f.text.clear();
+        f.type_latin(";today date yyyymmdd ");
+        assert_eq!(f.text, ";today date yyyymmdd ");
+        f.type_latin("utc ");
+        assert_eq!(f.text, "UTC 20240305 ");
+        f.text.clear();
+        f.type_latin(";today date yyyymmdd\n");
+        assert_eq!(f.text, "20240305");
+    }
+
+    #[test]
+    fn sentence_snippets_pause_conversion() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings
+            .snippets
+            .insert("greet {name}".into(), "Hello, {name}!".into());
+        f.type_latin(";greet dkssud\n");
+        assert_eq!(f.text, "Hello, dkssud!");
+    }
+
+    #[test]
+    fn sentence_placeholders_need_an_end_word() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings
+            .snippets
+            .insert("echo {text:text} !".into(), "<{text}>".into());
+        f.type_latin(";echo it is late!\n");
+        assert_eq!(f.text, "<it is late>");
+        f.text.clear();
+        f.type_latin(";echo it is late\n");
+        assert_eq!(f.text, ";echo it is late\n");
+    }
+
+    #[test]
+    fn sentence_snippets_read_hangul_mode() {
+        let learned = Learned::default();
+        let mut settings = Settings::default();
+        settings
+            .snippets
+            .insert("today date {format}".into(), "{date:{format}}".into());
+        settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
+        let mut s = Session::new();
+        let mut last = Action::none();
+        for ch in ";today date yyyymmdd\n".chars() {
+            last = s.key(ch, Lang::Hangul, &settings, &learned);
+        }
+        assert_eq!(last.text, "20240305");
+        assert!(!last.pass_key);
+        // The last syllable is in the preedit, which the addon drops.
+        let shown = settings.layouts.korean.compose("today").text;
+        let date = settings.layouts.korean.compose("date").text;
+        let format = settings.layouts.korean.compose("yyyymmdd").text;
+        let mut on_screen = format!(";{shown} {date} {format}");
+        on_screen.pop();
+        assert_eq!(last.expect, on_screen);
+        assert_eq!(last.delete, Some(on_screen.chars().count()));
+    }
+
+    #[test]
+    fn sentence_snippets_read_the_field_when_conversion_goes_on() {
+        let learned = Learned::default();
+        let mut settings = Settings {
+            sentence_pauses_conversion: false,
+            ..Settings::default()
+        };
+        settings
+            .snippets
+            .insert("greet {name}".into(), "Hello, {name}!".into());
+        let mut s = Session::new();
+        let mut last = Action::none();
+        for ch in ";greet dkssud\n".chars() {
+            if s.wants_field_text(&settings) {
+                // The word converted on screen.
+                s.field_text("so ;greet 안녕", "");
+            }
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!(last.text, "Hello, 안녕!");
+        assert_eq!(last.expect, ";greet 안녕");
+        // Without the field's text nothing is deleted blindly.
+        let mut s = Session::new();
+        for ch in ";greet dkssud\n".chars() {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_ne!(last.text, "Hello, dkssud!");
+    }
+
+    #[test]
+    fn command_snippets_hand_over_a_command() {
+        let learned = Learned::default();
+        let mut settings = Settings::default();
+        settings.snippet_commands.insert(
+            "say {x}".into(),
+            snippet::Command {
+                command: "echo {x}".into(),
+                ..Default::default()
+            },
+        );
+        settings.snippet_commands.insert(
+            "up".into(),
+            snippet::Command {
+                command: "uptime".into(),
+                run_only: true,
+                root: true,
+                timeout: 30,
+            },
+        );
+        let mut s = Session::new();
+        let mut last = Action::none();
+        for ch in ";say hi\n".chars() {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!((last.kind, last.text.as_str()), (ActionKind::Commit, ""));
+        assert_eq!(last.expect, ";say hi");
+        let run = s.take_run().expect("a command");
+        assert_eq!(
+            (run.script.as_str(), run.args.as_slice()),
+            ("echo \"${1}\"", &["hi".to_string()][..])
+        );
+        // A one-word name works as `;name` too.
+        for ch in ";up ".chars() {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!(
+            (last.kind, last.expect.as_str(), last.pass_key),
+            (ActionKind::Commit, ";up", false)
+        );
+        let run = s.take_run().expect("a command");
+        assert!(run.root && run.run_only);
+        // A value that starts with - is refused, and the snippet stays.
+        for ch in ";say -rf
+"
+        .chars()
+        {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!(last.kind, ActionKind::None);
+        assert!(s.take_run().is_none());
+        assert!(
+            s.take_notice()
+                .is_some_and(|n| n.contains("can't start with -"))
+        );
+        // Commands don't run from a config others could have written.
+        settings.commands_blocked = Some("blocked".into());
+        for ch in ";up ".chars() {
+            s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert!(s.take_run().is_none());
+        assert_eq!(s.take_notice().as_deref(), Some("blocked"));
+    }
+
+    #[test]
+    fn command_line_options_stay_letters() {
+        let learned = Learned::default();
+        let settings = Settings::default();
+        let typed = |before: &str, keys: &str, lang: Lang| {
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            let mut last = Action::none();
+            for ch in keys.chars() {
+                last = s.key(ch, lang, &settings, &learned);
+            }
+            (last.kind, last.text, last.lang)
+        };
+        // Typed in Hangul mode, the option turns into letters.
+        assert_eq!(
+            typed("옵션은 ", "-rf ", Lang::Hangul),
+            (ActionKind::Commit, "rf".to_string(), Lang::Latin)
+        );
+        // Typed in Latin mode after Korean, it stays letters.
+        assert_eq!(typed("옵션은 ", "-rf ", Lang::Latin).0, ActionKind::None);
+        assert_eq!(typed("tar ", "-xzf ", Lang::Latin).0, ActionKind::None);
+        // A Korean word after a hyphen is still Korean.
+        assert_eq!(typed("목록 ", "-dkssud ", Lang::Hangul).0, ActionKind::None);
+        assert_eq!(typed("목록 ", "-zz ", Lang::Hangul).0, ActionKind::None);
     }
 
     #[test]

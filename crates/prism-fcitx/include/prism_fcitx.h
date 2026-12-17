@@ -34,6 +34,9 @@ typedef struct {
     bool strict;
     /* UTF-8 text committed as is before `text`, or "". */
     const char *prefix;
+    /* A command a snippet handed over, for prism_command_start once the
+       action is applied, or 0. */
+    uint64_t run;
 } PrismAction;
 
 PrismEngine *prism_engine_new(void);
@@ -163,6 +166,13 @@ uint64_t prism_ai_start(PrismEngine *engine, const char *preset, const char *tex
                         const char *source, const char *result);
 /* Pops one finished reply. `text` stays valid until the next call. */
 bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, const char **text);
+/* Starts a snippet's command; its output (apply) or an error to show comes
+   through prism_ai_poll with the same id. False when nothing will come. */
+bool prism_command_start(PrismEngine *engine, uint64_t id);
+/* A sentence snippet typed while conversion goes on needs the text before
+   the cursor and the preedit before each key. */
+bool prism_session_wants_text(PrismEngine *engine, PrismSession *session);
+void prism_session_field_text(PrismSession *session, const char *before, const char *preedit);
 
 /* Presets in the input method's candidate window. */
 enum { PRISM_PROGRESS = 1, PRISM_DONE = 2, PRISM_ERROR = 3 };

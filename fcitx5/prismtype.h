@@ -191,6 +191,7 @@ private:
     std::string runningHint() const;
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
+    void startCommand(fcitx::InputContext *ic, uint64_t run);
     void showInfo(fcitx::InputContext *ic, const std::string &message);
     void showHintAfterKey(fcitx::InputContext *ic, const std::string &text);
     void showModeLater(fcitx::InputContext *ic);

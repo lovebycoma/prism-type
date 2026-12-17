@@ -318,6 +318,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   phrases: `Detector::phrase` matches them whole by the keys that type them,
   in any mode, at a word's end. Entries with digits or punctuation (몰?루,
   10UBD) can't match yet, since those keys end a word.
+- Letters right after a `-` or `--` that starts a token are a command
+  line option (`Session::option`, `option_letters`): letters after an
+  English word (`ls -al`), and whatever came before when their Hangul is
+  no Korean word (`rm -rf`, not `-ㄱㄹ`; `tar -xzf`). Such a word skips the
+  token judgement and is not held, so Korean after it changes nothing. A
+  listed Korean word after a hyphen still converts (`-안녕` in a list), one
+  jamo repeated stays chat (`-ㅋㅋ`), and hyphens inside a token
+  (`부산-울산-경남권`) are not options.
 - Letters joined by hyphens are judged part by part at the space
   (`Detector::hyphen_parts`): a single letter or English-case part stays
   English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`). Held words wait
@@ -544,6 +552,36 @@ packaging/           PKGBUILD, Nix package, desktop entry
   romaji after it (`loanword_start`: めでぃあは, せきゅりてぃを).
 - Snippet mode ends when no snippet name starts with the keys so far
   (`Session::leave_snippet`), so `!rand32` converts like `rand32`.
+- Snippet names of more words (`prism_core::sentence`,
+  `Session::sentence_key`) use the same prefix: when Space ends a
+  `;name` word that a longer name may continue
+  (`Session::sentence_from_word`), the snippet goes on as a sentence, and
+  it ends at Enter, or at Space once the words match a name in full and no longer
+  name could still continue them (`snippet::may_continue`); they keep their own keys, split into words at spaces, read in
+  Latin and Hangul (`snippet::Word`). Names match word by word
+  (`snippet::match_name`): `{name}` one word, `{name:number}`,
+  `{name:word}`, and `{name:text}` a sentence, which needs a
+  literal after it to end it (`ai {prompt:text} !`, punctuation may join the
+  last word; `snippet::open_sentence` names that never expand, and the
+  GUI warns). Stray jamo typed for a placeholder count as letters. A value
+  that doesn't fit leaves the snippet as typed with a note
+  (`Session::take_notice`). With `pause_conversion` (on by default) the
+  word session sees none of the keys; off, it converts as usual and the
+  deletion comes from the field's text (`prism_session_wants_text`),
+  never guessed. Kana mode has none: a romaji engine composes the prefix.
+- Command snippets (`snippets.commands`) don't run in prism-core: the
+  session hands a `snippet::Run` over (`take_run`), the action carries its
+  id, and the addon starts it (`prism_command_start`) only after the
+  deletion is applied, so output can't land before it. Values reach
+  `sh -c` only as positional arguments (`command_script`, quoted for where
+  they sit), and `{x}` and `{x:text}` refuse a value that starts with `-`
+  (an unknown kind such as `{x:any}` stays a literal word, and the GUI
+  warns: `snippet::unknown_kind`); `root` prefixes `pkexec`; `timeout` (seconds, 0
+  none) limits commands whose output is typed. Commands are off while
+  `config.toml` or its folder is someone else's or writable by others
+  (`prism_config::commands_refused`, read at reload into
+  `Settings::commands_blocked` and checked again before each run). Output
+  and errors come back through the AI reply queue (`prism_ai_poll`).
 - Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
   are held: common English after them shows they were letters, and with no
   Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).

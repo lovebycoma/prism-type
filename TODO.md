@@ -192,6 +192,10 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Snippet names in either mode (`;서명`) and multi-line text
 - [x] Snippet variables with formats: `{date}`, `{time}`, `{date:yyyy mm dd}`, `{time:오전/오후 h:mm}`
 - [x] Snippet names with digits (`!rd4`) expand
+- [x] Sentence snippets: names with spaces and placeholders (`;today date yyyymmdd` + Enter), kinds (`{n:number}`, `{x:word}`), sentence placeholders with an end word (`ai {prompt:text} !`), auto-conversion paused inside by default
+- [x] Command snippets: output typed or only run, values passed as arguments, `-` refused at the start of a value, off while the config is writable by others, root through polkit, time limit per command
+- [x] Command line options typed in either mode stay letters (`rm -rf`, `ls -al`, `tar -xzf`), not jamo or a syllable (-ㄱㄹ, -미)
+- [ ] `rm` typed in Hangul mode before an option stays 그 (그 is too common to hold); an option after it could say it was a command
 - [x] Acronyms typed in Hangul mode: QNA (not 뿜), KTX, Q&A, R&D, QnA, and Korean joined to one (PC방, CPU온도, SK하이닉스); typing stays in Hangul after them
 - [x] One-letter labels typed in Hangul mode (Q. A: Q) and P.S.) are English; jamo labels (ㄱ. ㄴ.) no longer turn into r. s.
 - [x] A converted token no longer leaves its text in the next token's deletion

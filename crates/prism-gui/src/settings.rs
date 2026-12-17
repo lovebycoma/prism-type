@@ -87,6 +87,9 @@ pub struct Settings {
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
     new_snippet: (String, String),
+    /// The new snippet runs a command (the text field holds it), with the
+    /// command's options.
+    new_snippet_command: Option<prism_config::SnippetCommand>,
     /// A snippet's name while it is edited: the name it has and the text
     /// typed so far. It is renamed when the field is left.
     snippet_rename: Option<(String, String)>,
@@ -173,6 +176,119 @@ fn example_bytes() -> impl FnMut(&mut [u8]) {
             state ^= state << 17;
             *b = (state >> 24) as u8;
         }
+    }
+}
+
+/// A snippet name as typed in settings: the prefix and extra spaces off.
+fn snippet_name(typed: &str, prefix: &str) -> String {
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    words
+        .join(" ")
+        .trim_start_matches(prefix)
+        .trim()
+        .to_string()
+}
+
+/// A snippet's name, editable, with the prefix before it and a remove
+/// button after it. Sets `remove` or `rename` when asked.
+fn snippet_name_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    prefix: &str,
+    names: &[String],
+    renaming: &mut Option<(String, String)>,
+    remove: &mut Option<String>,
+    rename: &mut Option<(String, String)>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(prefix).monospace().strong());
+        let editing = renaming.as_ref().is_some_and(|(of, _)| of == name);
+        let mut typed = match renaming.as_ref() {
+            Some((of, typed)) if of == name => typed.clone(),
+            _ => name.to_string(),
+        };
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(&mut typed)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(260.0),
+            )
+            .on_hover_text(t("Rename"));
+        let wanted = snippet_name(&typed, prefix);
+        let taken = wanted != name && names.contains(&wanted);
+        if field.changed() {
+            *renaming = Some((name.to_string(), typed));
+        }
+        if field.lost_focus() && editing {
+            if !wanted.is_empty() && !taken && wanted != name {
+                *rename = Some((name.to_string(), wanted));
+            }
+            *renaming = None;
+        } else if editing && taken {
+            ui.label(
+                RichText::new(t("A snippet with this name exists."))
+                    .color(theme::error(ui))
+                    .small(),
+            );
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if theme::remove_button(ui) {
+                *remove = Some(name.to_string());
+            }
+        });
+    });
+}
+
+/// A command snippet's switches.
+fn command_options(ui: &mut egui::Ui, c: &mut prism_config::SnippetCommand) {
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut c.run_only, t("Only run it, type nothing"));
+        ui.checkbox(&mut c.root, t("Run as administrator (asks with polkit)"));
+    });
+    ui.add_enabled_ui(!c.run_only, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t("Stop typing its output after"));
+            ui.add(
+                egui::DragValue::new(&mut c.timeout)
+                    .range(0..=3600)
+                    .suffix(" s"),
+            );
+            ui.label(
+                RichText::new(t("0 waits as long as it takes"))
+                    .weak()
+                    .small(),
+            );
+        });
+    });
+}
+
+/// Says why a name with a sentence placeholder never expands.
+fn open_sentence_warning(ui: &mut egui::Ui, name: &str) {
+    if let Some(word) = prism_core::snippet::unknown_kind(name) {
+        ui.label(
+            RichText::new(tf(
+                "{} is no placeholder: use {name}, {name:number}, {name:word}, or {name:text}",
+                &word,
+            ))
+            .color(theme::error(ui))
+            .small(),
+        );
+    } else if prism_core::snippet::open_sentence(name) {
+        ui.label(
+            RichText::new(t(
+                "This never expands: a {name:text} placeholder needs a word after it, such as AI {prompt:text} !",
+            ))
+            .color(theme::error(ui))
+            .small(),
+        );
+    } else if prism_core::snippet::one_word_sentence(name) {
+        ui.label(
+            RichText::new(t(
+                "This takes one word before the end. For a whole sentence, use {name:text}, such as claude {prompt:text};",
+            ))
+            .color(theme::error(ui))
+            .small(),
+        );
     }
 }
 
@@ -319,6 +435,7 @@ impl Settings {
             selected_preset: 0,
             selected_model: 0,
             new_snippet: Default::default(),
+            new_snippet_command: None,
             snippet_rename: None,
             random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
@@ -1336,19 +1453,31 @@ impl Settings {
         card(ui, None, |ui| {
             row_for(
                 ui,
-                "snippets.enabled",
-                t("Expand snippets"),
-                Some(&tf("Type {}name, then Space or Enter", &s.prefix)),
-                |ui| toggle(ui, &mut s.enabled),
-            );
-            row_for(
-                ui,
                 "snippets.prefix",
                 t("Prefix"),
-                Some(t("One character typed before the name")),
+                Some(
+                    &t("Before a name, such as {}sig or {}today date yyyymmdd, then Space or Enter")
+                        .replace("{}", &s.prefix),
+                ),
                 |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(30.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut s.prefix)
+                            .font(egui::TextStyle::Monospace)
+                            .char_limit(1)
+                            .desired_width(60.0),
+                    );
                 },
+            );
+            let on = !s.prefix.trim().is_empty();
+            theme::row_when(
+                ui,
+                on,
+                "snippets.pause_conversion",
+                t("Pause auto-conversion in snippets"),
+                Some(t(
+                    "Words after a snippet's first word stay as typed until it ends",
+                )),
+                |ui| toggle(ui, &mut s.pause_conversion),
             );
         });
         let prefix = s
@@ -1357,95 +1486,117 @@ impl Settings {
             .next()
             .map(String::from)
             .unwrap_or_default();
-        let preview = |ui: &mut egui::Ui, text: &str| {
-            if text.contains('{') {
+        // A placeholder has no value yet, so such a snippet shows none.
+        let preview = |ui: &mut egui::Ui, name: &str, text: &str| {
+            if text.contains('{') && !prism_core::snippet::has_placeholders(name) {
                 let filled = snippet_example(text, &now);
                 ui.label(RichText::new(format!("→ {filled}")).weak().small());
             }
         };
+        let command_note = t(
+            "Runs with /bin/sh as you, or as root when asked. What you type for a placeholder reaches the command as an argument, never as shell code, and a value that starts with - is refused, since the command could read it as an option. Without \"Only run it\", the output is typed where the snippet was.",
+        );
         card(ui, Some(t("Your snippets")), |ui| {
             theme::own_mark(ui, "snippets.items");
-            if s.items.is_empty() {
+            theme::own_mark(ui, "snippets.commands");
+            if s.items.is_empty() && s.commands.is_empty() {
                 ui.label(RichText::new(t("No snippets yet.")).weak());
+            }
+            if !s.commands.is_empty()
+                && let Some(why) =
+                    prism_config::commands_refused(&prism_config::paths::config_file())
+            {
+                ui.label(RichText::new(why.trim_start_matches("Prism: ")).color(theme::error(ui)));
             }
             let mut remove = None;
             let mut rename = None;
-            let names: Vec<String> = s.items.keys().cloned().collect();
-            for (i, (name, text)) in s.items.iter_mut().enumerate() {
+            let mut names: Vec<String> = s.items.keys().chain(s.commands.keys()).cloned().collect();
+            names.sort();
+            for (i, name) in names.iter().enumerate() {
                 if i > 0 {
                     divider(ui);
                 }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(prefix.as_str()).monospace().strong());
-                    let editing = renaming.as_ref().is_some_and(|(of, _)| of == name);
-                    let mut typed = match renaming.as_ref() {
-                        Some((of, typed)) if of == name => typed.clone(),
-                        _ => name.clone(),
-                    };
-                    let field = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut typed)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(160.0),
-                        )
-                        .on_hover_text(t("Rename"));
-                    let wanted: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
-                    let wanted = wanted.trim_start_matches(prefix.as_str()).to_string();
-                    let taken = wanted != *name && names.contains(&wanted);
-                    if field.changed() {
-                        *renaming = Some((name.clone(), typed));
-                    }
-                    if field.lost_focus() && editing {
-                        if !wanted.is_empty() && !taken && wanted != *name {
-                            rename = Some((name.clone(), wanted));
-                        }
-                        *renaming = None;
-                    } else if editing && taken {
-                        ui.label(
-                            RichText::new(t("A snippet with this name exists."))
-                                .color(theme::error(ui))
-                                .small(),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::remove_button(ui) {
-                            remove = Some(name.clone());
-                        }
-                    });
-                });
-                ui.add(
-                    egui::TextEdit::multiline(text)
-                        .desired_rows(1)
-                        .desired_width(f32::INFINITY),
+                snippet_name_row(
+                    ui,
+                    name,
+                    &prefix,
+                    &names,
+                    renaming,
+                    &mut remove,
+                    &mut rename,
                 );
-                preview(ui, text);
+                open_sentence_warning(ui, name);
+                if let Some(text) = s.items.get_mut(name) {
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY),
+                    );
+                    preview(ui, name, text);
+                } else if let Some(c) = s.commands.get_mut(name) {
+                    ui.label(RichText::new(t("Runs a command")).weak().small())
+                        .on_hover_text(command_note);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut c.command)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_rows(1)
+                            .desired_width(f32::INFINITY),
+                    );
+                    command_options(ui, c);
+                }
             }
             if let Some(name) = remove {
                 s.items.remove(&name);
+                s.commands.remove(&name);
             }
-            if let Some((old, new)) = rename
-                && let Some(text) = s.items.remove(&old)
-            {
-                s.items.insert(new, text);
+            if let Some((old, new)) = rename {
+                if let Some(text) = s.items.remove(&old) {
+                    s.items.insert(new, text);
+                } else if let Some(c) = s.commands.remove(&old) {
+                    s.commands.insert(new, c);
+                }
             }
         });
         let (new_name, new_text) = &mut self.new_snippet;
+        let new_command = &mut self.new_snippet_command;
         card(ui, Some(t("Add a snippet")), |ui| {
             ui.add(
                 egui::TextEdit::singleline(new_name)
-                    .hint_text(t("name, such as sig"))
+                    .hint_text(t("name, such as sig or today date {format}"))
                     .desired_width(f32::INFINITY),
             );
+            let is_command = new_command.is_some();
             ui.add(
                 egui::TextEdit::multiline(new_text)
-                    .hint_text(t("Text to insert"))
+                    .hint_text(if is_command {
+                        t("Command, such as date +%F")
+                    } else {
+                        t("Text to insert")
+                    })
+                    .font(if is_command {
+                        egui::TextStyle::Monospace
+                    } else {
+                        egui::TextStyle::Body
+                    })
                     .desired_rows(2)
                     .desired_width(f32::INFINITY),
             );
-            preview(ui, new_text);
-            let name: String = new_name.chars().filter(|c| !c.is_whitespace()).collect();
-            let name = name.trim_start_matches(prefix.as_str()).to_string();
-            let taken = s.items.contains_key(&name);
+            let mut wants_command = is_command;
+            row(ui, t("Runs a command"), None, |ui| {
+                toggle(ui, &mut wants_command)
+            });
+            if wants_command != is_command {
+                *new_command = wants_command.then(Default::default);
+            }
+            if let Some(c) = new_command.as_mut() {
+                theme::note(ui, command_note);
+                command_options(ui, c);
+            } else {
+                preview(ui, new_name, new_text);
+            }
+            let name = snippet_name(new_name, &prefix);
+            open_sentence_warning(ui, &name);
+            let taken = s.items.contains_key(&name) || s.commands.contains_key(&name);
             if taken {
                 ui.label(
                     RichText::new(t("A snippet with this name exists."))
@@ -1454,8 +1605,53 @@ impl Settings {
                 );
             }
             if theme::button_enabled(ui, !name.is_empty() && !taken, t("Add")).clicked() {
-                s.items.insert(name, std::mem::take(new_text));
+                let text = std::mem::take(new_text);
+                match new_command.take() {
+                    Some(mut c) => {
+                        c.command = text;
+                        s.commands.insert(name, c);
+                    }
+                    None => {
+                        s.items.insert(name, text);
+                    }
+                }
                 new_name.clear();
+            }
+        });
+        card(ui, Some(t("Placeholders")), |ui| {
+            theme::note(
+                ui,
+                t(
+                    "A word in braces in a name takes the word typed there, and the same braces in the text or command put it in. {name:number} takes only a number, {name:word} only letters and digits, and {name:text} a whole sentence, which needs a word after it that ends the sentence.",
+                ),
+            );
+            for (name, text, typed) in [
+                (
+                    "today date {format}",
+                    "{date:{format}}",
+                    "today date yyyymmdd + Enter",
+                ),
+                (
+                    "pw {length:number}",
+                    "{random:{length} clear}",
+                    "pw 16 + Enter",
+                ),
+                (
+                    "ai {prompt:text} !",
+                    "claude -p {prompt}",
+                    "ai 이 문장 다듬어 줘! + Enter",
+                ),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(name).monospace().strong());
+                    ui.label("→");
+                    ui.label(RichText::new(text).monospace());
+                });
+                ui.label(
+                    RichText::new(format!("{}: {prefix}{typed}", t("You type")))
+                        .weak()
+                        .small(),
+                );
             }
         });
         card(ui, Some(t("Date and time")), |ui| {

@@ -767,10 +767,21 @@ void PrismType::onKey(KeyEvent &event) {
             prism_session_context(state->session, before->c_str(), textAfterCursor(ic).c_str());
         }
     }
+    // A sentence snippet typed while conversion goes on reads the field.
+    if (prism_session_wants_text(engine_, state->session)) {
+        if (const auto before = textBeforeCursor(ic)) {
+            prism_session_field_text(state->session, before->c_str(), preeditText(ic).c_str());
+        }
+    }
     PrismAction action{};
     prism_session_key(engine_, state->session, physical, lang, &action);
     schedulePause(ic, state);
     if (action.kind == PRISM_NONE) {
+        // Why a snippet didn't expand (a value it refused, a name the words
+        // don't fit).
+        if (const char *hint = prism_session_hint(engine_, state->session)) {
+            showHintAfterKey(ic, hint);
+        }
         // The engine redraws the panel at each key, which hides the undo
         // note; while the language key can still undo, it comes back.
         if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
@@ -1112,8 +1123,13 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     prism_session_applied(engine_, state->session);
     switching_ = false;
     auto rest = [this, ic, state, text, kind = action.kind, lang = action.lang,
-                 onScreen = action.on_screen_after,
+                 onScreen = action.on_screen_after, run = action.run,
                  prefix = std::string(action.prefix ? action.prefix : "")]() {
+        // A snippet's command starts once the snippet is gone, so its
+        // output can't land before the deletion.
+        if (run != 0) {
+            startCommand(ic, run);
+        }
         if (!prefix.empty()) {
             commit(ic, state, prefix);
         }
@@ -1157,6 +1173,17 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     }
     afterKeys(ic, state, remove, 0, std::move(rest));
     return false;
+}
+
+void PrismType::startCommand(InputContext *ic, uint64_t run) {
+    if (!prism_command_start(engine_, run)) {
+        return;
+    }
+    PendingAi pending;
+    pending.ic = ic->watch();
+    pending.source = "command";
+    pending_[run] = std::move(pending);
+    showInfo(ic, "Prism: running…");
 }
 
 PendingAi PrismType::capture(InputContext *ic) {
@@ -1223,6 +1250,12 @@ void PrismType::processAiReplies() {
         PendingAi pending = std::move(it->second);
         pending_.erase(it);
         if (!accepted) {
+            // A snippet's command failed: say why where it was typed.
+            auto *ic = pending.ic.get();
+            if (pending.source == "command" && ic && text && *text) {
+                debugLog(std::string("command: ") + text);
+                showInfo(ic, text);
+            }
             continue;
         }
         pending.result = text ? text : "";

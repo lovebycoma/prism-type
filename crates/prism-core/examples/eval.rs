@@ -132,6 +132,13 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 // Sentences typed straight through by someone who doesn't watch the input
 // mode, for context. Words mix languages the way people write.
 const SENTENCES: &[&str] = &[
+    "그다음 tar -xzf 파일을 풀어",
+    "먼저 ls -al 해보고",
+    "옵션 -rf 같은 입력",
+    "git commit -m 메시지",
+    "부산-울산-경남권 지역은",
+    "목록은 -안녕 이렇게",
+    "웃음 -ㅋㅋ 이렇게",
     "내 github에서 무엇을 해야 할까",
     "품질을 위해서 fastText로 가자",
     "블로그와 인스타그램 같은 sns 계정",

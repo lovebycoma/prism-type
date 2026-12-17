@@ -297,7 +297,6 @@ const KO: &[(&str, &str)] = &[
         r#"한/영 or your fcitx5 trigger key right after a conversion"#,
         r#"변환 직후 한/영 키나 fcitx5 전환 키"#,
     ),
-    (r#"Expand snippets"#, r#"스니펫 펼치기"#),
     (r#"Learn words I type"#, r#"입력한 단어 배우기"#),
     (r#"Show what changed"#, r#"바뀐 내용 보여 주기"#),
     (
@@ -309,12 +308,55 @@ const KO: &[(&str, &str)] = &[
         r#"짧은 이름을 저장한 글로 펼치기"#,
     ),
     (
-        r#"Type {}name, then Space or Enter"#,
-        r#"{}이름을 치고 스페이스나 엔터"#,
+        r#"Pause auto-conversion in snippets"#,
+        r#"스니펫에서 자동 변환 멈추기"#,
     ),
     (
-        r#"One character typed before the name"#,
-        r#"이름 앞에 치는 글자 하나"#,
+        r#"Words after a snippet's first word stay as typed until it ends"#,
+        r#"스니펫의 첫 단어 뒤에 치는 단어는 스니펫이 끝날 때까지 친 그대로 둡니다"#,
+    ),
+    (
+        r#"name, such as sig or today date {format}"#,
+        r#"이름, 예: sig 또는 today date {format}"#,
+    ),
+    (r#"Runs a command"#, r#"명령 실행"#),
+    (r#"Command, such as date +%F"#, r#"명령, 예: date +%F"#),
+    (r#"Only run it, type nothing"#, r#"실행만 하고 쓰지 않기"#),
+    (
+        r#"Run as administrator (asks with polkit)"#,
+        r#"관리자 권한으로 실행 (polkit으로 확인)"#,
+    ),
+    (
+        r#"Runs with /bin/sh as you, or as root when asked. What you type for a placeholder reaches the command as an argument, never as shell code, and a value that starts with - is refused, since the command could read it as an option. Without "Only run it", the output is typed where the snippet was."#,
+        r#"/bin/sh로 내 계정에서 실행하고, 관리자 권한을 켜면 root로 실행합니다. placeholder에 친 값은 셸 코드가 아니라 인자로만 명령에 전달되고, 명령이 옵션으로 읽을 수 있으므로 -로 시작하는 값은 거부합니다. "실행만 하고 쓰지 않기"가 꺼져 있으면 출력이 스니펫 자리에 입력됩니다."#,
+    ),
+    (r#"Placeholders"#, r#"Placeholder"#),
+    (
+        r#"A word in braces in a name takes the word typed there, and the same braces in the text or command put it in. {name:number} takes only a number, {name:word} only letters and digits, and {name:text} a whole sentence, which needs a word after it that ends the sentence."#,
+        r#"이름에서 중괄호로 감싼 단어는 그 자리에 친 단어를 받고, 글이나 명령의 같은 중괄호에 그 값이 들어갑니다. {name:number}는 숫자만, {name:word}는 글자와 숫자만, {name:text}는 문장 전체를 받으며, {name:text} 뒤에는 문장을 끝내는 단어가 있어야 합니다."#,
+    ),
+    (r#"You type"#, r#"입력"#),
+    (r#"Stop typing its output after"#, r#"출력을 기다리는 시간"#),
+    (
+        r#"0 waits as long as it takes"#,
+        r#"0이면 끝날 때까지 기다림"#,
+    ),
+    (
+        "{} is no placeholder: use {name}, {name:number}, {name:word}, or {name:text}",
+        "{}는 placeholder가 아닙니다: {name}, {name:number}, {name:word}, {name:text} 중 하나를 쓰세요",
+    ),
+    (
+        r#"This never expands: a {name:text} placeholder needs a word after it, such as AI {prompt:text} !"#,
+        r#"펼쳐지지 않습니다: {name:text} placeholder 뒤에는 단어가 있어야 합니다. 예: AI {prompt:text} !"#,
+    ),
+    (
+        r#"This takes one word before the end. For a whole sentence, use {name:text}, such as claude {prompt:text};"#,
+        r#"끝 글자 앞에 단어 하나만 받습니다. 문장 전체를 받으려면 {name:text}를 쓰세요. 예: claude {prompt:text};"#,
+    ),
+    (r#"Prefix"#, r#"접두사"#),
+    (
+        r#"Before a name, such as {}sig or {}today date yyyymmdd, then Space or Enter"#,
+        r#"이름 앞에 칩니다. 예: {}sig, {}today date yyyymmdd 다음 스페이스나 엔터"#,
     ),
     (r#"Your snippets"#, r#"내 스니펫"#),
     (r#"No snippets yet."#, r#"아직 스니펫이 없습니다."#),
@@ -453,7 +495,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Snippets"#, r#"스니펫"#),
     (r#"Rename"#, r#"이름 바꾸기"#),
-    (r#"Prefix"#, r#"접두사"#),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
         r#"두 언어로 모두 읽히는 단어는 여기 추가한 언어를 우선합니다. 다만 앞뒤 단어가 분명히 다른 언어라면 그쪽을 따릅니다."#,
