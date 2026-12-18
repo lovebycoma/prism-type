@@ -1,9 +1,16 @@
 prism-type (0.3.8) unstable; urgency=medium
 
-  * Snippet names of more words with placeholders, command snippets, and
-    a local model that stays loaded between requests.
+  * One Actions page for presets and snippets, an Instruction preset,
+    presets and snippets that run commands, snippet names of more words
+    with placeholders, and a local model that stays loaded between
+    requests.
+  * Key rules change a field's profile at a key (vim in a terminal),
+    unused learned data can be forgotten, addresses typed in Hangul mode
+    turn into letters, and the switch key converts words left as typed.
+  * The Korean web word list and the context tables are rebuilt without
+    the Leipzig corpora (CC BY-NC).
 
- -- Prism Type contributors <prism-type@users.noreply.github.com>  Thu, 17 Dec 2026 12:00:00 +0000
+ -- Prism Type contributors <prism-type@users.noreply.github.com>  Fri, 18 Dec 2026 12:00:00 +0000
 
 prism-type (0.3.7) unstable; urgency=medium
 
