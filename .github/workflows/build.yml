@@ -25,7 +25,7 @@ jobs:
     name: Tests (Ubuntu 24.04)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install what building needs
         run: |
           sudo apt-get update
@@ -33,7 +33,7 @@ jobs:
             libfcitx5core-dev fcitx5-modules-dev fcitx5 fcitx5-modules fcitx5-hangul python3
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -66,7 +66,7 @@ jobs:
             libfcitx5core-dev fcitx5-modules-dev
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the package
         run: |
           git config --global --add safe.directory "$PWD"
@@ -78,7 +78,7 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends ./out/prism-type-${{ matrix.id }}-amd64.deb
           prism-type --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.id }}
           path: out/*.deb
@@ -90,7 +90,7 @@ jobs:
     steps:
       - name: Install what building needs
         run: dnf install -y git rpm-build cargo rust cmake gcc-c++ make fcitx5-devel
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the package
         run: |
           git config --global --add safe.directory "$PWD"
@@ -101,7 +101,7 @@ jobs:
         run: |
           dnf install -y out/prism-type-fedora-x86_64.rpm
           prism-type --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fedora
           path: out/*.rpm
@@ -113,7 +113,7 @@ jobs:
     steps:
       - name: Install what building needs
         run: pacman -Syu --noconfirm --needed git rust cmake fcitx5
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Build the package
@@ -127,7 +127,7 @@ jobs:
         run: |
           pacman -U --noconfirm out/prism-type-arch-x86_64.pkg.tar.zst
           prism-type --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: arch
           path: out/*.pkg.tar.zst
@@ -136,7 +136,7 @@ jobs:
     name: Package (Nix)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
       - run: nix build --print-build-logs
 
@@ -144,7 +144,7 @@ jobs:
     name: FreeBSD
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
@@ -163,7 +163,7 @@ jobs:
     name: OpenBSD
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: vmactions/openbsd-vm@v1
         with:
           usesh: true
@@ -186,7 +186,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: packages
           merge-multiple: true
