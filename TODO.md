@@ -137,7 +137,10 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Latin: QWERTY, Dvorak, Programmer Dvorak, Colemak, Colemak-DH, Colemak-DH Wide, Workman
 - [x] Follow the layouts of fcitx5 and fcitx5-hangul always; the layout pickers are gone
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)
-- [ ] 세벌식: English capitals typed in Hangul mode (CC → ㄻㄻ, BY-SA), and the 390 number row in English text (`1.` → `ㅎ.`)
+- [x] 세벌식: English capitals typed in Hangul mode (CC → ㄻㄻ, BY-SA), and the 390 number row in English text (`1.` → `ㅎ.`)
+- [x] Digits and punctuation on jamo keys (세벌식 number row, Dvorak's `,` `.` `'`) read by what the key types in each mode
+- [ ] 세벌식 390: `4.0` → `4.ㅋ` (ㅋ alone is chat); Latin-mode `M.` numbering in Korean text
+- [ ] Dvorak and Gallium: `--->`, `1v`, `1/` in Korean text
 - [ ] Colemak: `AI가` → `미가`, `Issue에` → `Issues;`
 - [x] Any other Latin layout is read from its XKB symbols, a user's own map in `~/.config/xkb` included (Gallium, QWERTZ)
 - [ ] Latin layouts that move letters to AltGr or type no Latin letters (AZERTY's digits on Shift, Cyrillic)

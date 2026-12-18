@@ -572,6 +572,23 @@ packaging/           PKGBUILD, Nix package, desktop entry
   language needs its table, not new rules. `eval --context FILE` types the
   held-out cases (`gen-context.py cases`) in each mode; keep "native typed
   in own mode" above 99% and raise the rest.
+- Layouts that type digits and punctuation on other keys in Hangul mode
+  (세벌식's number row types jamo and Shift+M is 1 on 390; Dvorak's comma
+  is the ㅈ key) are read by what a key types in each mode, never by its
+  name. In Hangul mode, digits or one punctuation mark typed on jamo keys
+  are those characters unless the jamo are a listed word (큐) or chat
+  (`Detector::hangul_number`: 1. for ㅎ., ), for )ㅈ on Dvorak); a capital
+  that types a digit is one only among numbers (`token_parts`: 1., 4.0,
+  not the K of K-팝), and a digit key after a digit stays a digit
+  (`Session::hangul_symbol_meant`: 26). In Latin mode, such keys before a
+  listed Korean word are the number (`Detector::hangul_number_word`:
+  <Lifs as 26만, hh<Ljdz as ㄴㄴ26임), unless the letters are English (Our),
+  and the word at the token's end waits for it (`Session::number_before_word`).
+  A final consonant with no vowel before it in its syllable
+  (`KoreanLayout::stray_final`: CC as ㄻㄻ on 390) is no Korean typing, so
+  it is never jamo chat typed in Hangul mode; a typo before a Korean word
+  (ㄴㄹ을), a word still being typed, and letters typed in Latin mode
+  still count it (`jamo_chat_typed`), so Korean typos keep their mode.
 - A capital that starts the second word of a compound is English case
   (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other

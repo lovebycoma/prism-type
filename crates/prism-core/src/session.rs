@@ -2614,8 +2614,36 @@ impl Session {
     /// letters don't turn into English or romaji (변환,). At a word's start
     /// it is a letter, since punctuation rarely starts a word, and so is a
     /// capital, which after Korean starts an acronym (캐시OS).
+    /// True in Latin mode when the token's keys right before the word type
+    /// digits in Hangul mode but not here (세벌식's Shift+, for 2).
+    fn number_before_word(&self, lang: Lang, settings: &Settings) -> bool {
+        let (latin, korean) = (settings.layouts.latin, settings.layouts.korean);
+        lang == Lang::Latin
+            && !self.keys.is_empty()
+            && self
+                .token
+                .rfind(self.keys.as_str())
+                .and_then(|at| self.token[..at].chars().last())
+                .is_some_and(|k| {
+                    !korean.is_jamo_key(k)
+                        && korean.symbol(k).is_ascii_digit()
+                        && latin.output(k) != korean.symbol(k)
+                })
+    }
+
     fn hangul_symbol_meant(&self, physical: char, lang: Lang, settings: &Settings) -> bool {
         let korean = settings.layouts.korean;
+        // A digit right after a digit is a number (26 on 세벌식 390 is
+        // Shift+, and Shift+L), not a capital.
+        let digit = |k: char| !korean.is_jamo_key(k) && korean.symbol(k).is_ascii_digit();
+        if lang == Lang::Hangul
+            && digit(physical)
+            && self.keys.is_empty()
+            // The token already holds this key: look at the one before.
+            && self.token.chars().rev().nth(1).is_some_and(digit)
+        {
+            return true;
+        }
         if lang != Lang::Hangul
             || korean.is_jamo_key(physical)
             || self.keys.is_empty()
@@ -2790,6 +2818,10 @@ impl Session {
         let mut judgement = if let Some(p) = phrase {
             // Already shown as the phrase (ㅗㅜㅑ typed in Hangul mode): keep it.
             (p != self.shown(lang, &settings.layouts)).then(|| (p.to_string(), Lang::Hangul))
+        } else if self.number_before_word(lang, settings) {
+            // The token reads as a number and a word at its end (<Lifs as
+            // 26만 on 세벌식): judging the word alone would leave the < behind.
+            None
         } else if !convertible {
             // A word that switched to English mid-word, or started in English
             // by a manual switch, may still end in a Korean particle

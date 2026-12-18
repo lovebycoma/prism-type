@@ -356,6 +356,22 @@ impl KoreanLayout {
         class_of(self.code(physical)).is_some()
     }
 
+    /// True when `keys` type a final consonant where no vowel comes before
+    /// it in its syllable (CC as ㄻㄻ on 세벌식 390): Korean typing never
+    /// leaves one, so such keys were meant as letters or digits.
+    pub fn stray_final(self, keys: &str) -> bool {
+        let mut vowel = false;
+        for k in keys.chars() {
+            match class_of(self.code(k)) {
+                Some(JamoClass::Cho) | None => vowel = false,
+                Some(JamoClass::Jung) => vowel = true,
+                Some(JamoClass::Jong) if !vowel => return true,
+                Some(JamoClass::Jong) => {}
+            }
+        }
+        false
+    }
+
     /// The character a non-jamo key produces in Hangul mode.
     pub fn symbol(self, physical: char) -> char {
         char::from_u32(self.code(physical)).unwrap_or(physical)
