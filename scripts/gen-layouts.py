@@ -35,6 +35,20 @@ KOREAN = [
     ("SEBEOLSIK_390", "hangul_keyboard_table_390"),
     ("SEBEOLSIK_FINAL", "hangul_keyboard_table_3final"),
     ("SEBEOLSIK_NOSHIFT", "hangul_keyboard_table_3sun"),
+    ("DUBEOLSIK_YETGEUL", "hangul_keyboard_table_2y"),
+    ("SEBEOLSIK_DUBEOL", "hangul_keyboard_table_32"),
+    ("SEBEOLSIK_YETGEUL", "hangul_keyboard_table_3yet"),
+    ("ROMAJA", "hangul_keyboard_table_romaja"),
+    ("AHNMATAE", "hangul_keyboard_table_ahn"),
+]
+
+# Combination tables other than the default one, by the keyboards using them.
+# The Yetgeul keyboards use libhangul's full table, which only adds archaic
+# jamo; the default table gives the same modern syllables.
+COMBINATIONS = [
+    ("COMBINATIONS", "hangul_combination_table_default"),
+    ("COMBINATIONS_ROMAJA", "hangul_combination_table_romaja"),
+    ("COMBINATIONS_AHN", "hangul_combination_table_ahn"),
 ]
 
 
@@ -116,13 +130,14 @@ def main():
         row = [f"0x{values[c]:04x}" for c in range(0x20, 0x7F)]
         print(f"pub static {rust_name}: [u32; 95] = [{', '.join(row)}];")
     print()
-    m = re.search(r"hangul_combination_table_default\[\]\s*=\s*\{(.*?)\};", header, re.S)
-    pairs = re.findall(r"\{\s*0x([0-9a-fA-F]{8}),\s*0x([0-9a-fA-F]+)\s*\}", m.group(1))
-    print("/// (first, second, combined) conjoining jamo.")
-    print("pub static COMBINATIONS: [(u32, u32, u32); %d] = [" % len(pairs))
-    for key, val in pairs:
-        print(f"    (0x{key[:4]}, 0x{key[4:]}, 0x{val}),")
-    print("];")
-
+    for rust_name, c_name in COMBINATIONS:
+        m = re.search(re.escape(c_name) + r"\[\]\s*=\s*\{(.*?)\};", header, re.S)
+        pairs = re.findall(r"\{\s*0x([0-9a-fA-F]{8}),\s*0x([0-9a-fA-F]+)\s*\}", m.group(1))
+        print()
+        print("/// (first, second, combined) conjoining jamo.")
+        print("pub static %s: [(u32, u32, u32); %d] = [" % (rust_name, len(pairs)))
+        for key, val in pairs:
+            print(f"    (0x{key[:4]}, 0x{key[4:]}, 0x{val}),")
+        print("];")
 
 main()

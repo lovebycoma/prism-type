@@ -1,9 +1,14 @@
 //! Prints the actions a session takes for typed keys: trace LANG KEYS...
 //! LANG is latin, hangul, or kana. Each argument is typed in turn; spaces
 //! separate words; ⌫ is BackSpace and ⏸ a pause. English, Korean, and Japanese are all
-//! enabled.
+//! enabled. `EVAL_LATIN` and `EVAL_KOREAN` pick layouts by id (`colemak`,
+//! `sebeolsik-390`); keys are physical, named by the US QWERTY character,
+//! and an argument starting with `@` is Hangul typed through the Korean
+//! layout (`@16자` on 세벌식 types the keys for 1, 6, and 자).
 
-use prism_core::{ActionKind, Lang, Langs, Learned, Session, Settings};
+use prism_core::{
+    ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings,
+};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -14,11 +19,25 @@ fn main() {
     };
     let settings = Settings {
         langs: Langs::of(&Lang::ALL),
+        layouts: Layouts {
+            latin: std::env::var("EVAL_LATIN")
+                .ok()
+                .and_then(|id| latin_by_name(&id))
+                .unwrap_or_default(),
+            korean: std::env::var("EVAL_KOREAN")
+                .ok()
+                .and_then(|id| KoreanLayout::from_id(&id))
+                .unwrap_or_default(),
+        },
         ..Settings::default()
     };
     let learned = Learned::default();
     let mut s = Session::new();
     for input in args {
+        let input = match input.strip_prefix('@') {
+            Some(hangul) => settings.layouts.korean.decompose(hangul),
+            None => input,
+        };
         for ch in input.chars() {
             if ch == '⏸' {
                 if let Some(a) = s.pause(lang, &settings, &learned) {
@@ -57,4 +76,19 @@ fn main() {
             }
         }
     }
+}
+
+/// A Latin layout by id (`dvorak`) or by XKB name (`gallium`, `de(neo)`),
+/// read from the user's maps or the system's.
+fn latin_by_name(name: &str) -> Option<LatinLayout> {
+    LatinLayout::from_id(name).or_else(|| {
+        let config = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        let dirs = [format!("{config}/xkb"), "/usr/share/X11/xkb".into()];
+        let file = |n: &str| {
+            dirs.iter()
+                .find_map(|d| std::fs::read_to_string(format!("{d}/symbols/{n}")).ok())
+        };
+        prism_core::xkb::read(name, &file).map(LatinLayout::from_table)
+    })
 }

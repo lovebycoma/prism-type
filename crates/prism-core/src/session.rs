@@ -1952,7 +1952,15 @@ impl Session {
             }
             self.token.push(physical);
         }
-        let class = classify(physical, lang, &settings.layouts);
+        let mut class = classify(physical, lang, &settings.layouts);
+        if matches!(class, KeyClass::Word) && self.hangul_symbol_meant(physical, lang, settings) {
+            let symbol = settings.layouts.korean.symbol(physical);
+            class = if symbol.is_ascii_digit() {
+                KeyClass::Digit
+            } else {
+                KeyClass::Other(symbol)
+            };
+        }
         let ch = match class {
             KeyClass::Word => return self.letter(physical, lang, settings, learned),
             KeyClass::Digit => physical,
@@ -2600,6 +2608,29 @@ impl Session {
 
     /// Switches to Hangul for the particle that ends the word so far plus
     /// `ch`, replaying only the particle's keys.
+    /// True when a key that types no jamo in Hangul mode but a letter in
+    /// Latin mode (Dvorak's `,` for w, Shift+M for 1 in 세벌식 390) was
+    /// meant as what Hangul mode types after a Korean word that the
+    /// letters don't turn into English or romaji (변환,). At a word's start
+    /// it is a letter, since punctuation rarely starts a word, and so is a
+    /// capital, which after Korean starts an acronym (캐시OS).
+    fn hangul_symbol_meant(&self, physical: char, lang: Lang, settings: &Settings) -> bool {
+        let korean = settings.layouts.korean;
+        if lang != Lang::Hangul
+            || korean.is_jamo_key(physical)
+            || self.keys.is_empty()
+            || settings.layouts.latin.output(physical).is_ascii_uppercase()
+        {
+            return false;
+        }
+        let d = detector(settings);
+        let mut keys = self.keys.clone();
+        keys.push(physical);
+        d.is_word(&self.keys, Lang::Hangul)
+            && !d.starts_word(&keys, Lang::Latin)
+            && !d.starts_word(&keys, Lang::Kana)
+    }
+
     fn particle(&mut self, ch: char, stem: usize, settings: &Settings) -> Action {
         let layouts = settings.layouts;
         let typed_tail = self.keys.len() - stem;
@@ -4041,7 +4072,11 @@ impl Session {
                 );
                 (text, Lang::Hangul, true)
             });
-        let parts = ((!self.token_converted || from.is_some()) && !self.keys.contains('-'))
+        let hyphen = |k: char| match lang {
+            Lang::Hangul => layouts.korean.symbol(k) == '-',
+            _ => layouts.latin.output(k) == '-',
+        };
+        let parts = ((!self.token_converted || from.is_some()) && !self.keys.chars().any(hyphen))
             .then(|| particle.or_else(|| d.token_parts(tail, lang)))
             .flatten();
         let (phrase, target, korean) = match d.token_phrase(&self.token) {

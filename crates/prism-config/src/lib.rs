@@ -7,7 +7,7 @@ pub mod recent;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use prism_core::{KoreanLayout, Langs, LatinLayout, Layouts};
 use serde::{Deserialize, Serialize};
@@ -266,10 +266,6 @@ pub struct Conversion {
     pub enabled: bool,
     /// Pauses and resumes conversion, in fcitx5 key syntax.
     pub toggle_hotkey: String,
-    /// `auto` follows the active fcitx5 keyboard, or a layout id such as `dvorak`.
-    pub latin_layout: String,
-    /// `auto` follows fcitx5-hangul, or a layout id such as `sebeolsik-390`.
-    pub korean_layout: String,
     /// Language pairs conversion switches between, in both directions.
     pub english_korean: bool,
     pub english_japanese: bool,
@@ -839,8 +835,6 @@ impl Default for Conversion {
         Conversion {
             enabled: false,
             toggle_hotkey: "Control+Alt+w".into(),
-            latin_layout: "auto".into(),
-            korean_layout: "auto".into(),
             english_korean: true,
             english_japanese: true,
             korean_japanese: true,
@@ -1755,17 +1749,14 @@ impl Config {
         write_private(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Builds engine settings for a profile. `auto` layouts fall back to `detected`.
+    /// Builds engine settings for a profile, typed with the layouts the
+    /// input methods use.
     pub fn core_settings(
-        detected: Layouts,
+        layouts: Layouts,
         langs: Langs,
         profile: &Profile,
     ) -> prism_core::Settings {
         let c = &profile.conversion;
-        let layouts = Layouts {
-            latin: LatinLayout::from_id(&c.latin_layout).unwrap_or(detected.latin),
-            korean: KoreanLayout::from_id(&c.korean_layout).unwrap_or(detected.korean),
-        };
         prism_core::Settings {
             enabled: c.enabled,
             layouts,
@@ -1892,17 +1883,62 @@ pub fn fcitx_input_methods() -> Vec<String> {
     names
 }
 
-/// Reads the Korean layout from fcitx5-hangul's config. Read only.
-pub fn fcitx_hangul_layout() -> KoreanLayout {
+/// fcitx5-hangul's config file, read for its keyboard and never written.
+pub fn fcitx_hangul_conf() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .unwrap_or_else(|| {
             paths::config_dir()
                 .parent()
                 .map(Path::to_path_buf)
                 .unwrap_or_default()
         });
-    std::fs::read_to_string(base.join("fcitx5/conf/hangul.conf"))
+    base.join("fcitx5/conf/hangul.conf")
+}
+
+/// The folders libxkbcommon (and so fcitx5) finds keyboard layouts in, in
+/// its order: the user's own maps first.
+fn xkb_dirs() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".config")));
+    let mut dirs: Vec<PathBuf> = config.into_iter().map(|c| c.join("xkb")).collect();
+    dirs.extend(home.map(|h| h.join(".xkb")));
+    dirs.push("/etc/xkb".into());
+    match std::env::var_os("XKB_CONFIG_ROOT") {
+        Some(root) => dirs.push(root.into()),
+        None => dirs.extend(
+            [
+                "/usr/share/X11/xkb",
+                "/usr/local/share/X11/xkb",
+                "/usr/X11R6/share/X11/xkb",
+            ]
+            .map(PathBuf::from),
+        ),
+    }
+    dirs
+}
+
+/// The Latin layout of an fcitx5 keyboard input method, read from its XKB
+/// symbols (a user's own map too). Reads files: call it off fcitx5's main
+/// thread. `None` when the layout can't be read.
+pub fn latin_layout(input_method: &str) -> Option<LatinLayout> {
+    let layout = prism_core::xkb::input_method_layout(input_method)?;
+    let dirs = xkb_dirs();
+    let file = |name: &str| {
+        if name.contains(['/', '.']) {
+            return None;
+        }
+        dirs.iter()
+            .find_map(|d| std::fs::read_to_string(d.join("symbols").join(name)).ok())
+    };
+    prism_core::xkb::read(&layout, &file).map(LatinLayout::from_table)
+}
+
+/// Reads the Korean layout from fcitx5-hangul's config. Read only.
+pub fn fcitx_hangul_layout() -> KoreanLayout {
+    std::fs::read_to_string(fcitx_hangul_conf())
         .ok()
         .and_then(|text| {
             text.lines()

@@ -107,10 +107,32 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the US QWERTY character), so any Latin layout combines with any Korean layout.
   `prism_core::layout` maps physical keys to Latin text and Hangul; Japanese
   reads the Latin text as romaji (`prism_core::romaji`, mozc's table).
+  There is no layout setting: the Latin layout follows the fcitx5 group's
+  keyboard, the Korean one fcitx5-hangul's `Keyboard` (every keyboard it
+  offers, `KoreanLayout`). Keyboards with a built-in table are known by
+  name (`LatinLayout::from_input_method`); any other one, a user's own map
+  in `~/.config/xkb` included, is read from its XKB symbols on a thread
+  (`prism_core::xkb`, `prism_config::latin_layout`, libxkbcommon's folders
+  in its order) into `LatinLayout::Custom`; until then, and when it can't
+  be read, QWERTY. 두벌식 composes through `hangul`; the rest
+  through `libhangul`, a port of libhangul 0.2.0's input context that emits
+  compatibility jamo, never fillers. The detector and session use only a
+  layout's properties (`is_jamo_key`, `word_keys`, `shift_matters`), never
+  its name. `eval`, `--dict`, `--typos`, and `trace` read `EVAL_LATIN` and
+  `EVAL_KOREAN` (layout ids; `EVAL_LATIN` also takes an XKB name such as
+  `gallium`); run every change on several combinations
+  (QWERTY with 두벌식, 세벌식 390 and 최종, Romaja; Dvorak, Colemak, Workman
+  with 두벌식), not only QWERTY and 두벌식. `trace` reads an argument that
+  starts with `@` as Hangul to type with the Korean layout (`@16자`).
 - `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
   group has (`prism_engine_set_langs`); the detector only proposes those.
   Input method names map to languages in `prism_engine_lang_of_im`.
-- Japanese typed in Kana mode stays unless it can't be Japanese: loanword
+- Japanese typed in Kana mode stays unless it can't be Japanese (a listed
+  word with a particle counts as the word, two-kana stems only within
+  `JA_SHORT_STEM_RANK`; kana one short of a listed word counts as it,
+  `ja_one_longer_rank`: まって of まってい, whose keys type 창이 on Gallium
+  with 두벌식; such derived Japanese gives way to a Korean word within
+  `KO_OVER_DERIVED_JA`): loanword
   spellings (thi, je, wi) count as romaji when the kana is a dictionary word,
   a Korean reading must be far more common than the Japanese one, and only
   common English leaves romaji mid-word. Outside Kana mode, `-` after
@@ -328,7 +350,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`부산-울산-경남권`) are not options.
 - Letters joined by hyphens are judged part by part at the space
   (`Detector::hyphen_parts`): a single letter or English-case part stays
-  English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`). Held words wait
+  English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`), and the last
+  part may end in a particle (`particle_split`: fcitx5-hangul에서). Held words wait
   across the token (`Session::token_held`) and flip with a Korean part
   (`rm T-tmvkt` → `그 T-스팟`).
 - An address or path typed in Hangul mode (ㅈㅈㅈ.해해디.채ㅡ) turns into
@@ -389,8 +412,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   converts with the typo in it (`Detector::typo_of`: thakn, dkdsud → 앙녕),
   so the typo shows where it will be fixed. The same check keeps a Korean
   typo in Hangul mode from turning English and an English typo from turning
-  into kana. Only at a word's end, on QWERTY, never for a Japanese word in
-  romaji. `eval --typos` types common words with one typo in each mode;
+  into kana. Only at a word's end, on every layout (neighbors are physical
+  keys, kept to the keys that type letters or jamo, `Layouts::word_keys`),
+  never for a Japanese word in romaji. Turning Latin into Hangul needs every
+  key after leading symbols to type a jamo (`typo_to_hangul`). `eval --typos` types common words with one typo in each mode;
   keep its two own-mode rows from falling.
 - The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and

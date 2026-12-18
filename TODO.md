@@ -133,12 +133,14 @@ Right from the first day, with no learning period: people don't put up with the 
 
 ### Keyboard layouts
 - [x] Physical-key based, so Latin and Korean layouts combine freely
-- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래
+- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래, 두벌식 옛글, 세벌식 두벌 배열, 세벌식 옛글, Romaja, 안마태 (a port of libhangul's input context)
 - [x] Latin: QWERTY, Dvorak, Programmer Dvorak, Colemak, Colemak-DH, Colemak-DH Wide, Workman
-- [x] Detect layouts automatically from fcitx5 and fcitx5-hangul
+- [x] Follow the layouts of fcitx5 and fcitx5-hangul always; the layout pickers are gone
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)
-- [ ] 두벌식 옛글, 세벌식 옛글, Romaja, 안마태
-- [ ] Other Latin layouts (AZERTY-based setups, custom XKB maps)
+- [ ] 세벌식: English capitals typed in Hangul mode (CC → ㄻㄻ, BY-SA), and the 390 number row in English text (`1.` → `ㅎ.`)
+- [ ] Colemak: `AI가` → `미가`, `Issue에` → `Issues;`
+- [x] Any other Latin layout is read from its XKB symbols, a user's own map in `~/.config/xkb` included (Gallium, QWERTZ)
+- [ ] Latin layouts that move letters to AltGr or type no Latin letters (AZERTY's digits on Shift, Cyrillic)
 - [ ] Japanese kana input (JIS かな入力) and SKK-style engines
 - [ ] Detect mozc's own direct-input mode (now assumed to be hiragana)
 - [ ] Larger Japanese corpus with phrase-level text for the kana model
@@ -148,7 +150,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
 - [x] 한/영 again right after an undo takes it back (`안녕 ↷ 한/영`): the conversion returns, typing goes on in the mode the key chose, and the undo is not learned
 - [x] Typos show in the language meant: a word of neither language one typo away from a common word of the other one converts with its typo (`thakn`, `dkdsud` → `앙녕`), a Korean typo in Hangul mode no longer turns English, and an English typo is no Japanese; `eval --typos` measures it (Korean typed in Latin mode 45.8% → 94.3%, English in Hangul mode 83.3% → 87.9%)
-- [ ] Typos: other Latin layouts than QWERTY, romaji typos, and switching mid-word before the word ends
+- [x] Typos on every Latin and Korean layout, not only QWERTY and 두벌식
+- [ ] Typos: romaji typos, and switching mid-word before the word ends
 - [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
 - [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
 - [x] 한/영 undoes a mid-word conversion until the word ends, not only until the next key (#1)

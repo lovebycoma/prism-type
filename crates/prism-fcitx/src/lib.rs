@@ -24,10 +24,16 @@ use prism_core::{
     Settings, TypedWords, Used,
 };
 
+/// Where a `prism-xkb` thread puts the layout it read.
+type LatinSlot = Arc<Mutex<Option<Option<LatinLayout>>>>;
+
 pub struct PrismEngine {
     config: Config,
     stamps: Vec<Option<SystemTime>>,
     latin: LatinLayout,
+    /// A keyboard input method whose XKB symbols a thread is reading, and
+    /// where its layout lands (`None` inside when it can't be read).
+    latin_pending: Option<(String, LatinSlot)>,
     langs: Langs,
     /// Engine settings per profile, in config order.
     profiles: Vec<Settings>,
@@ -183,21 +189,12 @@ fn lang_of(code: u32) -> Lang {
 /// Input methods that compose romaji in a preedit, like mozc.
 const KANA_IMS: [&str; 1] = ["mozc"];
 
-fn hangul_conf() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
-    base.join("fcitx5/conf/hangul.conf")
-}
-
 fn watched_files() -> [PathBuf; 7] {
     [
         paths::config_file(),
         paths::learned_file(),
         paths::typed_words_file(),
-        hangul_conf(),
+        prism_config::fcitx_hangul_conf(),
         paths::word_pairs_file(),
         paths::recent_fields_file(),
         paths::instructions_file(),
@@ -238,6 +235,7 @@ impl PrismEngine {
             config: Config::default(),
             stamps: Vec::new(),
             latin: LatinLayout::Qwerty,
+            latin_pending: None,
             langs: Langs::default(),
             profiles: vec![Settings::default()],
             current: 0,
@@ -360,6 +358,26 @@ impl PrismEngine {
             .map(|p| p.presets.iter().map(|x| cstr(&x.name)).collect())
             .collect();
         self.rebuild_settings();
+    }
+
+    fn set_latin(&mut self, layout: LatinLayout) {
+        if layout != self.latin {
+            self.latin = layout;
+            self.rebuild_settings();
+        }
+    }
+
+    /// Takes the layout a `prism-xkb` thread read, once it is there. A
+    /// layout that can't be read counts as QWERTY.
+    fn take_latin(&mut self) {
+        let Some((_, slot)) = &self.latin_pending else {
+            return;
+        };
+        let Some(read) = slot.try_lock().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        self.latin_pending = None;
+        self.set_latin(read.unwrap_or(LatinLayout::Qwerty));
     }
 
     fn rebuild_settings(&mut self) {
@@ -659,10 +677,28 @@ pub unsafe extern "C" fn prism_engine_set_latin_im(engine: *mut PrismEngine, im:
     // SAFETY: valid pointers from the addon.
     let (e, im) = unsafe { (&mut *engine, str_arg(im)) };
     guard((), || {
-        let layout = LatinLayout::from_input_method(im).unwrap_or(LatinLayout::Qwerty);
-        if layout != e.latin {
-            e.latin = layout;
-            e.rebuild_settings();
+        if let Some(layout) = LatinLayout::from_input_method(im) {
+            e.latin_pending = None;
+            e.set_latin(layout);
+            return;
+        }
+        if e.latin_pending.as_ref().is_some_and(|(name, _)| name == im) {
+            return;
+        }
+        // Any other keyboard (a user's own map too) is read from its XKB
+        // symbols on a thread, since fcitx5's main thread reads no files.
+        let slot = Arc::new(Mutex::new(None));
+        e.latin_pending = Some((im.to_string(), slot.clone()));
+        let name = im.to_string();
+        let started = std::thread::Builder::new()
+            .name("prism-xkb".into())
+            .spawn(move || {
+                let layout = prism_config::latin_layout(&name);
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
+            });
+        if started.is_err() {
+            e.latin_pending = None;
+            e.set_latin(LatinLayout::Qwerty);
         }
     })
 }
@@ -675,13 +711,16 @@ pub unsafe extern "C" fn prism_engine_active(
 ) -> bool {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
-    guard(false, || match e.profile_index(program, caps) {
-        Some(i) if i < e.profiles.len() => {
-            e.current = i;
-            // Snippets work without conversion.
-            e.profiles[i].enabled || e.profiles[i].snippet_prefix.is_some()
+    guard(false, || {
+        e.take_latin();
+        match e.profile_index(program, caps) {
+            Some(i) if i < e.profiles.len() => {
+                e.current = i;
+                // Snippets work without conversion.
+                e.profiles[i].enabled || e.profiles[i].snippet_prefix.is_some()
+            }
+            _ => false,
         }
-        _ => false,
     })
 }
 

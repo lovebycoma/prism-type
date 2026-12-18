@@ -10,7 +10,7 @@ use prism_config::{
     Assistant, Config, KeyRule, Model, ModelKind, Output, PROFILE_OFF, Popup, Preset, Profile,
     Rule, lang_code, lang_from_code, paths,
 };
-use prism_core::{KoreanLayout, Lang, LatinLayout, Learned, TypedWords};
+use prism_core::{Lang, Learned, TypedWords};
 
 use crate::i18n::{t, tf};
 use crate::keys;
@@ -1293,33 +1293,14 @@ impl Settings {
             );
         });
         card(ui, Some(t("Keyboard layouts")), |ui| {
-            row_for(
+            row(
                 ui,
-                "conversion.latin_layout",
-                t("English layout"),
-                None,
-                |ui| {
-                    layout_combo(
-                        ui,
-                        "latin",
-                        &mut c.latin_layout,
-                        LatinLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                    )
-                },
-            );
-            row_for(
-                ui,
-                "conversion.korean_layout",
                 t("Korean layout"),
-                Some(t("Japanese uses romaji on the English layout.")),
-                |ui| {
-                    layout_combo(
-                        ui,
-                        "korean",
-                        &mut c.korean_layout,
-                        KoreanLayout::ALL.iter().map(|l| (l.id(), l.label())),
-                    )
-                },
+                Some(t(
+                    "Follows the keyboard set in fcitx5-hangul, and English follows the \
+                     keyboard of the fcitx5 group. Japanese uses romaji on the English layout.",
+                )),
+                |ui| ui.label(prism_config::fcitx_hangul_layout().label()),
             );
         });
         card(ui, Some(t("When to convert")), |ui| {
@@ -2089,9 +2070,10 @@ impl Settings {
             );
             if !undone.is_empty() {
                 divider(ui);
+                let korean = prism_config::fcitx_hangul_layout();
                 theme::list(ui, "undone", |ui| {
                     for (keys, count) in &undone {
-                        let hangul = KoreanLayout::Dubeolsik.compose(keys).text;
+                        let hangul = korean.compose(keys).text;
                         let state = if *count >= undo_after {
                             t("left alone")
                         } else {
@@ -2562,26 +2544,6 @@ fn model_picker(
         ui.selectable_value(route, String::new(), empty);
         for n in names {
             ui.selectable_value(route, n.clone(), n);
-        }
-    });
-}
-
-fn layout_combo<'a>(
-    ui: &mut egui::Ui,
-    id: &str,
-    value: &mut String,
-    options: impl Iterator<Item = (&'a str, &'a str)>,
-) {
-    let options: Vec<_> = options.collect();
-    let current = options
-        .iter()
-        .find(|(i, _)| i == value)
-        .map(|(_, l)| *l)
-        .unwrap_or(t("Automatic (from fcitx5)"));
-    theme::combo(ui, id, current, 220.0, |ui| {
-        ui.selectable_value(value, "auto".to_string(), t("Automatic (from fcitx5)"));
-        for (i, label) in options {
-            ui.selectable_value(value, i.to_string(), label);
         }
     });
 }

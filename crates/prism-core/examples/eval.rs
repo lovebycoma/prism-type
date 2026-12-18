@@ -330,17 +330,49 @@ const AFTER_TEXT: &[(&str, &str)] = &[
 
 /// Keys someone types for `sentence` without looking at the input mode.
 fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
+    // Digits and punctuation are typed where the mode of the letters
+    // around them has them: the Hangul layout's keys after Hangul.
+    let chars: Vec<char> = sentence.chars().collect();
+    let hangul_around = |i: usize| {
+        let letter = |c: &char| c.is_alphabetic();
+        chars[..i]
+            .iter()
+            .rev()
+            .find(|c| letter(c))
+            .or_else(|| chars[i..].iter().find(|c| letter(c)))
+            .is_some_and(|&c| prism_core::hangul::is_hangul(c))
+    };
     let mut keys = String::new();
-    for ch in sentence.chars() {
+    let mut hangul = String::new();
+    for (i, &ch) in chars.iter().enumerate() {
+        // A run of Hangul is typed whole: on the Romaja keyboard a syllable's
+        // keys depend on the one before it (단어 is danEo).
+        if prism_core::hangul::is_hangul(ch) {
+            hangul.push(ch);
+            continue;
+        }
+        keys.push_str(&layouts.korean.decompose(&std::mem::take(&mut hangul)));
         if ch == ' ' {
             keys.push(' ');
-        } else if prism_core::hangul::is_hangul(ch) {
-            keys.push_str(&layouts.korean.decompose(&ch.to_string()));
+        } else if let Some(k) = (!ch.is_alphabetic() && hangul_around(i))
+            .then(|| hangul_symbol_key(layouts.korean, ch))
+            .flatten()
+        {
+            keys.push(k);
         } else {
             keys.push_str(&layouts.latin.keys_for(&ch.to_string()));
         }
     }
+    keys.push_str(&layouts.korean.decompose(&hangul));
     keys
+}
+
+/// The physical key that types `ch` in Hangul mode, if one does.
+fn hangul_symbol_key(korean: KoreanLayout, ch: char) -> Option<char> {
+    if !korean.is_jamo_key(ch) && korean.symbol(ch) == ch {
+        return Some(ch);
+    }
+    (' '..='~').find(|&k| !korean.is_jamo_key(k) && korean.symbol(k) == ch)
 }
 
 /// Types `keys` from `mode` through one session and returns what the screen
@@ -465,7 +497,7 @@ fn type_until(
 
 /// Sentence-level accuracy, which is where context matters.
 fn sentences(quiet: bool) -> usize {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let settings = Settings {
         layouts,
         langs: Langs::of(&[Lang::Latin, Lang::Hangul]),
@@ -554,10 +586,14 @@ fn dict_words(data: &str, n: usize) -> Vec<String> {
 }
 
 fn dict_stress(n: usize, quiet: bool) {
-    let layouts = Layouts::default();
-    let en_ko = Settings::default();
+    let layouts = eval_layouts();
+    let en_ko = Settings {
+        layouts,
+        ..Settings::default()
+    };
     let all = Settings {
         langs: Langs::of(&Lang::ALL),
+        layouts,
         ..Settings::default()
     };
     let en: Vec<_> = dict_words(EN_DICT, n)
@@ -682,9 +718,22 @@ fn dict_stress(n: usize, quiet: bool) {
 /// One typo in `keys`, chosen by `i`: two keys swapped, a neighbor in the
 /// row, one key missing, or one typed twice.
 fn typo(keys: &str, i: usize) -> Option<String> {
-    const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+    // Letter rows first, so QWERTY words keep the neighbors they always
+    // had; the full rows give the keys other layouts type letters with.
+    const ROWS: [&str; 6] = [
+        "qwertyuiop",
+        "asdfghjkl",
+        "zxcvbnm",
+        "qwertyuiop[]",
+        "asdfghjkl;'",
+        "zxcvbnm,./",
+    ];
     let b = keys.as_bytes();
-    if b.len() < 4 || !b.iter().all(u8::is_ascii_lowercase) {
+    if b.len() < 4
+        || !b
+            .iter()
+            .all(|&c| ROWS.iter().any(|r| r.contains(c as char)))
+    {
         return None;
     }
     let at = (i * 7 + 1) % (b.len() - 1);
@@ -713,12 +762,13 @@ fn typo(keys: &str, i: usize) -> Option<String> {
 /// Types the most common words with one typo each, in the wrong mode and
 /// in their own: a typo should show in the language it was meant in.
 fn typos(n: usize, quiet: bool) {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let settings = Settings {
         langs: Langs::of(&Lang::ALL),
+        layouts,
         ..Settings::default()
     };
-    let detector = prism_core::Detector::default();
+    let detector = prism_core::Detector::new(prism_core::lexicon::Lexicon::global(), layouts);
     let en: Vec<String> = dict_words(EN_DICT, n)
         .into_iter()
         .filter(|w| w.len() >= 4)
@@ -777,7 +827,7 @@ fn typos(n: usize, quiet: bool) {
 fn held_out_korean(quiet: bool) {
     const KEEP: usize = 70_000;
     let lex = prism_core::lexicon::Lexicon::with_korean_limit(KEEP);
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let d = prism_core::Detector::new(&lex, layouts);
     let words: Vec<String> = KO_DICT
         .lines()
@@ -812,7 +862,7 @@ fn held_out_korean(quiet: bool) {
 /// Words the lists lack but grammar makes: every short listed word with a
 /// particle that fits it, typed in its own mode. None may change.
 fn generated_own_mode(quiet: bool) {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let lex = prism_core::lexicon::Lexicon::global();
     let d = prism_core::Detector::new(lex, layouts).with_langs(Langs::of(&Lang::ALL));
     let report = |name: &str, total: usize, changed: Vec<String>| {
@@ -900,7 +950,7 @@ fn generated_own_mode(quiet: bool) {
                 continue;
             }
             total += 1;
-            if let Some(j) = d.judge_word(&keys, Lang::Kana) {
+            if let Some(j) = d.judge_word(&layouts.latin.keys_for(&keys), Lang::Kana) {
                 changed.push(format!("{word}+{p} -> {}", j.text));
             }
         }
@@ -913,7 +963,7 @@ fn generated_own_mode(quiet: bool) {
 /// once in each mode, and should come out as it was written. Counts are
 /// weighted by use. `--history FILE [ja] [--quiet]`
 fn history(path: &str, langs: Langs, quiet: bool) {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let settings = Settings {
         layouts,
         langs,
@@ -1061,7 +1111,7 @@ fn text(path: &str, limit: usize, quiet: bool) {
         eprintln!("{path}: {e}");
         std::process::exit(1);
     });
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let trace = std::env::var_os("EVAL_TRACE").is_some();
     let plain = |s: &str, own: fn(char) -> bool| {
         s.split(' ').count() >= 4 && s.chars().all(|c| c == ' ' || own(c)) && !s.contains("  ")
@@ -1148,7 +1198,7 @@ fn text(path: &str, limit: usize, quiet: bool) {
 /// out of a sentence and typed back between the text around it, ended by a
 /// pause, in every mode. Kanji can't be typed here, so they only surround.
 fn insert_japanese(lines: &[&str], step: usize, limit: usize, quiet: bool) {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let trace = std::env::var_os("EVAL_TRACE").is_some();
     let hiragana = |c: char| ('\u{3041}'..='\u{3096}').contains(&c);
     let japanese = |c: char| {
@@ -1275,7 +1325,7 @@ fn insert(path: &str, limit: usize, quiet: bool) {
         eprintln!("{path}: {e}");
         std::process::exit(1);
     });
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let trace = std::env::var_os("EVAL_TRACE").is_some();
     let syllable = prism_core::hangul::is_syllable;
     let letters = |s: &str| {
@@ -1504,7 +1554,7 @@ fn main() {
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--sentence") {
-        let layouts = Layouts::default();
+        let layouts = eval_layouts();
         // Japanese too when `ja` follows.
         let langs = if args.iter().any(|a| a == "ja") {
             Langs::of(&Lang::ALL)
@@ -1553,12 +1603,17 @@ fn main() {
     let ko: Vec<String> = KOREAN.split_whitespace().map(clean).collect();
     let ja: Vec<String> = JAPANESE.split_whitespace().map(str::to_string).collect();
     let mut failures = 0;
-    for (latin, korean) in [
-        (LatinLayout::Qwerty, KoreanLayout::Dubeolsik),
-        (LatinLayout::Dvorak, KoreanLayout::Dubeolsik),
-        (LatinLayout::ColemakDh, KoreanLayout::Sebeolsik390),
-        (LatinLayout::Colemak, KoreanLayout::SebeolsikFinal),
-    ] {
+    let combos = if layouts_chosen() {
+        vec![(eval_layouts().latin, eval_layouts().korean)]
+    } else {
+        vec![
+            (LatinLayout::Qwerty, KoreanLayout::Dubeolsik),
+            (LatinLayout::Dvorak, KoreanLayout::Dubeolsik),
+            (LatinLayout::ColemakDh, KoreanLayout::Sebeolsik390),
+            (LatinLayout::Colemak, KoreanLayout::SebeolsikFinal),
+        ]
+    };
+    for (latin, korean) in combos {
         let layouts = Layouts { latin, korean };
         let pairs = |words: &[String], keys: &dyn Fn(&str) -> String| -> Vec<(String, String)> {
             words.iter().map(|w| (keys(w), w.clone())).collect()
@@ -1732,7 +1787,7 @@ fn typable_runs(text: &str) -> Vec<String> {
 /// Types runs of mixed text straight through from Latin and from Hangul
 /// mode, and counts the words that come out as written, by their language.
 fn type_runs(name: &str, runs: &[String], listed: usize) {
-    let layouts = Layouts::default();
+    let layouts = eval_layouts();
     let trace = std::env::var_os("EVAL_TRACE").is_some();
     // English, Korean, and tokens with both or neither (v2, API를, 100).
     let class = |w: &str| {
@@ -1923,4 +1978,38 @@ fn tutor(dir: Option<&str>, quiet: bool) -> bool {
         insert_japanese(&lines, 1, usize::MAX, quiet);
     }
     true
+}
+
+/// Whether `EVAL_LATIN` or `EVAL_KOREAN` picks the layouts every benchmark types with.
+fn layouts_chosen() -> bool {
+    std::env::var_os("EVAL_LATIN").is_some() || std::env::var_os("EVAL_KOREAN").is_some()
+}
+
+/// The layouts benchmarks type with: QWERTY and 두벌식 unless `EVAL_LATIN`
+/// or `EVAL_KOREAN` names a layout id (`dvorak`, `sebeolsik-390`).
+fn eval_layouts() -> Layouts {
+    let pick = |name| std::env::var(name).ok();
+    Layouts {
+        latin: pick("EVAL_LATIN")
+            .and_then(|id| latin_by_name(&id))
+            .unwrap_or_default(),
+        korean: pick("EVAL_KOREAN")
+            .and_then(|id| KoreanLayout::from_id(&id))
+            .unwrap_or_default(),
+    }
+}
+
+/// A Latin layout by id (`dvorak`) or by XKB name (`gallium`, `de(neo)`),
+/// read from the user's maps or the system's.
+fn latin_by_name(name: &str) -> Option<LatinLayout> {
+    LatinLayout::from_id(name).or_else(|| {
+        let config = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        let dirs = [format!("{config}/xkb"), "/usr/share/X11/xkb".into()];
+        let file = |n: &str| {
+            dirs.iter()
+                .find_map(|d| std::fs::read_to_string(format!("{d}/symbols/{n}")).ok())
+        };
+        prism_core::xkb::read(name, &file).map(LatinLayout::from_table)
+    })
 }

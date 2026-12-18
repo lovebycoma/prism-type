@@ -657,12 +657,13 @@ impl Lexicon {
         en.ranks.get(word).is_some_and(|r| r >= en.tech)
     }
 
-    /// True when a rare English word (en-more.txt) starts with `prefix`.
-    /// Only a reason to wait for a word's end, never one to convert.
+    /// True when a rare English word or term (en-more.txt, en-tech.txt)
+    /// starts with `prefix`. Only a reason to wait for a word's end, never
+    /// one to convert.
     pub fn en_more_starts(&self, prefix: &str) -> bool {
         static SORTED: OnceLock<Vec<&'static str>> = OnceLock::new();
         let sorted = SORTED.get_or_init(|| {
-            let mut words: Vec<&str> = EN_MORE.lines().collect();
+            let mut words: Vec<&str> = EN_MORE.lines().chain(EN_TECH.lines()).collect();
             words.sort_unstable();
             words
         });
@@ -714,6 +715,20 @@ impl Lexicon {
         self.ja_romaji
             .get_or_init(|| RomajiIndex::build(self.ja()))
             .best_rank(prefix)
+    }
+
+    /// The best rank among Japanese readings that are `kana` and one more
+    /// character (まってい for まって): a form the list splits differently.
+    pub fn ja_one_longer_rank(&self, kana: &str) -> Option<u32> {
+        let ja = self.ja();
+        let len = kana.chars().count() + 1;
+        let start = ja.sorted.partition_point(|w| *w < kana);
+        ja.sorted[start..]
+            .iter()
+            .take_while(|w| w.starts_with(kana))
+            .filter(|w| w.chars().count() == len)
+            .filter_map(|w| ja.ranks.get(w))
+            .min()
     }
 
     /// Number of Japanese readings that start with `prefix`, capped at `cap`.
