@@ -53,7 +53,7 @@ pub fn split(template: &str) -> Result<Vec<String>> {
         args.push(current);
     }
     if args.is_empty() {
-        return Err("Set a command in Settings → AI, such as vibe -p {prompt}".into());
+        return Err("Set a command in Settings → Models, such as vibe -p {prompt}".into());
     }
     Ok(args)
 }
@@ -94,7 +94,7 @@ pub fn complete(
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => format!(
-                "{} is not installed or not in PATH. Install it and sign in, or change the command in Settings → AI.",
+                "{} is not installed or not in PATH. Install it and sign in, or change the command in Settings → Models.",
                 args[0]
             ),
             _ => format!("{}: {e}", args[0]),

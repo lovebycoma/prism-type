@@ -63,6 +63,20 @@ fn main() {
         if text.is_empty() && !std::io::stdin().is_terminal() {
             let _ = std::io::stdin().read_to_string(&mut text);
         }
+        // The addon passes the instruction typed so far and a snippet's
+        // values as the first line of stdin, a JSON object.
+        let mut given = popup::Given::default();
+        if args.iter().any(|a| a == "--input-line")
+            && let Some((line, rest)) = text.split_once('\n')
+        {
+            let input: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            given.instruction = input["instruction"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            given.values = serde_json::from_value(input["values"].clone()).unwrap_or_default();
+            text = rest.to_string();
+        }
         let decision = Arc::new(Mutex::new(None));
         let config = prism_config::Config::load_or_default();
         i18n::init(&config.ui_language);
@@ -72,6 +86,7 @@ fn main() {
             &preset,
             &source,
             text,
+            given,
             finished,
             Arc::clone(&decision),
         );

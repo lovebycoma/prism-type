@@ -44,6 +44,9 @@ pub struct PrismEngine {
     commands: std::collections::HashMap<u64, prism_core::snippet::Run>,
     /// Why command snippets may not run (`prism_config::commands_refused`).
     commands_refused: Option<String>,
+    /// What `prism_command_preset` returned: the preset, the instruction,
+    /// and the other values.
+    handed: [CString; 3],
     reply_text: CString,
     /// Preset names per profile, for the palette.
     preset_names: Vec<Vec<CString>>,
@@ -74,6 +77,10 @@ pub struct PrismEngine {
     recent: Recent,
     suggestions: Vec<CString>,
     accept_key: CString,
+    /// Instructions typed for presets, the last first
+    /// (`paths::instructions_file`, in the runtime folder).
+    instructions: Vec<String>,
+    instruction_text: CString,
 }
 
 /// What the rules pick for a program's field.
@@ -185,7 +192,7 @@ fn hangul_conf() -> PathBuf {
     base.join("fcitx5/conf/hangul.conf")
 }
 
-fn watched_files() -> [PathBuf; 6] {
+fn watched_files() -> [PathBuf; 7] {
     [
         paths::config_file(),
         paths::learned_file(),
@@ -193,12 +200,14 @@ fn watched_files() -> [PathBuf; 6] {
         hangul_conf(),
         paths::word_pairs_file(),
         paths::recent_fields_file(),
+        paths::instructions_file(),
     ]
 }
 
 /// Positions of the word pairs and recent fields files in `watched_files`.
 const PAIRS_STAMP: usize = 4;
 const RECENT_STAMP: usize = 5;
+const INSTRUCTIONS_STAMP: usize = 6;
 
 /// Unsaved word pairs are written after this many changes or this long, and
 /// on exit; each save rewrites the whole file.
@@ -245,6 +254,7 @@ impl PrismEngine {
             next_id: 1,
             commands: Default::default(),
             commands_refused: None,
+            handed: Default::default(),
             reply_text: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
@@ -263,6 +273,8 @@ impl PrismEngine {
             recent: Recent::default(),
             suggestions: Vec::new(),
             accept_key: CString::default(),
+            instructions: Vec::new(),
+            instruction_text: CString::default(),
         };
         engine.reload();
         engine
@@ -281,6 +293,11 @@ impl PrismEngine {
         if old.get(RECENT_STAMP) != self.stamps.get(RECENT_STAMP) || old.is_empty() {
             self.recent = Recent::parse(
                 &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
+            );
+        }
+        if old.get(INSTRUCTIONS_STAMP) != self.stamps.get(INSTRUCTIONS_STAMP) || old.is_empty() {
+            self.instructions = prism_config::instructions::parse(
+                &std::fs::read_to_string(paths::instructions_file()).unwrap_or_default(),
             );
         }
         let config = Config::load_or_default();
@@ -1248,6 +1265,23 @@ pub unsafe extern "C" fn prism_session_end_of_line(
     });
 }
 
+/// A key moved the cursor within the line (`right` for Right), `after`
+/// following it: true when a snippet sentence goes on instead of ending.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_sentence_move(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    right: bool,
+    after: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, after) = unsafe { (&mut *engine, &mut *session, str_arg(after)) };
+    guard(false, || match e.profiles.get(e.current) {
+        Some(settings) => s.session.sentence_move(right, after, settings),
+        None => false,
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_focus_in(session: *mut PrismSession) {
     // SAFETY: valid session pointer.
@@ -1448,15 +1482,19 @@ pub unsafe extern "C" fn prism_ai_start(
     text: *const c_char,
     source: *const c_char,
     result: *const c_char,
+    instruction: *const c_char,
+    values: *const c_char,
 ) -> u64 {
     // SAFETY: valid pointers from the addon.
-    let (e, preset, text, source, result) = unsafe {
+    let (e, preset, text, source, result, instruction, values) = unsafe {
         (
             &mut *engine,
             str_arg(preset),
             str_arg(text),
             str_arg(source),
             str_arg(result),
+            str_arg(instruction),
+            str_arg(values),
         )
     };
     guard(0, || {
@@ -1481,6 +1519,7 @@ pub unsafe extern "C" fn prism_ai_start(
         if !result.is_empty() {
             command.args(["--result", result]);
         }
+        let input = panel::with_input(&mut command, instruction, values, text);
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1488,10 +1527,9 @@ pub unsafe extern "C" fn prism_ai_start(
             .spawn();
         let Ok(mut child) = child else { return 0 };
         let queue = Arc::clone(&e.ai);
-        let text = text.to_string();
         std::thread::spawn(move || {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
+                let _ = stdin.write_all(input.as_bytes());
             }
             let mut out = String::new();
             if let Some(mut stdout) = child.stdout.take() {
@@ -1818,20 +1856,15 @@ pub unsafe extern "C" fn prism_session_context(
 }
 
 /// Whether the session wants the field's text before the next key
-/// (`prism_session_field_text`): a sentence snippet typed while conversion
-/// goes on.
+/// (`prism_session_field_text`): a sentence snippet is being typed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_wants_text(
     engine: *mut PrismEngine,
     session: *mut PrismSession,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
-    let (e, s) = unsafe { (&*engine, &*session) };
-    guard(false, || {
-        e.profiles
-            .get(e.current)
-            .is_some_and(|p| s.session.wants_field_text(p))
-    })
+    let (_, s) = unsafe { (&*engine, &*session) };
+    guard(false, || s.session.wants_field_text())
 }
 
 #[unsafe(no_mangle)]
@@ -1845,8 +1878,46 @@ pub unsafe extern "C" fn prism_session_field_text(
     guard((), || s.session.field_text(before, preedit));
 }
 
-/// The most output a command may type.
-const COMMAND_OUTPUT: usize = 1 << 20;
+/// The preset a snippet handed over as `run` of an action, to start like
+/// its hotkey, with the instruction and the other values typed for it
+/// (a JSON array of pairs) in `instruction` and `values`. NULL when the
+/// snippet runs a command instead (`prism_command_start`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_command_preset(
+    engine: *mut PrismEngine,
+    id: u64,
+    instruction: *mut *const c_char,
+    values: *mut *const c_char,
+) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard(std::ptr::null(), || {
+        let Some(preset) = e.commands.get(&id).and_then(|r| r.preset.clone()) else {
+            return std::ptr::null();
+        };
+        let mut run = e.commands.remove(&id).unwrap_or_default();
+        e.commands.clear();
+        let typed = run
+            .values
+            .iter()
+            .position(|(name, _)| name == "instruction")
+            .map(|i| run.values.remove(i).1)
+            .unwrap_or_default();
+        let cstring = |s: String| CString::new(s.replace('\0', "")).unwrap_or_default();
+        e.handed = [
+            cstring(preset),
+            cstring(typed),
+            cstring(serde_json::to_string(&run.values).unwrap_or_default()),
+        ];
+        // SAFETY: out pointers from the addon; the strings live in the
+        // engine until the next call.
+        unsafe {
+            *instruction = e.handed[1].as_ptr();
+            *values = e.handed[2].as_ptr();
+        }
+        e.handed[0].as_ptr()
+    })
+}
 
 /// Starts the command a snippet handed over as `run` of an action. Its
 /// output, or an error to show, comes back through `prism_ai_poll` with the
@@ -1880,100 +1951,18 @@ pub unsafe extern "C" fn prism_command_start(engine: *mut PrismEngine, id: u64) 
 
 /// Runs a snippet's command: its output to type, or an error to show.
 fn run_command(run: &prism_core::snippet::Run) -> (bool, String) {
-    // Ownership may have changed since the config was read (chmod).
-    if let Some(why) = prism_config::commands_refused(&paths::config_file()) {
-        return (false, why);
-    }
-    let argv = run.argv();
-    let mut command = Command::new(&argv[0]);
-    command
-        .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(if run.run_only {
-            Stdio::null()
-        } else {
-            Stdio::piped()
-        })
-        .stderr(Stdio::piped());
-    if let Some(home) = std::env::var_os("HOME") {
-        command.current_dir(home);
-    }
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) if run.root && err.kind() == std::io::ErrorKind::NotFound => {
-            return (
-                false,
-                "Prism: pkexec is missing; install polkit to run commands as root".into(),
-            );
-        }
-        Err(err) => return (false, format!("Prism: cannot run the command: {err}")),
+    let job = prism_config::exec::Job {
+        argv: run.argv(),
+        stdin: None,
+        capture: !run.run_only,
+        root: run.root,
+        timeout: run.timeout,
     };
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(pipe) = pipe {
-                let _ = pipe.take(COMMAND_OUTPUT as u64).read_to_end(&mut out);
-            }
-            String::from_utf8_lossy(&out).into_owned()
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None)
-                if !run.run_only
-                    && run.timeout > 0
-                    && started.elapsed() > Duration::from_secs(run.timeout.into()) =>
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break None,
-        }
-    };
-    let out = stdout.join().unwrap_or_default();
-    let err = stderr.join().unwrap_or_default();
-    let Some(status) = status else {
-        return (
-            false,
-            "Prism: the command took too long and was stopped".into(),
-        );
-    };
-    if !status.success() {
-        // pkexec: 126 when the dialog was dismissed, 127 when not allowed.
-        if run.root && matches!(status.code(), Some(126 | 127)) {
-            return (
-                false,
-                "Prism: the command was not allowed to run as root".into(),
-            );
-        }
-        let reason = err
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .map(str::trim)
-            .map(String::from)
-            .unwrap_or_else(|| status.to_string());
-        return (false, format!("Prism: the command failed: {reason}"));
+    match prism_config::exec::run(&job) {
+        Ok(_) if run.run_only => (false, String::new()),
+        Ok(out) => (true, out),
+        Err(why) => (false, why),
     }
-    if run.run_only {
-        return (false, String::new());
-    }
-    (true, out.trim_end_matches(['\n', '\r']).to_string())
 }
 
 #[cfg(test)]

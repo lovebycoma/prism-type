@@ -452,9 +452,20 @@ pub struct Command {
     pub root: bool,
     /// Seconds a command whose output is typed may run; 0 is no limit.
     pub timeout: u32,
+    /// A preset to run instead of the command. Not empty.
+    pub preset: String,
 }
 
-/// A command ready to start: the script for `sh -c` and its arguments.
+impl Command {
+    /// Whether it runs a shell command, which commands that may not run
+    /// stop; a preset checks for itself.
+    pub fn is_shell(&self) -> bool {
+        self.preset.is_empty()
+    }
+}
+
+/// A command ready to start: the script for `sh -c` and its arguments, or
+/// a preset with the values typed for the snippet's placeholders.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Run {
     pub script: String,
@@ -463,6 +474,9 @@ pub struct Run {
     pub root: bool,
     /// Seconds before a command whose output is typed is stopped; 0 never.
     pub timeout: u32,
+    /// The preset to run instead, and the values for its placeholders.
+    pub preset: Option<String>,
+    pub values: Vec<(String, String)>,
 }
 
 impl Run {
@@ -1107,6 +1121,7 @@ mod tests {
             run_only: true,
             root: true,
             timeout: 30,
+            ..Default::default()
         };
         assert_eq!(
             run.argv(),

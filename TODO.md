@@ -47,6 +47,11 @@ today; unchecked items are planned or open.
 - [x] Numbers and punctuation before a word stand apart (`100마리`, `#태그`, `@민수`)
 - [x] Held words flip as soon as the next word switches to Korean mid-word
 - [x] Also past bridged English (`main dp merge 하자`), and the undo of such a word brings the held words back
+- [x] Presets with `{{instruction}}` (the Instruction preset) ask for an instruction typed through the input method; ↑ recalls earlier ones (the runtime folder, gone at logout; `learn_instructions` on the Learning page, removable on Learned data); an instruction alone writes new text on an empty line
+- [x] Actions: presets and snippets on one GUI page (how it starts, what it takes, what it runs, what happens); presets may run commands ("Only run it" included), snippets may start presets, recipes (webhook, Home Assistant, argos-translate, sdcv, qalc, notes), and `secrets.env` for tokens
+- [ ] Actions: move the file to one `[[actions]]` list once the page has settled (convert older files)
+- [x] BackSpace into English after held words keeps them waiting (`flatpak dp local translate`, delete, type again, `깔아놨는데` → 에)
+- [x] Snippet sentences end by what the field shows after the prefix, and moves within the line keep them going (`!calc sqrt(2)*pi?` in VS Code, with its closed brackets)
 - [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
 - [x] BackSpace drops deleted keys from the token too, so deleted text doesn't come back in a later phrase or part check
 - [x] A word switched mid-word is judged again after BackSpace (the switch was often a typo)

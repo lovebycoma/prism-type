@@ -1984,6 +1984,7 @@ version = "0.3.8"
 dependencies = [
  "libc",
  "prism-config",
+ "prism-core",
  "serde",
  "serde_json",
  "ureq",

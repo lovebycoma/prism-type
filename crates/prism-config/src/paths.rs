@@ -48,6 +48,12 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+/// Values commands get as environment variables (tokens, webhook
+/// addresses), so they stay out of `config.toml`.
+pub fn secrets_file() -> PathBuf {
+    config_dir().join("secrets.env")
+}
+
 pub fn learned_file() -> PathBuf {
     data_dir().join("learned.tsv")
 }
@@ -65,6 +71,10 @@ pub fn word_pairs_file() -> PathBuf {
 /// The programs and fields typed in lately, until logout.
 pub fn recent_fields_file() -> PathBuf {
     runtime_dir().join("recent.tsv")
+}
+
+pub fn instructions_file() -> PathBuf {
+    runtime_dir().join("instructions.txt")
 }
 
 pub fn models_dir() -> PathBuf {

@@ -39,6 +39,150 @@ pub fn tf(template: &str, arg: &str) -> String {
 }
 
 const KO: &[(&str, &str)] = &[
+    (
+        r#"A shortcut or a typed name runs AI, a command, or inserts text"#,
+        r#"단축키나 입력한 이름으로 AI나 명령을 실행하거나 글을 넣습니다"#,
+    ),
+    (r#"AI"#, r#"AI"#),
+    (r#"AI model"#, r#"AI 모델"#),
+    (r#"Actions"#, r#"동작"#),
+    (r#"Add an action"#, r#"동작 추가"#),
+    (r#"Added"#, r#"추가됨"#),
+    (
+        r#"Adds the selected text or the current line to ~/notes.md."#,
+        r#"선택한 글이나 지금 줄을 ~/notes.md에 덧붙입니다."#,
+    ),
+    (r#"All"#, r#"전체"#),
+    (
+        r#"An action can pick its own model"#,
+        r#"동작마다 모델을 따로 고를 수 있습니다"#,
+    ),
+    (r#"Ask AI anywhere"#, r#"어디서나 AI에게 묻기"#),
+    (r#"Calculate"#, r#"계산"#),
+    (
+        r#"Cannot save the secrets: {}"#,
+        r#"비밀 값을 저장할 수 없습니다: {}"#,
+    ),
+    (r#"Default model"#, r#"기본 모델"#),
+    (r#"Home Assistant script"#, r#"Home Assistant 스크립트"#),
+    (r#"How it starts"#, r#"시작 방법"#),
+    (
+        r#"It is always in the palette too."#,
+        r#"팔레트에도 항상 나옵니다."#,
+    ),
+    (
+        r#"Lists the actions that start with a shortcut"#,
+        r#"단축키로 시작하는 동작을 보여 줍니다"#,
+    ),
+    (r#"Look up a word"#, r#"단어 찾기"#),
+    (r#"NAME"#, r#"이름"#),
+    (r#"Name, such as Summarize"#, r#"이름 (예: 요약)"#),
+    (r#"Needs the secrets {}"#, r#"필요한 비밀 값: {}"#),
+    (r#"No actions"#, r#"동작 없음"#),
+    (r#"Nothing here yet."#, r#"아직 없습니다."#),
+    (r#"Nothing: the name alone."#, r#"없음: 이름만 입력합니다."#),
+    (r#"Only run it"#, r#"실행만"#),
+    (r#"Palette"#, r#"팔레트"#),
+    (
+        r#"Pause auto-conversion in typed names"#,
+        r#"입력한 이름 안에서 자동 변환 멈춤"#,
+    ),
+    (
+        r#"Posts the selected text or the current line to the address in WEBHOOK_URL (Slack, Discord, ntfy, n8n)."#,
+        r#"선택한 글이나 지금 줄을 WEBHOOK_URL 주소로 보냅니다 (Slack, Discord, ntfy, n8n)."#,
+    ),
+    (r#"Preset"#, r#"프리셋"#),
+    (r#"Recipes"#, r#"레시피"#),
+    (r#"Restore the default presets"#, r#"기본 프리셋 되돌리기"#),
+    (
+        r#"Runs with /bin/sh as you, or as root when asked. What you type for a placeholder reaches the command as an argument, never as shell code, and a value that starts with - is refused, since the command could read it as an option. Secrets are its environment variables."#,
+        r#"/bin/sh로 내 권한으로, 요청하면 root로 실행합니다. 자리표시자에 입력한 값은 셸 코드가 아니라 인자로만 전달되며, 명령이 옵션으로 읽을 수 있으므로 -로 시작하는 값은 거부합니다. 비밀 값은 환경 변수로 받습니다."#,
+    ),
+    (
+        r#"Runs with /bin/sh. The text arrives on its input; {text}, {instruction}, {date}, and {random} reach it as arguments, never as shell code. Secrets are its environment variables, such as $WEBHOOK_URL."#,
+        r#"/bin/sh로 실행합니다. 글은 표준 입력으로 받고, {text}, {instruction}, {date}, {random}은 셸 코드가 아니라 인자로만 전달됩니다. 비밀 값은 $WEBHOOK_URL 같은 환경 변수로 받습니다."#,
+    ),
+    (r#"Save to notes"#, r#"메모에 저장"#),
+    (r#"Secrets"#, r#"비밀 값"#),
+    (r#"Secrets saved"#, r#"비밀 값을 저장했습니다"#),
+    (r#"Send to a webhook"#, r#"웹훅으로 보내기"#),
+    (r#"Shortcut or palette"#, r#"단축키나 팔레트"#),
+    (
+        r#"Shows the dictionary entry of the selected word next to the cursor, with sdcv and a StarDict dictionary."#,
+        r#"선택한 단어의 사전 항목을 커서 옆에 보여 줍니다. sdcv와 StarDict 사전이 필요합니다."#,
+    ),
+    (
+        r#"Starting points made of the same presets and typed names as yours; change them as you like. Tools they run must be installed."#,
+        r#"내 동작과 같은 프리셋과 입력 이름으로 만든 출발점입니다. 원하는 대로 고쳐 쓰세요. 실행하는 도구는 설치되어 있어야 합니다."#,
+    ),
+    (
+        r#"Starts the preset as its shortcut would. What is typed for {instruction:text} is its instruction, and other placeholders fill the preset's of the same names."#,
+        r#"단축키처럼 프리셋을 시작합니다. {instruction:text}에 입력한 내용이 지시문이 되고, 다른 자리표시자는 프리셋의 같은 이름 자리표시자를 채웁니다."#,
+    ),
+    (r#"Stop after"#, r#"최대 실행 시간"#),
+    (r#"Text"#, r#"글"#),
+    (
+        r#"The selected text or the current line, and an instruction you type when it starts. On an empty line, the instruction alone."#,
+        r#"선택한 글이나 지금 줄, 그리고 시작할 때 입력하는 지시문. 빈 줄에서는 지시문만."#,
+    ),
+    (
+        r#"The selected text or the current line, on the command's input and as {text}. It may take none."#,
+        r#"선택한 글이나 지금 줄을 명령의 표준 입력과 {text}로 받습니다. 없어도 됩니다."#,
+    ),
+    (
+        r#"The selected text, or the current line."#,
+        r#"선택한 글, 또는 지금 줄."#,
+    ),
+    (
+        r#"The text is typed in place of the name."#,
+        r#"이름 자리에 글이 입력됩니다."#,
+    ),
+    (r#"This name is taken."#, r#"이미 있는 이름입니다."#),
+    (r#"Translate offline"#, r#"오프라인 번역"#),
+    (
+        r#"Translates Korean into English on this computer with argos-translate and its ko→en package; change -f and -t for other languages."#,
+        r#"argos-translate와 ko→en 패키지로 이 컴퓨터에서 한국어를 영어로 번역합니다. 다른 언어는 -f와 -t를 바꾸세요."#,
+    ),
+    (
+        r#"Type {p}ai, what you want, and ! to have the Instruction preset write it at the cursor."#,
+        r#"{p}ai, 원하는 것, !를 입력하면 Instruction 프리셋이 커서 위치에 써 줍니다."#,
+    ),
+    (
+        r#"Type {p}calc and a sum or a conversion ending in ? to type its result, such as {p}calc 12*7.5? or {p}calc 1 GiB to MB?. Needs qalc (libqalculate)."#,
+        r#"{p}calc 뒤에 ?로 끝나는 계산식이나 단위 변환을 입력하면 결과가 입력됩니다 (예: {p}calc 12*7.5?, {p}calc 1 GiB to MB?). qalc(libqalculate)가 필요합니다."#,
+    ),
+    (
+        r#"Type {p}ha and a script's name to run it, such as {p}ha lights_off. Needs HA_URL and a long-lived HA_TOKEN."#,
+        r#"{p}ha와 스크립트 이름을 입력하면 실행합니다 (예: {p}ha lights_off). HA_URL과 장기 HA_TOKEN이 필요합니다."#,
+    ),
+    (r#"Typed"#, r#"입력"#),
+    (
+        r#"Typed as {}, then Space or Enter."#,
+        r#"{}를 입력하고 Space나 Enter."#,
+    ),
+    (r#"Typed name"#, r#"입력한 이름"#),
+    (r#"Typed names"#, r#"입력 이름"#),
+    (r#"Typed names start with"#, r#"입력 이름 앞 글자"#),
+    (
+        r#"Values such as tokens and webhook addresses, kept apart from the settings in a file only you can read. Commands get them as environment variables ($NAME). Every profile shares them."#,
+        r#"토큰이나 웹훅 주소 같은 값으로, 설정과 따로 나만 읽을 수 있는 파일에 둡니다. 명령은 환경 변수($NAME)로 받습니다. 모든 프로필이 함께 씁니다."#,
+    ),
+    (r#"What happens with the result"#, r#"결과 처리"#),
+    (
+        r#"What is typed for {} in the name."#,
+        r#"이름의 {} 자리에 입력한 값."#,
+    ),
+    (r#"What it runs"#, r#"실행하는 것"#),
+    (r#"What it takes"#, r#"받는 것"#),
+    (r#"What the preset says."#, r#"프리셋 설정을 따릅니다."#),
+    (
+        r#"Words after a name's first word stay as typed until it ends"#,
+        r#"이름의 첫 단어 뒤로는 끝날 때까지 입력한 그대로 둡니다"#,
+    ),
+    (r#"Your actions"#, r#"내 동작"#),
+    (r#"name, such as fix"#, r#"이름 (예: fix)"#),
+    (r#"value"#, r#"값"#),
+    (r#"✓ Done"#, r#"✓ 완료"#),
     (r#"Troubleshooting"#, r#"문제 해결"#),
     (r#"Debug log"#, r#"디버그 기록"#),
     (
@@ -111,7 +255,7 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Profile"#, r#"프로필"#),
     (r#"Features in this profile"#, r#"이 프로필의 기능"#),
-    (r#"Writing assistant"#, r#"글쓰기 도우미"#),
+    (r#"AI assistant"#, r#"AI 도우미"#),
     (
         r#"Presets on selected text, with hotkeys"#,
         r#"선택한 글에 단축키로 프리셋 실행"#,
@@ -251,7 +395,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Command"#, r#"명령"#),
     (r#"Word"#, r#"단어"#),
-    (r#"AI"#, r#"AI"#),
     (r#"Word suggestions"#, r#"단어 추천"#),
     (
         r#"After a space and a pause, the words you often type next"#,
@@ -406,8 +549,23 @@ const KO: &[(&str, &str)] = &[
     (r#"Model"#, r#"모델"#),
     (r#"Prompt"#, r#"프롬프트"#),
     (
-        r#"Placeholders: {{text}}, {{language}} (of the text), {{your_language}}"#,
-        r#"자리표시자: {{text}}, {{language}} (글의 언어), {{your_language}}"#,
+        r#"Placeholders: {{text}}, {{instruction}} (asked for when the preset runs), {{your_language}} (your system's language, for answers such as Explain)"#,
+        r#"자리표시자: {{text}}, {{instruction}} (프리셋을 실행할 때 물어봄), {{your_language}} (시스템 언어, Explain 같은 답변용)"#,
+    ),
+    (r#"Remember instructions I type"#, r#"입력한 지시문 기억"#),
+    (
+        r#"↑ brings back instructions typed for presets such as Instruction. Kept until you log out."#,
+        r#"Instruction 같은 프리셋에 입력한 지시문을 ↑로 다시 불러옵니다. 로그아웃하면 사라집니다."#,
+    ),
+    (r#"Instructions"#, r#"지시문"#),
+    (r#"{} instructions"#, r#"지시문 {}개"#),
+    (
+        r#"What you told presets such as Instruction to do, for ↑. Gone when you log out."#,
+        r#"Instruction 같은 프리셋에 입력한 지시문으로, ↑로 불러옵니다. 로그아웃하면 사라집니다."#,
+    ),
+    (
+        r#"What to do with the text, e.g. fix the spelling"#,
+        r#"글에 할 일, 예: 맞춤법 고쳐 줘"#,
     ),
     (r#"Never change these terms"#, r#"바꾸지 않을 용어"#),
     (

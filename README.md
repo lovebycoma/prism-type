@@ -33,7 +33,7 @@ The goal is a typing assistant that knows what you meant to write. It is still f
 - [What to expect](#what-to-expect)
 - [Quick start](#quick-start)
 - [Usage](#usage)
-  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Snippets](#snippets) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles and rules](#profiles-and-rules) · [Command line](#command-line)
+  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Actions](#actions) · [Snippets](#snippets) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles and rules](#profiles-and-rules) · [Command line](#command-line)
 - [How it works](#how-it-works)
   - [How does auto-conversion work?](#how-does-auto-conversion-work) · [How fast is it?](#how-fast-is-it)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -139,7 +139,7 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 **Update:** The same way as installing. Run the lines for your system again and restart fcitx5: the package commands fetch and install the latest release, and the FreeBSD, OpenBSD, and build-from-source lines fetch the newest source and build it. On NixOS, run `nix flake update prism-type` and rebuild. Your settings and learned words stay.
 
-**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, snippets, the AI assistant, and word suggestions. Each feature you turn on gets its own menu.
+**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, actions (AI presets, commands, and snippets), and word suggestions. Each feature you turn on gets its own menu.
 
 **AI (if you want it):** Under Settings → Models, press Add and pick a local model or a CLI tool. Models have names, and each preset can use a different one. There is no default model. For a local model, install llama.cpp and download the model's GGUF file: paste the link under Model files, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
@@ -202,6 +202,16 @@ An input method sees keys, not what you are doing. In a game or in vim's normal 
 
 Not sure what a program is called? Turn on "Remember where you typed last" in Settings → Rules: it lists the last 8 programs and fields you typed in, with a button that writes the rule for you.
 
+### Actions
+
+An action runs from a shortcut, the palette (`Ctrl+Alt+Space`), or a name you type, and does one thing: ask an AI model, run a command, or insert text. Settings → Actions lists them all and tells each the same way: how it starts, what it takes, what it runs, and what happens with the result (typed, shown as changes, shown next to the cursor, or nothing). Actions that start from a shortcut are presets (see [AI](#ai)); those you type are [snippets](#snippets). A snippet can start a preset too, so `;ai make it shorter!` works like the Instruction shortcut with the instruction already typed.
+
+**Commands as presets.** A preset can run a command instead of a model. The selected text or the current line arrives on its input, and `{text}` and `{instruction}` reach it as arguments, never as shell code. Its output can replace the text, show as changes, show next to the cursor, or, with "Only run it", nothing at all, for a command that only does something, such as sending a webhook.
+
+**Recipes.** The Actions page has a few to start from: ask AI anywhere (`;ai … !`), send to a webhook, run a Home Assistant script (`;ha lights_off`), translate offline with `argos-translate`, look up a word with `sdcv`, calculate with `qalc` (`;calc 12*7.5?`, or a conversion such as `;calc 1 GiB to MB?`), and save to notes. They are ordinary presets and snippets you can change, and the tools they run must be installed.
+
+**Secrets.** Tokens and addresses that commands need (`WEBHOOK_URL`, `HA_TOKEN`) go under Secrets on the Actions page, not in `config.toml`. They are kept in `~/.config/prism-type/secrets.env`, a file only you can read, and commands get them as environment variables (`"$WEBHOOK_URL"`). If others can read the file, commands don't run until you fix it (`chmod 600`).
+
 ### Snippets
 
 Type the prefix and a name, then Space, and it turns into your saved text: `;sig` → your signature. Text can hold `{date}` and `{time}`, and `{random}` for random text that is new each time, such as a password: 32 characters with capitals, small letters, digits, and symbols by default.
@@ -212,29 +222,29 @@ Type the prefix and a name, then Space, and it turns into your saved text: `;sig
 | `{random}` | `rand32` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (new each time) |
 | `{random:16 lower digits}` | `id` | `;id` | 16 small letters and digits |
 
-The Snippets page builds variants for you, such as `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
+The Actions page builds variants for you, such as `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
 
-**Names of more words.** A name can have spaces and placeholders, typed with the same prefix: `;today date yyyymmdd` + Space. Space expands once the name is typed in full and no longer name could still follow (with `today date {format} utc` also saved, it waits for the next word); Enter expands at any time. A word in braces in the name takes the word you type there, and the same braces in the text put it in. Words that match no snippet stay as typed, and Enter goes on as usual. A snippet expanded by Space keeps the space after its text. Auto-conversion pauses after the first word (a switch on the Snippets page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
+**Names of more words.** A name can have spaces and placeholders, typed with the same prefix: `;today date yyyymmdd` + Space. Space expands once the name is typed in full and no longer name could still follow (with `today date {format} utc` also saved, it waits for the next word); Enter expands at any time. A word in braces in the name takes the word you type there, and the same braces in the text put it in. Words that match no snippet stay as typed, and Enter goes on as usual. A snippet expanded by Space keeps the space after its text. Auto-conversion pauses after the first word (a switch on the Actions page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
 
 | Placeholder | Takes |
 | --- | --- |
 | `{name}` | one word |
 | `{name:number}` | one number, such as `16` or `2.5` |
 | `{name:word}` | one word of letters, digits, `_`, `.`, and `-` after the start |
-| `{name:text}` | a whole sentence; the name needs a word after it that ends the sentence, such as `ai {prompt:text} !` or `claude {prompt:text};`, and the end may join the last word (`…다듬어 줘!`). A name without one never expands, and the Snippets page says so. |
+| `{name:text}` | a whole sentence; the name needs a word after it that ends the sentence, such as `ai {prompt:text} !` or `claude {prompt:text};`, and the end may join the last word (`…다듬어 줘!`). A name without one never expands, and the Actions page says so. |
 
 | You save | Under the name | You type | You get |
 | --- | --- | --- | --- |
 | `{date:{format}}` | `today date {format}` | `;today date yyyymmdd` + Enter | `20261217` |
 | `{random:{length} clear}` | `pw {length:number}` | `;pw 16` + Enter | a new 16-character password |
 
-**Commands.** A snippet can run a command instead (turn on "Runs a command" when you add it): its output is typed where the snippet was, or, with "Only run it, type nothing", it only runs. A one-word name works with the plain prefix too (`;up` + Space). While a command runs, a note at the cursor says so, and an error shows there too. A command whose output is typed stops after 30 seconds by default; set the time per command on the Snippets page (0 waits as long as it takes, for slow tools such as AI).
+**Commands.** A snippet can run a command instead (pick Command under "What it runs"): its output is typed where the snippet was, or, with "Only run it, type nothing", it only runs. A one-word name works with the plain prefix too (`;up` + Space). While a command runs, a note at the cursor says so, and an error shows there too. A command whose output is typed stops after 30 seconds by default; set the time per command on the Actions page (0 waits as long as it takes, for slow tools such as AI).
 
 Commands work this way to stay safe:
 
 - **Typed values are never code.** A command runs with `/bin/sh` as you, from your home folder, and every placeholder and variable reaches it only as an argument (`"$1"`), quoted for where it sits. With `echo {x}`, typing `a; rm -rf ~` prints `a; rm -rf ~`.
 - **No surprise options.** A value that starts with `-` is refused in `{x}` and `{x:text}`, since the command could read it as an option (`rm {x}` with `-rf`), and the snippet stays as typed with a note why. Options belong in the command itself; use `{x:number}` or `{x:word}` to accept only those.
-- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, command snippets are off until you fix it (`chmod go-w`), checked again right before each command runs; the Snippets page shows why.
+- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, commands are off until you fix it (`chmod go-w`), checked again right before each command runs; the Actions page shows why.
 - **Root asks every time.** "Run as administrator" runs the command through polkit (`pkexec`), which asks for your password each time.
 - **A miss sends nothing.** Words that match no snippet stay as typed, and a sentence placeholder needs its end word, so a half-typed sentence never runs.
 
@@ -254,7 +264,9 @@ Other uses: an AI tool's headless mode for quick answers (`codex exec`, `gemini 
 
 Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the rewrite shows up in the candidate window next to the cursor: Enter applies it, Esc cancels. Enter pressed while the result is still being written applies it as soon as it is done. With nothing selected, it works on the current line.
 
-Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → AI; your text goes where `{{text}}` is in the prompt.
+Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → Actions; your text goes where `{{text}}` is in the prompt.
+
+**Tell it what to do.** The Instruction preset (`Ctrl+Alt+I`) asks first: type what you want (`fix the spelling`, `make it shorter and polite`) in the line that opens next to the cursor, with your input method as usual, Korean and Japanese kanji conversion included, and press Enter. On an empty line the instruction alone writes new text at the cursor (`a two-line thank-you note`). ↑ brings back earlier instructions. The last 20 are kept in the runtime folder (`$XDG_RUNTIME_DIR/prism-type/instructions.txt`), which is gone when you log out; the profile's Learning page turns this off, and Settings → Learned data removes them. Tab opens the window with what you typed. Any preset whose prompt has `{{instruction}}` asks the same way.
 
 | Model type | What it is | How to add |
 | --- | --- | --- |
@@ -287,6 +299,7 @@ Settings → Rules decides where each profile is used: by program name, by what 
 echo "I am miss you" | prism-type grammar
 prism-type run "To English" "오늘 저녁에 뭐 먹을래?"
 prism-type grammar -r Vibe "I am miss you"   # with another model
+prism-type run instruction -i "make it polite" "send me the file"
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 
@@ -392,9 +405,9 @@ The log holds the keys you typed and the text around them, so check it for priva
 
 ## Privacy
 
-Auto-conversion, snippets, and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service.
+Auto-conversion, snippets, and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service, or when a command you added sends it (a webhook).
 
-What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the feature's page.
+What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Instructions typed for AI presets are kept only until you log out, in `$XDG_RUNTIME_DIR/prism-type`, and not at all with Remember instructions I type off. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the profile's Learning page.
 
 To help you write rules, you can turn on a list of where you typed last in Settings → Rules (`recent_fields = true`, off by default): the last 8 programs and field kinds you typed in (names only, never text) are then listed there with the profile each gets. That list lives in `$XDG_RUNTIME_DIR/prism-type`, is gone when you log out, and can be cleared in Learned data.
 

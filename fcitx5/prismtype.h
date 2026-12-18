@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -97,6 +98,9 @@ struct PendingAi {
     unsigned int cursor = 0;
     unsigned int anchor = 0;
     std::string result;
+    // The field reported its text, and the line at the cursor is empty with
+    // nothing selected: an instruction there asks for new text.
+    bool emptyLine = false;
 };
 
 // The line around the cursor: its text and the chars before and after the cursor.
@@ -122,7 +126,9 @@ public:
 
 // A preset shown in the input method's candidate window.
 struct InlineRun {
-    enum class Stage { Hidden, Palette, Running, Result };
+    // Instruction: the preset asks for an instruction ({{instruction}}),
+    // typed through the input method, whose commits we take.
+    enum class Stage { Hidden, Palette, Instruction, Running, Result };
     Stage stage = Stage::Hidden;
     fcitx::TrackableObjectReference<fcitx::InputContext> ic;
     int cursor = 0;
@@ -135,6 +141,17 @@ struct InlineRun {
     PendingAi pending;
     // Presets the program's profile offers, as the palette lists them.
     std::vector<std::string> presets;
+    std::string instruction;
+    // What a snippet that started the preset typed for its other
+    // placeholders, as JSON (prism_command_preset).
+    std::string values;
+    // What was typed before ↑ brought back earlier instructions, and how
+    // far back the one shown is (-1: the typed one).
+    std::string draft;
+    int recall = -1;
+    // The field showed the input method's preedit before the instruction
+    // took it into the panel.
+    bool preeditWasEnabled = true;
 };
 
 class PrismType : public fcitx::AddonInstance {
@@ -179,10 +196,30 @@ private:
     std::string preeditText(fcitx::InputContext *ic) const;
     PendingAi capture(fcitx::InputContext *ic);
     void startAi(fcitx::InputContext *ic, const std::string &preset,
-                 const std::string &result = {});
-    void startPanel(fcitx::InputContext *ic, const std::string &preset);
+                 const std::string &result = {}, const std::string &instruction = {},
+                 const std::string &values = {});
+    // Opens the panel; a snippet that started the preset passes what it
+    // typed for the preset's placeholders.
+    void startPanel(fcitx::InputContext *ic, const std::string &preset,
+                    const std::string &instruction = {}, const std::string &values = {});
+    // Runs the preset, or asks for its instruction first.
+    void startPreset(fcitx::InputContext *ic, const std::string &preset);
     void runInline(fcitx::InputContext *ic, const std::string &preset);
     bool handleInlineKey(fcitx::KeyEvent &event);
+    void askInstruction(fcitx::InputContext *ic, const std::string &preset);
+    // Shows the instruction typed so far; `update` asks for a redraw.
+    void drawInstruction(fcitx::InputContext *ic, bool update = true);
+    // A key the input method left alone while the instruction is typed.
+    void instructionKey(fcitx::KeyEvent &event);
+    void recallInstruction(fcitx::InputContext *ic, int step);
+    // Leaves the instruction stage, the field's preedit back as it was.
+    void endInstruction(fcitx::InputContext *ic);
+    // Whether keys in `ic` type an instruction for a preset.
+    bool instructing(fcitx::InputContext *ic) const;
+    // The text before and after the cursor that conversion reads: the
+    // instruction while one is typed, else what the field reports.
+    std::optional<std::string> beforeCursor(fcitx::InputContext *ic) const;
+    std::string afterCursor(fcitx::InputContext *ic) const;
     void processInlineUpdates();
     void drawPalette(fcitx::InputContext *ic);
     void drawLines(fcitx::InputContext *ic, const std::string &title, const std::string &hint);
@@ -237,6 +274,9 @@ private:
     std::string ims_[3];
     uint32_t langs_ = 0;
     bool switching_ = false;
+    // After an instruction was cancelled, what its input method still
+    // commits is dropped until the next key or focus.
+    fcitx::TrackableObjectReference<fcitx::InputContext> dropCommits_;
 };
 
 class PrismTypeFactory : public fcitx::AddonFactory {

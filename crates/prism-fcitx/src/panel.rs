@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use prism_config::Output;
 use prism_diff::{Style, lines, runs};
 
-use crate::{PrismEngine, guard, sibling_binary, str_arg};
+use crate::{PrismEngine, guard, paths, sibling_binary, str_arg};
 
 const COLUMNS: usize = 46;
 const RESULT_LINES: usize = 10;
@@ -92,6 +92,99 @@ impl PrismEngine {
             .map(|p| p.output)
             .unwrap_or_default()
     }
+
+    fn learns_instructions(&self) -> bool {
+        self.current_profile()
+            .is_some_and(|p| p.assistant.learn_instructions)
+    }
+}
+
+/// What a run reads on stdin: the text, after a JSON line with the
+/// instruction and a snippet's values (`values`, a JSON array of pairs) when
+/// there are any (`--input-line`). Arguments would show them to other users
+/// of the computer.
+pub fn with_input(command: &mut Command, instruction: &str, values: &str, text: &str) -> String {
+    let values: Vec<(String, String)> = serde_json::from_str(values).unwrap_or_default();
+    if instruction.trim().is_empty() && values.is_empty() {
+        return text.to_string();
+    }
+    command.arg("--input-line");
+    let line = serde_json::json!({ "instruction": instruction.trim(), "values": values });
+    format!("{line}\n{text}")
+}
+
+/// Whether the preset asks for an instruction before it runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_preset_asks(
+    engine: *mut PrismEngine,
+    preset: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
+    guard(false, || {
+        e.current_profile()
+            .and_then(|p| p.preset(preset))
+            .is_some_and(|p| p.asks_instruction())
+    })
+}
+
+/// Whether the preset needs text to work on: a model's does unless it
+/// asks for an instruction, which alone may ask for new text; a command
+/// may need none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_preset_needs_text(
+    engine: *mut PrismEngine,
+    preset: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
+    guard(true, || {
+        e.current_profile()
+            .and_then(|p| p.preset(preset))
+            .is_none_or(|p| !p.asks_instruction() && !p.runs_command())
+    })
+}
+
+/// Keeps an instruction that ran, the last first, while the profile
+/// learns instructions. The saver thread writes the file.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_instruction_used(
+    engine: *mut PrismEngine,
+    instruction: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, instruction) = unsafe { (&mut *engine, str_arg(instruction)) };
+    guard((), || {
+        if e.learns_instructions()
+            && prism_config::instructions::note(&mut e.instructions, instruction)
+        {
+            e.saver.save(
+                paths::instructions_file(),
+                prism_config::instructions::serialize(&e.instructions).into_bytes(),
+            );
+        }
+    })
+}
+
+/// The instruction `back` runs before the last one (0 is the last), or NULL,
+/// also while the profile doesn't learn instructions.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_instruction(
+    engine: *mut PrismEngine,
+    back: u32,
+) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard(std::ptr::null(), || {
+        if !e.learns_instructions() {
+            return std::ptr::null();
+        }
+        let Some(found) = e.instructions.get(back as usize) else {
+            return std::ptr::null();
+        };
+        e.instruction_text = CString::new(found.as_str()).unwrap_or_default();
+        e.instruction_text.as_ptr()
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -134,6 +227,7 @@ pub unsafe extern "C" fn prism_engine_preset_output(
         Output::Diff => 0,
         Output::Replace => 1,
         Output::Answer => 2,
+        Output::None => 3,
     }
 }
 
@@ -142,9 +236,19 @@ pub unsafe extern "C" fn prism_inline_start(
     engine: *mut PrismEngine,
     preset: *const c_char,
     text: *const c_char,
+    instruction: *const c_char,
+    values: *const c_char,
 ) -> u64 {
     // SAFETY: valid pointers from the addon.
-    let (e, preset, text) = unsafe { (&mut *engine, str_arg(preset), str_arg(text)) };
+    let (e, preset, text, instruction, values) = unsafe {
+        (
+            &mut *engine,
+            str_arg(preset),
+            str_arg(text),
+            str_arg(instruction),
+            str_arg(values),
+        )
+    };
     guard(0, || {
         let id = e.next_id;
         e.next_id += 1;
@@ -152,8 +256,10 @@ pub unsafe extern "C" fn prism_inline_start(
             .current_profile()
             .map(|p| p.name.clone())
             .unwrap_or_default();
-        let child = Command::new(sibling_binary("prism-type"))
-            .args(["run", preset, "--profile", &profile, "--events"])
+        let mut command = Command::new(sibling_binary("prism-type"));
+        command.args(["run", preset, "--profile", &profile, "--events"]);
+        let input = with_input(&mut command, instruction, values, text);
+        let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -165,7 +271,7 @@ pub unsafe extern "C" fn prism_inline_start(
         let output = e.output_of(preset);
         std::thread::spawn(move || {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(original.as_bytes());
+                let _ = stdin.write_all(input.as_bytes());
             }
             let update = |kind, text: String| Update {
                 id,

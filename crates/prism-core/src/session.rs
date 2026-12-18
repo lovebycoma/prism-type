@@ -568,6 +568,11 @@ struct Held {
     /// The cursor sits right after the last bridged word, which the user
     /// skipped with End or pasted: its trailing space is not on screen yet.
     open: bool,
+    /// The held words before the last bridged word, so BackSpace can take
+    /// that word back (`erase`).
+    unbridged: Option<Box<Held>>,
+    /// Characters of the last bridged word BackSpace deleted.
+    cut: usize,
 }
 
 /// At most this many English words may sit between held words and the word
@@ -586,7 +591,10 @@ impl Held {
     /// that is a Korean word too (vhs, 폰), or stays as typed (github).
     fn bridge(self, word: &str, korean: Option<String>, trailing: char) -> Held {
         let alt_word = korean.unwrap_or_else(|| word.to_string());
+        let unbridged = Some(Box::new(self.clone()));
         Held {
+            unbridged,
+            cut: 0,
             shown_text: format!("{}{}{word}", self.shown_text, self.trailing),
             alt: Judgement {
                 text: format!("{}{}{alt_word}", self.alt.text, self.trailing),
@@ -597,6 +605,34 @@ impl Held {
             bridged: self.bridged + 1,
             ..self
         }
+    }
+
+    /// BackSpace into the text after the held words: the space after the
+    /// last bridged word, then its letters. Once they are all gone, the
+    /// held words wait as before that word, so typing it again (or another)
+    /// still decides them. False when the deletion reaches the held words
+    /// themselves, or the text on screen is not known.
+    fn erase(&mut self) -> bool {
+        let Some(before) = self.unbridged.as_deref() else {
+            return false;
+        };
+        if self.kana_pending || !self.screen.starts_with(&before.screen) {
+            return false;
+        }
+        if !self.open {
+            if self.cut > 0 || self.trailing != ' ' || !self.screen.ends_with(' ') {
+                return false;
+            }
+            self.screen.pop();
+            self.open = true;
+            return true;
+        }
+        self.screen.pop();
+        self.cut += 1;
+        if self.screen.len() <= before.screen.len() {
+            *self = before.clone();
+        }
+        true
     }
 
     /// Keeps waiting past a key typed between words, such as the space after
@@ -645,6 +681,8 @@ impl Held {
             before_nouns: self.before_nouns && next.before_nouns,
             open: false,
             in_token: next.in_token,
+            unbridged: None,
+            cut: 0,
         }
     }
 }
@@ -841,6 +879,8 @@ pub struct Session {
     /// The text before the cursor and the preedit, for a sentence snippet
     /// typed while conversion goes on.
     field_text: Option<(String, String)>,
+    /// The line before the cursor when a snippet's prefix was typed.
+    line_before: Option<String>,
     /// See `take_run`.
     run: Option<snippet::Run>,
     /// See `take_notice`.
@@ -901,11 +941,75 @@ fn typed(physical: char, lang: Lang, layouts: &Layouts) -> char {
     }
 }
 
+/// The words of a snippet sentence and the text on screen that expanding
+/// it deletes. What the field shows after the opener counts over the keys
+/// when the line still starts as it did (an editor's brackets and
+/// completions, words converted on the way, the cursor moved), unless it
+/// lags behind them; without it, the keys, while they still tell.
+fn sentence_words(
+    s: &Sentence,
+    field: Option<&(String, String)>,
+    settings: &Settings,
+) -> Option<(Vec<snippet::Word>, String)> {
+    let l = &settings.layouts;
+    let (typed, composing) = s.text(l);
+    let shown = field.and_then(|(before, preedit)| {
+        let line = before.rsplit('\n').next().unwrap_or("");
+        let rest = match &s.line {
+            Some(start) => line.strip_prefix(start.as_str())?.strip_prefix(&s.opener)?,
+            None => &line[line.rfind(&s.opener)? + s.opener.len()..],
+        };
+        Some((rest.to_string(), preedit.clone()))
+    });
+    let lags = |(rest, preedit): &(String, String)| {
+        let keyed = format!("{typed}{composing}");
+        let field = format!("{rest}{preedit}");
+        field.len() < keyed.len() && keyed.starts_with(&field)
+    };
+    let keys_tell = !s.moved && settings.sentence_pauses_conversion;
+    let (rest, preedit) = match shown {
+        Some(shown) if !(keys_tell && lags(&shown)) => shown,
+        _ if keys_tell => {
+            let words = s.words(l);
+            return (!words.is_empty()).then(|| (words, format!("{}{typed}", s.opener)));
+        }
+        _ => return None,
+    };
+    let mut words = s.words(l);
+    let text = format!("{rest}{preedit}");
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.len() == words.len() && !s.moved {
+        for (w, p) in words.iter_mut().zip(&parts) {
+            w.shown = p.to_string();
+        }
+    } else {
+        words = parts
+            .iter()
+            .map(|p| snippet::Word {
+                latin: p.to_string(),
+                hangul: p.to_string(),
+                shown: p.to_string(),
+            })
+            .collect();
+    }
+    if words.is_empty() {
+        return None;
+    }
+    Some((words, format!("{}{rest}", s.opener)))
+}
+
 fn command_run(
     command: &snippet::Command,
     values: &[(String, String)],
     now: &LocalTime,
 ) -> snippet::Run {
+    if !command.is_shell() {
+        return snippet::Run {
+            preset: Some(command.preset.clone()),
+            values: values.to_vec(),
+            ..Default::default()
+        };
+    }
     let (script, args) =
         snippet::command_script(&command.command, values, now, &mut snippet::system_random);
     snippet::Run {
@@ -914,6 +1018,8 @@ fn command_run(
         run_only: command.run_only,
         root: command.root,
         timeout: command.timeout,
+        preset: None,
+        values: Vec::new(),
     }
 }
 
@@ -1218,6 +1324,7 @@ impl Session {
     pub fn reset(&mut self) {
         self.sentence = None;
         self.field_text = None;
+        self.line_before = None;
         self.end_word();
         self.wide_space = false;
         self.attached = false;
@@ -1329,6 +1436,39 @@ impl Session {
         self.held = Some(h);
     }
 
+    /// The session as if the letters left of a bridged word that BackSpace
+    /// went into were typed again, the held words waiting before it. `None`
+    /// when they are not plain letters typed in Latin mode, or typing them
+    /// would convert something.
+    fn resume_bridged(
+        &self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Option<Session> {
+        let h = self.held.as_ref()?;
+        let before = h.unbridged.as_deref()?;
+        let rest = h.screen.get(before.screen.len()..)?;
+        if h.cut == 0
+            || physical == ' '
+            || lang != Lang::Latin
+            || !self.keys.is_empty()
+            || rest.is_empty()
+            || !rest.chars().all(|c| c.is_ascii_alphabetic())
+        {
+            return None;
+        }
+        let mut s = self.clone();
+        s.held = Some(before.clone());
+        for key in settings.layouts.latin.keys_for(rest).chars() {
+            if s.key(key, lang, settings, learned).kind != ActionKind::None {
+                return None;
+            }
+        }
+        Some(s)
+    }
+
     /// Takes the language of the word before the cursor as the previous
     /// word's, when the session has no context of its own, e.g. after a click
     /// into an existing sentence. `before` and `after` are the text around
@@ -1342,6 +1482,9 @@ impl Session {
                 Some(pasted) => self.wait_past_paste(pasted),
                 None => self.held = None,
             }
+        }
+        if self.keys.is_empty() && !self.snippet {
+            self.line_before = Some(before.rsplit('\n').next().unwrap_or("").to_string());
         }
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
@@ -1520,6 +1663,7 @@ impl Session {
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
     pub fn backspace(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
         if let Some(s) = self.sentence.as_mut()
+            && !s.moved
             && !s.backspace(lang, preedit_empty, layouts)
         {
             self.sentence = None;
@@ -1562,8 +1706,17 @@ impl Session {
         self.late = None;
         if self.keys.is_empty() {
             self.attached = false;
-            self.held = None;
             self.kept = None;
+            // Back into English that held words wait past: they keep
+            // waiting, so text typed again still decides them (flatpak dp
+            // local translate, BackSpace, translate 깔아놨는데).
+            if let Some(h) = self.held.as_mut()
+                && h.erase()
+            {
+                self.prev_lang = Some(if h.bridged > 0 { Lang::Latin } else { h.lang });
+                return;
+            }
+            self.held = None;
             // Back into earlier text: the next word reads its context, and the
             // letters it joins, from the field again.
             self.context_known = false;
@@ -1653,8 +1806,17 @@ impl Session {
         if self.paste_before.take().is_some() {
             self.held = None;
         }
-        if physical != ' ' && self.held.as_ref().is_some_and(|h| h.open) {
-            self.held = None;
+        // Typing on after BackSpace went into a word the held words wait
+        // past: the letters left of it start the word again (loc|, then al).
+        if self
+            .held
+            .as_ref()
+            .is_some_and(|h| h.open && (physical != ' ' || h.cut > 0))
+        {
+            match self.resume_bridged(physical, lang, settings, learned) {
+                Some(resumed) => *self = resumed,
+                None => self.held = None,
+            }
         }
         let (at, started) = (self.token.len(), self.keys.is_empty());
         // A word that switched from Hangul to English mid-word (llama of
@@ -2900,6 +3062,8 @@ impl Session {
                         },
                         trailing: ' ',
                         in_token: false,
+                        unbridged: None,
+                        cut: 0,
                         kana_pending: false,
                         words: 1,
                         bridged: 0,
@@ -3281,10 +3445,31 @@ impl Session {
         self.run.take()
     }
 
-    /// Whether a sentence snippet is being typed while conversion goes on,
-    /// so the addon should report the field's text before each key.
-    pub fn wants_field_text(&self, settings: &Settings) -> bool {
-        self.sentence.is_some() && !settings.sentence_pauses_conversion
+    /// A key moved the cursor within the line (`right` for Right) with
+    /// `after` following it. True when a snippet sentence goes on: Right
+    /// over a bracket or quote the program closed after one typed in it
+    /// keeps its keys true to the field; any other move leaves the field's
+    /// text to end it.
+    pub fn sentence_move(&mut self, right: bool, after: &str, settings: &Settings) -> bool {
+        let Some(s) = self.sentence.as_mut() else {
+            return false;
+        };
+        let stepped = right
+            && !s.moved
+            && after
+                .chars()
+                .next()
+                .is_some_and(|c| s.step_over(c, &settings.layouts));
+        if !stepped {
+            s.moved = true;
+        }
+        true
+    }
+
+    /// Whether a sentence snippet is being typed, so the addon should report
+    /// the field's text before each key.
+    pub fn wants_field_text(&self) -> bool {
+        self.sentence.is_some()
     }
 
     /// The text before the cursor and the preedit, for `wants_field_text`.
@@ -3326,27 +3511,8 @@ impl Session {
         settings: &Settings,
         space: bool,
     ) -> Option<Action> {
-        let l = &settings.layouts;
         let field = self.field_text.take();
-        let mut words = s.words(l);
-        if words.is_empty() {
-            return None;
-        }
-        let expect = if settings.sentence_pauses_conversion {
-            format!("{}{}", s.opener, s.text(l).0)
-        } else {
-            // Words may have converted: the field tells what it shows.
-            let (before, preedit) = field?;
-            let at = before.rfind(&s.opener)?;
-            let text = format!("{}{preedit}", &before[at + s.opener.len()..]);
-            let parts: Vec<&str> = text.split_whitespace().collect();
-            if parts.len() == words.len() {
-                for (w, p) in words.iter_mut().zip(parts) {
-                    w.shown = p.to_string();
-                }
-            }
-            before[at..].to_string()
-        };
+        let (words, expect) = sentence_words(s, field.as_ref(), settings)?;
         let names = (settings.snippets.keys().map(|n| (n, false)))
             .chain(settings.snippet_commands.keys().map(|n| (n, true)));
         let found = snippet::best_match(names, &words);
@@ -3372,7 +3538,11 @@ impl Session {
             ),
             None => {
                 let command = settings.snippet_commands.get(name)?;
-                if let Some(why) = &settings.commands_blocked {
+                if let Some(why) = settings
+                    .commands_blocked
+                    .as_ref()
+                    .filter(|_| command.is_shell())
+                {
                     self.notice = Some(why.clone());
                     return None;
                 }
@@ -3437,6 +3607,7 @@ impl Session {
             .chain(settings.snippet_commands.keys());
         names.any(|n| snippet::may_continue(n, &words)).then(|| {
             s.push(' ', lang);
+            s.line = self.line_before.clone();
             s
         })
     }
@@ -3444,7 +3615,9 @@ impl Session {
     /// Whether the sentence typed so far is a name in full that no longer
     /// name could still continue.
     fn sentence_complete(&self, s: &Sentence, settings: &Settings) -> bool {
-        let words = s.words(&settings.layouts);
+        let Some((words, _)) = sentence_words(s, self.field_text.as_ref(), settings) else {
+            return false;
+        };
         let mut names = settings
             .snippets
             .keys()
@@ -3467,8 +3640,8 @@ impl Session {
                     .get(&l.korean.compose(&self.keys).text)
             })?;
         Some(match &settings.commands_blocked {
-            Some(why) => Err(why.clone()),
-            None => Ok(command_run(command, &[], &(settings.clock)())),
+            Some(why) if command.is_shell() => Err(why.clone()),
+            _ => Ok(command_run(command, &[], &(settings.clock)())),
         })
     }
 
@@ -4060,6 +4233,8 @@ impl Session {
             },
             trailing: ' ',
             in_token: false,
+            unbridged: None,
+            cut: 0,
             kana_pending: false,
             words: 1,
             bridged: 0,
@@ -4095,6 +4270,8 @@ impl Session {
             alt,
             trailing: end,
             in_token: end != ' ',
+            unbridged: None,
+            cut: 0,
             kana_pending: kana,
             words: 1,
             bridged: 0,
@@ -4815,9 +4992,16 @@ mod tests {
             }
         }
 
-        // Simulates a Latin field. Hangul output is committed whole at boundaries.
+        // Simulates a Latin field. Hangul output is committed whole at
+        // boundaries. ⌫ is BackSpace.
         pub(super) fn type_latin(&mut self, input: &str) {
             for ch in input.chars() {
+                if ch == '⌫' {
+                    self.text.pop();
+                    self.session
+                        .backspace(self.lang, true, &self.settings.layouts);
+                    continue;
+                }
                 let action = self
                     .session
                     .key(ch, self.lang, &self.settings, &self.learned);
@@ -5767,7 +5951,7 @@ mod tests {
         let mut s = Session::new();
         let mut last = Action::none();
         for ch in ";greet dkssud\n".chars() {
-            if s.wants_field_text(&settings) {
+            if s.wants_field_text() {
                 // The word converted on screen.
                 s.field_text("so ;greet 안녕", "");
             }
@@ -5781,6 +5965,108 @@ mod tests {
             last = s.key(ch, Lang::Latin, &settings, &learned);
         }
         assert_ne!(last.text, "Hello, dkssud!");
+    }
+
+    fn calc_settings() -> Settings {
+        let mut settings = Settings {
+            snippet_prefix: Some('!'),
+            ..Settings::default()
+        };
+        settings.snippet_commands.insert(
+            "calc {sum:text}?".into(),
+            snippet::Command {
+                command: "qalc -t {sum}".into(),
+                timeout: 30,
+                ..Default::default()
+            },
+        );
+        settings
+    }
+
+    /// Types `keys` after `line`, the field reporting `field` before the
+    /// last key, and returns what expanding deletes and the values.
+    fn calc(
+        line: &str,
+        keys: &[&str],
+        moves: &[(usize, bool, &str)],
+        field: Option<&str>,
+    ) -> (String, Option<Vec<String>>) {
+        let settings = calc_settings();
+        let learned = Learned::default();
+        let mut s = Session::new();
+        s.seed_context(line, "");
+        let mut last = Action::none();
+        for (i, part) in keys.iter().enumerate() {
+            for &(at, right, after) in moves {
+                if at == i {
+                    assert!(s.sentence_move(right, after, &settings));
+                }
+            }
+            for ch in part.chars() {
+                if ch == '\n'
+                    && let Some(f) = field
+                {
+                    s.field_text(f, "");
+                }
+                last = s.key(ch, Lang::Latin, &settings, &learned);
+            }
+        }
+        (last.expect, s.take_run().map(|r| r.args))
+    }
+
+    #[test]
+    fn snippet_sentences_read_the_field() {
+        let some = |v: &str| Some(vec![v.to_string()]);
+        // A conversion of more words.
+        assert_eq!(
+            calc("", &["!calc 1 GiB to MB?\n"], &[], None).1,
+            Some(vec!["1 GiB to MB".to_string()])
+        );
+        // Keys alone, without a field.
+        assert_eq!(
+            calc("x ", &["!calc 10*10?\n"], &[], None),
+            ("!calc 10*10?".into(), some("10*10"))
+        );
+        // Right over a bracket the editor closed keeps the keys true.
+        assert_eq!(
+            calc("x ", &["!calc sqrt(2", "*pi?\n"], &[(1, true, ")")], None),
+            ("!calc sqrt(2)*pi?".into(), some("sqrt(2)*pi"))
+        );
+        // Text the keys never saw (a completion, a paste) comes from the field.
+        assert_eq!(
+            calc("x ", &["!calc 2+?\n"], &[], Some("x !calc 2+3?")),
+            ("!calc 2+3?".into(), some("2+3"))
+        );
+        // After a move, only the field can tell.
+        assert_eq!(
+            calc(
+                "x ",
+                &["!calc 1+", "2?\n"],
+                &[(1, false, "")],
+                Some("x !calc 1+2?")
+            ),
+            ("!calc 1+2?".into(), some("1+2"))
+        );
+        assert_eq!(
+            calc("x ", &["!calc 1+", "2?\n"], &[(1, false, "")], None).1,
+            None
+        );
+        // A report behind the keys leaves them to decide.
+        assert_eq!(
+            calc("x ", &["!calc 10*10?\n"], &[], Some("x !calc 10*1")),
+            ("!calc 10*10?".into(), some("10*10"))
+        );
+        // A line that no longer starts as it did is not the snippet.
+        assert_eq!(
+            calc(
+                "x ",
+                &["!calc 1+", "2?\n"],
+                &[(1, false, "")],
+                Some("y !calc 1+2?")
+            )
+            .1,
+            None
+        );
     }
 
     #[test]
@@ -5801,6 +6087,7 @@ mod tests {
                 run_only: true,
                 root: true,
                 timeout: 30,
+                preset: String::new(),
             },
         );
         let mut s = Session::new();
@@ -5845,6 +6132,25 @@ mod tests {
         }
         assert!(s.take_run().is_none());
         assert_eq!(s.take_notice().as_deref(), Some("blocked"));
+        // A snippet that runs a preset hands it over with the typed values;
+        // a preset is no shell command, so blocked commands don't stop it.
+        settings.snippet_commands.insert(
+            "ai {instruction:text} !".into(),
+            snippet::Command {
+                preset: "Instruction".into(),
+                ..Default::default()
+            },
+        );
+        for ch in ";ai make it short!\n".chars() {
+            last = s.key(ch, Lang::Latin, &settings, &learned);
+        }
+        assert_eq!(last.expect, ";ai make it short!");
+        let run = s.take_run().expect("a preset");
+        assert_eq!(run.preset.as_deref(), Some("Instruction"));
+        assert_eq!(
+            run.values,
+            vec![("instruction".to_string(), "make it short".to_string())]
+        );
     }
 
     #[test]
@@ -6707,6 +7013,32 @@ mod flow_tests {
         let undo = f.session.undo(&f.settings).expect("undo");
         f.apply(undo);
         assert_eq!(f.text, "main dp merge gkwk ");
+    }
+
+    #[test]
+    fn held_words_wait_while_english_after_them_is_typed_again() {
+        for typed in [
+            // The bridged words deleted whole and typed again.
+            "flatpak dp local translate⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫local translate RkfdkshkTsmsep ",
+            // The last one after its space.
+            "flatpak dp local translate ⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫translate RkfdkshkTsmsep ",
+            // Into the middle of one, and on from there.
+            "flatpak dp local translate⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫⌫al translate RkfdkshkTsmsep ",
+        ] {
+            let mut f = super::tests::Field::new(Lang::Latin);
+            f.settings.langs = Langs::of(&Lang::ALL);
+            f.type_latin(typed);
+            assert!(
+                f.text.starts_with("flatpak 에 local translate "),
+                "{typed}: {}",
+                f.text
+            );
+        }
+        // BackSpace into the held words themselves ends the wait.
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.langs = Langs::of(&Lang::ALL);
+        f.type_latin("flatpak dp local⌫⌫⌫⌫⌫⌫⌫p RkfdkshkTsmsep ");
+        assert!(f.text.starts_with("flatpak dp 깔"), "{}", f.text);
     }
 
     #[test]

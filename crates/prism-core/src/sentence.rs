@@ -21,6 +21,11 @@ enum Key {
 pub(crate) struct Sentence {
     /// The prefix that opened it (`;`).
     pub opener: String,
+    /// The line before the opener, when the field reported it.
+    pub line: Option<String>,
+    /// The cursor moved inside the line, so the keys no longer say what the
+    /// field shows: only the field's text can end the sentence.
+    pub moved: bool,
     keys: Vec<Key>,
 }
 
@@ -28,12 +33,40 @@ impl Sentence {
     pub fn new(opener: &str) -> Sentence {
         Sentence {
             opener: opener.to_string(),
+            line: None,
+            moved: false,
             keys: Vec::new(),
         }
     }
 
     pub fn push(&mut self, physical: char, lang: Lang) {
         self.keys.push(Key::Typed(physical, lang));
+    }
+
+    /// Right stepped over `c`, a closing character the program put after
+    /// an opener typed in the sentence (an editor's auto-closed bracket),
+    /// so it is part of the sentence now. False when nothing opened it.
+    pub fn step_over(&mut self, c: char, layouts: &Layouts) -> bool {
+        let (text, preedit) = self.text(layouts);
+        let text = text + &preedit;
+        let count = |ch: char| text.chars().filter(|&t| t == ch).count();
+        let open = match c {
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            '"' | '\'' | '`' => {
+                if count(c) % 2 == 0 {
+                    return false;
+                }
+                c
+            }
+            _ => return false,
+        };
+        if open != c && count(open) <= count(c) {
+            return false;
+        }
+        self.keys.push(Key::Text(c));
+        true
     }
 
     /// The text after the opener: what the field holds, and the part of it
@@ -145,8 +178,8 @@ fn word(keys: &[Key], layouts: &Layouts) -> Word {
         })
         .collect();
     let s = Sentence {
-        opener: String::new(),
         keys: keys.to_vec(),
+        ..Sentence::new("")
     };
     let (text, preedit) = s.text(layouts);
     Word {
@@ -164,6 +197,22 @@ mod tests {
         for k in keys.chars() {
             s.push(k, lang);
         }
+    }
+
+    #[test]
+    fn steps_over_closing_characters_it_opened() {
+        let l = Layouts::default();
+        let mut s = Sentence::new("!");
+        typed(&mut s, "calc sqrt(2", Lang::Latin);
+        assert!(!s.step_over(']', &l));
+        assert!(s.step_over(')', &l));
+        assert!(!s.step_over(')', &l));
+        typed(&mut s, "*pi=", Lang::Latin);
+        assert_eq!(s.text(&l).0, "calc sqrt(2)*pi=");
+        assert_eq!(s.words(&l)[1].latin, "sqrt(2)*pi=");
+        typed(&mut s, " \"a", Lang::Latin);
+        assert!(s.step_over('"', &l));
+        assert!(!s.step_over('"', &l));
     }
 
     #[test]

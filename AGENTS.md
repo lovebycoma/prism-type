@@ -367,7 +367,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   converts: a committed syllable's keys (`decompose`, when they end the
   keys) or one kana or pending letter of romaji. Otherwise the word is
   marked dirty. BackSpace into earlier text makes the next word read its
-  context from the field again. The token loses the deleted keys too, and
+  context from the field again. BackSpace into English that held words
+  wait past (the bridged words) keeps them waiting (`Held::erase`: the
+  space, then the letters, back to the hold before that word), so the
+  words typed again still decide them (`flatpak dp local translate`,
+  BackSpace, `translate 깔아놨는데` → 에); letters left of a word typed on
+  from are typed again in a copy of the session (`resume_bridged`), and
+  BackSpace into the held words ends the wait. The token loses the deleted keys too, and
   a word switched mid-word is judged again after a BackSpace, since a typo
   often caused the switch.
 - Broken Hangul with one stray jamo among common syllables (암ㅎ아 for a
@@ -572,6 +578,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   word session sees none of the keys; off, it converts as usual and the
   deletion comes from the field's text (`prism_session_wants_text`),
   never guessed. Kana mode has none: a romaji engine composes the prefix.
+  At its end the field's text decides (`sentence_words`): what the line
+  shows after the opener, when it still starts as it did when the prefix
+  was typed (`Session::line_before`), so an editor's closed brackets,
+  completions, and pastes count; the keys decide only while the report
+  lags behind them or the field reports nothing. Left, Right, Home, and
+  End keep the sentence going (`Session::sentence_move`,
+  `prism_session_sentence_move`); after one only the field can end it,
+  except Right over a bracket or quote the program closed after one typed
+  in it (VS Code: `!calc sqrt(2|)`), which keeps the keys true.
 - Command snippets (`snippets.commands`) don't run in prism-core: the
   session hands a `snippet::Run` over (`take_run`), the action carries its
   id, and the addon starts it (`prism_command_start`) only after the
@@ -585,6 +600,24 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`prism_config::commands_refused`, read at reload into
   `Settings::commands_blocked` and checked again before each run). Output
   and errors come back through the AI reply queue (`prism_ai_poll`).
+  Commands of snippets and presets run through `prism_config::exec::run`,
+  which checks `commands_refused` again and puts `secrets.env`
+  (`paths::secrets_file`, refused while others can read it) in their
+  environment, so tokens stay out of `config.toml`.
+- A snippet may start a preset instead (`SnippetCommand::preset`): the
+  `snippet::Run` carries the preset and the typed values, the addon takes
+  them with `prism_command_preset` and starts the preset as its hotkey
+  would, the value of `{instruction:text}` as its instruction and the rest
+  for the preset's placeholders of the same names (`TaskRequest::values`).
+  Blocked commands don't stop it; a command preset checks for itself.
+- A preset may run a command instead of a model (`Preset::command`,
+  `runs_command`): `task::run` runs it with the text on stdin and `{text}`,
+  `{instruction}`, and the values as positional arguments
+  (`command_script`), no model needed. `Output::None` ("Only run it") shows
+  nothing; the panel closes with a note. A command preset needs no text, so
+  it runs inline on an empty line (`prism_engine_preset_needs_text`).
+  The addon passes the instruction and values to `prism-type run` and the
+  popup as one JSON line on stdin (`--input-line`), never as arguments.
 - Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
   are held: common English after them shows they were letters, and with no
   Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
@@ -735,6 +768,32 @@ packaging/           PKGBUILD, Nix package, desktop entry
   it. It applies a result, asks for it as soon as it is done while the
   preset runs (`InlineRun::takeWhenDone`; the panel's hint says which), and
   closes the panel after an error. The debug log says what the panel did (`ai: ...`).
+- A preset whose prompt holds `{{instruction}}` (`Preset::asks_instruction`;
+  the default Instruction preset) asks for one first, in the panel
+  (`InlineRun::Stage::Instruction`). Keys go on to the input method, so
+  Hangul and mozc (kanji included) work as usual; the addon takes what it
+  commits (an accepted `CommitStringEvent` never reaches the client) and
+  shows it on the panel's first line, redrawn at each `InputContextUpdateUI`.
+  The field's preedit is turned off meanwhile (`setEnablePreedit(false)`),
+  since a preedit replaces the selection in many programs. A key the input
+  method leaves alone comes back in a `PostInputMethod` watcher
+  (`instructionKey`): a character is committed through `commitString`, so it
+  stays in order with the input method's commits when a frontend holds them
+  until the key is handled, and Enter, BackSpace, ↑↓, Tab, and Esc are
+  handled on the dispatcher, after those commits. Cancelling resets the
+  input method and drops what it still commits (`dropCommits_`, until the
+  next key or focus). On an empty line (`PendingAi::emptyLine`) the
+  instruction alone asks for new text, which lands at the cursor, never
+  the primary selection from elsewhere. Auto-conversion runs on the
+  instruction as on a field, with the instruction as the text before the
+  cursor (`beforeCursor`). Instructions that ran are kept for ↑, the last
+  20, in `instructions.txt` in the runtime folder (gone at logout,
+  `prism_config::instructions`, written by the saver), while the profile's
+  `assistant.learn_instructions` is on (`prism_engine_instruction_used`,
+  `prism_engine_instruction`); the Learned data page lists and removes them.
+  The instruction reaches `prism-type run` and the popup as the first line
+  of stdin (`--input-line`, a JSON object with the values), never as an argument,
+  which other users could read.
 - With `popup = "window"`, or Tab in the panel, the addon opens
   `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
   it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
@@ -782,9 +841,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Local replies use structured output (`ChatRequest::structured`): a JSON
   schema llama.cpp turns into a grammar. `task::partial_result` streams the
   decoded `result`.
-- `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{language}}`,
-  `{{your_language}}`, `{{target_language}}`, `{{original}}` for "Explain
-  changes"). Don't add task-specific code; add placeholders or preset fields.
+- `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{instruction}}`,
+  `{{your_language}}`, `{{original}}` for "Explain changes";
+  `{{language}}` and `{{target_language}}` only for older presets, not
+  shown in the GUI). Don't add task-specific code; add placeholders or preset fields.
 - The popup, settings window, and CLI talk to the daemon (`prism-type daemon`)
   over `$XDG_RUNTIME_DIR/prism-type/daemon.sock`. The daemon runs `llama-server`
   for local models (localhost only, killed with the daemon).
@@ -910,8 +970,14 @@ so run these locally before merging.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (AI, Auto-conversion, Snippets, Word suggestions),
-  and pages of features that are off are hidden. A profile also has an
+  on gets a page under it (Actions, Auto-conversion, Word suggestions),
+  and pages of features that are off are hidden. Presets and snippets are
+  one feature in the GUI, Actions (`settings/actions.rs`; its switch sets
+  `assistant.enabled` and `snippets.enabled` together): one list told by
+  how an action starts, what it takes, what it runs, and what happens with
+  the result, with recipes (ordinary presets and snippets) and the secrets
+  file. Don't build features around a name such as "AI" or "snippet"; give
+  presets and snippets the fields they lack. A profile also has an
   Input method page (what follows the input method itself: the mode shown at
   the cursor) and a Learning page. What every profile
   shares has pages of its own: Models, Rules, Learned data. Every feature
@@ -924,7 +990,7 @@ so run these locally before merging.
   hidden (the pause length under "Convert when you pause").
 - Learning is handled the same way everywhere. Each kind has a switch in
   the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
-  `prediction.learn`), shown on the profile's Learning page
+  `prediction.learn`, `assistant.learn_instructions`), shown on the profile's Learning page
   (`Settings::learning_page`, one card per feature that is on), never on a
   feature page. Its entries are seen and removed only on the Learned data
   page (`Settings::data_page`): one card per file with what it is, which

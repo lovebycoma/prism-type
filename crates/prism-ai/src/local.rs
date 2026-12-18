@@ -91,12 +91,12 @@ impl LocalServer {
     pub fn ensure(&mut self, config: &Local, model: &str) -> Result<String> {
         let path = catalog::resolve(model).ok_or_else(|| {
             if model.trim().is_empty() {
-                "No local model yet. Download a GGUF file by link in Settings → AI, or run: \
+                "No local model yet. Download a GGUF file by link in Settings → Models, or run: \
                  prism-type model pull https://…/model.gguf"
                     .to_string()
             } else {
                 format!(
-                    "local model `{model}` is not downloaded. Download it by link in Settings → AI."
+                    "local model `{model}` is not downloaded. Download it by link in Settings → Models."
                 )
             }
         })?;

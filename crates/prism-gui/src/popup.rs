@@ -24,6 +24,13 @@ pub struct Runner {
     pub explanation_text: String,
     pub error: Option<String>,
     source_text: String,
+    /// The preset asks for an instruction (`{{instruction}}`) first.
+    asks: bool,
+    /// The preset runs a command, which may need no text.
+    command: bool,
+    pub instruction: String,
+    /// Values for the preset's other placeholders, typed for a snippet.
+    pub values: Vec<(String, String)>,
 }
 
 impl Runner {
@@ -41,12 +48,37 @@ impl Runner {
             explanation_text: String::new(),
             error: None,
             source_text: String::new(),
+            asks: found.is_some_and(|p| p.asks_instruction()),
+            command: found.is_some_and(|p| p.runs_command()),
+            instruction: String::new(),
+            values: Vec::new(),
         }
     }
 
-    pub fn start(&mut self, text: &str, ctx: &egui::Context) {
-        if self.preset.is_empty() || text.trim().is_empty() {
-            return;
+    /// The same preset machinery for another preset, keeping the text and
+    /// the instruction.
+    fn switch_to(&mut self, preset: &str, profile: &Profile) {
+        *self = Runner {
+            source_text: std::mem::take(&mut self.source_text),
+            instruction: std::mem::take(&mut self.instruction),
+            values: std::mem::take(&mut self.values),
+            ..Runner::new(preset, profile)
+        };
+    }
+
+    /// Whether the preset waits for an instruction before it can run.
+    pub fn needs_instruction(&self) -> bool {
+        self.asks && self.instruction.trim().is_empty()
+    }
+
+    /// Starts the preset; false when it can't run yet.
+    pub fn start(&mut self, text: &str, ctx: &egui::Context) -> bool {
+        // An instruction alone may ask for new text.
+        if self.preset.is_empty()
+            || (text.trim().is_empty() && !self.asks && !self.command)
+            || self.needs_instruction()
+        {
+            return false;
         }
         self.source_text = text.to_string();
         self.result = None;
@@ -58,9 +90,29 @@ impl Runner {
             profile: Some(self.profile.clone()),
             preset: self.preset.clone(),
             text: text.to_string(),
+            instruction: self.asks.then(|| self.instruction.trim().to_string()),
+            values: self.values.clone(),
             ..Default::default()
         };
         self.job = Some(Job::start(request, ctx));
+        true
+    }
+
+    /// The instruction for presets that ask for one. True when Enter in it
+    /// asks to run.
+    pub fn instruction_field(&mut self, ui: &mut egui::Ui) -> bool {
+        if !self.asks {
+            return false;
+        }
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.instruction)
+                .hint_text(t("What to do with the text, e.g. fix the spelling"))
+                .desired_width(f32::INFINITY),
+        );
+        if self.result.is_none() && self.job.is_none() && !response.has_focus() {
+            response.request_focus();
+        }
+        response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
     }
 
     /// Shows a result that was already computed, e.g. in the input panel.
@@ -141,7 +193,7 @@ impl Runner {
 
     /// True when there is a result that can replace the text.
     pub fn has_output(&self) -> bool {
-        self.result.is_some() && self.output != Output::Answer
+        self.result.is_some() && !matches!(self.output, Output::Answer | Output::None)
     }
 
     /// Preset picker. Returns true when the user picked another preset.
@@ -159,10 +211,7 @@ impl Runner {
                     button = button.on_hover_text(&p.hotkey);
                 }
                 if button.clicked() && self.preset != p.name {
-                    *self = Runner {
-                        source_text: std::mem::take(&mut self.source_text),
-                        ..Runner::new(&p.name, profile)
-                    };
+                    self.switch_to(&p.name, profile);
                     changed = true;
                 }
             }
@@ -201,6 +250,9 @@ impl Runner {
             }
             Output::Answer => {
                 ui.label(self.edited.as_str());
+            }
+            Output::None => {
+                ui.label(RichText::new(t("✓ Done")).strong());
             }
             Output::Replace => {
                 ui.add(
@@ -301,16 +353,27 @@ pub struct Popup {
     started: bool,
 }
 
+/// What was typed for a preset's placeholders before the popup opened:
+/// the instruction so far, and a snippet's values.
+#[derive(Default)]
+pub struct Given {
+    pub instruction: String,
+    pub values: Vec<(String, String)>,
+}
+
 impl Popup {
     pub fn new(
         profile: Profile,
         preset: &str,
         source: &str,
         text: String,
+        given: Given,
         result: Option<String>,
         decision: Arc<Mutex<Option<String>>>,
     ) -> Self {
         let mut runner = Runner::new(preset, &profile);
+        runner.instruction = given.instruction;
+        runner.values = given.values;
         let started = match &result {
             Some(r) => {
                 runner.show_result(&text, r);
@@ -344,8 +407,7 @@ impl eframe::App for Popup {
         let ctx = ui.ctx().clone();
         self.runner.poll();
         if !self.started && !self.editable && !self.runner.preset.is_empty() {
-            self.started = true;
-            self.runner.start(&self.input, &ctx);
+            self.started = self.runner.start(&self.input, &ctx);
         }
 
         let presets = self.profile.presets.len().min(9);
@@ -368,7 +430,7 @@ impl eframe::App for Popup {
         }
         if let Some(n) = number {
             let name = self.profile.presets[n - 1].name.clone();
-            self.runner = Runner::new(&name, &self.profile);
+            self.runner.switch_to(&name, &self.profile);
             self.runner.start(&self.input, &ctx);
         }
 
@@ -376,6 +438,9 @@ impl eframe::App for Popup {
             ui.add_space(4.0);
             if self.runner.preset_bar(ui, &self.profile, true) {
                 self.runner.start(&self.input, &ctx);
+            }
+            if self.runner.instruction_field(ui) {
+                self.started = self.runner.start(&self.input, &ctx);
             }
             ui.add_space(2.0);
         });
@@ -409,7 +474,7 @@ impl eframe::App for Popup {
                 if crate::theme::button_enabled(ui, !self.runner.busy(), t("Retry")).clicked()
                     || retry_key
                 {
-                    self.runner.start(&self.input, &ctx);
+                    let _ = self.runner.start(&self.input, &ctx);
                 }
                 if crate::theme::button(ui, t("Close")).clicked() {
                     self.finish(&ctx, false);
@@ -434,12 +499,12 @@ impl eframe::App for Popup {
                         );
                         if crate::theme::button_enabled(
                             ui,
-                            !self.runner.preset.is_empty(),
+                            !self.runner.preset.is_empty() && !self.runner.needs_instruction(),
                             t("Run"),
                         )
                         .clicked()
                         {
-                            self.runner.start(&self.input, &ctx);
+                            let _ = self.runner.start(&self.input, &ctx);
                         }
                         ui.separator();
                     } else if self.runner.preset.is_empty() {

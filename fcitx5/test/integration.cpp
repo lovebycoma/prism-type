@@ -349,6 +349,8 @@ std::string dvorak(char c) {
 
 Field *field = nullptr;
 
+std::string aux_of(InputContext *ic) { return ic->inputPanel().auxUp().toString(); }
+
 void finishInline(Instance *instance) {
     auto *ic = instance->mostRecentInputContext();
     const auto *list = ic->inputPanel().candidateList().get();
@@ -365,7 +367,8 @@ void finishInline(Instance *instance) {
     // Enter while the preset runs would replace a selection in the
     // application; it asks for the result as soon as it is done instead.
     field->text.clear();
-    field->press(Key("Control+Alt+g"));
+    field->press(Key("Control+Alt+space"));
+    field->press(Key(FcitxKey_2)); // Grammar
     expect("Enter stays out of the application",
            field->send(Key(FcitxKey_Return)) ? "kept" : "forwarded", "kept");
     expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
@@ -391,8 +394,14 @@ void run(Instance *instance, const std::string &korean) {
     field = &f;
     ic->focusIn();
 
+    // An accepted commit never reaches the client (an instruction typed for
+    // a preset).
     instance->watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PostInputMethod,
-                         [&f](Event &e) { f.commit(static_cast<CommitStringEvent &>(e).text()); })
+                         [&f](Event &e) {
+                             if (!e.accepted()) {
+                                 f.commit(static_cast<CommitStringEvent &>(e).text());
+                             }
+                         })
         .release();
     instance->watchEvent(EventType::InputContextForwardKey, EventWatcherPhase::PostInputMethod,
                          [&f](Event &e) {
@@ -446,7 +455,8 @@ void run(Instance *instance, const std::string &korean) {
         ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
         ic->surroundingText().setText("i has a apple", 13, 13);
         ic->updateSurroundingText();
-        f.press(Key("Control+Alt+g"));
+        f.press(Key("Control+Alt+space"));
+        f.press(Key(FcitxKey_2)); // Grammar
         expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
                "Prism · Grammar · working…");
         expect("the panel says what Enter does", ic->inputPanel().auxDown().toString(),
@@ -937,13 +947,20 @@ void run(Instance *instance, const std::string &korean) {
     expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
            "Prism · pick a preset");
     const auto *list = ic->inputPanel().candidateList().get();
-    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "10");
+    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "11");
     f.press(Key(FcitxKey_Down));
     list = ic->inputPanel().candidateList().get();
     expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
            "1");
     f.press(Key(FcitxKey_Escape));
     expect("Esc closes the palette", ic->inputPanel().auxUp().toString(), "");
+    // A preset with {{instruction}} picked in the palette asks for one; the
+    // next hotkey closes it.
+    f.press(Key("Control+Alt+space"));
+    f.press(Key(FcitxKey_1));
+    expect("a picked preset asks for its instruction", ic->inputPanel().auxUp().toString(),
+           "Prism · Instruction › ");
+    f.press(Key(FcitxKey_Escape));
     f.press(Key("Control+Alt+space"));
     f.type("x");
     expect("other keys close the palette and type", ic->inputPanel().auxUp().toString() + f.text,
@@ -1040,7 +1057,8 @@ void run(Instance *instance, const std::string &korean) {
             << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
                "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\n"
                "\"greet {name}\" = \"Hello, {name}!\"\n"
-               "\"say {text:text} !\" = \"<{text}>\"\n";
+               "\"say {text:text} !\" = \"<{text}>\"\n"
+               "\"calc {sum:text}=\" = \"[{sum}]\"\n";
     }
     f.reset("keyboard-us");
     f.submitted.clear();
@@ -1060,6 +1078,21 @@ void run(Instance *instance, const std::string &korean) {
     f.type(";greet");
     f.press(Key(FcitxKey_Return));
     expect("no such snippet stays as typed", f.text, ";greet");
+    // An editor closes the bracket (VS Code), and Right steps over it.
+    f.reset("keyboard-us");
+    f.type(";calc sqrt(2");
+    f.ic->setCapabilityFlags(f.ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    {
+        const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+        f.ic->surroundingText().setText(f.text + ")", cursor, cursor);
+        f.ic->updateSurroundingText();
+    }
+    f.press(Key(FcitxKey_Right));
+    f.ic->setCapabilityFlags(f.ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.text += ")";
+    f.type("*pi=");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet goes on past a bracket the editor closed", f.text, "[sqrt(2)*pi]");
 
     // 한/영 right after a word left as typed that is no word there converts
     // it. Undone three times, dkssud stays as typed; this comes last, since
@@ -1318,9 +1351,153 @@ int main(int argc, char **argv) {
                     source->setOneShot();
                     return true;
                 }
-                expect("the result is applied when done", field->text, "I HAS A APPLE");
-                expect("and the panel closes", aux, "");
-                instance.exit();
+                static int step = 0;
+                if (step == 0) {
+                    expect("the result is applied when done", field->text, "I HAS A APPLE");
+                    expect("and the panel closes", aux, "");
+                    // A preset with {{instruction}} asks for one, typed
+                    // through the input method; nothing reaches the field.
+                    Field &f = *field;
+                    f.reset("hangul");
+                    ic->surroundingText().setText("i has a apple", 13, 13);
+                    ic->updateSurroundingText();
+                    f.press(Key("Control+Alt+i"));
+                    expect("the preset asks for an instruction", aux_of(ic),
+                           "Prism · Instruction › ");
+                    expect("the field shows no preedit meanwhile",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "in the panel");
+                    f.type("akwcna");
+                    expect("composing shows in the panel", ic->inputPanel().preedit().toString(),
+                           "춤");
+                    f.type(" ");
+                    expect("keys the input method leaves alone type too", aux_of(ic),
+                           "Prism · Instruction › 맞춤 ");
+                    instance.setCurrentInputMethod(ic, "keyboard-us", false);
+                    f.type("x");
+                    f.press(Key(FcitxKey_BackSpace));
+                    instance.setCurrentInputMethod(ic, "hangul", false);
+                    expect("nothing reaches the field", f.text, "");
+                    step = 1;
+                } else if (step == 1) {
+                    // BackSpace waits for the input method's commits.
+                    expect("BackSpace with nothing composed deletes a character", aux,
+                           "Prism · Instruction › 맞춤 ");
+                    expect("the panel says what the keys do", ic->inputPanel().auxDown().toString(),
+                           "Enter run · Tab window · Esc cancel");
+                    field->type("dkssud");
+                    field->press(Key(FcitxKey_Return));
+                    step = 2;
+                } else if (step == 2) {
+                    if (aux.find("working") != std::string::npos && ++waited < 100) {
+                        source->setNextInterval(100000);
+                        source->setOneShot();
+                        return true;
+                    }
+                    expect("Enter runs the preset with the instruction", aux,
+                           "Prism · Instruction");
+                    expect("the field shows the preedit again",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "shown");
+                    field->text.clear();
+                    field->press(Key(FcitxKey_Return));
+                    expect("the instruction reaches the model", field->text,
+                           "I HAS A APPLE [맞춤 안녕]");
+                    // ↑ brings the last instruction back; Esc drops what the
+                    // input method still holds.
+                    field->text.clear();
+                    field->press(Key("Control+Alt+i"));
+                    field->press(Key(FcitxKey_Up));
+                    step = 3;
+                } else if (step == 3) {
+                    expect("↑ brings the last instruction back", aux,
+                           "Prism · Instruction › 맞춤 안녕");
+                    expect("and the panel says so", ic->inputPanel().auxDown().toString(),
+                           "Enter run · ↑ earlier · Tab window · Esc cancel");
+                    field->press(Key(FcitxKey_Down));
+                    field->type("dk");
+                    field->press(Key(FcitxKey_Escape));
+                    step = 4;
+                } else if (step == 4) {
+                    expect("Esc cancels the instruction", aux, "");
+                    expect("and what was composed stays out of the field", field->text, "");
+                    expect("the field shows the preedit again after Esc",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "shown");
+                    // On an empty line, an instruction alone asks for new text.
+                    // Auto-conversion works in it as in a field.
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("", 0, 0);
+                    ic->updateSurroundingText();
+                    field->press(Key("Control+Alt+i"));
+                    expect("an empty line asks for an instruction too", aux_of(ic),
+                           "Prism · Instruction › ");
+                    field->type("apdlf hello");
+                    expect("conversion works in the instruction", aux_of(ic),
+                           "Prism · Instruction › 메일 hello");
+                    expect("and leaves the field alone", field->text, "");
+                    field->press(Key(FcitxKey_Return));
+                    step = 5;
+                } else if (aux.find("working") != std::string::npos && ++waited < 100) {
+                    source->setNextInterval(100000);
+                    source->setOneShot();
+                    return true;
+                } else if (step == 5) {
+                    field->press(Key(FcitxKey_Return));
+                    expect("its result lands at the cursor", field->text, "[메일 hello]");
+                    // A preset may run a command instead of a model, and a
+                    // snippet may start a preset.
+                    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+                        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml",
+                                      std::ios::app)
+                            << "[profiles.snippets]\nenabled = true\n"
+                               "[profiles.snippets.commands.\"ai {instruction:text} !\"]\n"
+                               "preset = \"Instruction\"\n"
+                               "[profiles.snippets.commands.ping]\npreset = \"Ping\"\n"
+                               "[[profiles.presets]]\nname = \"Instruction\"\n"
+                               "prompt = \"Follow this instruction: {{instruction}}\"\n"
+                               "output = \"replace\"\n"
+                               "[[profiles.presets]]\nname = \"Upper\"\n"
+                               "command = \"tr a-z A-Z\"\noutput = \"replace\"\n"
+                               "[[profiles.presets]]\nname = \"Ping\"\n"
+                               "command = 'printf pong > \"$XDG_RUNTIME_DIR/ping\"'\n"
+                               "output = \"none\"\n";
+                    }
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("make me loud", 12, 12);
+                    ic->updateSurroundingText();
+                    field->press(Key("Control+Alt+space"));
+                    field->press(Key(FcitxKey_2));
+                    step = 6;
+                } else if (step == 6) {
+                    expect("a command preset shows its output", aux, "Prism · Upper");
+                    field->text.clear();
+                    field->press(Key(FcitxKey_Return));
+                    expect("and applies it", field->text, "MAKE ME LOUD");
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("", 0, 0);
+                    ic->updateSurroundingText();
+                    field->type(";ai say hi!");
+                    field->press(Key(FcitxKey_Return));
+                    step = 7;
+                } else if (step == 7) {
+                    expect("a snippet runs a preset with its instruction", aux,
+                           "Prism · Instruction");
+                    field->press(Key(FcitxKey_Return));
+                    expect("and the snippet gives way to the result", field->text, "[say hi]");
+                    field->reset("keyboard-us");
+                    field->type(";ping ");
+                    step = 8;
+                } else {
+                    expect("a preset that only runs closes the panel", aux, "");
+                    std::string pong;
+                    if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
+                        std::ifstream(std::filesystem::path(run) / "ping") >> pong;
+                    }
+                    expect("after its command ran", pong, "pong");
+                    instance.exit();
+                    return true;
+                }
+                waited = 0;
+                source->setNextInterval(100000);
+                source->setOneShot();
                 return true;
             });
     });

@@ -1,5 +1,7 @@
 //! Configuration shared by the fcitx5 addon, daemon, CLI, and GUI.
 
+pub mod exec;
+pub mod instructions;
 pub mod paths;
 pub mod recent;
 
@@ -253,6 +255,9 @@ pub struct Assistant {
     /// Ask models for `{"result": "..."}` through structured output, so a
     /// confused model can't reply with chatter. Turn off for models without it.
     pub structured_output: bool,
+    /// Keeps the instructions typed for presets (in the runtime folder,
+    /// gone at logout), so ↑ brings the last ones back.
+    pub learn_instructions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -345,6 +350,10 @@ pub struct SnippetCommand {
     pub root: bool,
     /// Seconds a command whose output is typed may run; 0 is no limit.
     pub timeout: u32,
+    /// Runs this preset instead of the command, as its hotkey would; the
+    /// snippet's placeholders fill the preset's of the same names.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preset: String,
 }
 
 impl Default for SnippetCommand {
@@ -354,6 +363,7 @@ impl Default for SnippetCommand {
             run_only: false,
             root: false,
             timeout: 30,
+            preset: String::new(),
         }
     }
 }
@@ -604,25 +614,47 @@ pub enum Output {
     Replace,
     /// Read-only text, such as an explanation.
     Answer,
+    /// Nothing to show: a command that only does something (a webhook).
+    None,
 }
 
 impl Output {
+    /// What an AI preset may do with its reply.
     pub const ALL: [Output; 3] = [Output::Diff, Output::Replace, Output::Answer];
+    /// What a command preset may do with its output.
+    pub const FOR_COMMANDS: [Output; 4] =
+        [Output::Diff, Output::Replace, Output::Answer, Output::None];
 
     pub fn label(self) -> &'static str {
         match self {
             Output::Diff => "Show changes",
             Output::Replace => "Replace text",
             Output::Answer => "Answer only",
+            Output::None => "Only run it",
         }
     }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn default_timeout() -> u32 {
+    30
+}
+
+fn is_default_timeout(t: &u32) -> bool {
+    *t == default_timeout()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Preset {
     pub name: String,
-    /// Template with `{{text}}`, `{{language}}`, `{{your_language}}`, and
-    /// `{{target_language}}`. Without `{{text}}`, the text is appended.
+    /// Template with `{{text}}`, `{{instruction}}` (asked for before the
+    /// preset runs), and `{{your_language}}`; `{{language}}` and
+    /// `{{target_language}}` still work for older presets. Without `{{text}}`, the text is appended. Unused when
+    /// the preset runs a command.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prompt: String,
     #[serde(default)]
     pub output: Output,
@@ -632,6 +664,20 @@ pub struct Preset {
     /// The model's name. Empty uses `assistant.default_route`.
     #[serde(default)]
     pub route: String,
+    /// Runs this command by `/bin/sh -c` instead of a model, with the text
+    /// on stdin; `{text}`, `{instruction}`, and other placeholders reach it
+    /// as arguments, never as code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    /// Runs the command as root through polkit (`pkexec`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub root: bool,
+    /// Seconds the command may run; 0 is no limit.
+    #[serde(
+        default = "default_timeout",
+        skip_serializing_if = "is_default_timeout"
+    )]
+    pub timeout: u32,
 }
 
 /// Rules with their patterns compiled. A pattern is a regular expression
@@ -783,6 +829,7 @@ impl Default for Assistant {
             max_output_tokens: 2048,
             max_input_chars: 12_000,
             structured_output: true,
+            learn_instructions: true,
         }
     }
 }
@@ -864,7 +911,7 @@ fn preset(name: &str, output: Output, hotkey: &str, instruction: &str) -> Preset
         prompt,
         output,
         hotkey: hotkey.into(),
-        route: String::new(),
+        ..Preset::default()
     }
 }
 
@@ -887,13 +934,54 @@ const OLD_TRANSLATE_PROMPT: &str = "Translate the text below into {{target_langu
     the meaning, tone, formatting, and line breaks. Keep code, names, and URLs unchanged. Write \
     naturally, not word for word.";
 
+/// The placeholder of a preset that asks for an instruction before it runs.
+pub const INSTRUCTION: &str = "{{instruction}}";
+
+impl Default for Preset {
+    fn default() -> Self {
+        Preset {
+            name: String::new(),
+            prompt: String::new(),
+            output: Output::default(),
+            hotkey: String::new(),
+            route: String::new(),
+            command: String::new(),
+            root: false,
+            timeout: default_timeout(),
+        }
+    }
+}
+
+impl Preset {
+    /// Whether the preset asks for an instruction before it runs.
+    pub fn asks_instruction(&self) -> bool {
+        if self.runs_command() {
+            self.command.contains("{instruction}") || self.command.contains("{instruction:")
+        } else {
+            self.prompt.contains(INSTRUCTION)
+        }
+    }
+
+    /// Whether the preset runs a command instead of a model.
+    pub fn runs_command(&self) -> bool {
+        !self.command.trim().is_empty()
+    }
+}
+
 /// The presets a new config starts with.
 pub fn default_presets() -> Vec<Preset> {
     vec![
         preset(
+            "Instruction",
+            Output::Diff,
+            "Control+Alt+i",
+            "Follow this instruction: {{instruction}}\n\nIt is about the text below. When there \
+             is no text, write what the instruction asks for.",
+        ),
+        preset(
             "Grammar",
             Output::Diff,
-            "Control+Alt+g",
+            "",
             "Correct spelling, grammar, punctuation, and spacing in the text below. For Korean, \
              also fix spacing (띄어쓰기) and spelling (맞춤법). Keep the language, meaning, tone, \
              wording, formatting, and line breaks. Change only what is wrong. If nothing is \
@@ -902,7 +990,7 @@ pub fn default_presets() -> Vec<Preset> {
         preset(
             "Fluency",
             Output::Diff,
-            "Control+Alt+f",
+            "",
             "Make the text below read naturally, as a fluent native speaker would write it. Fix \
              errors, awkward phrasing, and unnatural word choices. Keep the meaning, tone, \
              language, and formatting. Do not add new content.",
@@ -910,7 +998,7 @@ pub fn default_presets() -> Vec<Preset> {
         preset(
             "Rewrite",
             Output::Replace,
-            "Control+Alt+r",
+            "",
             "Rewrite the text below to be clearer and easier to read. Keep the meaning and the \
              language.",
         ),
@@ -933,12 +1021,12 @@ pub fn default_presets() -> Vec<Preset> {
             "Rewrite the text below to be shorter and to the point. Keep every key fact and the \
              language.",
         ),
-        translate_preset("To English", "English", "Control+Alt+n"),
-        translate_preset("To Korean", "Korean", "Control+Alt+k"),
+        translate_preset("To English", "English", ""),
+        translate_preset("To Korean", "Korean", ""),
         preset(
             "Explain",
             Output::Answer,
-            "Control+Alt+e",
+            "",
             "Explain the text below in {{your_language}}: what it means, its nuance and tone, and \
              any notable grammar, idioms, or expressions. Be concise and use short bullets.",
         ),
@@ -1591,7 +1679,7 @@ impl Config {
                 .models
                 .first()
                 .cloned()
-                .ok_or_else(|| "No model yet. Add one in Settings → AI.".to_string());
+                .ok_or_else(|| "No model yet. Add one in Settings → Models.".to_string());
         }
         if let Some(m) = self
             .models
@@ -1602,7 +1690,7 @@ impl Config {
         }
         let (provider, model) = split_route(route);
         let kind = ModelKind::from_id(&provider)
-            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → AI."))?;
+            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → Models."))?;
         let mut m = self
             .models
             .iter()
@@ -1718,13 +1806,14 @@ impl Config {
                 .snippets
                 .commands
                 .iter()
-                .filter(|(_, c)| !c.command.trim().is_empty())
+                .filter(|(_, c)| !c.command.trim().is_empty() || !c.preset.trim().is_empty())
                 .map(|(name, c)| {
                     let command = prism_core::snippet::Command {
                         command: c.command.clone(),
                         run_only: c.run_only,
                         root: c.root,
                         timeout: c.timeout,
+                        preset: c.preset.trim().to_string(),
                     };
                     (name.trim().to_string(), command)
                 })
@@ -1854,6 +1943,28 @@ mod tests {
         let fields = text.split("[[profiles]]").nth(2).unwrap();
         assert_eq!(fields.matches("enabled = false").count(), 2, "{fields}");
         assert!(!fields.contains("midword"), "{fields}");
+    }
+
+    #[test]
+    fn command_presets_and_preset_snippets_round_trip() {
+        let text = "[[profiles]]\nname = \"Main\"\n\
+             [profiles.snippets.commands.ping]\npreset = \"Ping\"\n\
+             [[profiles.presets]]\nname = \"Ping\"\ncommand = \"curl -d {text} \\\"$URL\\\"\"\n\
+             output = \"none\"\ntimeout = 5\n";
+        let config = Config::parse(text).unwrap();
+        let p = &config.profiles[0];
+        let ping = &p.presets[0];
+        assert!(ping.runs_command() && ping.prompt.is_empty());
+        assert_eq!((ping.output, ping.timeout), (Output::None, 5));
+        assert_eq!(p.snippets.commands["ping"].preset, "Ping");
+        let back = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back, config);
+        // Model presets write no command fields.
+        let model = toml::to_string(&default_presets()[0]).unwrap();
+        assert!(
+            !model.contains("command") && !model.contains("timeout"),
+            "{model}"
+        );
     }
 
     #[test]
@@ -1999,7 +2110,7 @@ mod tests {
             prompt: format!("{OLD_TRANSLATE_PROMPT} Reply with the result only."),
             output: Output::Replace,
             hotkey: "Control+Alt+n".into(),
-            route: String::new(),
+            ..Preset::default()
         };
         let mut config = Config::default();
         config.profiles[0].presets = vec![old];
