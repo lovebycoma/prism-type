@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.6
+Version:        0.3.8
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,19 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Fri Dec 18 2026 Prism Type contributors - 0.3.8-1
+- One Actions page for presets and snippets, an Instruction preset,
+  presets and snippets that run commands, snippet names of more words
+  with placeholders, and a local model that stays loaded between requests.
+- Key rules change a field's profile at a key (vim in a terminal), unused
+  learned data can be forgotten, addresses typed in Hangul mode turn into
+  letters, and the switch key converts words left as typed.
+- The Korean web word list and the context tables are rebuilt without the
+  Leipzig corpora (CC BY-NC).
+
+* Wed Dec 16 2026 Prism Type contributors - 0.3.7-1
+- The switch key undoes a word converted mid-word until the word ends.
+
 * Sat Dec 12 2026 Prism Type contributors - 0.3.6-1
 - Packages built for each release, builds with fcitx5 5.1.7 (Ubuntu 24.04)
   and on FreeBSD and OpenBSD, and vs kept in Korean text.

@@ -78,6 +78,12 @@ public:
             event.filterAndAccept();
             return;
         }
+        // Space with nothing to convert types the wide space.
+        if (sym == FcitxKey_space) {
+            ic->commitString("\u3000");
+            event.filterAndAccept();
+            return;
+        }
         if (sym == FcitxKey_BackSpace && !romaji_.empty()) {
             romaji_.pop_back();
             update(ic);
@@ -108,6 +114,7 @@ private:
             {"shi", "し"}, {"ri", "り"}, {"ga", "が"}, {"to", "と"}, {"wa", "わ"}, {"ta", "た"},
             {"ha", "は"},  {"he", "へ"}, {"a", "あ"},  {"i", "い"},  {"u", "う"},  {"e", "え"},
             {"o", "お"},   {"ko", "こ"}, {"hi", "ひ"}, {"ge", "げ"}, {"mu", "む"}, {"-", "ー"},
+            {"bo", "ぼ"},  {"ka", "か"}, {"do", "ど"}, {"mo", "も"},
         };
         std::string out;
         size_t i = 0;
@@ -208,6 +215,14 @@ struct Field {
     // key's BackSpaces apply after its commits, and the field then reports
     // its text.
     bool gtk = false;
+    // Like Chromium on Wayland: commits go through text-input and keys
+    // through the keyboard, so a key forwarded in a batch reaches the client
+    // before the batch's commits. The field reports its text after each batch.
+    bool lateCommits = false;
+    // Like most clients: the field reports its text after each key.
+    bool reports = false;
+    // The text when Enter last reached the client, which may send it away.
+    std::string submitted;
     int pendingBackspaces = 0;
     std::string pendingCommits;
 
@@ -216,6 +231,19 @@ struct Field {
             pendingCommits += s;
         } else {
             text += s;
+        }
+    }
+
+    // Enter reaches the client: with late commits, before those of its batch.
+    void enter() {
+        submitted = text;
+        if (batching) {
+            for (int i = 0; i < pendingBackspaces; i++) {
+                popChar(submitted);
+            }
+            if (!lateCommits) {
+                submitted += pendingCommits;
+            }
         }
     }
 
@@ -236,6 +264,9 @@ struct Field {
         }
         batching = true;
         const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, false);
+        if (!handled && key.sym() == FcitxKey_Return) {
+            enter();
+        }
         return sendBatch(key, true) || handled;
     }
 
@@ -253,7 +284,7 @@ struct Field {
             text += pendingCommits;
         }
         pendingCommits.clear();
-        if (gtk) {
+        if (gtk || lateCommits || reports) {
             const auto cursor = static_cast<unsigned>(utf8::length(text));
             ic->surroundingText().setText(text, cursor, cursor);
             ic->updateSurroundingText();
@@ -318,6 +349,8 @@ std::string dvorak(char c) {
 
 Field *field = nullptr;
 
+std::string aux_of(InputContext *ic) { return ic->inputPanel().auxUp().toString(); }
+
 void finishInline(Instance *instance) {
     auto *ic = instance->mostRecentInputContext();
     const auto *list = ic->inputPanel().candidateList().get();
@@ -334,7 +367,8 @@ void finishInline(Instance *instance) {
     // Enter while the preset runs would replace a selection in the
     // application; it asks for the result as soon as it is done instead.
     field->text.clear();
-    field->press(Key("Control+Alt+g"));
+    field->press(Key("Control+Alt+space"));
+    field->press(Key(FcitxKey_2)); // Grammar
     expect("Enter stays out of the application",
            field->send(Key(FcitxKey_Return)) ? "kept" : "forwarded", "kept");
     expect("Enter waits for the result", ic->inputPanel().auxUp().toString(),
@@ -360,8 +394,14 @@ void run(Instance *instance, const std::string &korean) {
     field = &f;
     ic->focusIn();
 
+    // An accepted commit never reaches the client (an instruction typed for
+    // a preset).
     instance->watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PostInputMethod,
-                         [&f](Event &e) { f.commit(static_cast<CommitStringEvent &>(e).text()); })
+                         [&f](Event &e) {
+                             if (!e.accepted()) {
+                                 f.commit(static_cast<CommitStringEvent &>(e).text());
+                             }
+                         })
         .release();
     instance->watchEvent(EventType::InputContextForwardKey, EventWatcherPhase::PostInputMethod,
                          [&f](Event &e) {
@@ -369,8 +409,25 @@ void run(Instance *instance, const std::string &korean) {
                              if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_BackSpace) {
                                  f.backspace();
                              }
+                             if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_Return) {
+                                 f.enter();
+                             }
                          })
         .release();
+
+    if (korean == "command") {
+        // A command snippet's output is typed once the snippet is gone.
+        if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+            std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+                << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+                   "[profiles.snippets]\nenabled = true\n"
+                   "[profiles.snippets.commands.\"say {x}\"]\ncommand = \"printf '<%s>' {x}\"\n";
+        }
+        f.reset("keyboard-us");
+        f.type("a ;say x;y");
+        f.press(Key(FcitxKey_Return));
+        return;
+    }
 
     if (korean == "pause") {
         // A pause ends the word like Space, without typing one.
@@ -398,7 +455,8 @@ void run(Instance *instance, const std::string &korean) {
         ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
         ic->surroundingText().setText("i has a apple", 13, 13);
         ic->updateSurroundingText();
-        f.press(Key("Control+Alt+g"));
+        f.press(Key("Control+Alt+space"));
+        f.press(Key(FcitxKey_2)); // Grammar
         expect("preset runs in the panel", ic->inputPanel().auxUp().toString(),
                "Prism · Grammar · working…");
         expect("the panel says what Enter does", ic->inputPanel().auxDown().toString(),
@@ -435,6 +493,34 @@ void run(Instance *instance, const std::string &korean) {
         f.reset("hangul");
         f.type("watashiha ");
         expect("Japanese typed in Hangul mode", f.text, "わたしは");
+
+        // The engine's wide space stays between Japanese words and becomes a
+        // plain one when the next word leaves Kana.
+        f.reset("mozc");
+        f.type("arigatou  arigatou ");
+        expect("a wide space between Japanese words", f.text, "ありがとう\u3000ありがとう");
+        f.reset("mozc");
+        f.type("arigatou  dkssud ");
+        expect("a plain space before Korean", f.text, "ありがとう 안녕 ");
+        f.reset("mozc");
+        f.type("arigatou  hello ");
+        expect("a plain space before English", f.text, "ありがとう hello ");
+
+        // English that reads as romaji too (あまじんg) switches once it is
+        // far more common than the Japanese its letters start, and such a
+        // guess is taken back when the word turns out Japanese.
+        f.reset("hangul");
+        f.type("dkssud amaz");
+        expect("English leaves Hangul mode before the word ends", instance->inputMethod(ic),
+               "keyboard-us");
+        f.type("ing ");
+        expect("and is typed whole", f.text, "안녕 amazing ");
+        f.reset("hangul");
+        f.type("abokado ");
+        expect("an early English guess goes on to Japanese", f.text, "あぼかど");
+        f.reset("hangul");
+        f.type("moshi ");
+        expect("the word's end takes an English guess back", f.text, "もし");
 
         // An English word before a particle is not romaji (main에, not まいん).
         f.reset("hangul");
@@ -478,6 +564,11 @@ void run(Instance *instance, const std::string &korean) {
     f.type("hello ");
     expect("English typed in Hangul mode", f.text, "hello ");
 
+    // A digit typed before the letters is already on screen.
+    f.reset("hangul");
+    f.type("3D 1km ");
+    expect("a digit before letters is not typed twice", f.text, "3D 1km ");
+
     f.reset("hangul");
     f.type("dkssud GUI ");
     expect("English word after Korean leaves no syllable behind", f.text, "안녕 GUI ");
@@ -485,6 +576,39 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type("to the store ");
     expect("next word fixes an ambiguous word", f.text, "to the store ");
+
+    // An ambiguous word waits across the punctuation that ends it too.
+    f.reset("hangul");
+    f.type("so... what is ");
+    expect("next word fixes a word before punctuation", f.text, "so... what is ");
+    // A file name: the ending joins capitals that became letters at the dot.
+    f.reset("hangul");
+    f.type("rmflrh AGENTS.mddp dlrj ");
+    expect("a file name with a particle", f.text, "그리고 AGENTS.md에 이거 ");
+    // A particle after a digit, in a word that switched to English mid-word.
+    f.reset("hangul");
+    f.type("dlwp fcitx5rk ");
+    expect("a particle after a digit", f.text, "이제 fcitx5가 ");
+    // Behind other text of its token, and a particle after a name with a dot.
+    f.reset("hangul");
+    f.type("qnffjdhrl(fcitx5rk gksek)sms llama.cppfmf Tmsek ");
+    expect("a switched word inside a token", f.text,
+           "불러오기(fcitx5가 한다)는 llama.cpp를 쓴다 ");
+    // Jamo before a particle typed alone were letters.
+    f.reset("hangul");
+    f.type("x fmf snfmaus ");
+    expect("a letter before a particle typed alone", f.text, "x 를 누르면 ");
+    f.reset("keyboard-us");
+    f.type("rm. dkssud ");
+    expect("also from Latin mode", f.text, "그. 안녕 ");
+    // A token of several characters is replaced only in a field that shows it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.lateCommits = true;
+    f.type("dud, dlf ");
+    f.lateCommits = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("a word the token converts is not typed twice", f.text, "영, 일 ");
 
     f.reset("keyboard-us");
     f.type("rm tkfkadms ");
@@ -564,6 +688,16 @@ void run(Instance *instance, const std::string &korean) {
     f.type("w ");
     expect("undo while typing the next word", f.text, "dkssud gksw ");
 
+    // 한/영 undoes a mid-word conversion keys after it, while the Hangul
+    // engine still composes the last syllable (issue #1).
+    f.reset("keyboard-us");
+    f.type("qusghk");
+    f.press(Key(FcitxKey_Hangul));
+    expect("mid-word undo with a preedit", f.text, "qusghk");
+    expect("mid-word undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
+    f.type("s ");
+    expect("the rest of the word stays as typed", f.text, "qusghks ");
+
     // The word typed right after 한/영 stays; the next one is checked again.
     f.reset("hangul");
     f.type("dkssud ");
@@ -580,6 +714,74 @@ void run(Instance *instance, const std::string &korean) {
     f.type("sms ");
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("particle after English on screen", f.text, "Magisk는 ");
+
+    // An address typed in Hangul mode turns into letters at the key that
+    // joins its next part, and the rest is typed in English.
+    // A field that shows its text: the address is several characters long.
+    f.reset("hangul");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("", 0, 0);
+    ic->updateSurroundingText();
+    f.reports = true;
+    f.type("ghcr.io/");
+    expect("an address converts at its join", f.text, "ghcr.io/");
+    expect("the rest of an address is English", instance->inputMethod(ic), "keyboard-us");
+    f.type("thsi ");
+    expect("the next part stays letters", f.text, "ghcr.io/thsi ");
+    f.reset("hangul");
+    ic->surroundingText().setText("", 0, 0);
+    ic->updateSurroundingText();
+    f.type("www.naver.comdptj ");
+    expect("a particle after an address", f.text, "www.naver.com에서 ");
+    f.reports = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+
+    // A held word inserted into a line keeps waiting when End skips only
+    // words that tell nothing, so the next word typed still decides it.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "db ";
+    ic->surroundingText().setText("db doop", 3, 3);
+    ic->updateSurroundingText();
+    f.type("eh ");
+    ic->surroundingText().setText("db eh doop", 6, 6);
+    ic->updateSurroundingText();
+    f.press(Key(FcitxKey_End));
+    f.text = "db eh doop";
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.type(" dlfjgrp ");
+    expect("End keeps a held word for the next word", f.text, "db 도 doop 이렇게 ");
+    // Common English skipped shows an English sentence.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "db ";
+    ic->surroundingText().setText("db to him", 3, 3);
+    ic->updateSurroundingText();
+    f.type("eh ");
+    ic->surroundingText().setText("db eh to him", 6, 6);
+    ic->updateSurroundingText();
+    f.press(Key(FcitxKey_End));
+    f.text = "db eh to him";
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.type(" dlfjgrp ");
+    expect("End past English drops a held word", f.text, "db eh to him 이렇게 ");
+
+    // A held word waits past pasted text for the next word typed.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.text = "Claude Code ";
+    ic->surroundingText().setText(f.text, 12, 12);
+    ic->updateSurroundingText();
+    f.type("fh ");
+    ic->surroundingText().setText(f.text, 15, 15);
+    ic->updateSurroundingText();
+    f.press(Key("Control+V"));
+    f.text += "\"mcp add x\"";
+    ic->surroundingText().setText(f.text, 26, 26);
+    ic->updateSurroundingText();
+    f.type(" dlrj ");
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("a held word waits past a paste", f.text, "Claude Code 로 \"mcp add x\" 이거 ");
 
     // Held words flipped by a word in a Hangul preedit: the preedit is dropped
     // in the same batch, and Chromium then drops a surrounding-text deletion,
@@ -626,6 +828,21 @@ void run(Instance *instance, const std::string &korean) {
     }
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
+
+    // Enter that sends a form waits until the client shows the conversion
+    // (vusgoka was posted instead of 편함).
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    f.type("rk");
+    // A report that doesn't show the word, so it goes with BackSpace.
+    ic->surroundingText().setText("..", 2, 2);
+    ic->updateSurroundingText();
+    f.lateCommits = true;
+    f.submitted.clear();
+    f.press(Key(FcitxKey_Return));
+    f.lateCommits = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    expect("Enter waits for the conversion", f.submitted, "가");
 
     // Zen: BackSpaces for Korean text must land before the English commit.
     f.reset("hangul");
@@ -730,13 +947,20 @@ void run(Instance *instance, const std::string &korean) {
     expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
            "Prism · pick a preset");
     const auto *list = ic->inputPanel().candidateList().get();
-    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "10");
+    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "11");
     f.press(Key(FcitxKey_Down));
     list = ic->inputPanel().candidateList().get();
     expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
            "1");
     f.press(Key(FcitxKey_Escape));
     expect("Esc closes the palette", ic->inputPanel().auxUp().toString(), "");
+    // A preset with {{instruction}} picked in the palette asks for one; the
+    // next hotkey closes it.
+    f.press(Key("Control+Alt+space"));
+    f.press(Key(FcitxKey_1));
+    expect("a picked preset asks for its instruction", ic->inputPanel().auxUp().toString(),
+           "Prism · Instruction › ");
+    f.press(Key(FcitxKey_Escape));
     f.press(Key("Control+Alt+space"));
     f.type("x");
     expect("other keys close the palette and type", ic->inputPanel().auxUp().toString() + f.text,
@@ -825,6 +1049,76 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";sig ");
     expect("a snippet still expands with conversion on", f.text, "Best regards ");
+
+    // Snippets of more words: placeholders, Enter, and no
+    // conversion inside.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "[profiles.snippets]\nenabled = true\n[profiles.snippets.items]\n"
+               "\"greet {name}\" = \"Hello, {name}!\"\n"
+               "\"say {text:text} !\" = \"<{text}>\"\n"
+               "\"calc {sum:text}=\" = \"[{sum}]\"\n";
+    }
+    f.reset("keyboard-us");
+    f.submitted.clear();
+    f.type(";greet dkssud");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet expands at Enter", f.text, "Hello, dkssud!");
+    expect("and Enter stays with it", f.submitted, "");
+    f.reset("hangul");
+    f.type(";greet rlaals");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet expands in Hangul mode", f.text, "Hello, 김민!");
+    f.reset("hangul");
+    f.type(";say dkssud gktpdy!");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence placeholder ends at its end word", f.text, "<안녕 하세요>");
+    f.reset("keyboard-us");
+    f.type(";greet");
+    f.press(Key(FcitxKey_Return));
+    expect("no such snippet stays as typed", f.text, ";greet");
+    // An editor closes the bracket (VS Code), and Right steps over it.
+    f.reset("keyboard-us");
+    f.type(";calc sqrt(2");
+    f.ic->setCapabilityFlags(f.ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    {
+        const auto cursor = static_cast<unsigned>(utf8::length(f.text));
+        f.ic->surroundingText().setText(f.text + ")", cursor, cursor);
+        f.ic->updateSurroundingText();
+    }
+    f.press(Key(FcitxKey_Right));
+    f.ic->setCapabilityFlags(f.ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+    f.text += ")";
+    f.type("*pi=");
+    f.press(Key(FcitxKey_Return));
+    expect("a sentence snippet goes on past a bracket the editor closed", f.text, "[sqrt(2)*pi]");
+
+    // 한/영 right after a word left as typed that is no word there converts
+    // it. Undone three times, dkssud stays as typed; this comes last, since
+    // the learned revert stays.
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+               "midword = false\n";
+    }
+    for (int i = 0; i < 3; i++) {
+        f.reset("keyboard-us");
+        f.type("dkssud ");
+        f.press(Key(FcitxKey_Hangul));
+    }
+    f.reset("keyboard-us");
+    f.type("dkssud ");
+    expect("an undone word stays as typed", f.text, "dkssud ");
+    f.press(Key(FcitxKey_Hangul));
+    expect("한/영 converts a word left as typed", f.text, "안녕 ");
+    expect("and typing goes on in Hangul", instance->inputMethod(ic), "hangul");
+    f.type("gksrmf ");
+    expect("the next word in Hangul", f.text, "안녕 한글 ");
+    f.reset("keyboard-us");
+    f.type("hello ");
+    f.press(Key(FcitxKey_Hangul));
+    expect("after a word 한/영 only switches", f.text, "hello ");
 }
 
 std::string candidates(InputContext *ic) {
@@ -930,8 +1224,12 @@ int main(int argc, char **argv) {
             if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
                 std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
                     << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
+                       "[profiles.input]\nshow_mode = true\n"
                        "[[rules]]\nfield = \"name\"\nprofile = \"off\"\n"
-                       "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n";
+                       "[[rules]]\nfield = \"url\"\ninput_method = \"ko\"\n"
+                       "[[key_rules]]\nkeys = [\"Return\"]\nprofile = \"off\"\n"
+                       "input_method = \"en\"\n"
+                       "[[key_rules]]\nkeys = [\"s\", \"A\"]\n";
             }
             f.reset("keyboard-us");
             f.type("dkssud ");
@@ -948,6 +1246,28 @@ int main(int argc, char **argv) {
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 20000, 0,
                 [&instance, &waited](EventSourceTime *source, uint64_t) {
                     Field &f = *field;
+                    static bool entered = false;
+                    if (entered) {
+                        // English once the key is done.
+                        if (instance.inputMethod(f.ic) != "keyboard-us" && ++waited < 50) {
+                            source->setNextInterval(20000);
+                            source->setOneShot();
+                            return true;
+                        }
+                        expect("Enter selects English", instance.inputMethod(f.ic),
+                               "keyboard-us");
+                        // And turns Prism Type off, until a key of the
+                        // other rule; that key does nothing while it is on.
+                        f.reset("keyboard-us");
+                        f.type("dkdl ");
+                        expect("a key rule turns Prism Type off", f.text, "dkdl ");
+                        f.type("A");
+                        f.reset("keyboard-us");
+                        f.type("dkssud ");
+                        expect("another key turns it back on", f.text, "안녕 ");
+                        instance.exit();
+                        return true;
+                    }
                     if (instance.inputMethod(f.ic) != "hangul" && ++waited < 50) {
                         source->setNextInterval(20000);
                         source->setOneShot();
@@ -964,6 +1284,28 @@ int main(int argc, char **argv) {
                     f.ic->focusIn();
                     expect("a field without a rule keeps the input method",
                            instance.inputMethod(f.ic), "keyboard-us");
+                    // A key rule selects English (Enter closing a game's chat).
+                    instance.setCurrentInputMethod(f.ic, "hangul", false);
+                    f.press(Key(FcitxKey_Return));
+                    entered = true;
+                    waited = 0;
+                    source->setNextInterval(20000);
+                    source->setOneShot();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "command") {
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 50000, 0,
+                [&instance, &waited](EventSourceTime *source, uint64_t) {
+                    if (field->text == "a " && ++waited < 100) {
+                        source->setNextInterval(50000);
+                        source->setOneShot();
+                        return true;
+                    }
+                    expect("a command's output replaces the snippet", field->text,
+                           "a <x;y>");
                     instance.exit();
                     return true;
                 });
@@ -1009,9 +1351,153 @@ int main(int argc, char **argv) {
                     source->setOneShot();
                     return true;
                 }
-                expect("the result is applied when done", field->text, "I HAS A APPLE");
-                expect("and the panel closes", aux, "");
-                instance.exit();
+                static int step = 0;
+                if (step == 0) {
+                    expect("the result is applied when done", field->text, "I HAS A APPLE");
+                    expect("and the panel closes", aux, "");
+                    // A preset with {{instruction}} asks for one, typed
+                    // through the input method; nothing reaches the field.
+                    Field &f = *field;
+                    f.reset("hangul");
+                    ic->surroundingText().setText("i has a apple", 13, 13);
+                    ic->updateSurroundingText();
+                    f.press(Key("Control+Alt+i"));
+                    expect("the preset asks for an instruction", aux_of(ic),
+                           "Prism · Instruction › ");
+                    expect("the field shows no preedit meanwhile",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "in the panel");
+                    f.type("akwcna");
+                    expect("composing shows in the panel", ic->inputPanel().preedit().toString(),
+                           "춤");
+                    f.type(" ");
+                    expect("keys the input method leaves alone type too", aux_of(ic),
+                           "Prism · Instruction › 맞춤 ");
+                    instance.setCurrentInputMethod(ic, "keyboard-us", false);
+                    f.type("x");
+                    f.press(Key(FcitxKey_BackSpace));
+                    instance.setCurrentInputMethod(ic, "hangul", false);
+                    expect("nothing reaches the field", f.text, "");
+                    step = 1;
+                } else if (step == 1) {
+                    // BackSpace waits for the input method's commits.
+                    expect("BackSpace with nothing composed deletes a character", aux,
+                           "Prism · Instruction › 맞춤 ");
+                    expect("the panel says what the keys do", ic->inputPanel().auxDown().toString(),
+                           "Enter run · Tab window · Esc cancel");
+                    field->type("dkssud");
+                    field->press(Key(FcitxKey_Return));
+                    step = 2;
+                } else if (step == 2) {
+                    if (aux.find("working") != std::string::npos && ++waited < 100) {
+                        source->setNextInterval(100000);
+                        source->setOneShot();
+                        return true;
+                    }
+                    expect("Enter runs the preset with the instruction", aux,
+                           "Prism · Instruction");
+                    expect("the field shows the preedit again",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "shown");
+                    field->text.clear();
+                    field->press(Key(FcitxKey_Return));
+                    expect("the instruction reaches the model", field->text,
+                           "I HAS A APPLE [맞춤 안녕]");
+                    // ↑ brings the last instruction back; Esc drops what the
+                    // input method still holds.
+                    field->text.clear();
+                    field->press(Key("Control+Alt+i"));
+                    field->press(Key(FcitxKey_Up));
+                    step = 3;
+                } else if (step == 3) {
+                    expect("↑ brings the last instruction back", aux,
+                           "Prism · Instruction › 맞춤 안녕");
+                    expect("and the panel says so", ic->inputPanel().auxDown().toString(),
+                           "Enter run · ↑ earlier · Tab window · Esc cancel");
+                    field->press(Key(FcitxKey_Down));
+                    field->type("dk");
+                    field->press(Key(FcitxKey_Escape));
+                    step = 4;
+                } else if (step == 4) {
+                    expect("Esc cancels the instruction", aux, "");
+                    expect("and what was composed stays out of the field", field->text, "");
+                    expect("the field shows the preedit again after Esc",
+                           ic->isPreeditEnabled() ? "shown" : "in the panel", "shown");
+                    // On an empty line, an instruction alone asks for new text.
+                    // Auto-conversion works in it as in a field.
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("", 0, 0);
+                    ic->updateSurroundingText();
+                    field->press(Key("Control+Alt+i"));
+                    expect("an empty line asks for an instruction too", aux_of(ic),
+                           "Prism · Instruction › ");
+                    field->type("apdlf hello");
+                    expect("conversion works in the instruction", aux_of(ic),
+                           "Prism · Instruction › 메일 hello");
+                    expect("and leaves the field alone", field->text, "");
+                    field->press(Key(FcitxKey_Return));
+                    step = 5;
+                } else if (aux.find("working") != std::string::npos && ++waited < 100) {
+                    source->setNextInterval(100000);
+                    source->setOneShot();
+                    return true;
+                } else if (step == 5) {
+                    field->press(Key(FcitxKey_Return));
+                    expect("its result lands at the cursor", field->text, "[메일 hello]");
+                    // A preset may run a command instead of a model, and a
+                    // snippet may start a preset.
+                    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+                        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml",
+                                      std::ios::app)
+                            << "[profiles.snippets]\nenabled = true\n"
+                               "[profiles.snippets.commands.\"ai {instruction:text} !\"]\n"
+                               "preset = \"Instruction\"\n"
+                               "[profiles.snippets.commands.ping]\npreset = \"Ping\"\n"
+                               "[[profiles.presets]]\nname = \"Instruction\"\n"
+                               "prompt = \"Follow this instruction: {{instruction}}\"\n"
+                               "output = \"replace\"\n"
+                               "[[profiles.presets]]\nname = \"Upper\"\n"
+                               "command = \"tr a-z A-Z\"\noutput = \"replace\"\n"
+                               "[[profiles.presets]]\nname = \"Ping\"\n"
+                               "command = 'printf pong > \"$XDG_RUNTIME_DIR/ping\"'\n"
+                               "output = \"none\"\n";
+                    }
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("make me loud", 12, 12);
+                    ic->updateSurroundingText();
+                    field->press(Key("Control+Alt+space"));
+                    field->press(Key(FcitxKey_2));
+                    step = 6;
+                } else if (step == 6) {
+                    expect("a command preset shows its output", aux, "Prism · Upper");
+                    field->text.clear();
+                    field->press(Key(FcitxKey_Return));
+                    expect("and applies it", field->text, "MAKE ME LOUD");
+                    field->reset("keyboard-us");
+                    ic->surroundingText().setText("", 0, 0);
+                    ic->updateSurroundingText();
+                    field->type(";ai say hi!");
+                    field->press(Key(FcitxKey_Return));
+                    step = 7;
+                } else if (step == 7) {
+                    expect("a snippet runs a preset with its instruction", aux,
+                           "Prism · Instruction");
+                    field->press(Key(FcitxKey_Return));
+                    expect("and the snippet gives way to the result", field->text, "[say hi]");
+                    field->reset("keyboard-us");
+                    field->type(";ping ");
+                    step = 8;
+                } else {
+                    expect("a preset that only runs closes the panel", aux, "");
+                    std::string pong;
+                    if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
+                        std::ifstream(std::filesystem::path(run) / "ping") >> pong;
+                    }
+                    expect("after its command ran", pong, "pong");
+                    instance.exit();
+                    return true;
+                }
+                waited = 0;
+                source->setNextInterval(100000);
+                source->setOneShot();
                 return true;
             });
     });

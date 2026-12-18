@@ -141,10 +141,10 @@ fn apply(style: &mut egui::Style, dark: bool) {
     let s = &mut style.spacing;
     s.item_spacing = Vec2::new(10.0, 8.0);
     s.button_padding = Vec2::new(12.0, 5.0);
-    s.interact_size.y = 28.0;
+    s.interact_size.y = CONTROL;
     s.window_margin = Margin::same(14);
     s.menu_margin = Margin::same(8);
-    s.combo_width = 160.0;
+    s.combo_width = COMBO;
     s.text_edit_width = 260.0;
 
     style.text_styles = [
@@ -244,6 +244,17 @@ pub fn is_narrow(ui: &egui::Ui) -> bool {
 }
 
 /// Side by side when there is room, stacked otherwise.
+/// The width of the list side of a split view: its own column beside the
+/// details, or the whole card when the two are stacked, so names are not
+/// cut short while there is room.
+pub fn split_side(ui: &egui::Ui, min_width: f32) -> f32 {
+    if ui.available_width() < min_width {
+        ui.available_width()
+    } else {
+        260.0
+    }
+}
+
 pub fn split_layout(ui: &egui::Ui, min_width: f32) -> egui::Layout {
     if ui.available_width() < min_width {
         egui::Layout::top_down(egui::Align::Min)
@@ -310,6 +321,20 @@ pub fn row_for<R>(
 ) -> R {
     ROW_KEY.with(|k| *k.borrow_mut() = Some(key.to_string()));
     row(ui, label, description, control)
+}
+
+/// A row for a setting that only counts while another is on (`on`). It
+/// sits right under that setting, dimmed and locked while it is off.
+pub fn row_when<R>(
+    ui: &mut egui::Ui,
+    on: bool,
+    key: &str,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.add_enabled_ui(on, |ui| row_for(ui, key, label, description, control))
+        .inner
 }
 
 /// A setting: label and description on the left, the control on the right.
@@ -416,30 +441,41 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool) -> Response {
     response
 }
 
-/// The settings few people change, folded away at the end of a page under
-/// the same heading everywhere.
-pub fn advanced(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let title = RichText::new(crate::i18n::t("Advanced"))
-        .strong()
-        .size(SECTION);
-    // PRISM_GUI_ADVANCED opens it, for screenshots.
-    let open = cfg!(feature = "screenshot") && std::env::var_os("PRISM_GUI_ADVANCED").is_some();
-    egui::CollapsingHeader::new(title)
-        .id_salt("advanced")
-        .default_open(open)
-        .show_unindented(ui, |ui| {
-            ui.add_space(8.0);
-            add(ui);
-        });
-    ui.add_space(SECTION_GAP);
+/// An entry of a list the user orders: its name, cut short where it would
+/// reach the arrows, and the arrows. Returns the name's response and the
+/// move asked for: down (`true`) or up.
+pub fn ordered_item(ui: &mut egui::Ui, selected: bool, name: &str) -> (Response, Option<bool>) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut moved = None;
+            if icon_button(ui, "↓").clicked() {
+                moved = Some(true);
+            }
+            if icon_button(ui, "↑").clicked() {
+                moved = Some(false);
+            }
+            let item = ui
+                .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Button::selectable(selected, name).truncate())
+                })
+                .inner;
+            (item, moved)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// A scrolling list of things kept for the user, such as learned words.
 /// `add` draws the entries with `list_row`.
 pub fn list(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    const HEIGHT: f32 = 220.0;
+    // Without the minimum, a list near the window's bottom shrinks to
+    // egui's 64 px and cuts its second row.
     egui::ScrollArea::vertical()
         .id_salt(id)
-        .max_height(220.0)
+        .max_height(HEIGHT)
+        .min_scrolled_height(HEIGHT)
         .auto_shrink([false, true])
         .show(ui, add);
 }
@@ -447,23 +483,94 @@ pub fn list(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
 /// One entry of a `list`: the text, a muted detail, and a button that
 /// removes it. True when the button was clicked.
 pub fn list_row(ui: &mut egui::Ui, text: &str, detail: &str) -> bool {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(BODY));
-        ui.label(RichText::new(detail).weak().size(SMALL));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(8.0);
-            remove_button(ui)
-        })
-        .inner
+    list_row_with(ui, text, detail, remove_button)
+}
+
+/// One entry of a `list` with its own controls at the right end. The
+/// detail is cut short before the controls are pushed out of the card.
+pub fn list_row_with<R>(
+    ui: &mut egui::Ui,
+    text: &str,
+    detail: &str,
+    controls: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let size = Vec2::new(ui.available_width(), CONTROL);
+    let right = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, right, |ui| {
+        ui.add_space(8.0);
+        let result = controls(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(BODY)).truncate());
+            if !detail.is_empty() {
+                ui.add(egui::Label::new(RichText::new(detail).weak().size(SMALL)).truncate());
+            }
+        });
+        result
     })
     .inner
 }
 
 /// The button that removes one entry, the same in every list.
 pub fn remove_button(ui: &mut egui::Ui) -> bool {
-    ui.small_button("×")
+    icon_button(ui, "×")
         .on_hover_text(crate::i18n::t("Remove"))
         .clicked()
+}
+
+// Components. Every button and picker of the windows is one of these, so
+// they share one height and padding; change them here, not at a call.
+
+/// The height of every button, picker, and text field.
+pub const CONTROL: f32 = 30.0;
+/// The usual width of a picker.
+pub const COMBO: f32 = 160.0;
+
+/// A button with a label.
+pub fn button(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> Response {
+    ui.add(egui::Button::new(text))
+}
+
+/// A button that may be locked.
+pub fn button_enabled(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    text: impl Into<egui::WidgetText>,
+) -> Response {
+    ui.add_enabled(enabled, egui::Button::new(text))
+}
+
+/// A square button with one symbol (↑, ↓, ×, +).
+pub fn icon_button(ui: &mut egui::Ui, icon: &str) -> Response {
+    // No child ui: it could not wrap to the next line of a wrapped row.
+    let padding = std::mem::replace(&mut ui.spacing_mut().button_padding.x, 0.0);
+    let response = ui.add(egui::Button::new(icon).min_size(Vec2::splat(CONTROL)));
+    ui.spacing_mut().button_padding.x = padding;
+    response
+}
+
+/// A value shown as a button that removes it when clicked (a key of a rule).
+pub fn chip(ui: &mut egui::Ui, text: &str) -> Response {
+    ui.add(egui::Button::new(
+        egui::RichText::new(format!("{text} ×")).monospace(),
+    ))
+    .on_hover_text(crate::i18n::t("Remove"))
+}
+
+/// A picker: `shown` is the current choice and `add` lists the choices.
+pub fn combo<R>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    shown: impl Into<egui::WidgetText>,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    // A choice longer than `width` is cut short.
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shown)
+        .width(width)
+        .truncate()
+        .show_ui(ui, add)
+        .inner
 }
 
 /// A file or folder path, small and wrapped so it never widens a card.

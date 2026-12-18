@@ -99,7 +99,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
                         }),
                         None => shown.clear(),
                     }
-                    out = shown;
+                    out = shown + &action.prefix;
                     typed = match action.lang {
                         Lang::Kana => layouts.latin.keys_for(&action.text),
                         _ => action.text.clone(),
@@ -132,10 +132,38 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 // Sentences typed straight through by someone who doesn't watch the input
 // mode, for context. Words mix languages the way people write.
 const SENTENCES: &[&str] = &[
+    "그다음 tar -xzf 파일을 풀어",
+    "먼저 ls -al 해보고",
+    "옵션 -rf 같은 입력",
+    "git commit -m 메시지",
+    "부산-울산-경남권 지역은",
+    "목록은 -안녕 이렇게",
+    "웃음 -ㅋㅋ 이렇게",
     "내 github에서 무엇을 해야 할까",
+    "main 에 merge 하자",
     "품질을 위해서 fastText로 가자",
     "블로그와 인스타그램 같은 sns 계정",
+    "공식 계정 sns에 사진을 올렸다",
     "공식 sns에 사진을 올렸다",
+    "집 으로 가자",
+    "so... what is the plan",
+    "so, what is the plan",
+    "영, 일",
+    "내... 생각은 다르다",
+    "그. 안녕하세요",
+    "그, 그리고 이것",
+    "Use :wq to save a file and exit",
+    "The ccow jumpedd ovverr thhe mooon and back",
+    "명령 모드에서 x 를 누르면 글자를 지울 수 있습니다",
+    "한 단어를 끝까지 지우려면 dw 라고 치면 됩니다",
+    "대문자 U 를 눌러서 그 줄을 원래 상태로",
+    "숫자 G 해당 줄로 이동합니다",
+    "그리고 AGENTS.md에 이거 적어둡시다",
+    "이제 fcitx5가 설치된 곳에서 fcitx5는 그대로 둔다",
+    "애드온 불러오기(fcitx5가 한다)는 fcitx5용. 그리고 llama.cpp를 쓴다",
+    "라이선스는 CC BY-SA 4.0 이고 Esc나 다른 키로 닫는다",
+    "키보드의 Fkeys 줄과 FKeys 설정을 본다",
+    "이제 mp3는 그대로 두고 fcitx5는 다시 시작한다",
     "겨울 아침에 내린 눈 때문에",
     "아침에 눈을 떴다",
     "아니다. Leipzig로 가자. 이게 맞다",
@@ -148,6 +176,12 @@ const SENTENCES: &[&str] = &[
     ";rand32 라고 입력하면 된다",
     "함수 (rand32) 를 호출",
     "그 API를 호출하면 에러가 나요",
+    "캐시OS 설정을 열었다",
+    "postmarketOS라고 들어봤어",
+    "감사OS에 올렸다",
+    "영화를 3D 로 봤다",
+    "집에서 1km 떨어진 곳",
+    "she met an 18-year-old man",
     "이 PR 좀 봐 주세요",
     "오늘 회의에서 roadmap 얘기를 했어요",
     "새 노트북에 linux를 설치했다",
@@ -239,6 +273,8 @@ const SENTENCES: &[&str] = &[
     "새 branch 만들었어",
     "주소는 www.google.com 이야",
     "naver.com 들어가 봐",
+    "이미지는 ghcr.io/thsi 에서 받으세요",
+    "메일은 user@gmail.com 로 보내",
     "했다.그래서 끝",
     "덤 줄게",
     "내가 오늘 치킨을 먹었는데",
@@ -282,6 +318,14 @@ const AFTER_TEXT: &[(&str, &str)] = &[
     ("it is ", "so"),
     ("설정을 바꾸려면\n", "CLI 모드"),
     ("Please open the ", "CLI so"),
+    // Acronyms typed in small letters follow the context, and chat stays.
+    ("I moved the files to ", "aws"),
+    ("the old ", "tv is"),
+    ("insert the ", "sd card"),
+    ("배포는 AWS에서 하고 ", "aws 설정은"),
+    ("거실 TV가 고장 나서 ", "tv를 샀다"),
+    ("좋아 ", "ㅇㅋ"),
+    ("그래 ", "ㄱㄱ 가자"),
 ];
 
 /// Keys someone types for `sentence` without looking at the input mode.
@@ -372,6 +416,7 @@ fn type_until(
             for _ in 0..n {
                 screen.pop();
             }
+            screen.push_str(&action.prefix);
             typed.clear();
             match action.kind {
                 ActionKind::Commit => screen.push_str(&action.text),
@@ -623,6 +668,11 @@ fn dict_stress(n: usize, quiet: bool) {
             if !quiet {
                 for e in &o.errors {
                     println!("      {e}");
+                }
+            }
+            if std::env::var_os("EVAL_LATE").is_some() {
+                for l in &o.late {
+                    println!("      late: {l}");
                 }
             }
         }
@@ -1403,6 +1453,18 @@ fn insert(path: &str, limit: usize, quiet: bool) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--tutor") {
+        let dir = args.get(at + 1).filter(|a| !a.starts_with("--"));
+        if !tutor(dir.map(String::as_str), args.iter().any(|a| a == "--quiet")) {
+            eprintln!("no vimtutor files found; pass their folder: eval --tutor DIR");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--readme") {
+        readme(args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--insert") {
         let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(1000);
         insert(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
@@ -1417,6 +1479,11 @@ fn main() {
                 Err(e) => eprintln!("{path}: {e}"),
             }
         }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--mixed") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
+        mixed(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
+        return;
     }
     if let Some(i) = args.iter().position(|a| a == "--text") {
         let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(2000);
@@ -1582,5 +1649,278 @@ fn main() {
     }
     println!("\nConversions made before Space (midword on): {early_total}/{converted_total}");
     sentences(quiet);
+    readme(true);
+    tutor(None, true);
     println!("Words wrongly converted in their own mode: {failures}");
+}
+
+/// The text of a Markdown file as people write it: paragraphs, list items,
+/// and table cells, without code blocks, inline code (examples of keys typed
+/// in the wrong mode), link targets, addresses, or emphasis marks.
+fn markdown_text(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || trimmed.starts_with('<') || trimmed.starts_with("![") {
+            continue;
+        }
+        // Table borders, then each cell on its own.
+        if trimmed.starts_with('|') && trimmed.chars().all(|c| "|-: ".contains(c)) {
+            continue;
+        }
+        for cell in trimmed.split('|') {
+            let mut text = String::new();
+            let mut rest = cell;
+            // Inline code ends the text before it, like a line break.
+            let mut pieces = Vec::new();
+            while let Some(start) = rest.find('`') {
+                text.push_str(&rest[..start]);
+                pieces.push(std::mem::take(&mut text));
+                rest = rest[start + 1..]
+                    .find('`')
+                    .map_or("", |end| &rest[start + 1 + end + 1..]);
+            }
+            text.push_str(rest);
+            pieces.push(text);
+            for piece in pieces {
+                let piece = strip_markdown(&piece);
+                if piece.split_whitespace().count() >= 2 {
+                    out.push(piece);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn strip_markdown(s: &str) -> String {
+    let mut s = s.trim().to_string();
+    // [text](target) keeps the text.
+    while let Some(open) = s.find("](") {
+        let Some(close) = s[open..].find(')') else {
+            break;
+        };
+        s.replace_range(open..open + close + 1, "");
+    }
+    let s = s.replace(['[', ']', '*'], "");
+    let s = s.trim_start_matches('#').trim();
+    let s = s
+        .strip_prefix("- ")
+        .unwrap_or(s)
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(". ");
+    s.split_whitespace()
+        .filter(|w| !w.contains("://") && !w.contains('/') && !w.contains('_'))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Splits text into runs that can be typed: Latin and Hangul with spaces and
+/// ASCII punctuation. Anything else (kana, kanji, arrows) ends a run.
+fn typable_runs(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_graphic() || c == ' ' || prism_core::hangul::is_syllable(c)))
+        .map(|r| r.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|r| r.split(' ').count() >= 2 && r.chars().any(|c| c.is_alphabetic()))
+        .collect()
+}
+
+/// Types runs of mixed text straight through from Latin and from Hangul
+/// mode, and counts the words that come out as written, by their language.
+fn type_runs(name: &str, runs: &[String], listed: usize) {
+    let layouts = Layouts::default();
+    let trace = std::env::var_os("EVAL_TRACE").is_some();
+    // English, Korean, and tokens with both or neither (v2, API를, 100).
+    let class = |w: &str| {
+        let ko = w.chars().any(prism_core::hangul::is_syllable);
+        let en = w.chars().any(|c| c.is_ascii_alphabetic());
+        match (en, ko) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => 2,
+        }
+    };
+    for (set, langs) in [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ] {
+        let settings = Settings {
+            layouts,
+            langs,
+            ..Settings::default()
+        };
+        for mode in [Lang::Latin, Lang::Hangul] {
+            let (mut words, mut right) = ([0u64; 3], [0u64; 3]);
+            let mut wrong: std::collections::HashMap<String, u64> = Default::default();
+            for run in runs {
+                let got = type_sentence(&sentence_keys(run, &layouts), mode, &settings);
+                let got: Vec<&str> = got.split_whitespace().collect();
+                let want: Vec<&str> = run.split_whitespace().collect();
+                for w in &want {
+                    words[class(w)] += 1;
+                }
+                if trace && got != want {
+                    println!("  [{name} {mode:?} {set}] {run}\n    → {}", got.join(" "));
+                }
+                if got.len() != want.len() {
+                    *wrong
+                        .entry(format!("({} words for {})", got.len(), want.len()))
+                        .or_default() += 1;
+                    continue;
+                }
+                for (g, w) in got.iter().zip(&want) {
+                    if g == w {
+                        right[class(w)] += 1;
+                    } else {
+                        *wrong.entry(format!("{w} → {g}")).or_default() += 1;
+                    }
+                }
+            }
+            let (all, ok): (u64, u64) = (words.iter().sum(), right.iter().sum());
+            let share = |i: usize| {
+                if words[i] == 0 {
+                    return "none".to_string();
+                }
+                format!(
+                    "{} of {} ({:.2}%)",
+                    right[i],
+                    words[i],
+                    100.0 * right[i] as f64 / words[i] as f64
+                )
+            };
+            println!(
+                "{name} typed from {mode:?} mode, {set}: {ok} of {all} words right ({:.2}%)",
+                100.0 * ok as f64 / all.max(1) as f64
+            );
+            println!(
+                "  English {}, Korean {}, other {}",
+                share(0),
+                share(1),
+                share(2)
+            );
+            let mut wrong: Vec<_> = wrong.into_iter().collect();
+            wrong.sort_by_key(|w| (std::cmp::Reverse(w.1), w.0.clone()));
+            let list: Vec<String> = wrong
+                .iter()
+                .take(listed)
+                .map(|(w, n)| format!("{w} ×{n}"))
+                .collect();
+            if !list.is_empty() {
+                println!("  {}", list.join(", "));
+            }
+        }
+    }
+}
+
+/// Types real sentences with everything in them, mixed scripts and
+/// punctuation included (`scripts/gen-bench.py`), up to `limit` spread over
+/// the file. Japanese sentences go through `insert_japanese`.
+fn mixed(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let lines: Vec<&str> = data.lines().filter(|l| !l.trim().is_empty()).collect();
+    let step = (lines.len() / limit.max(1)).max(1);
+    let kana = |c: char| ('\u{3041}'..='\u{30fa}').contains(&c);
+    if lines.iter().take(20).any(|l| l.chars().any(kana)) {
+        insert_japanese(&lines, step, limit, quiet);
+        return;
+    }
+    let runs: Vec<String> = lines
+        .iter()
+        .step_by(step)
+        .take(limit)
+        .flat_map(|l| typable_runs(l))
+        .collect();
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map_or(path.into(), |n| n.to_string_lossy());
+    type_runs(&name, &runs, if quiet { 8 } else { 40 });
+}
+
+/// Types the READMEs as someone would write them, without watching the
+/// mode: real mixed text, English, Korean, and Japanese. The Japanese one
+/// goes through `insert_japanese`, since kanji can't be typed here.
+fn readme(quiet: bool) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    for file in ["README.md", "README.ko.md"] {
+        let Ok(md) = std::fs::read_to_string(format!("{root}/{file}")) else {
+            continue;
+        };
+        let runs: Vec<String> = markdown_text(&md)
+            .iter()
+            .flat_map(|t| typable_runs(t))
+            .collect();
+        type_runs(file, &runs, if quiet { 8 } else { 40 });
+    }
+    if let Ok(md) = std::fs::read_to_string(format!("{root}/README.ja.md")) {
+        println!("README.ja.md:");
+        let text = markdown_text(&md);
+        let lines: Vec<&str> = text.iter().map(String::as_str).collect();
+        insert_japanese(&lines, 1, usize::MAX, quiet);
+    }
+}
+
+/// The folder of Vim's tutor files: the one given, or the newest installed.
+fn tutor_dir(given: Option<&str>) -> Option<std::path::PathBuf> {
+    if let Some(dir) = given {
+        return Some(dir.into());
+    }
+    let mut found: Vec<std::path::PathBuf> = ["/usr/share/vim", "/usr/local/share/vim"]
+        .iter()
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flat_map(|dir| dir.flatten().map(|e| e.path().join("tutor")))
+        .filter(|p| p.is_dir())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// Types vimtutor as installed with Vim (its files are read where they
+/// are, never copied here: the Vim license is not one data may come from),
+/// in English, Korean, and Japanese, without watching the mode. Its lines
+/// mix prose with key names, commands, and words misspelled on purpose.
+/// Returns false when no tutor is installed.
+fn tutor(dir: Option<&str>, quiet: bool) -> bool {
+    let Some(dir) = tutor_dir(dir) else {
+        return false;
+    };
+    // Vim 9.1 and later, then the names before it.
+    let read = |names: &[&str]| -> Option<(String, String)> {
+        names.iter().find_map(|name| {
+            let text = std::fs::read_to_string(dir.join(name)).ok()?;
+            Some((name.to_string(), text))
+        })
+    };
+    let files: Vec<(String, String)> = [
+        &["tutor1", "tutor"][..],
+        &["tutor2"],
+        &["tutor1.ko", "tutor.ko.utf-8"],
+        &["tutor2.ko"],
+    ]
+    .iter()
+    .filter_map(|names| read(names))
+    .collect();
+    let japanese: Vec<(String, String)> = [&["tutor1.ja", "tutor.ja.utf-8"][..], &["tutor2.ja"]]
+        .iter()
+        .filter_map(|names| read(names))
+        .collect();
+    if files.is_empty() && japanese.is_empty() {
+        return false;
+    }
+    for (name, text) in &files {
+        let runs: Vec<String> = text.lines().flat_map(typable_runs).collect();
+        type_runs(name, &runs, if quiet { 8 } else { 40 });
+    }
+    for (name, text) in &japanese {
+        println!("{name}:");
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        insert_japanese(&lines, 1, usize::MAX, quiet);
+    }
+    true
 }

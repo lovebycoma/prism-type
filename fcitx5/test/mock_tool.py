@@ -5,4 +5,10 @@ the prompt (its last argument), upper-cased, so results are predictable."""
 import sys
 
 prompt = sys.argv[-1]
-print(prompt.split("<text>\n")[-1].split("\n</text>")[0].upper())
+text = prompt.split("<text>\n")[-1].split("\n</text>")[0]
+result = text.strip().upper()
+# The Instruction preset: its instruction shows in the result.
+if "instruction: " in prompt:
+    marked = "[" + prompt.split("instruction: ")[1].split("\n")[0] + "]"
+    result = (result + " " + marked).strip()
+print(result)

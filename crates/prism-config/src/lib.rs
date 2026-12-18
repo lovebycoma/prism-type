@@ -1,5 +1,7 @@
 //! Configuration shared by the fcitx5 addon, daemon, CLI, and GUI.
 
+pub mod exec;
+pub mod instructions;
 pub mod paths;
 pub mod recent;
 
@@ -28,6 +30,14 @@ pub struct Config {
     /// Keeps the last programs and fields typed in (`recent`) for the
     /// Rules page, until logout. Off by default.
     pub recent_fields: bool,
+    /// Keys or words that are never converted, in any profile.
+    pub never_convert: Vec<String>,
+    /// Words with the language they should end up in: `en`, `ko`, or `ja`.
+    /// They win over the dictionaries, but not over clear context. Shared
+    /// by every profile, like the learned words.
+    pub words: BTreeMap<String, String>,
+    /// When learned data that goes unused is forgotten.
+    pub forget: Forget,
     /// The models presets can use, shared by every profile: local GGUF
     /// files, CLI tools, and APIs.
     pub models: Vec<Model>,
@@ -39,6 +49,23 @@ pub struct Config {
     /// input method. Older configs call them `apps`.
     #[serde(alias = "apps")]
     pub rules: Vec<Rule>,
+    /// Keys that change a field's profile while it has focus: Esc turning
+    /// Prism Type off for the commands of vim, i turning it back on.
+    pub key_rules: Vec<KeyRule>,
+}
+
+/// Days without use after which learned data is forgotten, for each kind:
+/// entries still being learned (not yet in effect) and learned ones. 0
+/// keeps them forever. The files are shared by every profile, so this is too.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Forget {
+    pub reverts_learning_days: u32,
+    pub reverts_learned_days: u32,
+    pub typed_learning_days: u32,
+    pub typed_learned_days: u32,
+    pub pairs_learning_days: u32,
+    pub pairs_learned_days: u32,
 }
 
 /// What Prism Type does in a program, and how.
@@ -54,6 +81,8 @@ pub struct Profile {
     pub snippets: Snippets,
     /// Next-word suggestions after a space and a pause.
     pub prediction: Prediction,
+    /// What follows the input method itself, with any feature on or off.
+    pub input: Input,
     /// Settings this profile sets itself, as `section.key` or `presets`; the
     /// rest follow the default profile. The file holds only these, so this
     /// is read from the keys it has. Unused in the default profile.
@@ -70,6 +99,7 @@ impl Default for Profile {
             presets: default_presets(),
             snippets: Snippets::default(),
             prediction: Prediction::default(),
+            input: Input::default(),
             overrides: BTreeSet::new(),
         }
     }
@@ -125,6 +155,69 @@ pub struct Rule {
     pub input_method: String,
 }
 
+/// A key that changes the profile of matching programs and fields from
+/// then on, until another key rule changes it again. The key itself still
+/// reaches the program. fcitx5 can't see a program's mode, only its keys.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct KeyRule {
+    /// Like `Rule::program`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// Like `Rule::field`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub field: String,
+    /// The keys, in fcitx5 key syntax.
+    pub keys: Vec<String>,
+    /// The profile from then on: a name, `off`, or empty for the one the
+    /// rules give the field. A key whose profile is already in use does
+    /// nothing, so one key in two rules switches back and forth.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    /// The language whose input method is selected when the key changes
+    /// the profile: `en`, `ko`, or `ja`. Empty leaves it alone.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub input_method: String,
+}
+
+/// Keys that leave insert mode in vim, and keys that enter it.
+pub const VIM_LEAVE_KEYS: [&str; 2] = ESCAPE_KEYS;
+pub const VIM_INSERT_KEYS: [&str; 11] = ["i", "a", "o", "I", "A", "O", "s", "S", "c", "C", "R"];
+
+impl KeyRule {
+    /// vim in a terminal: off and English for its commands, back on for
+    /// insert mode.
+    pub fn vim() -> [KeyRule; 2] {
+        let rule = |keys: &[&str], profile: &str, input_method: &str| KeyRule {
+            program: String::new(),
+            field: "terminal".into(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            profile: profile.into(),
+            input_method: input_method.into(),
+        };
+        [
+            rule(&VIM_LEAVE_KEYS, PROFILE_OFF, "en"),
+            rule(&VIM_INSERT_KEYS, "", ""),
+        ]
+    }
+
+    /// A game whose chat Enter opens and sends: off and English while
+    /// playing, the usual profile while the chat is open, in `chat` unless it is empty.
+    pub fn game_chat(program: &str, chat: &str) -> [KeyRule; 2] {
+        let rule = |keys: &[&str], profile: &str, input_method: &str| KeyRule {
+            program: program.into(),
+            field: String::new(),
+            keys: keys.iter().map(|k| k.to_string()).collect(),
+            profile: profile.into(),
+            input_method: input_method.into(),
+        };
+        [
+            rule(&["Return", "KP_Enter", "Escape"], PROFILE_OFF, "en"),
+            rule(&["Return", "KP_Enter"], "", chat),
+        ]
+    }
+}
+
 /// What the rules say about a program's field.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Matched<'a> {
@@ -162,6 +255,9 @@ pub struct Assistant {
     /// Ask models for `{"result": "..."}` through structured output, so a
     /// confused model can't reply with chatter. Turn off for models without it.
     pub structured_output: bool,
+    /// Keeps the instructions typed for presets (in the runtime folder,
+    /// gone at logout), so ↑ brings the last ones back.
+    pub learn_instructions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -190,9 +286,13 @@ pub struct Conversion {
     /// taken as meant: that word never converts as a whole, though a Korean
     /// particle after English still does (Code를).
     pub lock_after_switch: bool,
-    /// In a terminal, Esc or Ctrl+[ selects the English input method, so
-    /// the commands of vim and other modal programs are typed as letters.
-    pub escape_to_english: bool,
+    /// Only the first word after focus comes into a field converts, where
+    /// the mode is mostly unknown; after that your switch key rules.
+    pub first_word_only: bool,
+    /// Older files: Esc or Ctrl+[ in a terminal selects English. Read only,
+    /// and moved to `input.english_after`.
+    #[serde(skip_serializing)]
+    pub escape_to_english: Option<bool>,
     /// Field kinds where conversion stayed off before rules could match
     /// fields; read only, and turned into a rule.
     #[serde(skip_serializing)]
@@ -209,10 +309,11 @@ pub struct Conversion {
     pub learn_typed_words: bool,
     /// How many times a word is typed and kept before it is learned.
     pub learn_typed_after: u32,
-    /// Keys or words that are never converted.
+    /// Where `Config::never_convert` and `Config::words` lived when each
+    /// profile had its own; read only.
+    #[serde(skip_serializing)]
     pub never_convert: Vec<String>,
-    /// Words with the language they should end up in: `en`, `ko`, or `ja`.
-    /// They win over the dictionaries, but not over clear context.
+    #[serde(skip_serializing)]
     pub words: BTreeMap<String, String>,
     /// Where snippets lived before they moved to the profile; read only.
     #[serde(skip_serializing)]
@@ -226,8 +327,67 @@ pub struct Snippets {
     /// Typed before a name, such as `;` in `;sig`.
     pub prefix: String,
     /// Names and their text. Text can hold `{date}`, `{time}`, `{random}`, and
-    /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`).
+    /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`). A name with spaces or
+    /// placeholders (`today date {format}`) goes on past the first word,
+    /// and its placeholders fill the same names in the text.
     pub items: BTreeMap<String, String>,
+    /// Names and the commands they run.
+    pub commands: BTreeMap<String, SnippetCommand>,
+    /// No auto-conversion in the words after a snippet's first one.
+    pub pause_conversion: bool,
+}
+
+/// A snippet that runs a command.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SnippetCommand {
+    /// Run by `/bin/sh -c`; placeholders and variables reach it as
+    /// arguments, never as code.
+    pub command: String,
+    /// Runs the command and types nothing.
+    pub run_only: bool,
+    /// Runs it as root through polkit (`pkexec`).
+    pub root: bool,
+    /// Seconds a command whose output is typed may run; 0 is no limit.
+    pub timeout: u32,
+    /// Runs this preset instead of the command, as its hotkey would; the
+    /// snippet's placeholders fill the preset's of the same names.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preset: String,
+}
+
+impl Default for SnippetCommand {
+    fn default() -> Self {
+        SnippetCommand {
+            command: String::new(),
+            run_only: false,
+            root: false,
+            timeout: 30,
+            preset: String::new(),
+        }
+    }
+}
+
+/// Why command snippets may not run from the config file at `path`: a file
+/// or folder someone else owns or can write could hold a command they put
+/// there. `None` when the file is yours alone, or missing.
+pub fn commands_refused(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let file = std::fs::metadata(path).ok()?;
+    let dir = path.parent().and_then(|d| std::fs::metadata(d).ok());
+    let unsafe_meta = |m: &std::fs::Metadata| m.uid() != me || m.mode() & 0o022 != 0;
+    let what = if unsafe_meta(&file) {
+        path.display().to_string()
+    } else if dir.as_ref().is_some_and(unsafe_meta) {
+        path.parent()?.display().to_string()
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Prism: command snippets are off: others can change {what} (chmod go-w, and own it yourself)"
+    ))
 }
 
 /// Suggestions for the next word, shown when you pause after a space. They
@@ -259,6 +419,24 @@ impl Default for Prediction {
         }
     }
 }
+
+/// What follows the input method itself, whatever features are on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Input {
+    /// Older files: keys after which the English input method was
+    /// selected. Read only, and moved to `Config::key_rules`.
+    #[serde(skip_serializing)]
+    pub english_after: Vec<String>,
+    #[serde(skip_serializing)]
+    pub english_after_terminal: bool,
+    /// Shows the input mode at the cursor when focus comes in and when
+    /// typing goes on after a long pause.
+    pub show_mode: bool,
+}
+
+/// The keys older files meant by `conversion.escape_to_english`.
+pub const ESCAPE_KEYS: [&str; 2] = ["Escape", "Control+bracketleft"];
 
 /// The local model server, plus the CLI tool older configs kept here, which
 /// moves into `Config::models` when read and is never written back. Older
@@ -436,25 +614,47 @@ pub enum Output {
     Replace,
     /// Read-only text, such as an explanation.
     Answer,
+    /// Nothing to show: a command that only does something (a webhook).
+    None,
 }
 
 impl Output {
+    /// What an AI preset may do with its reply.
     pub const ALL: [Output; 3] = [Output::Diff, Output::Replace, Output::Answer];
+    /// What a command preset may do with its output.
+    pub const FOR_COMMANDS: [Output; 4] =
+        [Output::Diff, Output::Replace, Output::Answer, Output::None];
 
     pub fn label(self) -> &'static str {
         match self {
             Output::Diff => "Show changes",
             Output::Replace => "Replace text",
             Output::Answer => "Answer only",
+            Output::None => "Only run it",
         }
     }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn default_timeout() -> u32 {
+    30
+}
+
+fn is_default_timeout(t: &u32) -> bool {
+    *t == default_timeout()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Preset {
     pub name: String,
-    /// Template with `{{text}}`, `{{language}}`, `{{your_language}}`, and
-    /// `{{target_language}}`. Without `{{text}}`, the text is appended.
+    /// Template with `{{text}}`, `{{instruction}}` (asked for before the
+    /// preset runs), and `{{your_language}}`; `{{language}}` and
+    /// `{{target_language}}` still work for older presets. Without `{{text}}`, the text is appended. Unused when
+    /// the preset runs a command.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prompt: String,
     #[serde(default)]
     pub output: Output,
@@ -464,6 +664,20 @@ pub struct Preset {
     /// The model's name. Empty uses `assistant.default_route`.
     #[serde(default)]
     pub route: String,
+    /// Runs this command by `/bin/sh -c` instead of a model, with the text
+    /// on stdin; `{text}`, `{instruction}`, and other placeholders reach it
+    /// as arguments, never as code.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    /// Runs the command as root through polkit (`pkexec`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub root: bool,
+    /// Seconds the command may run; 0 is no limit.
+    #[serde(
+        default = "default_timeout",
+        skip_serializing_if = "is_default_timeout"
+    )]
+    pub timeout: u32,
 }
 
 /// Rules with their patterns compiled. A pattern is a regular expression
@@ -540,6 +754,51 @@ impl RuleMatcher {
     }
 }
 
+/// Key rules with their patterns compiled, like `RuleMatcher`.
+pub struct KeyRuleMatcher {
+    rules: Vec<(
+        Option<regex_lite::Regex>,
+        Option<regex_lite::Regex>,
+        KeyRule,
+    )>,
+}
+
+impl KeyRuleMatcher {
+    pub fn new(rules: &[KeyRule]) -> Self {
+        let compile = |pattern: &str| {
+            let pattern = pattern.trim();
+            if pattern.is_empty() {
+                return Some(None);
+            }
+            rule_pattern(pattern)
+                .or_else(|_| rule_pattern(&regex_lite::escape(pattern)))
+                .ok()
+                .map(Some)
+        };
+        let rules = rules
+            .iter()
+            .filter(|r| r.keys.iter().any(|k| !k.trim().is_empty()))
+            .filter_map(|r| Some((compile(&r.program)?, compile(&r.field)?, r.clone())))
+            .collect();
+        KeyRuleMatcher { rules }
+    }
+
+    /// The key rules for `program` in a field of these kinds, in order.
+    pub fn matched(&self, program: &str, kinds: &[&str]) -> Vec<&KeyRule> {
+        let program = program.trim();
+        self.rules
+            .iter()
+            .filter(|(p, f, _)| {
+                p.as_ref()
+                    .is_none_or(|re| !program.is_empty() && re.is_match(program))
+                    && f.as_ref()
+                        .is_none_or(|re| kinds.iter().any(|k| re.is_match(k)))
+            })
+            .map(|(_, _, rule)| rule)
+            .collect()
+    }
+}
+
 fn rule_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
     regex_lite::Regex::new(&format!("(?i)^(?:{pattern})$"))
 }
@@ -570,6 +829,7 @@ impl Default for Assistant {
             max_output_tokens: 2048,
             max_input_chars: 12_000,
             structured_output: true,
+            learn_instructions: true,
         }
     }
 }
@@ -587,11 +847,12 @@ impl Default for Conversion {
             midword: true,
             midword_min_keys: 3,
             convert_on_enter: true,
-            convert_on_pause: false,
-            pause_ms: 800,
+            convert_on_pause: true,
+            pause_ms: 600,
             protect_code: true,
             lock_after_switch: true,
-            escape_to_english: false,
+            first_word_only: false,
+            escape_to_english: None,
             skip_fields: None,
             undo_with_language_key: true,
             show_undo_hint: true,
@@ -612,6 +873,8 @@ impl Default for Snippets {
             enabled: false,
             prefix: ";".into(),
             items: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            pause_conversion: true,
         }
     }
 }
@@ -648,7 +911,7 @@ fn preset(name: &str, output: Output, hotkey: &str, instruction: &str) -> Preset
         prompt,
         output,
         hotkey: hotkey.into(),
-        route: String::new(),
+        ..Preset::default()
     }
 }
 
@@ -671,13 +934,54 @@ const OLD_TRANSLATE_PROMPT: &str = "Translate the text below into {{target_langu
     the meaning, tone, formatting, and line breaks. Keep code, names, and URLs unchanged. Write \
     naturally, not word for word.";
 
+/// The placeholder of a preset that asks for an instruction before it runs.
+pub const INSTRUCTION: &str = "{{instruction}}";
+
+impl Default for Preset {
+    fn default() -> Self {
+        Preset {
+            name: String::new(),
+            prompt: String::new(),
+            output: Output::default(),
+            hotkey: String::new(),
+            route: String::new(),
+            command: String::new(),
+            root: false,
+            timeout: default_timeout(),
+        }
+    }
+}
+
+impl Preset {
+    /// Whether the preset asks for an instruction before it runs.
+    pub fn asks_instruction(&self) -> bool {
+        if self.runs_command() {
+            self.command.contains("{instruction}") || self.command.contains("{instruction:")
+        } else {
+            self.prompt.contains(INSTRUCTION)
+        }
+    }
+
+    /// Whether the preset runs a command instead of a model.
+    pub fn runs_command(&self) -> bool {
+        !self.command.trim().is_empty()
+    }
+}
+
 /// The presets a new config starts with.
 pub fn default_presets() -> Vec<Preset> {
     vec![
         preset(
+            "Instruction",
+            Output::Diff,
+            "Control+Alt+i",
+            "Follow this instruction: {{instruction}}\n\nIt is about the text below. When there \
+             is no text, write what the instruction asks for.",
+        ),
+        preset(
             "Grammar",
             Output::Diff,
-            "Control+Alt+g",
+            "",
             "Correct spelling, grammar, punctuation, and spacing in the text below. For Korean, \
              also fix spacing (띄어쓰기) and spelling (맞춤법). Keep the language, meaning, tone, \
              wording, formatting, and line breaks. Change only what is wrong. If nothing is \
@@ -686,7 +990,7 @@ pub fn default_presets() -> Vec<Preset> {
         preset(
             "Fluency",
             Output::Diff,
-            "Control+Alt+f",
+            "",
             "Make the text below read naturally, as a fluent native speaker would write it. Fix \
              errors, awkward phrasing, and unnatural word choices. Keep the meaning, tone, \
              language, and formatting. Do not add new content.",
@@ -694,7 +998,7 @@ pub fn default_presets() -> Vec<Preset> {
         preset(
             "Rewrite",
             Output::Replace,
-            "Control+Alt+r",
+            "",
             "Rewrite the text below to be clearer and easier to read. Keep the meaning and the \
              language.",
         ),
@@ -717,12 +1021,12 @@ pub fn default_presets() -> Vec<Preset> {
             "Rewrite the text below to be shorter and to the point. Keep every key fact and the \
              language.",
         ),
-        translate_preset("To English", "English", "Control+Alt+n"),
-        translate_preset("To Korean", "Korean", "Control+Alt+k"),
+        translate_preset("To English", "English", ""),
+        translate_preset("To Korean", "Korean", ""),
         preset(
             "Explain",
             Output::Answer,
-            "Control+Alt+e",
+            "",
             "Explain the text below in {{your_language}}: what it means, its nuance and tone, and \
              any notable grammar, idioms, or expressions. Be concise and use short bullets.",
         ),
@@ -744,6 +1048,9 @@ impl Default for Config {
             idle_exit_minutes: 30,
             debug_log: false,
             recent_fields: false,
+            never_convert: Vec::new(),
+            words: BTreeMap::new(),
+            forget: Forget::default(),
             models: Vec::new(),
             providers: Providers::default(),
             profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
@@ -752,6 +1059,7 @@ impl Default for Config {
                 profile: FIELDS_PROFILE.into(),
                 ..Rule::default()
             }],
+            key_rules: KeyRule::vim().to_vec(),
         }
     }
 }
@@ -773,7 +1081,7 @@ fn fields_profile(name: &str) -> Profile {
 }
 
 /// Sections of a profile whose keys other profiles inherit one by one.
-const SECTIONS: [&str; 4] = ["conversion", "assistant", "snippets", "prediction"];
+const SECTIONS: [&str; 5] = ["conversion", "assistant", "snippets", "prediction", "input"];
 /// The preset list is inherited as a whole.
 const PRESETS: &str = "presets";
 
@@ -1154,6 +1462,7 @@ impl Config {
         let mut doc: toml::Table = toml::from_str(text)?;
         // Files from before rules could match fields call them `apps`, or
         // have none.
+        let text_has_key_rules = doc.contains_key("key_rules");
         let legacy = !doc.contains_key("rules");
         let own_profiles = doc.contains_key("profiles");
         let no_rules = legacy && own_profiles && !doc.contains_key("apps");
@@ -1196,6 +1505,56 @@ impl Config {
                     ..Rule::default()
                 },
             );
+        }
+        // Keys that selected English (`conversion.escape_to_english`, then
+        // `input.english_after`) became key rules. Esc in a terminal is
+        // among the rules a file without any starts with.
+        let keyed = text_has_key_rules;
+        let mut seen: Vec<(Vec<String>, bool)> = Vec::new();
+        for p in &mut config.profiles {
+            p.conversion.escape_to_english = None;
+            let keys = std::mem::take(&mut p.input.english_after);
+            let terminal = std::mem::take(&mut p.input.english_after_terminal);
+            p.overrides.remove("input.english_after");
+            p.overrides.remove("input.english_after_terminal");
+            let vim = terminal && keys.iter().all(|k| ESCAPE_KEYS.contains(&k.as_str()));
+            if !keyed && !keys.is_empty() && !vim && !seen.contains(&(keys.clone(), terminal)) {
+                seen.push((keys, terminal));
+            }
+        }
+        for (keys, terminal) in seen {
+            config.key_rules.insert(
+                0,
+                KeyRule {
+                    field: if terminal {
+                        "terminal".into()
+                    } else {
+                        String::new()
+                    },
+                    keys,
+                    profile: PROFILE_OFF.into(),
+                    input_method: "en".into(),
+                    ..KeyRule::default()
+                },
+            );
+        }
+        // Words added by hand were kept by profile; they are shared now. The
+        // default profile's choice wins where two differ.
+        let base = config.base_index();
+        let order = std::iter::once(base).chain((0..config.profiles.len()).filter(|&i| i != base));
+        for i in order.collect::<Vec<_>>() {
+            let c = &mut config.profiles[i].conversion;
+            for (word, lang) in std::mem::take(&mut c.words) {
+                config.words.entry(word).or_insert(lang);
+            }
+            for word in std::mem::take(&mut c.never_convert) {
+                if !config.never_convert.contains(&word) {
+                    config.never_convert.push(word);
+                }
+            }
+            let own = &mut config.profiles[i].overrides;
+            own.remove("conversion.words");
+            own.remove("conversion.never_convert");
         }
         for p in &mut config.profiles {
             p.conversion.skip_fields = None;
@@ -1320,7 +1679,7 @@ impl Config {
                 .models
                 .first()
                 .cloned()
-                .ok_or_else(|| "No model yet. Add one in Settings → AI.".to_string());
+                .ok_or_else(|| "No model yet. Add one in Settings → Models.".to_string());
         }
         if let Some(m) = self
             .models
@@ -1331,7 +1690,7 @@ impl Config {
         }
         let (provider, model) = split_route(route);
         let kind = ModelKind::from_id(&provider)
-            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → AI."))?;
+            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → Models."))?;
         let mut m = self
             .models
             .iter()
@@ -1378,6 +1737,17 @@ impl Config {
         toml::to_string_pretty(&doc).map_err(|e| e.to_string())
     }
 
+    /// Puts the words every profile shares into a profile's settings.
+    pub fn share_words(&self, settings: &mut prism_core::Settings) {
+        settings.never_convert = self.never_convert.iter().cloned().collect();
+        settings.words = self
+            .words
+            .iter()
+            .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
+            .filter(|(word, _)| !word.is_empty())
+            .collect();
+    }
+
     /// Writes the config atomically, readable only by the user.
     pub fn save(&self) -> Result<(), String> {
         let path = paths::config_file();
@@ -1410,18 +1780,15 @@ impl Config {
             convert_on_enter: c.convert_on_enter,
             protect_code: c.protect_code,
             lock_after_switch: c.lock_after_switch,
+            first_word_only: c.first_word_only,
             learn_after_reverts: if c.learn_reverts {
                 c.learn_after_reverts.max(1)
             } else {
                 u32::MAX
             },
-            never_convert: c.never_convert.iter().cloned().collect(),
-            words: c
-                .words
-                .iter()
-                .filter_map(|(word, lang)| Some((word.trim().to_string(), lang_from_code(lang)?)))
-                .filter(|(word, _)| !word.is_empty())
-                .collect(),
+            // `Config::share_words` fills these.
+            never_convert: Default::default(),
+            words: Default::default(),
             // The addon fills these from the typed words file.
             user_words: Default::default(),
             snippet_prefix: if profile.snippets.enabled {
@@ -1435,6 +1802,25 @@ impl Config {
                 .iter()
                 .map(|(name, text)| (name.trim().to_string(), text.clone()))
                 .collect(),
+            snippet_commands: profile
+                .snippets
+                .commands
+                .iter()
+                .filter(|(_, c)| !c.command.trim().is_empty() || !c.preset.trim().is_empty())
+                .map(|(name, c)| {
+                    let command = prism_core::snippet::Command {
+                        command: c.command.clone(),
+                        run_only: c.run_only,
+                        root: c.root,
+                        timeout: c.timeout,
+                        preset: c.preset.trim().to_string(),
+                    };
+                    (name.trim().to_string(), command)
+                })
+                .collect(),
+            // The addon fills this from the config file's owner.
+            commands_blocked: None,
+            sentence_pauses_conversion: profile.snippets.pause_conversion,
             clock: local_time,
         }
     }
@@ -1560,6 +1946,28 @@ mod tests {
     }
 
     #[test]
+    fn command_presets_and_preset_snippets_round_trip() {
+        let text = "[[profiles]]\nname = \"Main\"\n\
+             [profiles.snippets.commands.ping]\npreset = \"Ping\"\n\
+             [[profiles.presets]]\nname = \"Ping\"\ncommand = \"curl -d {text} \\\"$URL\\\"\"\n\
+             output = \"none\"\ntimeout = 5\n";
+        let config = Config::parse(text).unwrap();
+        let p = &config.profiles[0];
+        let ping = &p.presets[0];
+        assert!(ping.runs_command() && ping.prompt.is_empty());
+        assert_eq!((ping.output, ping.timeout), (Output::None, 5));
+        assert_eq!(p.snippets.commands["ping"].preset, "Ping");
+        let back = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back, config);
+        // Model presets write no command fields.
+        let model = toml::to_string(&default_presets()[0]).unwrap();
+        assert!(
+            !model.contains("command") && !model.contains("timeout"),
+            "{model}"
+        );
+    }
+
+    #[test]
     fn profiles_inherit_from_the_default_profile() {
         let text = "profile = \"Main\"\n\
              [[profiles]]\nname = \"Other\"\n[profiles.conversion]\nenabled = true\n\
@@ -1642,6 +2050,24 @@ mod tests {
     }
 
     #[test]
+    fn commands_need_a_config_only_you_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("prism-commands-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(commands_refused(&file), None);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(commands_refused(&file).is_some());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(commands_refused(&file).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn moves_snippets_out_of_conversion() {
         let config = Config::parse(
             "[[profiles]]\nname = \"A\"\n[profiles.conversion.snippets]\nprefix = \"/\"\n\
@@ -1684,7 +2110,7 @@ mod tests {
             prompt: format!("{OLD_TRANSLATE_PROMPT} Reply with the result only."),
             output: Output::Replace,
             hotkey: "Control+Alt+n".into(),
-            route: String::new(),
+            ..Preset::default()
         };
         let mut config = Config::default();
         config.profiles[0].presets = vec![old];
@@ -1909,12 +2335,91 @@ route = "Fast"
             ..Profile::default()
         };
         code.presets.truncate(2);
-        code.conversion.words.insert("뜸".into(), "ko".into());
-        code.overrides = ["presets", "conversion.words"].map(String::from).into();
+        code.conversion.midword = !code.conversion.midword;
+        code.overrides = ["presets", "conversion.midword"].map(String::from).into();
         config.profiles.push(code);
         let text = config.to_toml().unwrap();
         let back = Config::parse(&text).unwrap();
         assert_eq!(config, back);
         assert_eq!(config.profile_named(Some("code")).presets.len(), 2);
+    }
+
+    #[test]
+    fn keys_for_english_become_key_rules() {
+        // Esc in a terminal is among the rules every file starts with.
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nescape_to_english = true\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Default\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.key_rules, KeyRule::vim());
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("escape_to_english"), "{saved}");
+        assert!(!saved.contains("english_after"), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap().key_rules, config.key_rules);
+        // Other keys get a rule of their own, before those.
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.input]\nenglish_after = [\"Return\"]\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Default\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.key_rules.len(), 3);
+        assert_eq!(config.key_rules[0].keys, ["Return"]);
+        assert_eq!(config.key_rules[0].profile, PROFILE_OFF);
+        assert_eq!(config.key_rules[0].input_method, "en");
+        // A file that says it has none keeps none.
+        let config = Config::parse("key_rules = []\n").unwrap();
+        assert!(config.key_rules.is_empty());
+        let again = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert!(again.key_rules.is_empty());
+    }
+
+    #[test]
+    fn key_rules_match_programs_and_fields() {
+        let mut rules = KeyRule::vim().to_vec();
+        rules.extend(KeyRule::game_chat("game", "ko"));
+        let m = KeyRuleMatcher::new(&rules);
+        assert_eq!(m.matched("kitty", &["terminal"]).len(), 2);
+        assert!(m.matched("firefox", &["text"]).is_empty());
+        let game = m.matched("game", &["text"]);
+        assert_eq!(game.len(), 2);
+        assert_eq!(game[1].input_method, "ko");
+    }
+
+    #[test]
+    fn forgetting_is_off_until_set_and_survives_a_round_trip() {
+        let mut config = Config::default();
+        assert_eq!(config.forget, Forget::default());
+        config.forget.typed_learning_days = 30;
+        config.forget.pairs_learned_days = 365;
+        let back = Config::parse(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back.forget, config.forget);
+    }
+
+    #[test]
+    fn words_added_by_hand_are_shared_by_every_profile() {
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nnever_convert = [\"gg\"]\n\
+             [profiles.conversion.words]\ncmd = \"en\"\n\
+             [[profiles]]\nname = \"Chat\"\n[profiles.conversion.words]\ncmd = \"ko\"\nqq = \"en\"\n\
+             [[rules]]\nprogram = \"x\"\nprofile = \"Chat\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.words.get("cmd").map(String::as_str), Some("en"));
+        assert_eq!(config.words.get("qq").map(String::as_str), Some("en"));
+        assert_eq!(config.never_convert, ["gg"]);
+        assert!(
+            config
+                .profiles
+                .iter()
+                .all(|p| p.conversion.words.is_empty())
+        );
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("profiles.conversion.words"), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap(), config);
+        let mut settings = prism_core::Settings::default();
+        config.share_words(&mut settings);
+        assert_eq!(settings.words.get("cmd"), Some(&prism_core::Lang::Latin));
+        assert!(settings.never_convert.contains("gg"));
     }
 }

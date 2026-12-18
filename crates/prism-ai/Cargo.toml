@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 prism-config.workspace = true
+prism-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true

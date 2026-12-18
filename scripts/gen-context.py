@@ -7,9 +7,10 @@ which words before the cursor point to which reading.
   gen-context.py cases ko|ja ambiguous.txt FILE... >> cases.tsv
   gen-context.py vectors ko|ja ambiguous.txt cc.LANG.300.vec TABLE > context-ko.txt
 
-FILE is a `*-sentences.txt` of the Leipzig Corpora Collection
-(https://wortschatz.uni-leipzig.de, CC BY; no Wikipedia corpora, whose text
-is CC BY-SA). `ambiguous.txt` comes from the `ambiguous` example. One
+FILE is a `*-sentences.txt` of `number<TAB>sentence` lines (Wikipedia and
+Wikinews text from `scripts/wiki-sentences.py`, Tatoeba, and the other
+sources `data/README.md` lists; nothing under a non-commercial license).
+`ambiguous.txt` comes from the `ambiguous` example. One
 sentence in ten is kept out of the table; `cases` writes those for
 `eval --context`: `lang label english native text`, tab separated.
 
@@ -40,21 +41,26 @@ PARTICLES = set(
 TOKEN = re.compile(r"[A-Za-z]+|[가-힣]+|[ァ-ヶー]+|[一-龥]+|[ぁ-ん]+")
 # Sentences seen with the English word before its line is worth keeping.
 MIN_ENGLISH = 8
-MAX_FEATURES = 80
+MAX_FEATURES = 240
 # Sentences a feature must share with the word it speaks for.
 MIN_SUPPORT = 3
+# A word in more sentences than this share says nothing about a topic (에서,
+# 대한): it only tells the kinds of text apart that the two words come from.
+MAX_RATE = 0.01
 # How many standard errors a weight is pulled toward zero.
 SHRINK = 1.5
 CONTEXT = 40
+# Words after the word that count as its context too.
+AFTER = 3
 # Words of the vector file that are read, most frequent first.
 VECTOR_WORDS = 200_000
 # The cosine a neighbor needs, how fast its weight grows past that, and the
 # most one neighbor weighs: under what leaves a word's own mode, so that it
 # takes two.
-MIN_COSINE = 0.3
+MIN_COSINE = 0.25
 COSINE_SCALE = 30
 MAX_VECTOR_WEIGHT = 5
-MAX_NEIGHBORS = 60
+MAX_NEIGHBORS = 150
 
 
 def features(token):
@@ -214,7 +220,10 @@ def main():
                                 print(f"{lang}\t{kind}\t{english}\t{native}\t{text[:start].strip()}")
                     else:
                         total[hit] += 1
-                        for f in set(before[-CONTEXT:]):
+                        # The words after it speak for it too: the session
+                        # reads the word before again once the next is typed.
+                        after = [f for t, _ in tokens[i + 1 : i + 1 + AFTER] for f in features(t)]
+                        for f in set(before[-CONTEXT:]) | set(after):
                             seen[hit][f] += 1
                 before += features(token)
             if mode == "table":
@@ -243,7 +252,7 @@ def main():
             # Every word of a sentence is seen once with its target: only a
             # word that comes back says something.
             support = ce[f] if w > 0 else cn[f]
-            if w and support >= MIN_SUPPORT:
+            if w and support >= MIN_SUPPORT and background[f] <= MAX_RATE * sentences:
                 weights.append((f, w, support))
         weights.sort(key=lambda fw: (-abs(fw[1]) * math.log(fw[2]), fw[0]))
         weights = [(f, w) for f, w, _ in weights]

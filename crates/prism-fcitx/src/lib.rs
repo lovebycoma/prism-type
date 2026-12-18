@@ -21,7 +21,7 @@ use prism_core::lexicon::Lexicon;
 use prism_core::predict::{Context, WordPairs};
 use prism_core::{
     Action, ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session,
-    Settings, TypedWords,
+    Settings, TypedWords, Used,
 };
 
 pub struct PrismEngine {
@@ -40,11 +40,26 @@ pub struct PrismEngine {
     hotkeys: Vec<Hotkey>,
     ai: Arc<AiQueue>,
     next_id: u64,
+    /// Commands snippets handed over, until the addon starts them.
+    commands: std::collections::HashMap<u64, prism_core::snippet::Run>,
+    /// Why command snippets may not run (`prism_config::commands_refused`).
+    commands_refused: Option<String>,
+    /// What `prism_command_preset` returned: the preset, the instruction,
+    /// and the other values.
+    handed: [CString; 3],
     reply_text: CString,
     /// Preset names per profile, for the palette.
     preset_names: Vec<Vec<CString>>,
     display: panel::Display,
     rules: prism_config::RuleMatcher,
+    key_rules: prism_config::KeyRuleMatcher,
+    /// The profile a key rule gave a program's fields (`None` is off),
+    /// until another key changes it. Kept by program and field kind:
+    /// coming back to a terminal, vim is still in the mode it was left in.
+    key_profiles: std::collections::HashMap<(String, u64), Option<usize>>,
+    /// The keys `prism_engine_rule_keys` last returned, joined and apart.
+    rule_keys: CString,
+    rule_key_list: Vec<String>,
     /// The last program and field with what the rules pick for them, since
     /// rules are regular expressions.
     last_target: Option<(String, u64, Target)>,
@@ -55,11 +70,17 @@ pub struct PrismEngine {
     /// Word pairs for next-word suggestions.
     pairs: WordPairs,
     pairs_saved: Instant,
+    /// The day the learned data last counted as (see `today`).
+    today: u32,
     saver: saver::Saver,
     /// The programs and fields typed in lately, shown with the rules.
     recent: Recent,
     suggestions: Vec<CString>,
     accept_key: CString,
+    /// Instructions typed for presets, the last first
+    /// (`paths::instructions_file`, in the runtime folder).
+    instructions: Vec<String>,
+    instruction_text: CString,
 }
 
 /// What the rules pick for a program's field.
@@ -96,6 +117,8 @@ pub struct PrismAction {
     expect: *const c_char,
     strict: bool,
     prefix: *const c_char,
+    /// A command for `prism_command_start`, or 0.
+    run: u64,
 }
 
 struct Reply {
@@ -169,7 +192,7 @@ fn hangul_conf() -> PathBuf {
     base.join("fcitx5/conf/hangul.conf")
 }
 
-fn watched_files() -> [PathBuf; 6] {
+fn watched_files() -> [PathBuf; 7] {
     [
         paths::config_file(),
         paths::learned_file(),
@@ -177,17 +200,26 @@ fn watched_files() -> [PathBuf; 6] {
         hangul_conf(),
         paths::word_pairs_file(),
         paths::recent_fields_file(),
+        paths::instructions_file(),
     ]
 }
 
 /// Positions of the word pairs and recent fields files in `watched_files`.
 const PAIRS_STAMP: usize = 4;
 const RECENT_STAMP: usize = 5;
+const INSTRUCTIONS_STAMP: usize = 6;
 
 /// Unsaved word pairs are written after this many changes or this long, and
 /// on exit; each save rewrites the whole file.
 const PAIRS_SAVE_CHANGES: usize = 100;
 const PAIRS_SAVE_AFTER: Duration = Duration::from_secs(180);
+
+/// Days since 1970, the clock learned data is forgotten by.
+fn today() -> u32 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as u32)
+}
 
 fn stamps() -> Vec<Option<SystemTime>> {
     watched_files()
@@ -220,19 +252,29 @@ impl PrismEngine {
                 runs: panel::Runs::default(),
             }),
             next_id: 1,
+            commands: Default::default(),
+            commands_refused: None,
+            handed: Default::default(),
             reply_text: CString::default(),
             preset_names: Vec::new(),
             display: panel::Display::default(),
             rules: prism_config::RuleMatcher::new(&[]),
+            key_rules: prism_config::KeyRuleMatcher::new(&[]),
+            key_profiles: Default::default(),
+            rule_keys: CString::default(),
+            rule_key_list: Vec::new(),
             last_target: None,
             last_start: None,
             gui_path: CString::default(),
             pairs: WordPairs::default(),
             pairs_saved: Instant::now(),
+            today: 0,
             saver: saver::Saver::default(),
             recent: Recent::default(),
             suggestions: Vec::new(),
             accept_key: CString::default(),
+            instructions: Vec::new(),
+            instruction_text: CString::default(),
         };
         engine.reload();
         engine
@@ -253,7 +295,28 @@ impl PrismEngine {
                 &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
             );
         }
-        self.config = Config::load_or_default();
+        if old.get(INSTRUCTIONS_STAMP) != self.stamps.get(INSTRUCTIONS_STAMP) || old.is_empty() {
+            self.instructions = prism_config::instructions::parse(
+                &std::fs::read_to_string(paths::instructions_file()).unwrap_or_default(),
+            );
+        }
+        let config = Config::load_or_default();
+        self.commands_refused = prism_config::commands_refused(&paths::config_file());
+        // What keys changed stays while the rules and profiles do.
+        let names = |c: &Config| {
+            c.profiles
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+        if config.key_rules != self.config.key_rules
+            || config.rules != self.config.rules
+            || config.profile != self.config.profile
+            || names(&config) != names(&self.config)
+        {
+            self.key_profiles.clear();
+        }
+        self.config = config;
         if !self.config.recent_fields && !self.recent.fields.is_empty() {
             self.recent = Recent::default();
             self.saver.save(paths::recent_fields_file(), Vec::new());
@@ -263,7 +326,9 @@ impl PrismEngine {
         self.typed = TypedWords::parse(
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
+        self.forget_unused();
         self.rules = prism_config::RuleMatcher::new(&self.config.rules);
+        self.key_rules = prism_config::KeyRuleMatcher::new(&self.config.key_rules);
         self.last_target = None;
         let c = &self.config;
         let cstr = |s: &str| CString::new(s).unwrap_or_default();
@@ -310,6 +375,8 @@ impl PrismEngine {
             .iter()
             .map(|p| {
                 let mut s = Config::core_settings(detected, self.langs, p);
+                s.commands_blocked = self.commands_refused.clone();
+                self.config.share_words(&mut s);
                 s.enabled &= !self.paused;
                 if p.conversion.learn_typed_words {
                     s.user_words = typed.known(p.conversion.learn_typed_after);
@@ -409,6 +476,70 @@ impl PrismEngine {
         self.pairs.saved();
     }
 
+    /// Tells the learned data what day it is and forgets what went unused
+    /// for as long as the config says. Called when the files are read and
+    /// when the day changes.
+    fn forget_unused(&mut self) {
+        self.today = today();
+        self.learned.set_today(self.today);
+        self.typed.set_today(self.today);
+        self.pairs.set_today(self.today);
+        let f = self.config.forget;
+        // "Learned" is what the default profile counts as learned.
+        let base = self.config.profiles.get(self.config.base_index());
+        let (reverts_known, typed_known) = base.map_or((3, TypedWords::KNOWN_AFTER), |p| {
+            (
+                p.conversion.learn_after_reverts.max(1),
+                p.conversion.learn_typed_after,
+            )
+        });
+        if f.reverts_learning_days > 0 || f.reverts_learned_days > 0 {
+            let before = self.learned.serialize();
+            self.learned.forget_unused(
+                f.reverts_learning_days,
+                f.reverts_learned_days,
+                reverts_known,
+            );
+            // Entries from before days were kept got today's, so save those too.
+            if self.learned.serialize() != before {
+                self.save_learned();
+            }
+        }
+        if f.typed_learning_days > 0 || f.typed_learned_days > 0 {
+            let before = self.typed.serialize();
+            self.typed
+                .forget_unused(f.typed_learning_days, f.typed_learned_days, typed_known);
+            if self.typed.serialize() != before {
+                self.save_typed();
+            }
+        }
+        if f.pairs_learning_days > 0 || f.pairs_learned_days > 0 {
+            let before = self.pairs.serialize();
+            self.pairs
+                .forget_unused(f.pairs_learning_days, f.pairs_learned_days);
+            if self.pairs.serialize() != before {
+                self.pairs.touched();
+                self.save_pairs();
+            }
+        }
+    }
+
+    /// Counts learned data a word made use of as used today.
+    fn mark_used(&mut self, used: Used) {
+        match used {
+            Used::Revert(keys) => {
+                if self.learned.touch(&keys) {
+                    self.save_learned();
+                }
+            }
+            Used::Word(word, lang) => {
+                if self.typed.touch(&word, lang) {
+                    self.save_typed();
+                }
+            }
+        }
+    }
+
     fn save_learned(&mut self) {
         self.saver
             .save(paths::learned_file(), self.learned.serialize().into_bytes());
@@ -445,7 +576,7 @@ fn field_kinds(caps: u64) -> Vec<&'static str> {
     kinds
 }
 
-fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismAction) {
+fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismAction, run: u64) {
     session.text = CString::new(action.text.as_str()).unwrap_or_default();
     session.expect = CString::new(action.expect.as_str()).unwrap_or_default();
     session.prefix = CString::new(action.prefix.as_str()).unwrap_or_default();
@@ -463,6 +594,7 @@ fn write_action(session: &mut PrismSession, action: &Action, out: *mut PrismActi
         expect: session.expect.as_ptr(),
         strict: action.strict,
         prefix: session.prefix.as_ptr(),
+        run,
     };
     if !out.is_null() {
         // SAFETY: the caller passes a valid pointer to a PrismAction.
@@ -496,6 +628,10 @@ pub unsafe extern "C" fn prism_engine_reload_if_changed(engine: *mut PrismEngine
     // SAFETY: valid engine pointer from prism_engine_new.
     let e = unsafe { &mut *engine };
     guard((), || {
+        if e.today != today() {
+            e.forget_unused();
+            e.rebuild_settings();
+        }
         let now = stamps();
         // Our own writes, done on another thread, are no reason to reload,
         // and while one is under way the files say nothing yet.
@@ -577,12 +713,68 @@ impl PrismEngine {
             );
         }
         let matched = self.rules.matched(program, &kinds);
+        let usual = self.config.profile_for(&matched);
         let target = Target {
-            profile: self.config.profile_for(&matched),
+            profile: match self.key_profiles.get(&(program.to_string(), caps)) {
+                Some(keyed) if self.config.enabled => *keyed,
+                _ => usual,
+            },
             input_method: matched.input_method,
         };
         self.last_target = Some((program.to_string(), caps, target));
         target
+    }
+
+    /// The keys of the key rules for this field.
+    fn rule_keys(&self, program: &str, caps: u64) -> Vec<String> {
+        let mut keys: Vec<String> = Vec::new();
+        if !self.config.enabled {
+            return keys;
+        }
+        for rule in self.key_rules.matched(program, &field_kinds(caps)) {
+            for key in rule.keys.iter().map(|k| k.trim()) {
+                if !key.is_empty() && !keys.iter().any(|have| have == key) {
+                    keys.push(key.to_string());
+                }
+            }
+        }
+        keys
+    }
+
+    /// A key of a key rule was pressed: the first rule with the key whose
+    /// profile is not the one in use changes the profile from now on.
+    /// Returns the language to select with it, if any, or `None` when no
+    /// rule changed anything.
+    fn rule_key(&mut self, program: &str, caps: u64, key: &str) -> Option<Option<Lang>> {
+        let kinds = field_kinds(caps);
+        let usual = self
+            .config
+            .profile_for(&self.rules.matched(program, &kinds));
+        let current = self.target(program, caps).profile;
+        let (keyed, lang) = self
+            .key_rules
+            .matched(program, &kinds)
+            .into_iter()
+            .filter(|rule| rule.keys.iter().any(|k| k.trim() == key))
+            .find_map(|rule| {
+                let name = rule.profile.trim();
+                let profile = if name.is_empty() {
+                    usual
+                } else if name.eq_ignore_ascii_case(prism_config::PROFILE_OFF) {
+                    None
+                } else {
+                    Some(self.config.profile_index(name)?)
+                };
+                let lang = prism_config::lang_from_code(&rule.input_method);
+                (profile != current).then_some(((!name.is_empty()).then_some(profile), lang))
+            })?;
+        let field = (program.to_string(), caps);
+        match keyed {
+            Some(profile) => self.key_profiles.insert(field, profile),
+            None => self.key_profiles.remove(&field),
+        };
+        self.last_target = None;
+        Some(lang)
     }
 
     fn profile_index(&mut self, program: &str, caps: u64) -> Option<usize> {
@@ -704,13 +896,53 @@ pub unsafe extern "C" fn prism_engine_start_lang(
     })
 }
 
-/// True when Esc in this field should select the English input method:
-/// the selected profile asks for it and the field is a terminal.
+/// The keys of the key rules for this field, as a fcitx5 key list, or an
+/// empty string. Valid until the next call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_escape_to_english(
+pub unsafe extern "C" fn prism_engine_rule_keys(
     engine: *mut PrismEngine,
+    program: *const c_char,
     caps: u64,
-) -> bool {
+) -> *const c_char {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(c"".as_ptr(), || {
+        let keys = e.rule_keys(program, caps);
+        if keys != e.rule_key_list {
+            e.rule_keys = CString::new(keys.join(" ")).unwrap_or_default();
+            e.rule_key_list = keys;
+        }
+        e.rule_keys.as_ptr()
+    })
+}
+
+/// Key number `index` of `prism_engine_rule_keys` was pressed. Returns -2
+/// when no rule changes the profile, or else the language (`Lang` code)
+/// to select, -1 for none. The profile changes for the calls that follow.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_rule_key(
+    engine: *mut PrismEngine,
+    program: *const c_char,
+    caps: u64,
+    index: u32,
+) -> i32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
+    guard(-2, || {
+        let keys = e.rule_keys(program, caps);
+        let Some(key) = keys.get(index as usize) else {
+            return -2;
+        };
+        match e.rule_key(program, caps, key) {
+            None => -2,
+            Some(lang) => lang.map_or(-1, |lang| lang.code() as i32),
+        }
+    })
+}
+
+/// True when the selected profile shows the input mode at the cursor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_show_mode(engine: *mut PrismEngine) -> bool {
     // SAFETY: valid engine pointer.
     let e = unsafe { &*engine };
     guard(false, || {
@@ -718,8 +950,7 @@ pub unsafe extern "C" fn prism_engine_escape_to_english(
             && e.config
                 .profiles
                 .get(e.current)
-                .is_some_and(|p| p.conversion.enabled && p.conversion.escape_to_english)
-            && field_kinds(caps).contains(&"terminal")
+                .is_some_and(|p| p.input.show_mode)
     })
 }
 
@@ -822,6 +1053,11 @@ pub unsafe extern "C" fn prism_session_hint(
     // SAFETY: valid pointers from the addon.
     let (e, s) = unsafe { (&*engine, &mut *session) };
     let hint = guard(None, || {
+        // Why a snippet didn't expand comes first, whatever the settings.
+        if let Some(notice) = s.session.take_notice() {
+            s.hint = CString::new(notice).ok()?;
+            return Some(s.hint.as_ptr());
+        }
         let hint = s.session.take_hint()?;
         let c = &e.config.profiles.get(e.current)?.conversion;
         if !(c.show_undo_hint && c.undo_with_language_key) {
@@ -840,6 +1076,15 @@ pub unsafe extern "C" fn prism_session_holding(session: *const PrismSession) -> 
     // SAFETY: a valid pointer from the addon.
     let s = unsafe { &*session };
     guard(false, || s.session.holding())
+}
+
+/// A romaji engine is about to type its wide space (　) for this Space: if
+/// the next word leaves Kana, the space becomes a plain one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_wide_space(session: *mut PrismSession) {
+    // SAFETY: a valid pointer from the addon.
+    let s = unsafe { &mut *session };
+    guard((), || s.session.after_wide_space());
 }
 
 /// The undo note again while the next word is typed and the conversion
@@ -990,6 +1235,60 @@ pub unsafe extern "C" fn prism_session_reset(session: *mut PrismSession) {
     unsafe { &mut *session }.session.reset();
 }
 
+/// The user pasted with `before` the text before the cursor; held words
+/// may wait past the pasted text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_paste(session: *mut PrismSession, before: *const c_char) {
+    // SAFETY: valid pointers from the addon.
+    let (s, before) = unsafe { (&mut *session, str_arg(before)) };
+    guard((), || s.session.paste(before));
+}
+
+/// End moved the cursor to the end of the line past `skipped`; held words
+/// may keep waiting for the next word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_end_of_line(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    skipped: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, skipped) = unsafe { (&mut *engine, &mut *session, str_arg(skipped)) };
+    guard((), || match e.profiles.get(e.current) {
+        Some(settings) => {
+            s.session.end_of_line(skipped, settings);
+            if e.config.debug_log && s.session.holding() {
+                e.log(&format!("end of line past {skipped:?}: still held"));
+            }
+        }
+        None => s.session.reset(),
+    });
+}
+
+/// A key moved the cursor within the line (`right` for Right), `after`
+/// following it: true when a snippet sentence goes on instead of ending.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_sentence_move(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    right: bool,
+    after: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, after) = unsafe { (&mut *engine, &mut *session, str_arg(after)) };
+    guard(false, || match e.profiles.get(e.current) {
+        Some(settings) => s.session.sentence_move(right, after, settings),
+        None => false,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_focus_in(session: *mut PrismSession) {
+    // SAFETY: valid session pointer.
+    let s = unsafe { &mut *session };
+    guard((), || s.session.focus_in());
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_mode_switched(session: *mut PrismSession, by_key: bool) {
     // SAFETY: valid session pointer.
@@ -1070,20 +1369,32 @@ pub unsafe extern "C" fn prism_session_key(
         if let Some((word, lang)) = s.session.take_chosen_word() {
             e.record_chosen(&word, lang);
         }
-        Some(action)
+        if let Some(used) = s.session.take_used() {
+            e.mark_used(used);
+        }
+        let run = s.session.take_run().map_or(0, |run| {
+            let id = e.next_id;
+            e.next_id += 1;
+            e.commands.insert(id, run);
+            id
+        });
+        Some((action, run))
     });
-    let action = action.unwrap_or(Action {
-        kind: ActionKind::None,
-        lang: Lang::Latin,
-        text: String::new(),
-        delete: None,
-        pass_key: true,
-        on_screen_after: None,
-        expect: String::new(),
-        strict: false,
-        prefix: String::new(),
-    });
-    write_action(s, &action, out);
+    let (action, run) = action.unwrap_or((
+        Action {
+            kind: ActionKind::None,
+            lang: Lang::Latin,
+            text: String::new(),
+            delete: None,
+            pass_key: true,
+            on_screen_after: None,
+            expect: String::new(),
+            strict: false,
+            prefix: String::new(),
+        },
+        0,
+    ));
+    write_action(s, &action, out, run);
 }
 
 #[unsafe(no_mangle)]
@@ -1096,7 +1407,7 @@ pub unsafe extern "C" fn prism_session_undo(
     let (e, s) = unsafe { (&*engine, &mut *session) };
     match guard(None, || s.session.undo(&e.profiles[e.current])) {
         Some(action) => {
-            write_action(s, &action, out);
+            write_action(s, &action, out, 0);
             true
         }
         None => false,
@@ -1171,15 +1482,19 @@ pub unsafe extern "C" fn prism_ai_start(
     text: *const c_char,
     source: *const c_char,
     result: *const c_char,
+    instruction: *const c_char,
+    values: *const c_char,
 ) -> u64 {
     // SAFETY: valid pointers from the addon.
-    let (e, preset, text, source, result) = unsafe {
+    let (e, preset, text, source, result, instruction, values) = unsafe {
         (
             &mut *engine,
             str_arg(preset),
             str_arg(text),
             str_arg(source),
             str_arg(result),
+            str_arg(instruction),
+            str_arg(values),
         )
     };
     guard(0, || {
@@ -1204,6 +1519,7 @@ pub unsafe extern "C" fn prism_ai_start(
         if !result.is_empty() {
             command.args(["--result", result]);
         }
+        let input = panel::with_input(&mut command, instruction, values, text);
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1211,10 +1527,9 @@ pub unsafe extern "C" fn prism_ai_start(
             .spawn();
         let Ok(mut child) = child else { return 0 };
         let queue = Arc::clone(&e.ai);
-        let text = text.to_string();
         std::thread::spawn(move || {
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
+                let _ = stdin.write_all(input.as_bytes());
             }
             let mut out = String::new();
             if let Some(mut stdout) = child.stdout.take() {
@@ -1412,7 +1727,7 @@ pub unsafe extern "C" fn prism_session_pause(
     });
     match action {
         Some(action) => {
-            write_action(s, &action, out);
+            write_action(s, &action, out, 0);
             true
         }
         None => false,
@@ -1538,6 +1853,116 @@ pub unsafe extern "C" fn prism_session_context(
     // SAFETY: valid pointers from the addon.
     let (s, before, after) = unsafe { (&mut *session, str_arg(before), str_arg(after)) };
     guard((), || s.session.seed_context(before, after));
+}
+
+/// Whether the session wants the field's text before the next key
+/// (`prism_session_field_text`): a sentence snippet is being typed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_wants_text(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (_, s) = unsafe { (&*engine, &*session) };
+    guard(false, || s.session.wants_field_text())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_field_text(
+    session: *mut PrismSession,
+    before: *const c_char,
+    preedit: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (s, before, preedit) = unsafe { (&mut *session, str_arg(before), str_arg(preedit)) };
+    guard((), || s.session.field_text(before, preedit));
+}
+
+/// The preset a snippet handed over as `run` of an action, to start like
+/// its hotkey, with the instruction and the other values typed for it
+/// (a JSON array of pairs) in `instruction` and `values`. NULL when the
+/// snippet runs a command instead (`prism_command_start`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_command_preset(
+    engine: *mut PrismEngine,
+    id: u64,
+    instruction: *mut *const c_char,
+    values: *mut *const c_char,
+) -> *const c_char {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard(std::ptr::null(), || {
+        let Some(preset) = e.commands.get(&id).and_then(|r| r.preset.clone()) else {
+            return std::ptr::null();
+        };
+        let mut run = e.commands.remove(&id).unwrap_or_default();
+        e.commands.clear();
+        let typed = run
+            .values
+            .iter()
+            .position(|(name, _)| name == "instruction")
+            .map(|i| run.values.remove(i).1)
+            .unwrap_or_default();
+        let cstring = |s: String| CString::new(s.replace('\0', "")).unwrap_or_default();
+        e.handed = [
+            cstring(preset),
+            cstring(typed),
+            cstring(serde_json::to_string(&run.values).unwrap_or_default()),
+        ];
+        // SAFETY: out pointers from the addon; the strings live in the
+        // engine until the next call.
+        unsafe {
+            *instruction = e.handed[1].as_ptr();
+            *values = e.handed[2].as_ptr();
+        }
+        e.handed[0].as_ptr()
+    })
+}
+
+/// Starts the command a snippet handed over as `run` of an action. Its
+/// output, or an error to show, comes back through `prism_ai_poll` with the
+/// same id. False when nothing will come back.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_command_start(engine: *mut PrismEngine, id: u64) -> bool {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &mut *engine };
+    guard(false, || {
+        let Some(run) = e.commands.remove(&id) else {
+            return false;
+        };
+        e.commands.clear();
+        let queue = Arc::clone(&e.ai);
+        let debug = e.config.debug_log;
+        if debug {
+            e.log(&format!(
+                "command: {:?} with {} argument(s){}",
+                run.script,
+                run.args.len(),
+                if run.root { " as root" } else { "" }
+            ));
+        }
+        std::thread::spawn(move || {
+            let (apply, text) = run_command(&run);
+            queue.push(Reply { id, apply, text });
+        });
+        true
+    })
+}
+
+/// Runs a snippet's command: its output to type, or an error to show.
+fn run_command(run: &prism_core::snippet::Run) -> (bool, String) {
+    let job = prism_config::exec::Job {
+        argv: run.argv(),
+        stdin: None,
+        capture: !run.run_only,
+        root: run.root,
+        timeout: run.timeout,
+    };
+    match prism_config::exec::run(&job) {
+        Ok(_) if run.run_only => (false, String::new()),
+        Ok(out) => (true, out),
+        Err(why) => (false, why),
+    }
 }
 
 #[cfg(test)]

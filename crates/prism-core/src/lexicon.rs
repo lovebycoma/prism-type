@@ -228,8 +228,59 @@ pub struct Lexicon {
     /// Korean words as the keys that type them, one index per layout.
     /// Scarce web words have an index of their own.
     ko_keys: [OnceLock<(KeyIndex, KeyIndex)>; KoreanLayout::ALL.len()],
+    /// Japanese words as the romaji that types them, with their ranks.
+    ja_romaji: OnceLock<RomajiIndex>,
     /// Use only this many Korean words, to test with words the lists lack.
     ko_limit: Option<usize>,
+}
+
+/// Japanese readings spelled in romaji, sorted and packed into one string.
+struct RomajiIndex {
+    text: String,
+    /// Where each spelling starts, and its word's rank.
+    entries: Vec<(u32, u32)>,
+}
+
+impl RomajiIndex {
+    fn build(ja: &Japanese) -> Self {
+        let mut spelled: Vec<(String, u32)> = ja
+            .sorted
+            .iter()
+            .filter_map(|w| Some((crate::romaji::romaji(w), ja.ranks.get(w)?)))
+            .filter(|(r, _)| r.is_ascii())
+            .collect();
+        spelled.sort_unstable();
+        let mut text = String::with_capacity(spelled.iter().map(|(r, _)| r.len()).sum());
+        let mut entries = Vec::with_capacity(spelled.len() + 1);
+        for (r, rank) in &spelled {
+            entries.push((text.len() as u32, *rank));
+            text.push_str(r);
+        }
+        entries.push((text.len() as u32, 0));
+        RomajiIndex { text, entries }
+    }
+
+    fn get(&self, i: usize) -> &str {
+        &self.text[self.entries[i].0 as usize..self.entries[i + 1].0 as usize]
+    }
+
+    /// The best rank among the words whose spelling starts with `prefix`.
+    fn best_rank(&self, prefix: &str) -> Option<u32> {
+        let n = self.entries.len() - 1;
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.get(mid) < prefix {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo..n)
+            .take_while(|&i| self.get(i).starts_with(prefix))
+            .map(|i| self.entries[i].1)
+            .min()
+    }
 }
 
 /// Sorted key sequences packed into one string.
@@ -298,6 +349,8 @@ struct Korean {
     scarce: u32,
     /// Where those words start in the table.
     scarce_at: usize,
+    /// Ranks of words that only comments supply, ascending.
+    chat: Vec<u32>,
 }
 
 struct Japanese {
@@ -376,12 +429,23 @@ impl Korean {
         }
         let mut scarce = u32::MAX;
         let mut scarce_at = usize::MAX;
+        let mut chat = Vec::new();
         if limit.is_none() {
-            for (word, count) in parse(KO_WEB) {
+            for line in KO_WEB.lines() {
+                let mut fields = line.split(' ');
+                let (Some(word), Some(count)) = (fields.next(), fields.next()) else {
+                    continue;
+                };
+                let Ok(count) = count.parse::<u32>() else {
+                    continue;
+                };
                 let at = ranks.words.len();
                 let rank = at as u32 + 1;
                 if ranks.add(word, u32::MAX) {
                     ranks.ranks[at] = rank;
+                    if fields.next() == Some("c") {
+                        chat.push(rank);
+                    }
                     if count < KO_SCARCE_COUNT && scarce == u32::MAX {
                         scarce = rank;
                         scarce_at = at;
@@ -395,6 +459,7 @@ impl Korean {
             model,
             scarce,
             scarce_at,
+            chat,
         }
     }
 }
@@ -556,6 +621,7 @@ impl Lexicon {
                 s.spawn(|| {
                     self.ja();
                     crate::romaji::reading("a");
+                    self.ja_romaji_best_rank("a");
                 });
             }
             for &layout in korean {
@@ -609,6 +675,12 @@ impl Lexicon {
         self.ko().ranks.get(word)
     }
 
+    /// True for the rank of a Korean word that only comments supply: it
+    /// converts like any word, but word suggestions don't count it as one.
+    pub fn ko_chat(&self, rank: u32) -> bool {
+        self.ko().chat.binary_search(&rank).is_ok()
+    }
+
     /// True for the rank of a Korean word that web text uses only now and
     /// then (림팩): a common English word typed with the same keys wins.
     pub fn ko_scarce(&self, rank: u32) -> bool {
@@ -634,6 +706,14 @@ impl Lexicon {
             .take_while(|w| w.starts_with(prefix))
             .filter_map(|w| en.ranks.get(w))
             .min()
+    }
+
+    /// The best rank among Japanese words whose romaji starts with
+    /// `prefix`, spelled the way `romaji::romaji` does.
+    pub fn ja_romaji_best_rank(&self, prefix: &str) -> Option<u32> {
+        self.ja_romaji
+            .get_or_init(|| RomajiIndex::build(self.ja()))
+            .best_rank(prefix)
     }
 
     /// Number of Japanese readings that start with `prefix`, capped at `cap`.

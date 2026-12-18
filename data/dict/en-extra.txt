@@ -368,6 +368,7 @@ windsurf
 wireguard
 wireplumber
 wix
+wlan
 wlroots
 xai
 xargs

@@ -38,7 +38,10 @@ impl Reading {
 struct Table {
     map: HashMap<&'static str, (&'static str, bool)>,
     prefixes: std::collections::HashSet<&'static str>,
-    reverse: Vec<(&'static str, &'static str)>,
+    /// The spelling most typists use for each kana or pair of kana.
+    spelling: HashMap<&'static str, &'static str>,
+    /// The most kana one spelling covers.
+    longest: usize,
 }
 
 const VOWELS: [(&str, [&str; 5]); 19] = [
@@ -189,10 +192,16 @@ fn table() -> &'static Table {
             }
         }
         reverse.sort_by_key(|(kana, _)| std::cmp::Reverse(kana.chars().count()));
+        let mut spelling = HashMap::new();
+        for &(kana, romaji) in &reverse {
+            spelling.entry(kana).or_insert(romaji);
+        }
+        let longest = reverse.first().map_or(1, |(k, _)| k.chars().count());
         Table {
             map,
             prefixes,
-            reverse,
+            spelling,
+            longest,
         }
     })
 }
@@ -268,17 +277,20 @@ pub fn romaji(kana: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     let mut double = false;
+    let mut piece = String::new();
     while i < chars.len() {
         if chars[i] == 'っ' {
             double = true;
             i += 1;
             continue;
         }
-        let found = t.reverse.iter().find(|(k, _)| {
-            let n = k.chars().count();
-            i + n <= chars.len() && chars[i..i + n].iter().copied().eq(k.chars())
+        // The longest kana first (きゃ before き).
+        let found = (1..=t.longest.min(chars.len() - i)).rev().find_map(|n| {
+            piece.clear();
+            piece.extend(&chars[i..i + n]);
+            t.spelling.get(piece.as_str()).map(|&r| (n, r))
         });
-        let Some((k, r)) = found else {
+        let Some((n, r)) = found else {
             out.push(chars[i]);
             i += 1;
             continue;
@@ -293,7 +305,7 @@ pub fn romaji(kana: &str) -> String {
             double = false;
         }
         out.push_str(r);
-        i += k.chars().count();
+        i += n;
     }
     if double {
         out.push_str("ltu");

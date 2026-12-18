@@ -93,6 +93,8 @@ pub struct WordPairs {
     next: HashMap<String, HashMap<String, u32>>,
     len: usize,
     changes: usize,
+    /// The day each pair was last seen, by `prev\tnext`.
+    days: crate::session::Days,
 }
 
 impl WordPairs {
@@ -113,6 +115,7 @@ impl WordPairs {
                 continue;
             }
             pairs.add(prev, next, count);
+            pairs.days.read(&format!("{prev}\t{next}"), fields.next());
         }
         pairs.changes = 0;
         pairs
@@ -127,8 +130,43 @@ impl WordPairs {
         lines.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(b.0)).then(a.1.cmp(b.1)));
         lines
             .iter()
-            .map(|(p, n, c)| format!("{p}\t{n}\t{c}\n"))
+            .map(|(p, n, c)| {
+                let day = self.days.column(&format!("{p}\t{n}"));
+                format!("{p}\t{n}\t{c}{day}\n")
+            })
             .collect()
+    }
+
+    /// Counts as a change to save, for days that were filled in.
+    pub fn touched(&mut self) {
+        self.changes += 1;
+    }
+
+    pub fn set_today(&mut self, day: u32) {
+        self.days.set_today(day);
+    }
+
+    /// Forgets pairs that went unseen: those seen once after `learning`
+    /// days, the others after `learned` days; 0 keeps them. Returns how
+    /// many went.
+    pub fn forget_unused(&mut self, learning: u32, learned: u32) -> usize {
+        let days = &mut self.days;
+        let mut gone = 0;
+        for (prev, m) in &mut self.next {
+            m.retain(|next, count| {
+                let key = format!("{prev}\t{next}");
+                let old = days.unused(&key, if *count >= 2 { learned } else { learning });
+                if old {
+                    days.remove(&key);
+                    gone += 1;
+                }
+                !old
+            });
+        }
+        self.next.retain(|_, m| !m.is_empty());
+        self.len -= gone;
+        self.changes += gone;
+        gone
     }
 
     pub fn is_empty(&self) -> bool {
@@ -156,6 +194,7 @@ impl WordPairs {
         }
         *slot = slot.saturating_add(count);
         self.changes += 1;
+        self.days.touch(&format!("{prev}\t{next}"));
     }
 
     /// Learns the pair that ends at `context`: the word before the last one
@@ -235,7 +274,7 @@ fn dictionary_rank(word: &str, lex: &Lexicon) -> Option<u32> {
     if word.chars().all(|c| c.is_ascii_alphabetic() || c == '\'') {
         lex.en_rank(&word.to_ascii_lowercase())
     } else {
-        lex.ko_rank(word)
+        lex.ko_rank(word).filter(|&rank| !lex.ko_chat(rank))
     }
 }
 
@@ -344,5 +383,27 @@ mod tests {
             }
         }
         assert!(pairs.len <= MAX_PAIRS);
+    }
+
+    #[test]
+    fn words_only_comments_supply_are_no_dictionary_words_here() {
+        let lex = Lexicon::global();
+        // Slang the comments added: it converts, but is not suggested early.
+        let rank = lex.ko_rank("가즈아").expect("listed");
+        assert!(lex.ko_chat(rank));
+        assert_eq!(dictionary_rank("가즈아", lex), None);
+        assert!(dictionary_rank("밝혔다", lex).is_some());
+    }
+    #[test]
+    fn pairs_unseen_for_long_are_forgotten() {
+        let mut pairs = WordPairs::parse("a\tb\t1\t10\na\tc\t5\t10\nx\ty\t1\n");
+        pairs.set_today(50);
+        // Seen once: after 30 days. The pair without a day starts today.
+        assert_eq!(pairs.forget_unused(30, 0), 1);
+        assert_eq!(pairs.len, 2);
+        assert_eq!(pairs.serialize(), "a\tc\t5\t10\nx\ty\t1\t50\n");
+        pairs.set_today(200);
+        assert_eq!(pairs.forget_unused(30, 100), 2);
+        assert_eq!(pairs.len, 0);
     }
 }

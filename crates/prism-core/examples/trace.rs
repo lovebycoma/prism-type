@@ -1,6 +1,6 @@
 //! Prints the actions a session takes for typed keys: trace LANG KEYS...
 //! LANG is latin, hangul, or kana. Each argument is typed in turn; spaces
-//! separate words; ⌫ is BackSpace. English, Korean, and Japanese are all
+//! separate words; ⌫ is BackSpace and ⏸ a pause. English, Korean, and Japanese are all
 //! enabled.
 
 use prism_core::{ActionKind, Lang, Langs, Learned, Session, Settings};
@@ -20,6 +20,17 @@ fn main() {
     let mut s = Session::new();
     for input in args {
         for ch in input.chars() {
+            if ch == '⏸' {
+                if let Some(a) = s.pause(lang, &settings, &learned) {
+                    println!(
+                        "pause: {:?} {:?} -> {:?} delete={:?}",
+                        a.kind, a.text, a.lang, a.delete
+                    );
+                    lang = a.lang;
+                    s.applied();
+                }
+                continue;
+            }
             if ch == '⌫' {
                 s.backspace(lang, true, &settings.layouts);
                 continue;
@@ -30,8 +41,16 @@ fn main() {
             }
             if a.kind != ActionKind::None {
                 println!(
-                    "{ch:?}: {:?} {:?} -> {:?} delete={:?}",
-                    a.kind, a.text, a.lang, a.delete
+                    "{ch:?}: {:?} {}{:?} -> {:?} delete={:?}",
+                    a.kind,
+                    if a.prefix.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{:?} + ", a.prefix)
+                    },
+                    a.text,
+                    a.lang,
+                    a.delete
                 );
                 lang = a.lang;
                 s.applied();

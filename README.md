@@ -9,7 +9,7 @@
 
 # Prism Type
 
-A typing assistant that helps while you write. For fcitx5 on Linux.
+A typing assistant that helps while you write. For fcitx5.
 
 </div>
 
@@ -33,7 +33,7 @@ The goal is a typing assistant that knows what you meant to write. It is still f
 - [What to expect](#what-to-expect)
 - [Quick start](#quick-start)
 - [Usage](#usage)
-  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Snippets](#snippets) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles and rules](#profiles-and-rules) · [Command line](#command-line)
+  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Actions](#actions) · [Snippets](#snippets) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles and rules](#profiles-and-rules) · [Command line](#command-line)
 - [How it works](#how-it-works)
   - [How does auto-conversion work?](#how-does-auto-conversion-work) · [How fast is it?](#how-fast-is-it)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -94,20 +94,18 @@ sudo dnf install https://github.com/lovebycoma/prism-type/releases/latest/downlo
 sudo pacman -U https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst
 ```
 
-Then restart fcitx5 (`fcitx5 -rd`, or log out and back in). To update, run the same lines again. The packages are also on the [releases page](https://github.com/lovebycoma/prism-type/releases/latest).
+Then restart fcitx5 (`fcitx5 -rd`, or log out and back in).
 
-<details>
-<summary>Other systems, or building it yourself</summary>
+To download a file yourself, these links always give the latest release; older ones are on the [releases page](https://github.com/lovebycoma/prism-type/releases).
 
-This line gets the source with git, builds it, and installs it in your home directory, without root. It needs Rust 1.88 or newer and fcitx5 5.1 or newer with its development files; if a tool is missing, it tells you how to install it. Run it again to update, or use `| sh -s -- uninstall` to remove it.
+| System | File |
+| --- | --- |
+| Debian 13 | [prism-type-debian13-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-debian13-amd64.deb) |
+| Ubuntu 24.04 or newer | [prism-type-ubuntu2404-amd64.deb](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-ubuntu2404-amd64.deb) |
+| Fedora (the current release) | [prism-type-fedora-x86_64.rpm](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-fedora-x86_64.rpm) |
+| Arch, Artix | [prism-type-arch-x86_64.pkg.tar.zst](https://github.com/lovebycoma/prism-type/releases/latest/download/prism-type-arch-x86_64.pkg.tar.zst) |
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
-```
-
-- Other architectures and distributions, FreeBSD, OpenBSD: the line above.
-- A package from a checkout: `cd packaging/arch && makepkg -si`, `packaging/fedora/build.sh`, or `packaging/debian/build.sh`.
-- NixOS:
+**NixOS:** Add the flake to your inputs and the package to fcitx5's addons.
 
 ```nix
 # flake.nix inputs
@@ -125,9 +123,23 @@ i18n.inputMethod = {
 };
 ```
 
-</details>
+**FreeBSD, OpenBSD:** There is no package yet, so this builds Prism Type and installs it in your home directory, without root. Each release is built and tested on both in a VM, but it has not been tried on a real BSD desktop yet.
 
-**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, snippets, the AI assistant, and word suggestions. Each feature you turn on gets its own menu.
+```sh
+# FreeBSD
+pkg install git rust cmake fcitx5
+fetch -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+
+# OpenBSD
+pkg_add git rust cmake fcitx
+ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+**Anything else** (another distribution or architecture): see [Build from source](#build-from-source).
+
+**Update:** The same way as installing. Run the lines for your system again and restart fcitx5: the package commands fetch and install the latest release, and the FreeBSD, OpenBSD, and build-from-source lines fetch the newest source and build it. On NixOS, run `nix flake update prism-type` and rebuild. Your settings and learned words stay.
+
+**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, actions (AI presets, commands, and snippets), and word suggestions. Each feature you turn on gets its own menu.
 
 **AI (if you want it):** Under Settings → Models, press Add and pick a local model or a CLI tool. Models have names, and each preset can use a different one. There is no default model. For a local model, install llama.cpp and download the model's GGUF file: paste the link under Model files, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
 
@@ -139,8 +151,9 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 
 **Taking it back**
 
-- The switch key (한/영) right after a conversion undoes it. So does pressing it while you type the next word.
+- The switch key (한/영) right after a conversion undoes it. So does pressing it while you type the next word. A word that changed while you were typing it can be undone until you finish it.
 - If you pressed the switch key only to change modes for what comes next and the previous word went back by mistake, press it once more: the conversion returns and you keep typing in the mode you asked for.
+- A word that stayed as typed in the wrong mode (`dkssud`) converts when you press the switch key right after it, and so do several such words in a row. This happens only when the word as typed is no word and the other reading is one, so after `hello` the key just switches. Press it again to get the words back as typed, in the new mode.
 - The word you type right after pressing the switch key yourself is taken as meant. To write `wlsWk` as it is, switch and type it; checking starts again with the next word ("Keep the mode you switch to", on by default).
 
 **What it understands**
@@ -151,7 +164,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 - Korean chat written in jamo (`ㅇㅇ`, `ㄱㅅ`, `ㅋㅋㅋ`) and stretched words (`아녀ㅕㅕㅕ`) stay as typed.
 - Words mixed with digits or symbols are read part by part: `100마리`, `#태그`, `K-팝`, `S26U`.
 - A typo still shows in the language you meant: `thakn` typed in Korean mode becomes `thakn`, not `소마ㅜ`, and `dkdsud` typed in English mode becomes `앙녕`, so you see what went wrong and fix it there.
-- In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`.
+- In Japanese mode (mozc), Korean or English sentences get plain spaces and punctuation, and Japanese text gets Japanese punctuation such as `。` and `、`. A wide space typed after Japanese turns into a plain one when the next word is converted to Korean or English.
 
 **Editing text that is already there**
 
@@ -162,13 +175,14 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 
 - Names and new words that are in no list are learned once you have typed and kept them twice.
 - A word you take back several times (3 by default) stops converting.
-- In the Auto-conversion menu you can add a word with its language, or list words that must never convert.
+- Under Learned data you can add a word with its language, or list words that must never convert.
 - Each kind of learning has its own switch, and Settings → Learned data shows everything it has learned and removes one entry or all of it.
 
 **Settings worth knowing**
 
 - Each language pair (Korean↔English, English↔Japanese, Korean↔Japanese) can be turned on or off.
-- "Convert when you pause": a short pause counts like Space, for those who don't want to wait for the end of the word.
+- "Convert when you pause" (on by default): a short pause counts like Space, so a word that only its end can decide converts as soon as you stop typing.
+- "First word only": only the first word after you come into a field converts, since that is where the mode is unknown; after that the switch key is up to you and nothing converts until you come back. A first word that reads well both ways waits for the second word, which converts only to settle it. For those who trust their own switch key and want wrong conversions to be rare.
 
 The details are in [How it works](#how-does-auto-conversion-work).
 
@@ -179,11 +193,24 @@ An input method sees keys, not what you are doing. In a game or in vim's normal 
 | Where | What to do |
 | --- | --- |
 | Games | Settings → Rules: add a rule for the game (or `steam`) with the profile set to Off. |
-| vim, neovim, helix in a terminal | Turn on "English after Esc in a terminal" (Auto-conversion → Undo). Esc or Ctrl+[ then selects English, so `jk` and `dd` are never typed as `ㅓㅏ` and `ㅇㅇ`. Insert mode works as everywhere else; switch back yourself when you write Korean or Japanese again. |
+| vim, neovim, helix in a terminal | Works out of the box through the key rules on the Rules page ("Keys"): in a terminal, Esc or Ctrl+[ turns Prism Type off and selects English, so `jjjj` and `dd` are letters and nothing converts them; i, a, o and the other keys that start insert mode turn it back on, with the input method left as it is. Change or remove the keys there. fcitx5 sees keys, not vim's mode, so an `i` inside a command (`ciw`) turns it on early; the next Esc sets it right. |
+| One program in a terminal (nvim, yazi) | fcitx5 reports the terminal's name, not what runs in it, so give the window a name of its own when you start it: `foot --app-id=nvim nvim`, `kitty --class yazi yazi`. Rules and key rules then match that name as the program: the vim keys only for `nvim`, Prism Type off for `yazi`, each window keeping its own state. A program started by typing its name in a shell keeps the terminal's name. |
+| A game with chat | On the Rules page, "Add a game's chat" adds two key rules; put the game's program name in both. Enter turns Prism Type off and selects English, so the movement keys are letters; Enter again brings the usual profile back for the chat. Each rule has its own keys, profile, and input method. A chat closed with the mouse is not seen, and the next Enter sets it right. |
+| Not sure which mode you are in | Turn on "Show the input mode" on the Input method page: A, 한, or あ shows at the cursor when you enter a field and when you type again after a while. fcitx5 has a display of its own for switching and focus (Global options, Behavior); use only one of the two, since with both on fcitx5's label (en) shows instead of A. |
 | Code editors | Give the editor a profile with auto-conversion off, or one that only starts in English. Code-like words (`build.sh`, `a/b`, `x_y`) are left alone in any case. |
 | Email and number fields | A new setup already has an "Input fields" profile without auto-conversion for these. |
 
 Not sure what a program is called? Turn on "Remember where you typed last" in Settings → Rules: it lists the last 8 programs and fields you typed in, with a button that writes the rule for you.
+
+### Actions
+
+An action runs from a shortcut, the palette (`Ctrl+Alt+Space`), or a name you type, and does one thing: ask an AI model, run a command, or insert text. Settings → Actions lists them all and tells each the same way: how it starts, what it takes, what it runs, and what happens with the result (typed, shown as changes, shown next to the cursor, or nothing). Actions that start from a shortcut are presets (see [AI](#ai)); those you type are [snippets](#snippets). A snippet can start a preset too, so `;ai make it shorter!` works like the Instruction shortcut with the instruction already typed.
+
+**Commands as presets.** A preset can run a command instead of a model. The selected text or the current line arrives on its input, and `{text}` and `{instruction}` reach it as arguments, never as shell code. Its output can replace the text, show as changes, show next to the cursor, or, with "Only run it", nothing at all, for a command that only does something, such as sending a webhook.
+
+**Recipes.** The Actions page has a few to start from: ask AI anywhere (`;ai … !`), send to a webhook, run a Home Assistant script (`;ha lights_off`), translate offline with `argos-translate`, look up a word with `sdcv`, calculate with `qalc` (`;calc 12*7.5?`, or a conversion such as `;calc 1 GiB to MB?`), and save to notes. They are ordinary presets and snippets you can change, and the tools they run must be installed.
+
+**Secrets.** Tokens and addresses that commands need (`WEBHOOK_URL`, `HA_TOKEN`) go under Secrets on the Actions page, not in `config.toml`. They are kept in `~/.config/prism-type/secrets.env`, a file only you can read, and commands get them as environment variables (`"$WEBHOOK_URL"`). If others can read the file, commands don't run until you fix it (`chmod 600`).
 
 ### Snippets
 
@@ -195,13 +222,51 @@ Type the prefix and a name, then Space, and it turns into your saved text: `;sig
 | `{random}` | `rand32` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (new each time) |
 | `{random:16 lower digits}` | `id` | `;id` | 16 small letters and digits |
 
-The Snippets page builds variants for you, such as `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
+The Actions page builds variants for you, such as `{random:20 digits=3 clear}` (`clear` leaves out look-alike characters).
+
+**Names of more words.** A name can have spaces and placeholders, typed with the same prefix: `;today date yyyymmdd` + Space. Space expands once the name is typed in full and no longer name could still follow (with `today date {format} utc` also saved, it waits for the next word); Enter expands at any time. A word in braces in the name takes the word you type there, and the same braces in the text put it in. Words that match no snippet stay as typed, and Enter goes on as usual. A snippet expanded by Space keeps the space after its text. Auto-conversion pauses after the first word (a switch on the Actions page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
+
+| Placeholder | Takes |
+| --- | --- |
+| `{name}` | one word |
+| `{name:number}` | one number, such as `16` or `2.5` |
+| `{name:word}` | one word of letters, digits, `_`, `.`, and `-` after the start |
+| `{name:text}` | a whole sentence; the name needs a word after it that ends the sentence, such as `ai {prompt:text} !` or `claude {prompt:text};`, and the end may join the last word (`…다듬어 줘!`). A name without one never expands, and the Actions page says so. |
+
+| You save | Under the name | You type | You get |
+| --- | --- | --- | --- |
+| `{date:{format}}` | `today date {format}` | `;today date yyyymmdd` + Enter | `20261217` |
+| `{random:{length} clear}` | `pw {length:number}` | `;pw 16` + Enter | a new 16-character password |
+
+**Commands.** A snippet can run a command instead (pick Command under "What it runs"): its output is typed where the snippet was, or, with "Only run it, type nothing", it only runs. A one-word name works with the plain prefix too (`;up` + Space). While a command runs, a note at the cursor says so, and an error shows there too. A command whose output is typed stops after 30 seconds by default; set the time per command on the Actions page (0 waits as long as it takes, for slow tools such as AI).
+
+Commands work this way to stay safe:
+
+- **Typed values are never code.** A command runs with `/bin/sh` as you, from your home folder, and every placeholder and variable reaches it only as an argument (`"$1"`), quoted for where it sits. With `echo {x}`, typing `a; rm -rf ~` prints `a; rm -rf ~`.
+- **No surprise options.** A value that starts with `-` is refused in `{x}` and `{x:text}`, since the command could read it as an option (`rm {x}` with `-rf`), and the snippet stays as typed with a note why. Options belong in the command itself; use `{x:number}` or `{x:word}` to accept only those.
+- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, commands are off until you fix it (`chmod go-w`), checked again right before each command runs; the Actions page shows why.
+- **Root asks every time.** "Run as administrator" runs the command through polkit (`pkexec`), which asks for your password each time.
+- **A miss sends nothing.** Words that match no snippet stay as typed, and a sentence placeholder needs its end word, so a half-typed sentence never runs.
+
+A command is still a program you wrote, so write it to take only what you mean it to.
+
+| You save | Under the name | You type | You get |
+| --- | --- | --- | --- |
+| `uptime -p` | `up` | `;up` + Space | `up 3 hours, 12 minutes` |
+| `claude -p {prompt}` (time 0) | `ai {prompt:text} !` | `;ai 이 문장을 더 자연스럽게 다듬어 줘: 회의는 내일로 미뤄졌어요!` + Enter | the AI's answer, typed in place |
+| `trans -b :ko {text}` | `ko {text:text} .` | `;ko see you tomorrow.` + Enter | `내일 봐요` |
+| `notify-send {text}` (only run it) | `note {text:text} !` | `;note call back at 3!` + Enter | a desktop notification, nothing typed |
+| `systemctl restart {unit:word}` (as administrator) | `restart {unit:word}` | `;restart bluetooth` + Enter | the service restarts after polkit asks |
+
+Other uses: an AI tool's headless mode for quick answers (`codex exec`, `gemini -p`, `vibe -p`, `opencode run`), today's commit hash (`git -C ~/project rev-parse --short HEAD`), a unit conversion (`units`), a random UUID (`uuidgen`), or a script of your own that prints what you want to type.
 
 ### AI
 
 Select a sentence, or finish a line, and press the hotkey (`Ctrl+Alt+Space` by default) to open the preset list. Pick one and the rewrite shows up in the candidate window next to the cursor: Enter applies it, Esc cancels. Enter pressed while the result is still being written applies it as soon as it is done. With nothing selected, it works on the current line.
 
-Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → AI; your text goes where `{{text}}` is in the prompt.
+Grammar, polish, rewrite, translate, and explain come as default presets. You can make your own in Settings → Actions; your text goes where `{{text}}` is in the prompt.
+
+**Tell it what to do.** The Instruction preset (`Ctrl+Alt+I`) asks first: type what you want (`fix the spelling`, `make it shorter and polite`) in the line that opens next to the cursor, with your input method as usual, Korean and Japanese kanji conversion included, and press Enter. On an empty line the instruction alone writes new text at the cursor (`a two-line thank-you note`). ↑ brings back earlier instructions. The last 20 are kept in the runtime folder (`$XDG_RUNTIME_DIR/prism-type/instructions.txt`), which is gone when you log out; the profile's Learning page turns this off, and Settings → Learned data removes them. Tab opens the window with what you typed. Any preset whose prompt has `{{instruction}}` asks the same way.
 
 | Model type | What it is | How to add |
 | --- | --- | --- |
@@ -234,6 +299,7 @@ Settings → Rules decides where each profile is used: by program name, by what 
 echo "I am miss you" | prism-type grammar
 prism-type run "To English" "오늘 저녁에 뭐 먹을래?"
 prism-type grammar -r Vibe "I am miss you"   # with another model
+prism-type run instruction -i "make it polite" "send me the file"
 prism-type convert "dkssudgktpdy"    # 안녕하세요
 ```
 
@@ -282,7 +348,8 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 - A word that is in no list and that you keep as typed is remembered as your own word from the second time on.
 - A word you undo with the switch key several times (3 by default) stops converting.
 - A word typed right after you switch modes yourself, whose keys are a word in the other mode too, is remembered as your choice (`cmd` over `층`), and forgotten when you undo a conversion of those keys.
-- In the Auto-conversion menu you can set the language of any word yourself.
+- Under Learned data you can set the language of any word yourself.
+- Learned data can be forgotten when it goes unused: each kind (words you type, conversions you undid, word pairs) has two numbers of days under Learned data, one for what is still being learned and one for what is learned. 0, the default, keeps everything.
 
 **7. Digits and symbols:** Digits or symbols before a word stand apart from it (`100마리`, `#태그`, `"ㅃㅃㅃ`). A word with digits or a hyphen between letters is judged part by part at Space: single letters and capitalized parts stay English, the rest are read as words (`ㅏ-vkq` → `K-팝`, `ㄴㄴS26U`). Symbols used in code, as in `build.sh` or `a/b`, keep it as typed. An address typed in Hangul mode (`ㅈㅈㅈ.해해디.채ㅡ`) becomes English as a whole.
 
@@ -302,7 +369,7 @@ Auto-conversion adds no delay you can feel to a key press, and the numbers below
 | --- | --- |
 | Handling one key | about 3 µs on average, 10 µs for 99% of keys, under 0.5 ms at worst |
 | Reading the text before the cursor when a word starts | about 15 µs |
-| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 41 MB of memory for all three languages |
+| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 43 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
 Measured on a Ryzen desktop with `cargo run --release -p prism-core --example bench` and `--example loads`; a key on a keyboard takes tens of milliseconds to travel, thousands of times longer.
@@ -318,7 +385,7 @@ Measured on a Ryzen desktop with `cargo run --release -p prism-core --example be
 | Problem | What to do |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
-| A word converts wrongly | Press the switch key (한/영) to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can add words in the Auto-conversion menu. If it looks like a mistake others would hit too, [send a debug log](#send-a-debug-log). |
+| A word converts wrongly | Press the switch key (한/영) to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can add words under Learned data. If it looks like a mistake others would hit too, [send a debug log](#send-a-debug-log). |
 | Keys stop working in a game, or vim commands come out in Korean | See [When it gets in the way](#when-it-gets-in-the-way). |
 | Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Rules. |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
@@ -338,9 +405,9 @@ The log holds the keys you typed and the text around them, so check it for priva
 
 ## Privacy
 
-Auto-conversion, snippets, and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service.
+Auto-conversion, snippets, and word suggestions stay on your computer. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service, or when a command you added sends it (a webhook).
 
-What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the feature's page.
+What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Instructions typed for AI presets are kept only until you log out, in `$XDG_RUNTIME_DIR/prism-type`, and not at all with Remember instructions I type off. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the profile's Learning page.
 
 To help you write rules, you can turn on a list of where you typed last in Settings → Rules (`recent_fields = true`, off by default): the last 8 programs and field kinds you typed in (names only, never text) are then listed there with the profile each gets. That list lives in `$XDG_RUNTIME_DIR/prism-type`, is gone when you log out, and can be cleared in Learned data.
 
@@ -354,6 +421,18 @@ That is for an install made with `install.sh`. If you installed a package, run `
 
 ## Build from source
 
+One line gets the source with git, builds it, and installs it in your home directory, without root. Run it again to update, or use `| sh -s -- uninstall` to remove it. Restart fcitx5 when it's done.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh | sh
+```
+
+It needs git, Rust 1.88 or newer, cmake, a C++ compiler, and fcitx5 5.1 or newer with its development files. If one is missing, it tells you how to install it on your system.
+
+To make a package from a checkout instead: `cd packaging/arch && makepkg -si` (Arch), `packaging/fedora/build.sh` (Fedora), or `packaging/debian/build.sh` (Debian 13, Ubuntu 24.04 or newer).
+
+To work on the code:
+
 ```sh
 cargo build --release
 make test
@@ -363,4 +442,4 @@ See [AGENTS.md](AGENTS.md) for the structure and [TODO.md](TODO.md) for the feat
 
 ## License
 
-The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), the context tables are CC BY-SA 3.0, and the Korean web word list is CC BY. See [data/LICENSE](data/LICENSE) for details.
+The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), and the context tables and the Korean web word list are CC BY-SA 4.0 too (from Wikipedia, Wikinews, Tatoeba, Global Voices, VOA, korea.kr, KLUE, and two Korean review and comment sets). See [data/LICENSE](data/LICENSE) for details.

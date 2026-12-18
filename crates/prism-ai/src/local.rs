@@ -5,6 +5,7 @@ use std::net::TcpListener;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use prism_config::{Local, paths};
@@ -22,6 +23,34 @@ pub struct LocalServer {
 fn free_port() -> Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     Ok(listener.local_addr().map_err(|e| e.to_string())?.port())
+}
+
+type SpawnRequest = (Command, mpsc::Sender<std::io::Result<Child>>);
+
+/// Starts `command` from a thread that lives as long as the process. The
+/// death signal set with `PR_SET_PDEATHSIG` follows the thread that
+/// started the child, not the process: started from the daemon's
+/// per-request thread, the server was killed when the request ended, and
+/// every request loaded the model again.
+fn spawn_lasting(command: Command) -> std::io::Result<Child> {
+    static SPAWNER: OnceLock<Mutex<mpsc::Sender<SpawnRequest>>> = OnceLock::new();
+    let spawner = SPAWNER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<SpawnRequest>();
+        std::thread::spawn(move || {
+            for (mut command, reply) in rx {
+                let _ = reply.send(command.spawn());
+            }
+        });
+        Mutex::new(tx)
+    });
+    let (tx, rx) = mpsc::channel();
+    let gone = || std::io::Error::other("the thread that starts llama-server is gone");
+    spawner
+        .lock()
+        .map_err(|_| gone())?
+        .send((command, tx))
+        .map_err(|_| gone())?;
+    rx.recv().map_err(|_| gone())?
 }
 
 fn log_path() -> PathBuf {
@@ -62,12 +91,12 @@ impl LocalServer {
     pub fn ensure(&mut self, config: &Local, model: &str) -> Result<String> {
         let path = catalog::resolve(model).ok_or_else(|| {
             if model.trim().is_empty() {
-                "No local model yet. Download a GGUF file by link in Settings → AI, or run: \
+                "No local model yet. Download a GGUF file by link in Settings → Models, or run: \
                  prism-type model pull https://…/model.gguf"
                     .to_string()
             } else {
                 format!(
-                    "local model `{model}` is not downloaded. Download it by link in Settings → AI."
+                    "local model `{model}` is not downloaded. Download it by link in Settings → Models."
                 )
             }
         })?;
@@ -110,20 +139,19 @@ impl LocalServer {
                 Ok(())
             });
         }
-        let child = command
+        command
             .args(&args)
             .args(["--port", &port.to_string()])
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
-            .stderr(log)
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "cannot start `{}`: {e}. Install llama.cpp (Arch: llama.cpp from AUR, NixOS: \
+            .stderr(log);
+        let child = spawn_lasting(command).map_err(|e| {
+            format!(
+                "cannot start `{}`: {e}. Install llama.cpp (Arch: llama.cpp from AUR, NixOS: \
                      llama-cpp) or set providers.local.server.",
-                    config.server
-                )
-            })?;
+                config.server
+            )
+        })?;
         self.child = Some(child);
         self.port = port;
         self.signature = signature;
@@ -185,5 +213,33 @@ impl LocalServer {
 impl Drop for LocalServer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_outlives_the_thread_that_started_it() {
+        let mut child = std::thread::spawn(|| {
+            let mut command = Command::new("sleep");
+            command.arg("30");
+            // SAFETY: prctl is async-signal-safe.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+            spawn_lasting(command).unwrap()
+        })
+        .join()
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let alive = matches!(child.try_wait(), Ok(None));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(alive);
     }
 }

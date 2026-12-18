@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use prism_config::{Config, Model, ModelKind, Output};
+use prism_config::{Config, Model, ModelKind, Output, Preset};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -27,6 +27,13 @@ pub struct TaskRequest {
     /// Overrides the preset's `provider[:model]` route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
+    /// What `{{instruction}}` stands for, typed when the preset ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
+    /// Values for other placeholders of the same names, typed for a
+    /// snippet that runs the preset.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -106,13 +113,16 @@ pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, 
         .unwrap_or("the same language as the text")
         .to_string();
     let original = req.original.clone().unwrap_or_default();
-    let values = [
+    let instruction = req.instruction.as_deref().unwrap_or_default().trim();
+    let mut values = vec![
+        ("instruction", instruction),
         ("text", req.text.as_str()),
         ("language", language.as_str()),
         ("your_language", yours.as_str()),
         ("target_language", target.as_str()),
         ("original", original.as_str()),
     ];
+    values.extend(req.values.iter().map(|(n, v)| (n.as_str(), v.as_str())));
     let (template, output) = if req.original.is_some() {
         (a.explain_changes_prompt.clone(), Output::Answer)
     } else if let Some(prompt) = req.prompt.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -121,6 +131,12 @@ pub fn build_prompt(config: &Config, req: &TaskRequest) -> Result<(ChatRequest, 
         let preset = profile
             .preset(&req.preset)
             .ok_or_else(|| format!("no preset named \"{}\"", req.preset))?;
+        if preset.asks_instruction() && instruction.is_empty() {
+            return Err(format!(
+                "the preset \"{}\" needs an instruction: type one, or pass -i",
+                preset.name
+            ));
+        }
         (preset.prompt.clone(), preset.output)
     };
     let mut system = a.system_prompt.trim().to_string();
@@ -336,13 +352,70 @@ pub fn provider_for(
     }
     if model.model.trim().is_empty() {
         return Err(format!(
-            "{}: no model file chosen. Pick one in Settings → AI.",
+            "{}: no model file chosen. Pick one in Settings → Models.",
             model.name
         ));
     }
     Ok(Provider {
         base_url: local_url(model.model.trim())?,
         model: model.model.trim().to_string(),
+    })
+}
+
+/// The preset of a request when it runs a command.
+fn command_preset(config: &Config, req: &TaskRequest) -> Option<Preset> {
+    if req.prompt.is_some() || req.original.is_some() {
+        return None;
+    }
+    config
+        .profile_named(req.profile.as_deref())
+        .preset(&req.preset)
+        .filter(|p| p.runs_command())
+        .cloned()
+}
+
+/// Runs a preset's command with the text on stdin. Its placeholders reach
+/// the shell as arguments (`prism_core::snippet::command_script`).
+fn run_command(preset: &Preset, req: &TaskRequest) -> Result<RunResult> {
+    let instruction = req.instruction.as_deref().unwrap_or_default().trim();
+    if preset.asks_instruction() && instruction.is_empty() {
+        return Err(format!(
+            "the preset \"{}\" needs an instruction: type one, or pass -i",
+            preset.name
+        ));
+    }
+    let started = Instant::now();
+    let mut values = vec![
+        ("text".to_string(), req.text.clone()),
+        ("instruction".to_string(), instruction.to_string()),
+    ];
+    values.extend(req.values.iter().cloned());
+    let (script, args) = prism_core::snippet::command_script(
+        &preset.command,
+        &values,
+        &prism_config::local_time(),
+        &mut prism_core::snippet::system_random,
+    );
+    let run = prism_core::snippet::Run {
+        script,
+        args,
+        root: preset.root,
+        ..Default::default()
+    };
+    let job = prism_config::exec::Job {
+        argv: run.argv(),
+        stdin: Some(&req.text),
+        capture: preset.output != Output::None,
+        root: preset.root,
+        timeout: preset.timeout,
+    };
+    let text =
+        prism_config::exec::run(&job).map_err(|e| e.trim_start_matches("Prism: ").to_string())?;
+    Ok(RunResult {
+        text,
+        provider: "command".into(),
+        model: String::new(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
 
@@ -353,7 +426,15 @@ pub fn run(
     local_url: &mut dyn FnMut(&str) -> Result<String>,
     on_delta: &mut dyn FnMut(&str) -> bool,
 ) -> Result<RunResult> {
-    if req.text.trim().is_empty() {
+    if let Some(preset) = command_preset(config, req) {
+        return run_command(&preset, req);
+    }
+    // An instruction alone may ask for new text (write a short reply).
+    let instructed = req
+        .instruction
+        .as_deref()
+        .is_some_and(|i| !i.trim().is_empty());
+    if req.text.trim().is_empty() && !instructed {
         return Err("no text".into());
     }
     let limit = config
@@ -493,6 +574,58 @@ mod tests {
             render("Summarize.", &[("text", "abc")]),
             "Summarize.\n\n<text>\nabc\n</text>"
         );
+    }
+
+    #[test]
+    fn a_preset_with_an_instruction_needs_one() {
+        let config = Config::default();
+        let mut req = TaskRequest {
+            preset: "instruction".into(),
+            text: "teh text".into(),
+            ..Default::default()
+        };
+        assert!(build_prompt(&config, &req).is_err());
+        req.instruction = Some("  fix the spelling ".into());
+        let (chat, output) = build_prompt(&config, &req).unwrap();
+        assert!(
+            chat.user.contains("instruction: fix the spelling\n"),
+            "{}",
+            chat.user
+        );
+        assert!(chat.user.contains("teh text"));
+        assert_eq!(output, Output::Diff);
+    }
+
+    #[test]
+    fn command_presets_run_without_a_model() {
+        let mut config = Config::default();
+        config.profiles[0].presets = vec![Preset {
+            name: "Shout".into(),
+            command: "tr a-z A-Z; printf ' %s' {instruction} {who}".into(),
+            output: Output::Replace,
+            ..Preset::default()
+        }];
+        let mut req = TaskRequest {
+            preset: "shout".into(),
+            text: "hi there\n".into(),
+            ..Default::default()
+        };
+        // {instruction} in the command asks for one.
+        assert!(run(&config, &req, &mut |_| unreachable!(), &mut |_| true).is_err());
+        req.instruction = Some("now".into());
+        req.values = vec![("who".into(), "$(id)".into())];
+        let done = run(&config, &req, &mut |_| unreachable!(), &mut |_| true).unwrap();
+        assert_eq!(done.text, "HI THERE\n now $(id)");
+        // Values fill prompts the same way.
+        req.values = vec![("tone".into(), "dry".into())];
+        req.preset = "instruction".into();
+        req.text.clear();
+        config.profiles[0].presets = prism_config::default_presets();
+        config.profiles[0].presets[0]
+            .prompt
+            .push_str(" Tone: {{tone}}.");
+        let (chat, _) = build_prompt(&config, &req).unwrap();
+        assert!(chat.user.contains("Tone: dry."), "{}", chat.user);
     }
 
     #[test]

@@ -34,6 +34,9 @@ typedef struct {
     bool strict;
     /* UTF-8 text committed as is before `text`, or "". */
     const char *prefix;
+    /* A command a snippet handed over, for prism_command_start once the
+       action is applied, or 0. */
+    uint64_t run;
 } PrismAction;
 
 PrismEngine *prism_engine_new(void);
@@ -72,9 +75,15 @@ int32_t prism_engine_hotkey_profile(PrismEngine *engine, uint32_t index);
 /* Selects the field's profile for the calls that follow (presets, panel,
    session). Returns its index, or -1 when Prism Type is off there. */
 int32_t prism_engine_select(PrismEngine *engine, const char *program, uint64_t caps);
-/* True when Esc in this field should select the English input method (the
-   selected profile's escape_to_english, in a terminal). */
-bool prism_engine_escape_to_english(PrismEngine *engine, uint64_t caps);
+/* The keys of the key rules for this field, as a fcitx5 key list, or "".
+   Valid until the next call. */
+const char *prism_engine_rule_keys(PrismEngine *engine, const char *program, uint64_t caps);
+/* Key number `index` of that list was pressed. Returns -2 when no rule
+   changes the profile, or else the language to select, -1 for none. */
+int32_t prism_engine_rule_key(PrismEngine *engine, const char *program, uint64_t caps,
+                              uint32_t index);
+/* True when the selected profile shows the input mode at the cursor. */
+bool prism_engine_show_mode(PrismEngine *engine);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */
@@ -85,6 +94,20 @@ void prism_engine_set_langs(PrismEngine *engine, uint32_t mask);
 PrismSession *prism_session_new(void);
 void prism_session_free(PrismSession *session);
 void prism_session_reset(PrismSession *session);
+/* The user pasted, with `before` the text before the cursor (empty when
+ * unknown): like reset, but held words may wait past the pasted text, which
+ * the next prism_session_context call shows. */
+void prism_session_paste(PrismSession *session, const char *before);
+/* End moved the cursor to the end of the line past `skipped`: like reset,
+ * but held words may keep waiting for the next word. */
+void prism_session_end_of_line(PrismEngine *engine, PrismSession *session, const char *skipped);
+/* Left, Right, Home, or End moved the cursor within the line, `after`
+ * following it: true when a snippet sentence goes on instead of ending. */
+bool prism_session_sentence_move(PrismEngine *engine, PrismSession *session, bool right,
+                                 const char *after);
+/* Focus came into the field: like reset, and with first_word_only the next
+ * word may convert again. */
+void prism_session_focus_in(PrismSession *session);
 /* True while a word is being typed. */
 bool prism_session_typing(PrismSession *session);
 /* The debug log, when `debug_log` is on in the config. */
@@ -129,6 +152,9 @@ bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction 
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
 /* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
 const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
+/* A romaji engine is about to type its wide space for this Space; a next
+ * word that leaves Kana makes it a plain one. */
+void prism_session_wide_space(PrismSession *session);
 /* Whether the last words may still change with the next word. */
 bool prism_session_holding(const PrismSession *session);
 /* The same note while the next word is typed and the language key can still
@@ -138,16 +164,31 @@ const char *prism_session_undo_hint(PrismEngine *engine, PrismSession *session);
 /* Readable when AI replies are waiting. */
 int prism_engine_event_fd(PrismEngine *engine);
 /* Opens the popup window for `text` with a preset name, or "" for the
-   palette. `result` is a finished result to show, or "". Returns a request
-   id, or 0 on failure. */
+   palette. `result` is a finished result to show, or "". `instruction` is
+   what was typed for {{instruction}} so far, or "", and `values` the values
+   a snippet typed for other placeholders (prism_command_preset), or "".
+   Returns a request id, or 0 on failure. */
 uint64_t prism_ai_start(PrismEngine *engine, const char *preset, const char *text,
-                        const char *source, const char *result);
+                        const char *source, const char *result, const char *instruction,
+                        const char *values);
 /* Pops one finished reply. `text` stays valid until the next call. */
 bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, const char **text);
+/* Starts a snippet's command; its output (apply) or an error to show comes
+   through prism_ai_poll with the same id. False when nothing will come. */
+bool prism_command_start(PrismEngine *engine, uint64_t id);
+/* The preset a snippet handed over to start like its hotkey, or NULL when
+   it runs a command (prism_command_start). `instruction` and `values` get
+   what was typed for its placeholders; all stay valid until the next call. */
+const char *prism_command_preset(PrismEngine *engine, uint64_t id, const char **instruction,
+                                 const char **values);
+/* A sentence snippet typed while conversion goes on needs the text before
+   the cursor and the preedit before each key. */
+bool prism_session_wants_text(PrismEngine *engine, PrismSession *session);
+void prism_session_field_text(PrismSession *session, const char *before, const char *preedit);
 
 /* Presets in the input method's candidate window. */
 enum { PRISM_PROGRESS = 1, PRISM_DONE = 2, PRISM_ERROR = 3 };
-enum { PRISM_OUTPUT_DIFF = 0, PRISM_OUTPUT_REPLACE = 1, PRISM_OUTPUT_ANSWER = 2 };
+enum { PRISM_OUTPUT_DIFF = 0, PRISM_OUTPUT_REPLACE = 1, PRISM_OUTPUT_ANSWER = 2, PRISM_OUTPUT_NONE = 3 };
 enum { PRISM_STYLE_PLAIN = 0, PRISM_STYLE_REMOVED = 1, PRISM_STYLE_ADDED = 2 };
 /* Whether results go to the candidate window instead of a separate window. */
 bool prism_engine_popup_in_panel(PrismEngine *engine);
@@ -155,8 +196,20 @@ bool prism_engine_popup_in_panel(PrismEngine *engine);
 uint32_t prism_engine_preset_count(PrismEngine *engine);
 const char *prism_engine_preset_name(PrismEngine *engine, uint32_t index);
 uint32_t prism_engine_preset_output(PrismEngine *engine, const char *preset);
-/* Runs a preset in the background. Returns an id, or 0 on failure. */
-uint64_t prism_inline_start(PrismEngine *engine, const char *preset, const char *text);
+/* Whether the preset asks for an instruction ({{instruction}}) first. */
+bool prism_engine_preset_asks(PrismEngine *engine, const char *preset);
+/* Whether the preset needs text to work on: false for one that asks for an
+   instruction or runs a command. */
+bool prism_engine_preset_needs_text(PrismEngine *engine, const char *preset);
+/* Keeps an instruction that ran, while the profile learns instructions
+   (in the runtime folder, gone at logout). */
+void prism_engine_instruction_used(PrismEngine *engine, const char *instruction);
+/* The instruction `back` runs before the last one (0 is the last), or NULL. */
+const char *prism_engine_instruction(PrismEngine *engine, uint32_t back);
+/* Runs a preset in the background, with the instruction typed for it or ""
+   and a snippet's values or "". Returns an id, or 0 on failure. */
+uint64_t prism_inline_start(PrismEngine *engine, const char *preset, const char *text,
+                            const char *instruction, const char *values);
 void prism_inline_cancel(PrismEngine *engine, uint64_t id);
 /* Pops one update (PRISM_PROGRESS with the text so far, PRISM_DONE with the
    result, PRISM_ERROR with a message) and lays it out as display lines.

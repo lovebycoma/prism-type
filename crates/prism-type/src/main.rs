@@ -21,6 +21,8 @@ Writing (reads stdin when TEXT is omitted):
                -r MODEL uses another model (its name in Settings,
                   or PROVIDER[:MODEL] such as local:gemma.gguf)
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
+               -i INSTRUCTION fills {{instruction}}, for presets
+                  such as Instruction: `run instruction -i \"fix typos\"`
 
 Conversion:
   convert [--latin ID] [--korean ID] TEXT
@@ -68,6 +70,7 @@ fn writing(preset: Option<&str>, args: &[String]) {
     };
     let mut rest = Vec::new();
     let mut events = false;
+    let mut input_line = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = || {
@@ -81,6 +84,11 @@ fn writing(preset: Option<&str>, args: &[String]) {
             "--profile" => req.profile = Some(value()),
             "-r" | "--route" => req.route = Some(value()),
             "-o" | "--original" => req.original = Some(value()),
+            "-i" | "--instruction" => req.instruction = Some(value()),
+            // The addon passes the instruction and a snippet's values as the
+            // first line of stdin, a JSON object, where other users can't
+            // read them as arguments.
+            "--input-line" => input_line = true,
             _ => rest.push(arg.clone()),
         }
     }
@@ -99,6 +107,16 @@ fn writing(preset: Option<&str>, args: &[String]) {
         ));
     }
     req.text = read_text(&rest);
+    if input_line {
+        let (line, text) = req.text.split_once('\n').unwrap_or((req.text.as_str(), ""));
+        let input: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|e| fail(format!("the input line is no JSON: {e}")));
+        if let Some(instruction) = input["instruction"].as_str().filter(|i| !i.is_empty()) {
+            req.instruction = Some(instruction.to_string());
+        }
+        req.values = serde_json::from_value(input["values"].clone()).unwrap_or_default();
+        req.text = text.to_string();
+    }
     if events {
         run_with_events(req);
         return;
@@ -256,7 +274,7 @@ fn model(args: &[String]) {
             })
             .unwrap_or_else(|e| fail(e));
             eprintln!(
-                "\nSaved to {}\nUse it by adding a local model with {} in Settings → AI.",
+                "\nSaved to {}\nUse it by adding a local model with {} in Settings → Models.",
                 link.path().display(),
                 link.file
             );
