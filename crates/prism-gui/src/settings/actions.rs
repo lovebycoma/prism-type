@@ -272,7 +272,8 @@ impl Settings {
                     preset.hotkey.clone()
                 },
                 starts: Starts::Shortcut,
-                runs: if preset.runs_command() {
+                runs: if preset.runs_command() || self.command_draft.as_ref() == Some(&preset.name)
+                {
                     Runs::Command
                 } else {
                     Runs::Ai
@@ -524,6 +525,11 @@ impl Settings {
             }
         });
 
+        let mut runs = if preset.runs_command() || self.command_draft.as_ref() == Some(&old_name) {
+            Runs::Command
+        } else {
+            Runs::Ai
+        };
         question(ui, t("What it takes"));
         theme::note(
             ui,
@@ -531,7 +537,7 @@ impl Settings {
                 t(
                     "The selected text or the current line, and an instruction you type when it starts. On an empty line, the instruction alone.",
                 )
-            } else if preset.runs_command() {
+            } else if runs == Runs::Command {
                 t(
                     "The selected text or the current line, on the command's input and as {text}. It may take none.",
                 )
@@ -541,11 +547,6 @@ impl Settings {
         );
 
         question(ui, t("What it runs"));
-        let mut runs = if preset.runs_command() {
-            Runs::Command
-        } else {
-            Runs::Ai
-        };
         if picker(
             ui,
             &mut runs,
@@ -558,6 +559,7 @@ impl Settings {
                 Runs::Command => preset.command = "cat".into(),
                 _ => {
                     preset.command.clear();
+                    self.command_draft = None;
                     if preset.output == Output::None {
                         preset.output = Output::Replace;
                     }
@@ -568,8 +570,13 @@ impl Settings {
                 }
             }
         }
-        if preset.runs_command() {
+        if runs == Runs::Command {
             command_editor(ui, &mut preset.command);
+            self.command_draft = preset
+                .command
+                .trim()
+                .is_empty()
+                .then(|| preset.name.clone());
             theme::note(
                 ui,
                 t(
@@ -608,7 +615,7 @@ impl Settings {
         }
 
         question(ui, t("What happens with the result"));
-        let choices: &[Output] = if preset.runs_command() {
+        let choices: &[Output] = if runs == Runs::Command {
             &Output::FOR_COMMANDS
         } else {
             &Output::ALL

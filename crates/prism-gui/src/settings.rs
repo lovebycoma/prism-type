@@ -92,6 +92,9 @@ pub struct Settings {
     new_action: actions::NewAction,
     /// A typed name being added to a preset.
     typed_name: String,
+    /// The preset set to run a command whose command is empty for now, so
+    /// clearing it to write another doesn't turn it back into an AI preset.
+    command_draft: Option<String>,
     /// The secrets file's entries, read when the Actions page shows, and
     /// a name being added.
     secrets: Option<Vec<(String, String)>>,
@@ -446,6 +449,7 @@ impl Settings {
             action_filter: Default::default(),
             new_action: Default::default(),
             typed_name: String::new(),
+            command_draft: None,
             secrets: None,
             new_secret: String::new(),
             selected_model: 0,
