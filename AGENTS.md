@@ -923,10 +923,12 @@ for the word's end, and a capitalized English word never splits (Mark, not
 Ma가).
 
 CI (`.github/workflows/build.yml`) runs only on main, which holds the
-releases, on a published release, and by hand: format, clippy with warnings
+releases, and by hand: format, clippy with warnings
 as errors, `make test`, the eval, the packages of each distribution
 (installed in a clean container), and FreeBSD and OpenBSD in a VM. A
-published release gets the packages attached. Nothing else builds on dev,
+published release builds nothing: it attaches the packages of the passing
+build of its commit on main, so publish it only after that build passed
+(otherwise its run fails; publish it again). Nothing else builds on dev,
 so run these locally before merging.
 
 ## Conventions
