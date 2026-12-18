@@ -48,7 +48,7 @@ fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
         Lang::Hangul => layouts.korean.compose(keys).text,
         Lang::Kana => {
             // A romaji engine keeps letters as typed from a capital on.
-            let text = layouts.latin.text(keys);
+            let text = layouts.romaji(keys);
             let cut = text
                 .find(|c: char| c.is_ascii_uppercase())
                 .unwrap_or(text.len());
@@ -101,7 +101,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
                     }
                     out = shown + &action.prefix;
                     typed = match action.lang {
-                        Lang::Kana => layouts.latin.keys_for(&action.text),
+                        Lang::Kana => kana_keys(&layouts, &action.text),
                         _ => action.text.clone(),
                     };
                     mode = action.lang;
@@ -454,7 +454,7 @@ fn type_until(
                 ActionKind::Commit => screen.push_str(&action.text),
                 _ => {
                     typed = match action.lang {
-                        Lang::Kana => layouts.latin.keys_for(&action.text),
+                        Lang::Kana => kana_keys(&layouts, &action.text),
                         _ => action.text.clone(),
                     }
                 }
@@ -613,7 +613,7 @@ fn dict_stress(n: usize, quiet: bool) {
         .filter_map(|w| {
             let typed = romaji::romaji(&w);
             (romaji::reading(&typed).complete().as_deref() == Some(w.as_str()))
-                .then(|| (layouts.latin.keys_for(&typed), w))
+                .then(|| (kana_keys(&layouts, &typed), w))
         })
         .collect();
     for (name, words, mode, own, settings) in [
@@ -950,7 +950,7 @@ fn generated_own_mode(quiet: bool) {
                 continue;
             }
             total += 1;
-            if let Some(j) = d.judge_word(&layouts.latin.keys_for(&keys), Lang::Kana) {
+            if let Some(j) = d.judge_word(&kana_keys(&layouts, &keys), Lang::Kana) {
                 changed.push(format!("{word}+{p} -> {}", j.text));
             }
         }
@@ -1236,7 +1236,7 @@ fn insert_japanese(lines: &[&str], step: usize, limit: usize, quiet: bool) {
                 let run: String = chars[i..j].iter().collect();
                 let own = if k == 1 { Lang::Kana } else { Lang::Latin };
                 let keys = if k == 1 {
-                    layouts.latin.keys_for(&romaji::romaji(&run))
+                    kana_keys(&layouts, &romaji::romaji(&run))
                 } else {
                     layouts.latin.keys_for(&run)
                 };
@@ -1268,7 +1268,7 @@ fn insert_japanese(lines: &[&str], step: usize, limit: usize, quiet: bool) {
             let mut wrong: std::collections::HashMap<String, u64> = Default::default();
             for (before, run, after, _) in cases.iter().filter(|c| c.3 == own) {
                 let keys = match own {
-                    Lang::Kana => layouts.latin.keys_for(&romaji::romaji(run)),
+                    Lang::Kana => kana_keys(&layouts, &romaji::romaji(run)),
                     _ => layouts.latin.keys_for(run),
                 };
                 let cut = keys.len() / 2;
@@ -1604,23 +1604,30 @@ fn main() {
     let ja: Vec<String> = JAPANESE.split_whitespace().map(str::to_string).collect();
     let mut failures = 0;
     let combos = if layouts_chosen() {
-        vec![(eval_layouts().latin, eval_layouts().korean)]
+        vec![eval_layouts()]
     } else {
-        vec![
+        [
             (LatinLayout::Qwerty, KoreanLayout::Dubeolsik),
             (LatinLayout::Dvorak, KoreanLayout::Dubeolsik),
             (LatinLayout::ColemakDh, KoreanLayout::Sebeolsik390),
             (LatinLayout::Colemak, KoreanLayout::SebeolsikFinal),
         ]
+        .into_iter()
+        .map(|(latin, korean)| Layouts {
+            latin,
+            korean,
+            kana: None,
+        })
+        .collect()
     };
-    for (latin, korean) in combos {
-        let layouts = Layouts { latin, korean };
+    for layouts in combos {
+        let (latin, korean) = (layouts.latin, layouts.korean);
         let pairs = |words: &[String], keys: &dyn Fn(&str) -> String| -> Vec<(String, String)> {
             words.iter().map(|w| (keys(w), w.clone())).collect()
         };
         let en_pairs = pairs(&en, &|w| latin.keys_for(w));
         let ko_pairs = pairs(&ko, &|w| korean.decompose(w));
-        let ja_pairs = pairs(&ja, &|w| latin.keys_for(&romaji::romaji(w)));
+        let ja_pairs = pairs(&ja, &|w| kana_keys(&layouts, &romaji::romaji(w)));
         for (langs, label) in [
             (Langs::of(&[Lang::Latin, Lang::Hangul]), "en+ko"),
             (Langs::of(&Lang::ALL), "en+ko+ja"),
@@ -1982,21 +1989,41 @@ fn tutor(dir: Option<&str>, quiet: bool) -> bool {
 
 /// Whether `EVAL_LATIN` or `EVAL_KOREAN` picks the layouts every benchmark types with.
 fn layouts_chosen() -> bool {
-    std::env::var_os("EVAL_LATIN").is_some() || std::env::var_os("EVAL_KOREAN").is_some()
+    [
+        "EVAL_LATIN",
+        "EVAL_KOREAN",
+        "EVAL_HANGUL_BASE",
+        "EVAL_KANA_BASE",
+    ]
+    .iter()
+    .any(|v| std::env::var_os(v).is_some())
 }
 
 /// The layouts benchmarks type with: QWERTY and 두벌식 unless `EVAL_LATIN`
 /// or `EVAL_KOREAN` names a layout id (`dvorak`, `sebeolsik-390`).
+/// `EVAL_HANGUL_BASE` names the layout fcitx5 gives fcitx5-hangul, when the
+/// group's layout is not QWERTY (`gallium`), `EVAL_KANA_BASE` the one it
+/// gives mozc.
 fn eval_layouts() -> Layouts {
     let pick = |name| std::env::var(name).ok();
+    let base = pick("EVAL_HANGUL_BASE")
+        .and_then(|id| latin_by_name(&id))
+        .unwrap_or_default();
     Layouts {
+        kana: pick("EVAL_KANA_BASE").and_then(|id| latin_by_name(&id)),
         latin: pick("EVAL_LATIN")
             .and_then(|id| latin_by_name(&id))
             .unwrap_or_default(),
         korean: pick("EVAL_KOREAN")
             .and_then(|id| KoreanLayout::from_id(&id))
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .on(base),
     }
+}
+
+/// The keys that type romaji letters for a romaji engine.
+fn kana_keys(layouts: &Layouts, text: &str) -> String {
+    layouts.kana.unwrap_or(layouts.latin).keys_for(text)
 }
 
 /// A Latin layout by id (`dvorak`) or by XKB name (`gallium`, `de(neo)`),

@@ -82,18 +82,18 @@ uint32_t physicalChar(const Key &raw, const Key &key) {
     return 0;
 }
 
-Key keyForPhysical(char c) {
+// `typed` is the character the key types for the input method it goes to.
+Key keyForPhysical(char c, uint32_t typed) {
     for (const auto &k : kKeys) {
         if (k.lower == c || k.upper == c) {
             KeyStates states;
             if (k.upper == c && k.lower != c) {
                 states |= KeyState::Shift;
             }
-            return Key(Key::keySymFromUnicode(static_cast<unsigned char>(c)), states,
-                       k.code + kXkbOffset);
+            return Key(Key::keySymFromUnicode(typed), states, k.code + kXkbOffset);
         }
     }
-    return Key(Key::keySymFromUnicode(static_cast<unsigned char>(c)));
+    return Key(Key::keySymFromUnicode(typed));
 }
 
 // Romaji input methods read the keysym, so Kana replays typed characters.
@@ -583,6 +583,19 @@ int PrismType::modeOf(InputContext *ic) {
     if (found[PRISM_LATIN] != ims_[PRISM_LATIN]) {
         prism_engine_set_latin_im(engine_, found[PRISM_LATIN].c_str());
     }
+    // fcitx5-hangul maps the characters its layout types to jamo, and mozc
+    // reads them as romaji: on a group whose layout is not QWERTY the jamo
+    // move with the letters.
+    for (const uint32_t lang : {PRISM_HANGUL, PRISM_KANA}) {
+        if (found[lang].empty()) {
+            continue;
+        }
+        const auto &layout = manager.currentGroup().layoutFor(found[lang]);
+        if (layout != imLayouts_[lang]) {
+            imLayouts_[lang] = layout;
+            prism_engine_set_im_layout(engine_, lang, layout.c_str());
+        }
+    }
     if (langs != langs_) {
         langs_ = langs;
         prism_engine_set_langs(engine_, langs);
@@ -858,12 +871,28 @@ void PrismType::onKey(KeyEvent &event) {
         }
         return;
     }
-    const Key raw = event.rawKey();
+    // fcitx5 read the key with the layout of the input method it came to;
+    // the one the action switches to may type another character for it
+    // (Gallium's . is / on the QWERTY that fcitx5-hangul reads).
+    Key raw = event.rawKey();
+    bool retyped = false;
+    if (action.pass_key && action.lang != static_cast<uint32_t>(lang) && physical >= 0x20 &&
+        physical < 0x7f &&
+        !key.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super})) {
+        const Key there = keyFor(action.lang, static_cast<char>(physical));
+        if (there.sym() != key.sym()) {
+            raw = there;
+            retyped = true;
+        }
+    }
     const bool held = apply(ic, state, action, &raw);
     if (const char *hint = prism_session_hint(engine_, state->session)) {
         showHintAfterKey(ic, hint);
     }
     if (!action.pass_key || held) {
+        event.filterAndAccept();
+    } else if (retyped) {
+        resend(ic, state, raw);
         event.filterAndAccept();
     }
 }
@@ -1092,7 +1121,8 @@ void PrismType::commit(InputContext *ic, State *state, const std::string &text) 
 void PrismType::replay(InputContext *ic, State *state, const std::string &keys, uint32_t lang) {
     state->replaying = true;
     for (char c : keys) {
-        const Key key = lang == PRISM_KANA ? keyForTyped(c) : keyForPhysical(c);
+        // Kana replays hold typed characters already.
+        const Key key = lang == PRISM_KANA ? keyForTyped(c) : keyFor(lang, c);
         KeyEvent press(ic, key);
         if (!ic->keyEvent(press)) {
             ic->commitString(std::string(1, c));
@@ -1101,6 +1131,18 @@ void PrismType::replay(InputContext *ic, State *state, const std::string &keys, 
         ic->keyEvent(release);
     }
     state->replaying = false;
+}
+
+Key PrismType::keyFor(uint32_t lang, char physical) const {
+    const auto c = static_cast<unsigned char>(physical);
+    switch (lang) {
+    case PRISM_KANA:
+        return keyForTyped(static_cast<char>(prism_engine_latin_key(engine_, c)));
+    case PRISM_HANGUL:
+        return keyForPhysical(physical, prism_engine_hangul_key(engine_, c));
+    default:
+        return keyForPhysical(physical, prism_engine_latin_key(engine_, c));
+    }
 }
 
 void PrismType::resend(InputContext *ic, State *state, const Key &key) {

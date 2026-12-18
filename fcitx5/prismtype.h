@@ -177,6 +177,8 @@ private:
                const fcitx::Key *passed = nullptr);
     // Sends a key through the input method again, or to the client if no
     // input method takes it.
+    // The key that types `physical` for the input method of `lang`.
+    fcitx::Key keyFor(uint32_t lang, char physical) const;
     void resend(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     void switchTo(fcitx::InputContext *ic, uint32_t lang);
     void startInputMethod(fcitx::InputContext *ic);
@@ -272,6 +274,8 @@ private:
     mutable std::unique_ptr<PrismTypeConfig> config_;
     // Input method names by PRISM_* language.
     std::string ims_[3];
+    // The layouts fcitx5 gives the Hangul and Kana input methods.
+    std::string imLayouts_[3];
     uint32_t langs_ = 0;
     bool switching_ = false;
     // After an instruction was cancelled, what its input method still

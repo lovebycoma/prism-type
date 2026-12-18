@@ -45,6 +45,13 @@ void prism_engine_free(PrismEngine *engine);
 void prism_engine_reload_if_changed(PrismEngine *engine);
 /* Reports the active fcitx5 keyboard input method, e.g. "keyboard-us-dvorak". */
 void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
+/* Reports the layout fcitx5 gives the PRISM_HANGUL or PRISM_KANA input
+   method, e.g. "us" or "gallium": it reads the characters that layout types. */
+void prism_engine_set_im_layout(PrismEngine *engine, uint32_t lang, const char *layout);
+/* The character fcitx5-hangul reads for a physical key (a replay's keysym). */
+uint32_t prism_engine_hangul_key(const PrismEngine *engine, uint32_t physical);
+/* The character the Latin input method types for a physical key. */
+uint32_t prism_engine_latin_key(const PrismEngine *engine, uint32_t physical);
 /* Rules pick a profile by the program and the field: `caps` are the field's
    fcitx5 capability flags, which say what it is for (email, number, ...). */
 /* Whether auto-conversion runs in this field. Also selects its profile for

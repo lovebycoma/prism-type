@@ -32,6 +32,34 @@ pub enum KoreanLayout {
     SebeolsikYetgeul,
     Romaja,
     Ahnmatae,
+    /// A keyboard that fcitx5-hangul reads through another Latin layout:
+    /// it maps the character a key types to a jamo, so on a group whose
+    /// layout is Dvorak or Gallium the jamo move with the letters.
+    Remapped(&'static Remap),
+}
+
+/// A Korean keyboard and the Latin layout whose characters it reads.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct Remap {
+    kind: KoreanLayout,
+    base: LatinLayout,
+}
+
+impl Remap {
+    fn key(&self, physical: char) -> char {
+        self.base.output(physical)
+    }
+
+    fn keys(&self, keys: &str) -> String {
+        keys.chars().map(|k| self.key(k)).collect()
+    }
+
+    /// The physical keys for keys named on QWERTY.
+    fn physical(&self, keys: &str) -> String {
+        keys.chars()
+            .map(|c| self.base.physical(c).unwrap_or(c))
+            .collect()
+    }
 }
 
 fn table_index(physical: char) -> Option<usize> {
@@ -260,6 +288,7 @@ impl KoreanLayout {
 
     pub fn id(self) -> &'static str {
         match self {
+            KoreanLayout::Remapped(r) => r.kind.id(),
             KoreanLayout::Dubeolsik => "dubeolsik",
             KoreanLayout::Sebeolsik390 => "sebeolsik-390",
             KoreanLayout::SebeolsikFinal => "sebeolsik-final",
@@ -274,6 +303,7 @@ impl KoreanLayout {
 
     pub fn label(self) -> &'static str {
         match self {
+            KoreanLayout::Remapped(r) => r.kind.label(),
             KoreanLayout::Dubeolsik => "두벌식 (Dubeolsik)",
             KoreanLayout::Sebeolsik390 => "세벌식 390 (Sebeolsik 390)",
             KoreanLayout::SebeolsikFinal => "세벌식 최종 (Sebeolsik Final)",
@@ -306,8 +336,59 @@ impl KoreanLayout {
         })
     }
 
+    /// The keyboard itself, read on QWERTY.
+    pub fn kind(self) -> KoreanLayout {
+        match self {
+            KoreanLayout::Remapped(r) => r.kind,
+            l => l,
+        }
+    }
+
+    /// The Latin layout whose characters fcitx5-hangul reads.
+    pub fn base(self) -> LatinLayout {
+        match self {
+            KoreanLayout::Remapped(r) => r.base,
+            _ => LatinLayout::Qwerty,
+        }
+    }
+
+    /// This keyboard read through `base`, the layout fcitx5 gives
+    /// fcitx5-hangul. Kept for the process's life, once each, so a layout
+    /// stays `Copy`.
+    pub fn on(self, base: LatinLayout) -> Self {
+        let kind = self.kind();
+        if base == LatinLayout::Qwerty {
+            return kind;
+        }
+        static KEPT: std::sync::Mutex<Vec<&'static Remap>> = std::sync::Mutex::new(Vec::new());
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = kept.iter().find(|r| r.kind == kind && r.base == base) {
+            return KoreanLayout::Remapped(r);
+        }
+        let r: &'static Remap = Box::leak(Box::new(Remap { kind, base }));
+        kept.push(r);
+        KoreanLayout::Remapped(r)
+    }
+
+    /// Physical keys named as the keyboard reads them on QWERTY.
+    pub fn base_keys(self, keys: &str) -> String {
+        match self {
+            KoreanLayout::Remapped(r) => r.keys(keys),
+            _ => keys.to_string(),
+        }
+    }
+
+    /// The character fcitx5-hangul receives for a physical key.
+    pub fn engine_key(self, physical: char) -> char {
+        match self {
+            KoreanLayout::Remapped(r) => r.key(physical),
+            _ => physical,
+        }
+    }
+
     fn table(self) -> &'static [u32; 95] {
         match self {
+            KoreanLayout::Remapped(r) => r.kind.table(),
             KoreanLayout::Dubeolsik => &t::DUBEOLSIK,
             KoreanLayout::Sebeolsik390 => &t::SEBEOLSIK_390,
             KoreanLayout::SebeolsikFinal => &t::SEBEOLSIK_FINAL,
@@ -323,6 +404,7 @@ impl KoreanLayout {
     /// The jamo pairs that combine on this keyboard.
     fn combinations(self) -> &'static [(u32, u32, u32)] {
         match self {
+            KoreanLayout::Remapped(r) => r.kind.combinations(),
             KoreanLayout::Romaja => &t::COMBINATIONS_ROMAJA,
             KoreanLayout::Ahnmatae => &t::COMBINATIONS_AHN,
             _ => &t::COMBINATIONS,
@@ -332,6 +414,7 @@ impl KoreanLayout {
     /// libhangul's automaton for keyboards without a composer of their own.
     fn libhangul_kind(self) -> Option<libhangul::Kind> {
         Some(match self {
+            KoreanLayout::Remapped(r) => return r.kind.libhangul_kind(),
             KoreanLayout::DubeolsikYetgeul => libhangul::Kind::JamoYet,
             KoreanLayout::Sebeolsik390
             | KoreanLayout::SebeolsikFinal
@@ -345,6 +428,9 @@ impl KoreanLayout {
     }
 
     fn code(self, physical: char) -> u32 {
+        if let KoreanLayout::Remapped(r) = self {
+            return r.kind.code(r.key(physical));
+        }
         table_index(physical)
             .map(|i| self.table()[i])
             .filter(|&c| c != 0)
@@ -380,6 +466,9 @@ impl KoreanLayout {
     /// True when Shift changes what this key types, so Shift is meaningful in Korean.
     /// On the Romaja keyboard a capital starts a new syllable (nalSsi for 날씨).
     pub fn shift_matters(self, physical: char) -> bool {
+        if let KoreanLayout::Remapped(r) = self {
+            return r.kind.shift_matters(r.key(physical));
+        }
         if self == KoreanLayout::Romaja && physical.is_ascii_uppercase() {
             return true;
         }
@@ -390,6 +479,9 @@ impl KoreanLayout {
     }
 
     pub fn compose(self, keys: &str) -> Composition {
+        if let KoreanLayout::Remapped(r) = self {
+            return r.kind.compose(&r.keys(keys));
+        }
         if let Some(kind) = self.libhangul_kind() {
             let mut c = libhangul::Context::new(kind, self.combinations());
             for k in keys.chars() {
@@ -403,6 +495,7 @@ impl KoreanLayout {
     /// Converts Hangul text back to the physical keys that type it.
     pub fn decompose(self, text: &str) -> String {
         match self {
+            KoreanLayout::Remapped(r) => return r.physical(&r.kind.decompose(text)),
             // Modern Hangul types the same on both.
             KoreanLayout::Dubeolsik | KoreanLayout::DubeolsikYetgeul => {
                 return hangul::decompose(text);
@@ -622,6 +715,10 @@ fn compat_to_conjoining(ch: char) -> Option<u32> {
 pub struct Layouts {
     pub latin: LatinLayout,
     pub korean: KoreanLayout,
+    /// The layout whose letters a romaji engine reads, when it is not the
+    /// Latin one: fcitx5 gives mozc the group's layout, while the Latin
+    /// input method may be a keyboard of its own (Gallium).
+    pub kana: Option<LatinLayout>,
 }
 
 impl Layouts {
@@ -629,8 +726,19 @@ impl Layouts {
         match lang {
             crate::Lang::Latin => self.latin.text(keys),
             crate::Lang::Hangul => self.korean.compose(keys).text,
-            crate::Lang::Kana => crate::romaji::reading(&self.latin.text(keys)).kana,
+            crate::Lang::Kana => crate::romaji::reading(&self.romaji(keys)).kana,
         }
+    }
+
+    /// The letters a romaji engine reads for the keys.
+    pub fn romaji(&self, keys: &str) -> String {
+        self.kana.unwrap_or(self.latin).text(keys)
+    }
+
+    /// Whether a romaji engine reads other letters than the Latin layout
+    /// types for the keys.
+    pub fn kana_differs(&self) -> bool {
+        self.kana.is_some_and(|k| k != self.latin)
     }
 }
 
@@ -647,6 +755,28 @@ mod tests {
         assert_eq!(LatinLayout::Colemak.keys_for("hello"), "hkuu;");
         assert_eq!(LatinLayout::ColemakDh.keys_for("hello"), "mkuu;");
         assert_eq!(LatinLayout::Dvorak.text("Q"), "\"");
+    }
+
+    /// fcitx5-hangul on a Dvorak group reads Dvorak's letters: the key that
+    /// types d there types ㅇ.
+    #[test]
+    fn korean_keyboards_read_their_base_layout() {
+        let l = KoreanLayout::Dubeolsik.on(LatinLayout::Dvorak);
+        let keys = LatinLayout::Dvorak.keys_for("dkssud");
+        assert_eq!(l.compose(&keys).text, "안녕");
+        assert_eq!(l.decompose("안녕"), keys);
+        assert_eq!(l.id(), "dubeolsik");
+        assert_eq!(l.kind(), KoreanLayout::Dubeolsik);
+        assert_eq!(l, KoreanLayout::Dubeolsik.on(LatinLayout::Dvorak));
+        assert_eq!(
+            KoreanLayout::Dubeolsik.on(LatinLayout::Qwerty),
+            KoreanLayout::Dubeolsik
+        );
+        // Keys that type no jamo type the base layout's characters.
+        assert_eq!(l.symbol(LatinLayout::Dvorak.physical('.').unwrap()), '.');
+        let s390 = KoreanLayout::Sebeolsik390.on(LatinLayout::Dvorak);
+        let keys = s390.decompose("한글 1.");
+        assert_eq!(s390.compose(&keys).text, "한글 1.");
     }
 
     /// Random key strings: the port of libhangul's automaton composes what

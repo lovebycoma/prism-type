@@ -114,16 +114,31 @@ packaging/           PKGBUILD, Nix package, desktop entry
   in `~/.config/xkb` included, is read from its XKB symbols on a thread
   (`prism_core::xkb`, `prism_config::latin_layout`, libxkbcommon's folders
   in its order) into `LatinLayout::Custom`; until then, and when it can't
-  be read, QWERTY. 두벌식 composes through `hangul`; the rest
+  be read, QWERTY. fcitx5-hangul and mozc read the characters of the
+  layout fcitx5 gives them (`InputMethodGroup::layoutFor`: the entry's,
+  else the group's), which the addon reports (`prism_engine_set_im_layout`):
+  a Korean keyboard read through another layout is `KoreanLayout::on`
+  (`Remapped`, its keys translated first), romaji is read through
+  `Layouts::kana` (`Layouts::romaji`), and replays and a key passed on
+  after a switch are sent with the character of the input method they
+  reach (`PrismType::keyFor`), since fcitx5 translates a key once, with
+  the layout of the input method it came to. When mozc reads other
+  letters than the Latin layout types (`kana_differs`), Korean typed in
+  Kana mode waits like in Hangul mode while a Korean word starts with
+  the keys, since their English reading is chance. 두벌식 composes through `hangul`; the rest
   through `libhangul`, a port of libhangul 0.2.0's input context that emits
   compatibility jamo, never fillers. The detector and session use only a
   layout's properties (`is_jamo_key`, `word_keys`, `shift_matters`), never
   its name. `eval`, `--dict`, `--typos`, and `trace` read `EVAL_LATIN` and
   `EVAL_KOREAN` (layout ids; `EVAL_LATIN` also takes an XKB name such as
-  `gallium`); run every change on several combinations
+  `gallium`), and `EVAL_HANGUL_BASE` and `EVAL_KANA_BASE` the layouts
+  fcitx5 gives fcitx5-hangul and mozc; run every change on several combinations
   (QWERTY with 두벌식, 세벌식 390 and 최종, Romaja; Dvorak, Colemak, Workman
-  with 두벌식), not only QWERTY and 두벌식. `trace` reads an argument that
-  starts with `@` as Hangul to type with the Korean layout (`@16자`).
+  with 두벌식), not only QWERTY and 두벌식, and Gallium both ways: English
+  on Gallium with `us` for Hangul and mozc (`EVAL_KANA_BASE=qwerty`), and
+  Gallium for all (`EVAL_HANGUL_BASE=gallium`). `trace` reads an argument
+  that starts with `@` as Hangul to type with the Korean layout (`@16자`),
+  and one that starts with `%` as Latin text typed with the Latin layout.
 - `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
   group has (`prism_engine_set_langs`); the detector only proposes those.
   Input method names map to languages in `prism_engine_lang_of_im`.
@@ -589,6 +604,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   it is never jamo chat typed in Hangul mode; a typo before a Korean word
   (ㄴㄹ을), a word still being typed, and letters typed in Latin mode
   still count it (`jamo_chat_typed`), so Korean typos keep their mode.
+- Digits and punctuation typed alone whose keys type other symbols in the
+  other mode are held (`Session::hold_symbols`, `Held::symbols`: `1/` for
+  `1.` typed in Hangul mode with Gallium's `.` key and `us` for Hangul,
+  `---?` for `--->`, `M.` for `1.` typed in Latin mode on 세벌식 390), and
+  change with the next word only when that word converts as a whole into
+  a word (not 가 of Shift가, nor jamo chat): one typed in its own mode
+  says nothing about the keys before it. After a word of the current mode
+  on the line (`Session::word_before`, acronyms included: Lesson 1.1.1:,
+  LESSON 1.1) they were meant as typed, and they never join held words.
 - A capital that starts the second word of a compound is English case
   (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other

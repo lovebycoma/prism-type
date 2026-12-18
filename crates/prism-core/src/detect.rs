@@ -1,7 +1,7 @@
 //! Decides whether a key sequence was typed in the wrong input mode.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::hangul::{self, Composition};
 use crate::layout::{KoreanLayout, Layouts, shifted, unshifted};
@@ -172,23 +172,33 @@ const PARTICLE_RANK_PENALTY: u32 = 2_000;
 // words rank at 5000).
 const PARTICLE_SHORT_STEM_RANK: u32 = 5_000;
 
+/// A particle and the keys that type it.
+type ParticleKeys = (&'static str, String);
+
 /// Particles that may start mid-word, with the keys that type them on
 /// `layout`, worked out once per layout. Verb-like endings (같은, 했어요)
 /// would make too many words wait, so they are left out.
-fn particle_keys(layout: KoreanLayout) -> &'static [(&'static str, String)] {
-    static CACHE: [OnceLock<Vec<(&'static str, String)>>; KoreanLayout::ALL.len()] =
+fn particle_keys(layout: KoreanLayout) -> &'static [ParticleKeys] {
+    static CACHE: [OnceLock<Vec<ParticleKeys>>; KoreanLayout::ALL.len()] =
         [const { OnceLock::new() }; KoreanLayout::ALL.len()];
-    let slot = KoreanLayout::ALL
-        .iter()
-        .position(|&l| l == layout)
-        .unwrap_or(0);
-    CACHE[slot].get_or_init(|| {
+    static REMAPPED: Mutex<Vec<(KoreanLayout, &'static [ParticleKeys])>> = Mutex::new(Vec::new());
+    let build = || -> Vec<ParticleKeys> {
         PARTICLES
             .iter()
             .filter(|p| !p.starts_with(['하', '해', '했', '합', '한', '할', '같']))
             .map(|&p| (p, layout.decompose(p)))
             .collect()
-    })
+    };
+    if let Some(slot) = KoreanLayout::ALL.iter().position(|&l| l == layout) {
+        return CACHE[slot].get_or_init(build);
+    }
+    let mut kept = REMAPPED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, keys)) = kept.iter().find(|(l, _)| *l == layout) {
+        return keys;
+    }
+    let keys: &'static [ParticleKeys] = Box::leak(build().into_boxed_slice());
+    kept.push((layout, keys));
+    keys
 }
 
 /// A word one typo away from an English word this common is English.
@@ -1724,7 +1734,7 @@ impl<'a> Detector<'a> {
 
     /// The kana a romaji input method would show for these keys.
     fn kana(&self, keys: &str) -> romaji::Reading {
-        romaji::reading(&self.layouts.latin.text(keys))
+        romaji::reading(&self.layouts.romaji(keys))
     }
 
     /// True when a key was shifted to type a different Korean letter, like ㄸ.
@@ -1783,7 +1793,7 @@ impl<'a> Detector<'a> {
             let japanese = self.lex.ja_rank(&kana).is_some()
                 || bare.chars().count() >= 4 && self.to_kana(&bare).is_some();
             return japanese.then_some(Judgement {
-                text: latin,
+                text: self.layouts.romaji(keys),
                 lang: Lang::Kana,
             });
         }
@@ -1818,7 +1828,7 @@ impl<'a> Detector<'a> {
             }
         };
         japanese.then(|| Judgement {
-            text: self.layouts.latin.text(keys),
+            text: self.layouts.romaji(keys),
             lang: Lang::Kana,
         })
     }
@@ -1840,7 +1850,7 @@ impl<'a> Detector<'a> {
         // A single final n reads as English more often (bun, inn).
         let english_end = r.lower.ends_with('n') && !r.lower.ends_with("nn");
         (ja < JA_OVER_EN_RANK && en / ja >= JA_OVER_EN_RATIO && !english_end).then(|| Judgement {
-            text: self.layouts.latin.text(keys),
+            text: self.layouts.romaji(keys),
             lang: Lang::Kana,
         })
     }
@@ -2788,7 +2798,15 @@ impl<'a> Detector<'a> {
                 let english = !r.latin_broken
                     && self.en_prefix(&r.lower)
                     && self.en_score(&r, false) > EN_PLAUSIBLE;
-                (has(Lang::Latin) && english).then_some(Lang::Latin)
+                // When the romaji engine reads other letters than the Latin
+                // layout types (mozc on QWERTY, English on Gallium), the
+                // English reading of keys typed here is chance: Korean waits
+                // like in Hangul mode while a Korean word starts with the
+                // keys (설 on the way to 설치, whose keys spell vhs).
+                let korean = has(Lang::Hangul)
+                    && self.layouts.kana_differs()
+                    && self.ko_keys_alive_common(keys);
+                (has(Lang::Latin) && english && !korean).then_some(Lang::Latin)
             }
         }
     }
@@ -3003,7 +3021,7 @@ impl<'a> Detector<'a> {
         if lower.contains('-') {
             return false;
         }
-        let reading = romaji::reading(&lower);
+        let reading = romaji::reading(&self.layouts.romaji(keys).to_ascii_lowercase());
         if reading.invalid > 0 || reading.rare > 0 || reading.kana.chars().count() < 2 {
             return false;
         }
@@ -3195,7 +3213,14 @@ mod tests {
         let lex = Lexicon::global();
         for latin in LatinLayout::ALL {
             for korean in KoreanLayout::ALL {
-                let d = Detector::new(lex, Layouts { latin, korean });
+                let d = Detector::new(
+                    lex,
+                    Layouts {
+                        latin,
+                        korean,
+                        kana: None,
+                    },
+                );
                 let ko_keys = korean.decompose("안녕하세요");
                 let got = d.judge_word(&ko_keys, Lang::Latin).map(|j| j.text);
                 assert_eq!(

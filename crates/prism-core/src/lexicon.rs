@@ -777,6 +777,10 @@ impl Lexicon {
     }
 
     fn ko_keys_alive_in(&self, layout: KoreanLayout, keys: &str, scarce: bool) -> bool {
+        // Keys are indexed as the keyboard reads them on QWERTY, so a
+        // remapped one shares its index.
+        let keys = &layout.base_keys(keys);
+        let layout = layout.kind();
         let slot = KoreanLayout::ALL
             .iter()
             .position(|&l| l == layout)

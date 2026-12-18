@@ -2,9 +2,11 @@
 //! LANG is latin, hangul, or kana. Each argument is typed in turn; spaces
 //! separate words; ⌫ is BackSpace and ⏸ a pause. English, Korean, and Japanese are all
 //! enabled. `EVAL_LATIN` and `EVAL_KOREAN` pick layouts by id (`colemak`,
-//! `sebeolsik-390`); keys are physical, named by the US QWERTY character,
+//! `sebeolsik-390`), `EVAL_HANGUL_BASE` the layout fcitx5-hangul reads
+//! (`gallium`); keys are physical, named by the US QWERTY character,
 //! and an argument starting with `@` is Hangul typed through the Korean
-//! layout (`@16자` on 세벌식 types the keys for 1, 6, and 자).
+//! layout (`@16자` on 세벌식 types the keys for 1, 6, and 자), one starting
+//! with `%` Latin text typed through the Latin layout (`%1.` on Gallium).
 
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings,
@@ -27,16 +29,26 @@ fn main() {
             korean: std::env::var("EVAL_KOREAN")
                 .ok()
                 .and_then(|id| KoreanLayout::from_id(&id))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                .on(std::env::var("EVAL_HANGUL_BASE")
+                    .ok()
+                    .and_then(|id| latin_by_name(&id))
+                    .unwrap_or_default()),
+            kana: std::env::var("EVAL_KANA_BASE")
+                .ok()
+                .and_then(|id| latin_by_name(&id)),
         },
         ..Settings::default()
     };
     let learned = Learned::default();
     let mut s = Session::new();
     for input in args {
-        let input = match input.strip_prefix('@') {
-            Some(hangul) => settings.layouts.korean.decompose(hangul),
-            None => input,
+        let input = if let Some(hangul) = input.strip_prefix('@') {
+            settings.layouts.korean.decompose(hangul)
+        } else if let Some(latin) = input.strip_prefix('%') {
+            settings.layouts.latin.keys_for(latin)
+        } else {
+            input
         };
         for ch in input.chars() {
             if ch == '⏸' {

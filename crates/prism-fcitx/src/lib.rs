@@ -34,6 +34,14 @@ pub struct PrismEngine {
     /// A keyboard input method whose XKB symbols a thread is reading, and
     /// where its layout lands (`None` inside when it can't be read).
     latin_pending: Option<(String, LatinSlot)>,
+    /// fcitx5-hangul's keyboard, read at each reload.
+    korean: KoreanLayout,
+    /// The layout fcitx5 gives fcitx5-hangul, whose characters it reads.
+    hangul_base: LatinLayout,
+    hangul_pending: Option<(String, LatinSlot)>,
+    /// The layout fcitx5 gives the romaji engine, whose letters it reads.
+    kana_base: Option<LatinLayout>,
+    kana_pending: Option<(String, LatinSlot)>,
     langs: Langs,
     /// Engine settings per profile, in config order.
     profiles: Vec<Settings>,
@@ -236,6 +244,11 @@ impl PrismEngine {
             stamps: Vec::new(),
             latin: LatinLayout::Qwerty,
             latin_pending: None,
+            korean: KoreanLayout::default(),
+            hangul_base: LatinLayout::Qwerty,
+            hangul_pending: None,
+            kana_base: None,
+            kana_pending: None,
             langs: Langs::default(),
             profiles: vec![Settings::default()],
             current: 0,
@@ -299,6 +312,7 @@ impl PrismEngine {
             );
         }
         let config = Config::load_or_default();
+        self.korean = prism_config::fcitx_hangul_layout();
         self.commands_refused = prism_config::commands_refused(&paths::config_file());
         // What keys changed stays while the rules and profiles do.
         let names = |c: &Config| {
@@ -370,20 +384,33 @@ impl PrismEngine {
     /// Takes the layout a `prism-xkb` thread read, once it is there. A
     /// layout that can't be read counts as QWERTY.
     fn take_latin(&mut self) {
-        let Some((_, slot)) = &self.latin_pending else {
-            return;
+        if let Some(read) = take_read(&mut self.latin_pending) {
+            self.set_latin(read);
+        }
+        if let Some(read) = take_read(&mut self.hangul_pending) {
+            self.set_base(Lang::Hangul, read);
+        }
+        if let Some(read) = take_read(&mut self.kana_pending) {
+            self.set_base(Lang::Kana, read);
+        }
+    }
+
+    fn set_base(&mut self, lang: Lang, layout: LatinLayout) {
+        let changed = match lang {
+            Lang::Hangul => std::mem::replace(&mut self.hangul_base, layout) != layout,
+            Lang::Kana => self.kana_base.replace(layout) != Some(layout),
+            Lang::Latin => false,
         };
-        let Some(read) = slot.try_lock().ok().and_then(|mut s| s.take()) else {
-            return;
-        };
-        self.latin_pending = None;
-        self.set_latin(read.unwrap_or(LatinLayout::Qwerty));
+        if changed {
+            self.rebuild_settings();
+        }
     }
 
     fn rebuild_settings(&mut self) {
         let detected = Layouts {
             latin: self.latin,
-            korean: prism_config::fcitx_hangul_layout(),
+            korean: self.korean.on(self.hangul_base),
+            kana: self.kana_base,
         };
         self.warm(detected.korean);
         let typed = &self.typed;
@@ -677,30 +704,104 @@ pub unsafe extern "C" fn prism_engine_set_latin_im(engine: *mut PrismEngine, im:
     // SAFETY: valid pointers from the addon.
     let (e, im) = unsafe { (&mut *engine, str_arg(im)) };
     guard((), || {
-        if let Some(layout) = LatinLayout::from_input_method(im) {
-            e.latin_pending = None;
+        if let Some(layout) = resolve_layout(im, &mut e.latin_pending) {
             e.set_latin(layout);
-            return;
-        }
-        if e.latin_pending.as_ref().is_some_and(|(name, _)| name == im) {
-            return;
-        }
-        // Any other keyboard (a user's own map too) is read from its XKB
-        // symbols on a thread, since fcitx5's main thread reads no files.
-        let slot = Arc::new(Mutex::new(None));
-        e.latin_pending = Some((im.to_string(), slot.clone()));
-        let name = im.to_string();
-        let started = std::thread::Builder::new()
-            .name("prism-xkb".into())
-            .spawn(move || {
-                let layout = prism_config::latin_layout(&name);
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
-            });
-        if started.is_err() {
-            e.latin_pending = None;
-            e.set_latin(LatinLayout::Qwerty);
         }
     })
+}
+
+/// Reports the layout fcitx5 gives the Hangul or Kana input method (the
+/// group's, or the one set for its entry), e.g. "us" or "gallium": the
+/// engine reads the characters that layout types (fcitx5-hangul maps them
+/// to jamo, mozc reads them as romaji).
+///
+/// # Safety
+/// `engine` must come from `prism_engine_new`; `layout` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_set_im_layout(
+    engine: *mut PrismEngine,
+    lang: u32,
+    layout: *const c_char,
+) {
+    // SAFETY: valid pointers from the addon.
+    let (e, layout) = unsafe { (&mut *engine, str_arg(layout)) };
+    guard((), || {
+        let lang = lang_of(lang);
+        let im = format!("keyboard-{}", if layout.is_empty() { "us" } else { layout });
+        let pending = match lang {
+            Lang::Hangul => &mut e.hangul_pending,
+            Lang::Kana => &mut e.kana_pending,
+            Lang::Latin => return,
+        };
+        if let Some(layout) = resolve_layout(&im, pending) {
+            e.set_base(lang, layout);
+        }
+    })
+}
+
+/// The character fcitx5-hangul reads for a physical key, which a replay
+/// sends as the keysym.
+///
+/// # Safety
+/// `engine` must come from `prism_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hangul_key(engine: *const PrismEngine, physical: u32) -> u32 {
+    // SAFETY: a valid pointer from the addon.
+    let e = unsafe { &*engine };
+    guard(physical, || match char::from_u32(physical) {
+        Some(c) => e.hangul_base.output(c) as u32,
+        None => physical,
+    })
+}
+
+/// The character the Latin input method types for a physical key.
+///
+/// # Safety
+/// `engine` must come from `prism_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_latin_key(engine: *const PrismEngine, physical: u32) -> u32 {
+    // SAFETY: a valid pointer from the addon.
+    let e = unsafe { &*engine };
+    guard(physical, || match char::from_u32(physical) {
+        Some(c) => e.latin.output(c) as u32,
+        None => physical,
+    })
+}
+
+/// A keyboard input method's layout when it is built in. Any other one (a
+/// user's own map too) is read from its XKB symbols on a thread, since
+/// fcitx5's main thread reads no files: `take_read` picks it up later.
+fn resolve_layout(im: &str, pending: &mut Option<(String, LatinSlot)>) -> Option<LatinLayout> {
+    if let Some(layout) = LatinLayout::from_input_method(im) {
+        *pending = None;
+        return Some(layout);
+    }
+    if pending.as_ref().is_some_and(|(name, _)| name == im) {
+        return None;
+    }
+    let slot = Arc::new(Mutex::new(None));
+    *pending = Some((im.to_string(), slot.clone()));
+    let name = im.to_string();
+    let started = std::thread::Builder::new()
+        .name("prism-xkb".into())
+        .spawn(move || {
+            let layout = prism_config::latin_layout(&name);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
+        });
+    if started.is_err() {
+        *pending = None;
+        return Some(LatinLayout::Qwerty);
+    }
+    None
+}
+
+/// The layout a `prism-xkb` thread read, once it is there. A layout that
+/// can't be read counts as QWERTY.
+fn take_read(pending: &mut Option<(String, LatinSlot)>) -> Option<LatinLayout> {
+    let (_, slot) = pending.as_ref()?;
+    let read = slot.try_lock().ok().and_then(|mut s| s.take())?;
+    *pending = None;
+    Some(read.unwrap_or(LatinLayout::Qwerty))
 }
 
 #[unsafe(no_mangle)]
