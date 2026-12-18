@@ -41,8 +41,16 @@ fn main() {
             }
             if a.kind != ActionKind::None {
                 println!(
-                    "{ch:?}: {:?} {:?} -> {:?} delete={:?}",
-                    a.kind, a.text, a.lang, a.delete
+                    "{ch:?}: {:?} {}{:?} -> {:?} delete={:?}",
+                    a.kind,
+                    if a.prefix.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{:?} + ", a.prefix)
+                    },
+                    a.text,
+                    a.lang,
+                    a.delete
                 );
                 lang = a.lang;
                 s.applied();

@@ -46,6 +46,7 @@ today; unchecked items are planned or open.
 - [x] Addresses and paths typed in Hangul mode turn into English at the space (`www.google.com`, `user@gmail.com`)
 - [x] Numbers and punctuation before a word stand apart (`100마리`, `#태그`, `@민수`)
 - [x] Held words flip as soon as the next word switches to Korean mid-word
+- [x] Also past bridged English (`main dp merge 하자`), and the undo of such a word brings the held words back
 - [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
 - [x] BackSpace drops deleted keys from the token too, so deleted text doesn't come back in a later phrase or part check
 - [x] A word switched mid-word is judged again after BackSpace (the switch was often a typo)

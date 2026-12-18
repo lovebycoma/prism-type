@@ -99,7 +99,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
                         }),
                         None => shown.clear(),
                     }
-                    out = shown;
+                    out = shown + &action.prefix;
                     typed = match action.lang {
                         Lang::Kana => layouts.latin.keys_for(&action.text),
                         _ => action.text.clone(),
@@ -140,6 +140,7 @@ const SENTENCES: &[&str] = &[
     "목록은 -안녕 이렇게",
     "웃음 -ㅋㅋ 이렇게",
     "내 github에서 무엇을 해야 할까",
+    "main 에 merge 하자",
     "품질을 위해서 fastText로 가자",
     "블로그와 인스타그램 같은 sns 계정",
     "공식 계정 sns에 사진을 올렸다",
@@ -415,6 +416,7 @@ fn type_until(
             for _ in 0..n {
                 screen.pop();
             }
+            screen.push_str(&action.prefix);
             typed.clear();
             match action.kind {
                 ActionKind::Commit => screen.push_str(&action.text),

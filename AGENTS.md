@@ -355,8 +355,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   it, and `finish_token` leaves on screen what was typed before the word
   began, digits too: `3D` typed in Hangul mode once became `33D`).
 - A word switching to Korean mid-word flips held words meant in Korean at
-  once, in the same replay (`rm tkf` → `그 살`), instead of at its end; held
-  words with bridged English still wait for the word's end.
+  once, in the same replay (`rm tkf` → `그 살`), instead of at its end. Held
+  words with bridged English go in `Action::prefix`, committed before the
+  replay, since the Hangul engine would turn the English into Hangul
+  (`main dp merge gkwk` → `main 에 merge 하자`). The undo of the word brings
+  them back too (`Session::midword_flipped`), mid-word or at its end.
 - After a clearly English word, English typed in Hangul mode switches
   mid-word once its keys spell a common English word whose Hangul reading is
   no word (`Detector::context_prefix`).

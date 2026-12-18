@@ -482,6 +482,16 @@ struct LastConversion {
     hint: String,
 }
 
+/// Held words a mid-word conversion flipped with the word, trailing keys
+/// included.
+#[derive(Debug, Clone)]
+struct Flipped {
+    /// On screen after the flip.
+    screen: String,
+    /// As typed.
+    original: String,
+}
+
 /// A conversion the language key just undid. The key may have been meant
 /// for the text to come, so pressing it again brings the conversion back.
 #[derive(Debug, Clone)]
@@ -652,6 +662,8 @@ enum Pending {
         /// Visible text of the word after the conversion.
         screen: String,
         stem: usize,
+        /// Held words that flipped with the word.
+        flipped: Option<Flipped>,
     },
     Undo {
         keys: String,
@@ -779,6 +791,9 @@ pub struct Session {
     snippet: bool,
     /// Mode the word started in, when it was converted mid-word.
     midword_from: Option<Lang>,
+    /// Held words that flipped with the word converted mid-word, which its
+    /// undo restores too.
+    midword_flipped: Option<Flipped>,
     /// Keys at the start of the word that stay English before a Korean
     /// particle (`keyboard` in keyboard가).
     stem: usize,
@@ -1187,6 +1202,7 @@ impl Session {
         self.locked = false;
         self.snippet = false;
         self.midword_from = None;
+        self.midword_flipped = None;
         self.stem = 0;
         self.joined = None;
         self.joined_word.clear();
@@ -1536,6 +1552,7 @@ impl Session {
         {
             self.locked = false;
             self.midword_from = None;
+            self.midword_flipped = None;
         }
     }
 
@@ -2172,25 +2189,36 @@ impl Session {
             }
         };
         // The word is clearly Korean now, so held words meant in Korean flip
-        // with it at once instead of when it ends (rm tkf → 그 살).
+        // with it at once instead of when it ends (rm tkf → 그 살). English
+        // bridged between them can't go through the Hangul engine, so they
+        // are committed before the replay (main dp merge gkwk → main 에
+        // merge 하자).
+        let mut flipped = None;
         if target == Lang::Hangul
             && lang == Lang::Latin
             && let Some(h) = self.held.take_if(|h| {
                 h.lang == Lang::Latin
                     && h.alt.lang == Lang::Hangul
-                    && h.bridged == 0
                     && !h.kana_pending
                     && !h.screen.is_empty()
             })
         {
-            action.text = format!(
-                "{}{}{}",
-                layouts.korean.decompose(&h.alt.text),
-                h.trailing,
-                action.text
-            );
+            if h.bridged > 0 && action.kind == ActionKind::Replay {
+                action.prefix = format!("{}{}", h.alt.text, h.trailing);
+            } else {
+                action.text = format!(
+                    "{}{}{}",
+                    layouts.korean.decompose(&h.alt.text),
+                    h.trailing,
+                    action.text
+                );
+            }
             action.expect = format!("{}{}", h.screen, self.screen);
             action.delete = Some(action.expect.chars().count());
+            flipped = Some(Flipped {
+                screen: format!("{}{}", h.alt.text, h.trailing),
+                original: format!("{}{}", h.shown_text, h.trailing),
+            });
         }
         self.pending_hint = Some(hint);
         // A Latin commit stays on screen as part of the word; engines commit their own.
@@ -2205,6 +2233,7 @@ impl Session {
             lang: target,
             screen,
             stem: 0,
+            flipped,
         });
         action
     }
@@ -2441,6 +2470,7 @@ impl Session {
             lang: Lang::Hangul,
             screen: layouts.latin.text(&self.keys[..stem]),
             stem,
+            flipped: None,
         });
         Action {
             kind: ActionKind::Replay,
@@ -2469,8 +2499,12 @@ impl Session {
             return None;
         }
         let layouts = &settings.layouts;
-        let original_text = layouts.text(&self.keys, from);
-        let shown = self.shown(lang, layouts);
+        let (screen_before, original_before) = self
+            .midword_flipped
+            .as_ref()
+            .map_or(("", ""), |f| (f.screen.as_str(), f.original.as_str()));
+        let original_text = format!("{original_before}{}", layouts.text(&self.keys, from));
+        let shown = format!("{screen_before}{}", self.shown(lang, layouts));
         Some(LastConversion {
             keys: self.keys.clone(),
             hint: format!("{original_text} → {shown}"),
@@ -4202,14 +4236,30 @@ impl Session {
             ActionKind::Commit
         };
         if last.midword {
+            let text = if to_kana {
+                replay_text(&self.keys, Lang::Kana, layouts)
+            } else {
+                layouts.text(&self.keys, last.original_lang)
+            };
+            // Held words that flipped with the word come back with it.
+            if let Some(f) = self.midword_flipped.take() {
+                let expect = format!("{}{}", f.screen, self.screen);
+                return Some(Action {
+                    kind,
+                    lang: last.original_lang,
+                    text: format!("{}{text}", f.original),
+                    delete: Some(expect.chars().count()),
+                    pass_key: false,
+                    on_screen_after: None,
+                    expect,
+                    strict: false,
+                    prefix: String::new(),
+                });
+            }
             return Some(Action {
                 kind,
                 lang: last.original_lang,
-                text: if to_kana {
-                    replay_text(&self.keys, Lang::Kana, layouts)
-                } else {
-                    layouts.text(&self.keys, last.original_lang)
-                },
+                text,
                 delete: None,
                 pass_key: false,
                 on_screen_after: None,
@@ -4632,11 +4682,13 @@ impl Session {
                 lang,
                 screen,
                 stem,
+                flipped,
             } => {
                 self.hint = hint;
                 self.keys.extend(key);
                 self.stem = stem;
                 self.midword_from = Some(last.original_lang);
+                self.midword_flipped = flipped;
                 self.start_lang = Some(lang);
                 self.locked = true;
                 self.screen = screen;
@@ -4752,6 +4804,7 @@ mod tests {
             for _ in 0..delete {
                 self.text.pop();
             }
+            self.text.push_str(&action.prefix);
             match action.kind {
                 ActionKind::Commit => self.text.push_str(&action.text),
                 ActionKind::Replay => self.text.push_str(&hangul::compose(&action.text).text),
@@ -6620,6 +6673,43 @@ mod flow_tests {
     }
 
     #[test]
+    fn a_word_switching_to_korean_flips_held_words_past_english() {
+        for (typed, flipped, restored) in [
+            (
+                "main dp merge gkwk",
+                "main 에 merge 하자",
+                "main dp merge gkwk",
+            ),
+            ("rm tkf", "그 살", "rm tkf"),
+        ] {
+            let mut f = super::tests::Field::new(Lang::Latin);
+            f.settings.langs = Langs::of(&Lang::ALL);
+            f.type_latin(typed);
+            assert_eq!(f.text, flipped);
+            assert_eq!(f.lang, Lang::Hangul);
+            // The engine committed all but the last syllable, which the
+            // addon drops from its preedit before the undo.
+            let last = f.text.pop().unwrap();
+            let syllables = flipped.rsplit(' ').next().unwrap();
+            f.session.committed(syllables.trim_end_matches(last));
+            let undo = f.session.undo(&f.settings).expect("undo");
+            f.apply(undo);
+            assert_eq!(f.text, restored);
+        }
+        // Right after the space that ends the word too.
+        let mut f = super::tests::Field::new(Lang::Latin);
+        f.settings.langs = Langs::of(&Lang::ALL);
+        f.type_latin("main dp merge gkwk");
+        f.session.committed("하");
+        f.session.committed("자");
+        f.type_latin(" ");
+        assert_eq!(f.text, "main 에 merge 하자 ");
+        let undo = f.session.undo(&f.settings).expect("undo");
+        f.apply(undo);
+        assert_eq!(f.text, "main dp merge gkwk ");
+    }
+
+    #[test]
     fn actions_name_the_text_they_delete() {
         let mut s = Session::new();
         let settings = Settings {
@@ -6677,12 +6767,11 @@ mod flow_tests {
         let mut s = inserted("doop");
         type_keys(&mut s, " ", Lang::Latin, &settings);
         let actions = type_keys(&mut s, "dlfjgrp", Lang::Latin, &settings);
-        assert_eq!(actions[0].lang, Lang::Hangul);
-        // The Hangul engine commits the word at the space.
-        s.committed("이렇게");
-        let a = s.key(' ', Lang::Hangul, &settings, &Learned::default());
+        // The word switches to Korean mid-word and the held word flips with it.
+        let a = &actions[0];
+        assert_eq!(a.lang, Lang::Hangul);
         assert!(a.expect.starts_with("eh doop "), "{a:?}");
-        assert!(a.text.starts_with("도 doop "), "{a:?}");
+        assert_eq!(a.prefix, "도 doop ", "{a:?}");
         // Common English skipped shows an English sentence: eh stays.
         let mut s = inserted("to him");
         type_keys(&mut s, " ", Lang::Latin, &settings);
@@ -6712,11 +6801,10 @@ mod flow_tests {
         let mut s = pasted("Claude Code fh ", "Claude Code fh \"mcp add x\"");
         type_keys(&mut s, " ", Lang::Latin, &settings);
         let actions = type_keys(&mut s, "dlrj", Lang::Latin, &settings);
-        assert_eq!(actions[0].lang, Lang::Hangul);
-        s.committed("이거");
-        let a = s.key(' ', Lang::Hangul, &settings, &Learned::default());
+        let a = &actions[0];
+        assert_eq!(a.lang, Lang::Hangul);
         assert!(a.expect.starts_with("fh \"mcp add x\" "), "{a:?}");
-        assert!(a.text.starts_with("로 \"mcp add x\" "), "{a:?}");
+        assert_eq!(a.prefix, "로 \"mcp add x\" ", "{a:?}");
         // A report that doesn't continue the text before the paste, or a
         // paste of more than one line, ends the wait.
         let s = pasted("Claude Code fh ", "other text");
