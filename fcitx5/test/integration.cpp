@@ -1486,7 +1486,9 @@ int main(int argc, char **argv) {
                     field->type(";ping ");
                     step = 8;
                 } else {
-                    expect("a preset that only runs closes the panel", aux, "");
+                    // Older fcitx5 shows the note on the panel's line for a moment.
+                    expect("a preset that only runs closes the panel", aux,
+                           hasCustomInformation<Instance> ? "" : "Prism: Ping done");
                     std::string pong;
                     if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
                         std::ifstream(std::filesystem::path(run) / "ping") >> pong;

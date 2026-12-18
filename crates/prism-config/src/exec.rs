@@ -48,7 +48,8 @@ pub fn run(job: &Job) -> Result<String, String> {
             Stdio::null()
         })
         .stderr(Stdio::piped());
-    if let Some(home) = std::env::var_os("HOME") {
+    // HOME may name no folder (a build sandbox's /homeless-shelter).
+    if let Some(home) = std::env::var_os("HOME").filter(|home| Path::new(home).is_dir()) {
         command.current_dir(home);
     }
     let mut child = match command.spawn() {
