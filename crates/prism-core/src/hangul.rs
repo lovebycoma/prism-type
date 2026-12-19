@@ -149,6 +149,13 @@ pub fn is_hangul(c: char) -> bool {
     is_syllable(c) || is_jamo(c)
 }
 
+/// True for what a Hangul engine composes, conjoining jamo of archaic
+/// syllables (ᅀᅣ on the 옛글 keyboards) included.
+pub fn is_composed(c: char) -> bool {
+    is_hangul(c)
+        || matches!(c, '\u{1100}'..='\u{11FF}' | '\u{A960}'..='\u{A97F}' | '\u{D7B0}'..='\u{D7FF}')
+}
+
 fn combine_vowels(a: char, b: char) -> Option<char> {
     Some(match (a, b) {
         ('ㅗ', 'ㅏ') => 'ㅘ',
@@ -216,6 +223,10 @@ pub struct Composition {
     pub lone_consonants: usize,
     /// Vowels left without an initial consonant, such as `ㅗ` in `ㅗ디ㅣㅐ`.
     pub lone_vowels: usize,
+    /// Characters at the end of `text` that the engine still composes in
+    /// its preedit: the syllable in progress, several conjoining jamo for
+    /// an archaic one (ᅀᅣ).
+    pub pending: usize,
 }
 
 impl Composition {
@@ -324,7 +335,9 @@ impl Composer {
     }
 
     pub fn finish(mut self) -> Composition {
+        let before = self.out.text.chars().count();
         self.flush();
+        self.out.pending = self.out.text.chars().count() - before;
         self.out
     }
 }

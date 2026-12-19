@@ -167,6 +167,7 @@ fn detected_layouts() -> Layouts {
     Layouts {
         latin: LatinLayout::Qwerty,
         korean: prism_config::fcitx_hangul_layout(),
+        kana: None,
     }
 }
 

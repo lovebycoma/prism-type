@@ -133,12 +133,28 @@ Right from the first day, with no learning period: people don't put up with the 
 
 ### Keyboard layouts
 - [x] Physical-key based, so Latin and Korean layouts combine freely
-- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래
+- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래, 두벌식 옛글, 세벌식 두벌 배열, 세벌식 옛글, Romaja, 안마태 (a port of libhangul's input context)
 - [x] Latin: QWERTY, Dvorak, Programmer Dvorak, Colemak, Colemak-DH, Colemak-DH Wide, Workman
-- [x] Detect layouts automatically from fcitx5 and fcitx5-hangul
+- [x] Follow the layouts of fcitx5 and fcitx5-hangul always; the layout pickers are gone
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)
-- [ ] 두벌식 옛글, 세벌식 옛글, Romaja, 안마태
-- [ ] Other Latin layouts (AZERTY-based setups, custom XKB maps)
+- [x] 세벌식: English capitals typed in Hangul mode (CC → ㄻㄻ, BY-SA), and the 390 number row in English text (`1.` → `ㅎ.`)
+- [x] Digits and punctuation on jamo keys (세벌식 number row, Dvorak's `,` `.` `'`) read by what the key types in each mode
+- [x] 세벌식 390: `4.0` → `4.ㅋ` (a number with a point is read whole, `hangul_decimal`)
+- [x] 세벌식 390: Latin-mode `M.` numbering in Korean text
+- [x] Dvorak and Gallium: `--->`, `1v`, `1/` typed alone change with the next word when it converts
+- [x] Follow the layout fcitx5 gives fcitx5-hangul and mozc (the group's or the entry's), not only the Latin input method's
+- [x] Punctuation joined to an acronym typed in Hangul mode with another layout for Hangul (`NOTE>` for `NOTE:` on Gallium with `us` for Hangul, `NOTE4` on 최종)
+- [x] A snippet prefix typed alone (`;`, which Gallium's `.` key types in Latin mode) no longer keeps digits and punctuation from changing with the next word (`1;` in tutor1.ko, 28 → 4)
+- [x] 세벌식: acronyms whose capitals type symbols or finals alone (KTX as 5;ㅄ, OS, PC방 as PC;fa on 390), and `내 github` (내 is `hr` on 390); mixed sentences 390 625 → 661, 최종 592 → 628 of 728
+- [x] 세벌식: letters and digits typed in Hangul mode (mp3는, rand32, S26U), units and one capital after a number (1km, 3D as LD on 최종, 3시에 as ㅂ시에), 봐 typed in Latin mode (`;/f`), sns에, fcitx5용 (`j4a`), llama.cpp를 and AGENTS.md에, `3시에` typed as `>시에` in Latin mode, options with `-` on Shift+N (최종 -rf), the hyphen key between letters on 최종 (K-팝, not `가)와`), 2개 and 26만 typed with Shift digits on 최종; mixed sentences 390 661 → 703, 최종 628 → 691, 순아래 620 → 652, 세벌식 옛글 625 → 667 of 728
+- [ ] 세벌식 still open: `&` as `“` (Q&A on 최종), one capital before a mark (`Q:` as Q4 on 최종), `-` → `)` in vimtutor lists, `#` and `@` before a word on 최종 (no key types them in Hangul mode), `e-mail` on 최종 (the word switches to English mid-word, so the token skips `e`), 순아래 capitals (no Shift layer: OS, KTX, 3D), Latin-mode leftovers (`(-ㅋㅋ)` as `[N00-` on 최종, `<개` on 390 when 개 is held), and the eval's `ㄱㄱ`/`ㄷㄷㄷ`, which 세벌식 composes into ㄲ/ㄸ
+- [ ] Colemak: `AI가` → `미가`, `Issue에` → `Issues;`
+- [x] Romaja and Gallium with Japanese text: romaji joined to kana or kanji stays Japanese (ごとに not 고토니, けて not 케테, わない on Gallium's `;` key); README.ja 85% → 100% on Romaja
+- [x] Marks typed with the other layout's keys: `--->` typed in Hangul mode on 세벌식 390 stays (was `---P`), `---P` and `2v` typed in Latin mode change with the Korean after them, `2.` and `--->` typed in Hangul mode on Dvorak with 390
+- [x] `<ESC>` typed as `WESC>` (Dvorak), `YESC>` (390), and the like; `:wq` typed in Hangul mode as `:ㅈㅂ`; `1;` for `1.` on 세벌식 옛글 with Gallium
+- [ ] `:help` as `{help` on Colemak-DH Wide (its `:` key types `{` in Hangul mode, which starts code and drops held words), held marks across a number (`---> 1)` as `ㅌㅌㅌㅋ 1)` on Dvorak with 390), and single letters typed in Hangul mode in vimtutor (`e` → ㅣ)
+- [x] Any other Latin layout is read from its XKB symbols, a user's own map in `~/.config/xkb` included (Gallium, QWERTZ)
+- [ ] Latin layouts that move letters to AltGr or type no Latin letters (AZERTY's digits on Shift, Cyrillic)
 - [ ] Japanese kana input (JIS かな入力) and SKK-style engines
 - [ ] Detect mozc's own direct-input mode (now assumed to be hiragana)
 - [ ] Larger Japanese corpus with phrase-level text for the kana model
@@ -148,7 +164,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Show what a conversion changed at the cursor (`dkssud → 안녕 ↶ 한/영`) until the next key
 - [x] 한/영 again right after an undo takes it back (`안녕 ↷ 한/영`): the conversion returns, typing goes on in the mode the key chose, and the undo is not learned
 - [x] Typos show in the language meant: a word of neither language one typo away from a common word of the other one converts with its typo (`thakn`, `dkdsud` → `앙녕`), a Korean typo in Hangul mode no longer turns English, and an English typo is no Japanese; `eval --typos` measures it (Korean typed in Latin mode 45.8% → 94.3%, English in Hangul mode 83.3% → 87.9%)
-- [ ] Typos: other Latin layouts than QWERTY, romaji typos, and switching mid-word before the word ends
+- [x] Typos on every Latin and Korean layout, not only QWERTY and 두벌식
+- [ ] Typos: romaji typos, and switching mid-word before the word ends
 - [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
 - [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
 - [x] 한/영 undoes a mid-word conversion until the word ends, not only until the next key (#1)

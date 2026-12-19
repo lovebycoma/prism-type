@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.8
+Version:        0.3.9
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,12 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Sat Dec 19 2026 Prism Type contributors - 0.3.9-1
+- Keyboard layouts follow fcitx5 with no setting: every keyboard
+  fcitx5-hangul offers (세벌식 두벌 배열, 옛글, Romaja, 안마태 added) and
+  any XKB Latin layout, a user's own map included (Gallium, QWERTZ).
+- Typos are fixed on every layout, not only QWERTY and 두벌식.
+
 * Fri Dec 18 2026 Prism Type contributors - 0.3.8-1
 - One Actions page for presets and snippets, an Instruction preset,
   presets and snippets that run commands, snippet names of more words

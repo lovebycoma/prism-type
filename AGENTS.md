@@ -107,10 +107,47 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the US QWERTY character), so any Latin layout combines with any Korean layout.
   `prism_core::layout` maps physical keys to Latin text and Hangul; Japanese
   reads the Latin text as romaji (`prism_core::romaji`, mozc's table).
+  There is no layout setting: the Latin layout follows the fcitx5 group's
+  keyboard, the Korean one fcitx5-hangul's `Keyboard` (every keyboard it
+  offers, `KoreanLayout`). Keyboards with a built-in table are known by
+  name (`LatinLayout::from_input_method`); any other one, a user's own map
+  in `~/.config/xkb` included, is read from its XKB symbols on a thread
+  (`prism_core::xkb`, `prism_config::latin_layout`, libxkbcommon's folders
+  in its order) into `LatinLayout::Custom`; until then, and when it can't
+  be read, QWERTY. fcitx5-hangul and mozc read the characters of the
+  layout fcitx5 gives them (`InputMethodGroup::layoutFor`: the entry's,
+  else the group's), which the addon reports (`prism_engine_set_im_layout`):
+  a Korean keyboard read through another layout is `KoreanLayout::on`
+  (`Remapped`, its keys translated first), romaji is read through
+  `Layouts::kana` (`Layouts::romaji`), and replays and a key passed on
+  after a switch are sent with the character of the input method they
+  reach (`PrismType::keyFor`), since fcitx5 translates a key once, with
+  the layout of the input method it came to. When mozc reads other
+  letters than the Latin layout types (`kana_differs`), Korean typed in
+  Kana mode waits like in Hangul mode while a Korean word starts with
+  the keys, since their English reading is chance. 두벌식 composes through `hangul`; the rest
+  through `libhangul`, a port of libhangul 0.2.0's input context that emits
+  compatibility jamo, never fillers. The detector and session use only a
+  layout's properties (`is_jamo_key`, `word_keys`, `shift_matters`), never
+  its name. `eval`, `--dict`, `--typos`, and `trace` read `EVAL_LATIN` and
+  `EVAL_KOREAN` (layout ids; `EVAL_LATIN` also takes an XKB name such as
+  `gallium`), and `EVAL_HANGUL_BASE` and `EVAL_KANA_BASE` the layouts
+  fcitx5 gives fcitx5-hangul and mozc; run every change on several combinations
+  (QWERTY with 두벌식, 세벌식 390 and 최종, Romaja; Dvorak, Colemak, Workman
+  with 두벌식), not only QWERTY and 두벌식, and Gallium both ways: English
+  on Gallium with `us` for Hangul and mozc (`EVAL_KANA_BASE=qwerty`), and
+  Gallium for all (`EVAL_HANGUL_BASE=gallium`). `trace` reads an argument
+  that starts with `@` as Hangul to type with the Korean layout (`@16자`),
+  and one that starts with `%` as Latin text typed with the Latin layout.
 - `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
   group has (`prism_engine_set_langs`); the detector only proposes those.
   Input method names map to languages in `prism_engine_lang_of_im`.
-- Japanese typed in Kana mode stays unless it can't be Japanese: loanword
+- Japanese typed in Kana mode stays unless it can't be Japanese (a listed
+  word with a particle counts as the word, two-kana stems only within
+  `JA_SHORT_STEM_RANK`; kana one short of a listed word counts as it,
+  `ja_one_longer_rank`: まって of まってい, whose keys type 창이 on Gallium
+  with 두벌식; such derived Japanese gives way to a Korean word within
+  `KO_OVER_DERIVED_JA`): loanword
   spellings (thi, je, wi) count as romaji when the kana is a dictionary word,
   a Korean reading must be far more common than the Japanese one, and only
   common English leaves romaji mid-word. Outside Kana mode, `-` after
@@ -134,6 +171,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   side only applies them: switch input method, delete, commit or replay keys.
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
   never from commit-callback timing, because fcitx5 frontends may defer events.
+  A key that types an archaic jamo (ᅀ on the 옛글 keyboards, ᅌ on 안마태) is
+  composed by the engine like a jamo (`KoreanLayout::composes`), so it
+  counts only once committed, as conjoining jamo (`hangul::is_composed`);
+  the eval's engine model keeps the syllable in progress in the preedit
+  (`Composition::pending`).
   The addon ignores its own commits through a per-field queue.
 - Mid-word, Hangul mode switches to English once the keys spell English and
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
@@ -171,7 +213,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   between held words and the word that decides them (`Held::bridge`,
   `so github, gitlab 에서` → `내 github, gitlab 에서`), and held Korean words
   (`Held::awaits_english`, not rare syllables like 버) flip only on common
-  English (`내 github` stays, `내 is` → `so is`). A bridged word flips too only
+  English (`내 github` stays, `내 is` → `so is`), also when the English
+  reading is a word of its own, as long as the Korean one is among the
+  100 most common (`Detector::sentence_korean`: 내 is `hr` on 세벌식 390). A bridged word flips too only
   when its Korean reading is a word and it is not common English (`vhs` → `폰`). A mid-word
   switch to English doesn't decide held words; the word's end does, since a
   Korean particle may follow (`github에서`), and a word switched mid-word
@@ -188,7 +232,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   End, PageUp/Down) ends the word through `prism_session_pause` before the
   cursor moves. Letters joined to kana or kanji on screen that read as
   complete romaji are Japanese (の|kara), and a particle joined to English
-  is too (Kitchen|kara). A click can't be seen in time; only the pause helps.
+  is too (Kitchen|kara). Romaji there doesn't switch to Hangul or split off
+  a Korean particle mid-word (Romaja reads gotoni as 고토니), a pause
+  waits while its romaji is unfinished (iteir), small letters typed in
+  Kana mode stay kana whatever else they read as
+  (`Session::kana_after_japanese`: 続|けて, not the scarce 케테), and a
+  letter key that types a mark in Hangul mode stays a letter
+  (`hangul_symbol_meant`: 合|wanai on Gallium, whose i is the ; key). A click can't be seen in time; only the pause helps.
   The addon passes the rest of the line after the cursor; a word that reads
   well in two languages (would be held) follows its first word that isn't
   borrowed English (`Session::following_alternative`, `Rust alc| Unreal
@@ -328,7 +378,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`부산-울산-경남권`) are not options.
 - Letters joined by hyphens are judged part by part at the space
   (`Detector::hyphen_parts`): a single letter or English-case part stays
-  English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`). Held words wait
+  English, other parts are words (`K-팝`, `ㅖ-스팟` → `P-스팟`), and the last
+  part may end in a particle (`particle_split`: fcitx5-hangul에서). Held words wait
   across the token (`Session::token_held`) and flip with a Korean part
   (`rm T-tmvkt` → `그 T-스팟`).
 - An address or path typed in Hangul mode (ㅈㅈㅈ.해해디.채ㅡ) turns into
@@ -389,8 +440,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   converts with the typo in it (`Detector::typo_of`: thakn, dkdsud → 앙녕),
   so the typo shows where it will be fixed. The same check keeps a Korean
   typo in Hangul mode from turning English and an English typo from turning
-  into kana. Only at a word's end, on QWERTY, never for a Japanese word in
-  romaji. `eval --typos` types common words with one typo in each mode;
+  into kana. Only at a word's end, on every layout (neighbors are physical
+  keys, kept to the keys that type letters or jamo, `Layouts::word_keys`),
+  never for a Japanese word in romaji. Turning Latin into Hangul needs every
+  key after leading symbols to type a jamo (`typo_to_hangul`). `eval --typos` types common words with one typo in each mode;
   keep its two own-mode rows from falling.
 - The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
@@ -444,7 +497,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   them there), `--example bench` times keys (one-time loads and the steady cost), and
   `--example trace LANG KEYS...` prints the actions for raw keys (⏸ is a
   pause; romaji
-  included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
+  included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state,
+  `TRACE_BEFORE` and `TRACE_AFTER` set the text around the cursor).
 - In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
   the engine; only a word that is English from its start leaves romaji.
 - An English word followed by a Japanese particle in romaji (`JA_PARTICLES`:
@@ -463,6 +517,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Capitals alone typed in Hangul mode are an acronym when a capital sits
   on a key Shift doesn't change and no late Shift release explains it
   (`Detector::acronym`: QNA for 뿜, KTX), or when the letters are English.
+  On 세벌식, where Shift changes nearly every key, capitals whose Hangul is
+  no Korean typing count too: ASCII symbols among jamo, or a final
+  consonant with no vowel before it in the word (`capitals_not_korean`:
+  KTX as 5;ㅄ, OS as 9ㄶ on 390; not symbols alone, ZZZP for ---> on
+  순아래, nor archaic jamo, nor 결과값 with Shift for its ㅄ). The Korean
+  joined to an acronym may be typed with keys such as `;` and `/`
+  (`small_jamo_key`: PC방 as PC;fa on 390). A mark that ends letters
+  typed in Hangul mode that stay there is the one the key types in Latin
+  mode, where the typist thought they were (`NOTE:` though Hangul mode
+  types `>` on that key with Gallium and `us`, or `4` on 최종:
+  `Session::latin_mark_meant` makes such a digit key end the word).
   The letters replace the jamo but typing stays in Hangul, since Korean
   mostly follows (KTX 탔음), except after an English word (open the CLI so);
   capitals never switch mid-word. A Korean word joined to an acronym splits
@@ -547,6 +612,86 @@ packaging/           PKGBUILD, Nix package, desktop entry
   language needs its table, not new rules. `eval --context FILE` types the
   held-out cases (`gen-context.py cases`) in each mode; keep "native typed
   in own mode" above 99% and raise the rest.
+- Layouts that type digits and punctuation on other keys in Hangul mode
+  (세벌식's number row types jamo and Shift+M is 1 on 390; Dvorak's comma
+  is the ㅈ key) are read by what a key types in each mode, never by its
+  name. In Hangul mode, digits (maybe ending in one mark: 2. as ㅆㅕ on
+  390 with Dvorak) or one punctuation mark typed on jamo keys
+  are those characters unless the jamo are a listed word (큐) or chat
+  (`Detector::hangul_number`: 1. for ㅎ., ), for )ㅈ on Dvorak); a capital
+  that types a digit is one only among numbers (`token_parts`: 1., 4.0,
+  not the K of K-팝), and a digit key after a digit stays a digit
+  (`Session::hangul_symbol_meant`: 26). A number with a point or comma
+  inside is read whole at the space, a lone jamo among its digits too
+  (`Detector::hangul_decimal`: 4.0 as ㅛ.ㅋ on 390, 4.0(기술), as long as
+  one key is one character on screen. In Latin mode, such keys before a
+  listed Korean word are the number (`Detector::hangul_number_word`:
+  <Lifs as 26만, hh<Ljdz as ㄴㄴ26임), unless the letters are English (Our),
+  and the word at the token's end waits for it (`Session::number_before_word`).
+  A final consonant with no vowel before it in its syllable
+  (`KoreanLayout::stray_final`: CC as ㄻㄻ on 390) is no Korean typing, so
+  it is never jamo chat typed in Hangul mode; a typo before a Korean word
+  (ㄴㄹ을), a word still being typed, and letters typed in Latin mode
+  still count it (`jamo_chat_typed`), so Korean typos keep their mode.
+- On 세벌식 digits sit on jamo keys and Shift letters type digits and
+  marks, so words mix them. In Hangul mode, letters and digits whose
+  Hangul is no Korean typing (a final with no vowel, or broken Hangul
+  with an English word in it) are the letters, maybe with a particle
+  (`Detector::hangul_letters_digits`: mp3는, rand32, S26U; not AIj8 for
+  AI의, nor punctuation the Hangul shows, 비교:); digit keys whose jamo
+  make no syllable before a listed Korean word are the number
+  (`hangul_number_then_word`: 3시에 as ㅂ시에), and keys that type digits
+  with letters in Latin mode (Shift+L is 3 on 최종) before a unit or one
+  capital are a number (`unit_after_number`: 1km, 3D, not OR; it also
+  reads jamo chat right after a digit, `Session::after_number`), before a
+  Korean word they stay (26만 as KUifs), and mid-word they wait while the
+  rest starts a Korean word. One capital whose Hangul is a final alone is
+  a letter (D as ㄺ, `capital_key`). In Latin mode a word whose digits
+  stayed in it (fcitx5j4a for fcitx5용) splits like a token
+  (`digits_then_korean`), `;` leading Hangul is 봐's ㅂ (`;/f`) unless the
+  letters after it start English (`hangul_prefix`, `;rand32`), and marks
+  right before a word that switches to Hangul that type digits there are
+  the number (`>시에` → 3시에 on 390, in `Action::prefix`, undone with the
+  word through `Flipped`). Two or more finals alone (`stray_finals`: sns
+  as ㄴㅅㄴ) are letters before a particle, not chat. A word turned
+  English at a dot makes the next part letters (`latin_dot`: llama.cpp를),
+  and that part typed in Hangul mode is letters too unless its Hangul is
+  a common word (`letters_after_dot`: md에 as 히에, not TODO.안녕). On
+  최종 `-` is Shift+N, so a word that starts with it is an option
+  (`Session::dashed_option`: -rf, not No), and the `-` key, which types
+  `)`, joins letters as a hyphen after a part that became letters
+  (`token_parts`: K-팝, not 가)와).
+- Digits and punctuation typed alone whose keys type other symbols in the
+  other mode are held (`Session::hold_symbols`, `Held::symbols`: `1/` for
+  `1.` typed in Hangul mode with Gallium's `.` key and `us` for Hangul,
+  `---?` for `--->`, `M.` for `1.` typed in Latin mode on 세벌식 390), and
+  change with the next word only when that word converts as a whole into
+  a word (not 가 of Shift가, nor jamo chat) or is a number typed on jamo
+  keys (`---3 1)` → `---> 1)` on 390); on 최종 the shown marks may be
+  other characters (`””` for `**`): one typed in its own mode
+  says nothing about the keys before it. After a word of the current mode
+  on the line (`Session::word_before`, acronyms included: Lesson 1.1.1:,
+  LESSON 1.1) they were meant as typed. One letter may end them when its
+  key types a mark in the other mode: a capital (`---P` for `--->` typed
+  in Latin mode on 390), or a small letter that ends a numbered item and
+  is the only key that reads otherwise (`2v` for `2.` on Dvorak with `us`
+  for Hangul; `2w` stays). Typed in Latin mode, they wait with held
+  Korean words after them (`---P 이 줄의` → `---> 이 줄의`); held words
+  never join them. In Hangul mode marks alone, capitals that type marks
+  there among them, are the marks shown (`token_parts`: `--->` stays on
+  390, though its `>` is Shift+P; not `U)` on 안마태, where the mark ends
+  the word). A digit no key types in Hangul mode (세벌식 옛글's number row
+  is jamo) stands for itself in what keys typed in Latin mode meant there
+  (`1;` → `1.` with Gallium's `;` on the `.` key). Held text that the
+  Hangul engine wouldn't type back (digits, marks, English) is committed
+  in `Action::prefix` before a replay.
+- A letter whose key types a mark in Hangul mode, before an English word
+  in capitals or a common one, is that mark when the whole is no English
+  word (`Detector::mark_then_english`: `<ESC>` typed as `WESC>` on Dvorak
+  with `us` for Hangul, in Hangul mode or right after Korean; not Sunt as
+  `:unt`). Jamo right after a colon that starts the token are a command
+  (`Detector::colon_command`: `:wq` as `:ㅈㅂ`), unless they are a Korean
+  word or one jamo repeated (`:ㅋㅋ`).
 - A capital that starts the second word of a compound is English case
   (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other
@@ -621,6 +766,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
   are held: common English after them shows they were letters, and with no
   Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
+  So are three or more jamo whose keys type only marks in Latin mode
+  (`jamo_marks`: ㅌㅌㅌㅋ for `--->` on 390 with Dvorak), but not one jamo
+  repeated (ㅋㅋㅋ).
 - One letter before punctuation is a label: a capital typed in Hangul
   mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
   Capitals with a dot each are an abbreviation (P.S.). A converted token of

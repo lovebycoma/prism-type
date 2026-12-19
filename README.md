@@ -318,7 +318,7 @@ flowchart LR
     E -->|The sentence decides| D
 ```
 
-**1. Read the same keys in three languages:** Prism Type records physical key positions, not the letters on screen, so one key sequence can be read as English, Korean, and romaji (Japanese) at once, with any Latin and Korean layout.
+**1. Read the same keys in three languages:** Prism Type records physical key positions, not the letters on screen, so one key sequence can be read as English, Korean, and romaji (Japanese) at once, with any Latin and Korean layout. It follows the layouts you chose in fcitx5 and fcitx5-hangul, so there is nothing to set: any English keyboard fcitx5 offers, your own XKB map in `~/.config/xkb` included (Gallium, for one), and every Korean keyboard fcitx5-hangul offers (두벌식, 세벌식 390, 최종, 순아래, 두벌 배열, 옛글, Romaja, 안마태). fcitx5-hangul and mozc read the letters of the layout fcitx5 gives them (the group's layout, or the one set for the input method), and Prism Type follows that too: with Gallium as the group's layout the Korean keys move with Gallium's letters, and with `us` for Hangul (Gallium only for `keyboard-gallium`) 두벌식 stays where it is on QWERTY. In the second case digits and punctuation type different characters in English and Korean mode; typed alone in the wrong mode (`1/` for `1.`), they change with the next word when that word converts.
 
 | Keys | Read as English | Read as Korean | Read as romaji |
 | --- | --- | --- | --- |
@@ -355,7 +355,7 @@ Korean chat written in jamo is told apart without a list, by how common the Engl
 
 **8. Japanese:** Text typed in Japanese mode (mozc) converts only when it can't be Japanese. A particle after English (`kitchenkara`) keeps the English and sends only the particle to mozc, and romaji typed right next to kana or kanji counts as Japanese. When it switches away from mozc, Japanese you haven't confirmed yet is committed, not lost.
 
-**9. Typos:** A word that is no word in either language is compared with the words one typo away (two keys swapped, a neighboring key, one key missing or one too many). When a common word of the other language is that close and nothing as common in the current mode is, the word is shown in that language with the typo still in it, since that is where you will fix it. A typo made in the right mode stays as typed, and an English typo is never taken for Japanese. This works on QWERTY.
+**9. Typos:** A word that is no word in either language is compared with the words one typo away (two keys swapped, a neighboring key, one key missing or one too many). When a common word of the other language is that close and nothing as common in the current mode is, the word is shown in that language with the typo still in it, since that is where you will fix it. A typo made in the right mode stays as typed, and an English typo is never taken for Japanese. This works on every layout.
 
 **10. Edits inside text:** With text after the cursor, a pause is the end of the word and gets the same judgement as Space. A pause may also come in the middle of a word, so it waits while the keys could still become a word of the mode you are in or of the language around them. Letters that touch the cursor decide first: the end of an English word stays English, and the start of a word follows its end.
 
@@ -367,8 +367,8 @@ Auto-conversion adds no delay you can feel to a key press, and the numbers below
 
 | What | Time |
 | --- | --- |
-| Handling one key | about 3 µs on average, 10 µs for 99% of keys, under 0.5 ms at worst |
-| Reading the text before the cursor when a word starts | about 15 µs |
+| Handling one key | about 3 µs on average, 12 µs for 99% of keys, about 1 ms at worst |
+| Reading the text before the cursor when a word starts | about 16 µs |
 | Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 43 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
