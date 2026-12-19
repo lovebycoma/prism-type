@@ -208,7 +208,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   between held words and the word that decides them (`Held::bridge`,
   `so github, gitlab 에서` → `내 github, gitlab 에서`), and held Korean words
   (`Held::awaits_english`, not rare syllables like 버) flip only on common
-  English (`내 github` stays, `내 is` → `so is`). A bridged word flips too only
+  English (`내 github` stays, `내 is` → `so is`), also when the English
+  reading is a word of its own, as long as the Korean one is among the
+  100 most common (`Detector::sentence_korean`: 내 is `hr` on 세벌식 390). A bridged word flips too only
   when its Korean reading is a word and it is not common English (`vhs` → `폰`). A mid-word
   switch to English doesn't decide held words; the word's end does, since a
   Korean particle may follow (`github에서`), and a word switched mid-word
@@ -503,6 +505,17 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Capitals alone typed in Hangul mode are an acronym when a capital sits
   on a key Shift doesn't change and no late Shift release explains it
   (`Detector::acronym`: QNA for 뿜, KTX), or when the letters are English.
+  On 세벌식, where Shift changes nearly every key, capitals whose Hangul is
+  no Korean typing count too: ASCII symbols among jamo, or a final
+  consonant with no vowel before it in the word (`capitals_not_korean`:
+  KTX as 5;ㅄ, OS as 9ㄶ on 390; not symbols alone, ZZZP for ---> on
+  순아래, nor archaic jamo, nor 결과값 with Shift for its ㅄ). The Korean
+  joined to an acronym may be typed with keys such as `;` and `/`
+  (`small_jamo_key`: PC방 as PC;fa on 390). A mark that ends letters
+  typed in Hangul mode that stay there is the one the key types in Latin
+  mode, where the typist thought they were (`NOTE:` though Hangul mode
+  types `>` on that key with Gallium and `us`, or `4` on 최종:
+  `Session::latin_mark_meant` makes such a digit key end the word).
   The letters replace the jamo but typing stays in Hangul, since Korean
   mostly follows (KTX 탔음), except after an English word (open the CLI so);
   capitals never switch mid-word. A Korean word joined to an acronym splits
@@ -595,7 +608,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`Detector::hangul_number`: 1. for ㅎ., ), for )ㅈ on Dvorak); a capital
   that types a digit is one only among numbers (`token_parts`: 1., 4.0,
   not the K of K-팝), and a digit key after a digit stays a digit
-  (`Session::hangul_symbol_meant`: 26). In Latin mode, such keys before a
+  (`Session::hangul_symbol_meant`: 26). A number with a point or comma
+  inside is read whole at the space, a lone jamo among its digits too
+  (`Detector::hangul_decimal`: 4.0 as ㅛ.ㅋ on 390, 4.0(기술), as long as
+  one key is one character on screen. In Latin mode, such keys before a
   listed Korean word are the number (`Detector::hangul_number_word`:
   <Lifs as 26만, hh<Ljdz as ㄴㄴ26임), unless the letters are English (Our),
   and the word at the token's end waits for it (`Session::number_before_word`).
@@ -609,7 +625,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `1.` typed in Hangul mode with Gallium's `.` key and `us` for Hangul,
   `---?` for `--->`, `M.` for `1.` typed in Latin mode on 세벌식 390), and
   change with the next word only when that word converts as a whole into
-  a word (not 가 of Shift가, nor jamo chat): one typed in its own mode
+  a word (not 가 of Shift가, nor jamo chat) or is a number typed on jamo
+  keys (`---3 1)` → `---> 1)` on 390); on 최종 the shown marks may be
+  other characters (`””` for `**`): one typed in its own mode
   says nothing about the keys before it. After a word of the current mode
   on the line (`Session::word_before`, acronyms included: Lesson 1.1.1:,
   LESSON 1.1) they were meant as typed, and they never join held words.

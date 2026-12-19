@@ -139,12 +139,14 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)
 - [x] 세벌식: English capitals typed in Hangul mode (CC → ㄻㄻ, BY-SA), and the 390 number row in English text (`1.` → `ㅎ.`)
 - [x] Digits and punctuation on jamo keys (세벌식 number row, Dvorak's `,` `.` `'`) read by what the key types in each mode
-- [ ] 세벌식 390: `4.0` → `4.ㅋ` (ㅋ alone is chat)
+- [x] 세벌식 390: `4.0` → `4.ㅋ` (a number with a point is read whole, `hangul_decimal`)
 - [x] 세벌식 390: Latin-mode `M.` numbering in Korean text
 - [x] Dvorak and Gallium: `--->`, `1v`, `1/` typed alone change with the next word when it converts
 - [x] Follow the layout fcitx5 gives fcitx5-hangul and mozc (the group's or the entry's), not only the Latin input method's
-- [ ] Punctuation joined to an acronym typed in Hangul mode with another layout for Hangul (`NOTE>` for `NOTE:` on Gallium with `us` for Hangul)
-- [ ] The eval's default settings have the snippet prefix `;`, which Gallium's `.` key types in Latin mode (`1;` in tutor1.ko)
+- [x] Punctuation joined to an acronym typed in Hangul mode with another layout for Hangul (`NOTE>` for `NOTE:` on Gallium with `us` for Hangul, `NOTE4` on 최종)
+- [x] A snippet prefix typed alone (`;`, which Gallium's `.` key types in Latin mode) no longer keeps digits and punctuation from changing with the next word (`1;` in tutor1.ko, 28 → 4)
+- [x] 세벌식: acronyms whose capitals type symbols or finals alone (KTX as 5;ㅄ, OS, PC방 as PC;fa on 390), and `내 github` (내 is `hr` on 390); mixed sentences 390 625 → 661, 최종 592 → 628 of 728
+- [ ] 세벌식 still open: a hyphen typed on 최종's `-` key in Hangul mode (`K)팝`; `가)와` must stay), `&` as `“` (Q&A), units after digits typed on jamo keys (`1km` as 1ㄱㅎ, `mp3` as ㅎㅍㅂ), one capital before a mark (`Q:` as Q4 on 최종), `-` → `)` in vimtutor lists
 - [ ] Colemak: `AI가` → `미가`, `Issue에` → `Issues;`
 - [x] Any other Latin layout is read from its XKB symbols, a user's own map in `~/.config/xkb` included (Gallium, QWERTZ)
 - [ ] Latin layouts that move letters to AltGr or type no Latin letters (AZERTY's digits on Shift, Cyrillic)

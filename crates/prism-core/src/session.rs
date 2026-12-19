@@ -1967,6 +1967,9 @@ impl Session {
             self.token.push(physical);
         }
         let mut class = classify(physical, lang, &settings.layouts);
+        if matches!(class, KeyClass::Digit) && self.latin_mark_meant(physical, lang, settings) {
+            class = KeyClass::Other(settings.layouts.latin.output(physical));
+        }
         if matches!(class, KeyClass::Word) && self.hangul_symbol_meant(physical, lang, settings) {
             let symbol = settings.layouts.korean.symbol(physical);
             class = if symbol.is_ascii_digit() {
@@ -2645,6 +2648,28 @@ impl Session {
                 })
     }
 
+    /// True for a key that types a digit in Hangul mode and punctuation in
+    /// Latin mode (`:` as 4 on 세벌식 최종) right after letters typed in
+    /// Hangul mode that are Latin letters as a whole (NOTE:): the
+    /// punctuation ends the word.
+    fn latin_mark_meant(&self, physical: char, lang: Lang, settings: &Settings) -> bool {
+        let layouts = &settings.layouts;
+        let mark = layouts.latin.output(physical);
+        lang == Lang::Hangul
+            && !self.keys.is_empty()
+            && !self.snippet
+            && mark.is_ascii_punctuation()
+            && self.converting(settings)
+            && detector(settings)
+                .judge_word(&self.keys, lang)
+                .is_some_and(|j| j.text == layouts.latin.text(&self.keys))
+            && layouts
+                .latin
+                .text(&self.keys)
+                .chars()
+                .all(|c| c.is_ascii_alphabetic())
+    }
+
     fn hangul_symbol_meant(&self, physical: char, lang: Lang, settings: &Settings) -> bool {
         let korean = settings.layouts.korean;
         // A digit right after a digit is a number (26 on 세벌식 390 is
@@ -3156,9 +3181,7 @@ impl Session {
                         symbols: false,
                     })
             }
-            _ if ch == ' ' && self.keys.is_empty() && !self.snippet => {
-                self.hold_symbols(lang, settings)
-            }
+            _ if ch == ' ' && self.keys.is_empty() => self.hold_symbols(lang, settings),
             _ => None,
         };
         let plain = judgement.is_none()
@@ -3242,6 +3265,28 @@ impl Session {
         } else {
             settings.layouts.text(&self.keys, lang)
         };
+        // Letters typed in Hangul mode that stay there (an acronym, NOTE:)
+        // take the punctuation their key types in Latin mode, where the
+        // typist thought they were (> or 4 on that key in Hangul mode).
+        let layouts = &settings.layouts;
+        let mark = (lang == Lang::Hangul
+            && target == Lang::Hangul
+            && !matches!(ch, ' ' | '\n' | '\t')
+            && text == layouts.latin.text(&self.keys)
+            && text.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| self.token.chars().next_back())
+        .flatten()
+        .filter(|&k| {
+            !layouts.korean.is_jamo_key(k)
+                && layouts.latin.output(k).is_ascii_punctuation()
+                && layouts.korean.symbol(k) != layouts.latin.output(k)
+        });
+        let mut text = text;
+        let mut trailing = ch;
+        if let Some(k) = mark {
+            text.push(layouts.latin.output(k));
+            trailing = layouts.korean.symbol(k);
+        }
         let shown = match target {
             Lang::Kana => romaji::reading(&text).complete().unwrap_or_default(),
             _ => text.clone(),
@@ -3251,8 +3296,11 @@ impl Session {
             keys: self.keys.clone(),
             original_text,
             original_lang: lang,
-            screen: shown_after(&shown, target, ch),
-            trailing: ch.to_string(),
+            screen: match mark {
+                Some(_) => shown.clone(),
+                None => shown_after(&shown, target, ch),
+            },
+            trailing: trailing.to_string(),
             midword: false,
             hint: String::new(),
         };
@@ -3268,7 +3316,7 @@ impl Session {
             lang: target,
             text,
             delete: None,
-            pass_key: true,
+            pass_key: mark.is_none(),
             on_screen_after: None,
             expect: self.screen.clone(),
             strict: false,
@@ -4137,19 +4185,42 @@ impl Session {
         let parts = ((!self.token_converted || from.is_some()) && !self.keys.chars().any(hyphen))
             .then(|| particle.or_else(|| d.token_parts(tail, lang)))
             .flatten();
+        let decimal = (lang == Lang::Hangul)
+            .then(|| d.hangul_decimal_token(&self.token))
+            .flatten();
+        let number = decimal.is_some();
         let (phrase, target, korean) = match d.token_phrase(&self.token) {
             Some(p) => (p.to_string(), Lang::Hangul, true),
             None if latin_token => (layouts.latin.text(&self.token), Lang::Latin, false),
-            None => parts?,
+            None => match decimal {
+                Some(text) => (text, Lang::Hangul, false),
+                None => parts?,
+            },
         };
+        let mut phrase = phrase;
+        let mut shown = token_text(tail, lang, layouts);
+        // What the engine committed; the preedit is dropped before deleting.
+        let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
+        // A number typed on jamo keys (4.0 typed as ㅛ.ㅋ on 세벌식 390),
+        // whose first digits may have turned at the point already: one key
+        // is one character in it, so what the screen holds is its end.
+        if number {
+            // The engine's preedit: the word's text past what it committed.
+            let current: String = layouts
+                .text(&self.keys, lang)
+                .chars()
+                .skip(self.screen.chars().count())
+                .collect();
+            let count = on_screen.chars().count() + current.chars().count();
+            let skip = phrase.chars().count().checked_sub(count)?;
+            phrase = phrase.chars().skip(skip).collect();
+            shown = format!("{on_screen}{current}");
+        }
         let mut phrase = phrase.as_str();
-        let shown = token_text(tail, lang, layouts);
         let mut shown = shown.as_str();
         if shown == phrase {
             return None;
         }
-        // What the engine committed; the preedit is dropped before deleting.
-        let mut on_screen = format!("{}{}{}", self.token_screen, self.token_tail, self.screen);
         if from.is_some() {
             if !on_screen.ends_with(shown) {
                 return None;
@@ -4331,7 +4402,7 @@ impl Session {
             kana_pending: false,
             words: 1,
             bridged: 0,
-            before_nouns: !d.phrase_english(&self.keys)
+            before_nouns: (!d.phrase_english(&self.keys) || d.sentence_korean(&self.keys))
                 && !(shown_lang == Lang::Hangul && d.rare_reading(&self.keys)),
             open: false,
             symbols: false,
@@ -4353,9 +4424,6 @@ impl Session {
     /// for --->, M. for 1. on 세벌식 390): held, so a word after them that
     /// converts takes them along.
     fn hold_symbols(&self, lang: Lang, settings: &Settings) -> Option<Held> {
-        if std::env::var_os("NOSYM").is_some() {
-            return None;
-        }
         let other = match lang {
             Lang::Latin => Lang::Hangul,
             Lang::Hangul => Lang::Latin,
@@ -4376,7 +4444,10 @@ impl Session {
                 Lang::Hangul => layouts.korean.symbol(k),
                 _ => layouts.latin.output(k),
             };
-            (c.is_ascii_punctuation() || c.is_ascii_digit()).then_some(c)
+            // 세벌식 최종 types quotes and middle dots (” for *).
+            let mark = c.is_ascii_punctuation()
+                || l == Lang::Hangul && !c.is_ascii() && !c.is_alphanumeric() && !c.is_whitespace();
+            (mark || c.is_ascii_digit()).then_some(c)
         };
         let token = &self.ended_token;
         let alt: String = token
@@ -4396,7 +4467,7 @@ impl Session {
                 })
             })
             .collect::<Option<_>>()?;
-        if shown == alt || !alt.chars().any(|c| c.is_ascii_punctuation()) {
+        if shown == alt || !alt.is_ascii() || !alt.chars().any(|c| c.is_ascii_punctuation()) {
             return None;
         }
         Some(Held {
@@ -4441,7 +4512,8 @@ impl Session {
             kana_pending: kana,
             words: 1,
             bridged: 0,
-            before_nouns: !detector(settings).phrase_english(&self.keys)
+            before_nouns: (!detector(settings).phrase_english(&self.keys)
+                || lang != Lang::Kana && detector(settings).sentence_korean(&self.keys))
                 && !(lang == Lang::Hangul && detector(settings).rare_reading(&self.keys))
                 // Jamo with no Korean before them (ㅁㄴㅇㄹ hello): any
                 // English word shows they were letters.
@@ -4505,12 +4577,29 @@ impl Session {
             }
             _ => !current_text.chars().any(crate::hangul::is_hangul),
         };
+        // A number typed on jamo keys (1 as ㅎ on 세벌식 390) is read as
+        // Latin mode reads its keys, and so are the symbols before it
+        // (---3 1) → ---> 1)), though typing stays in Hangul.
+        let number = judgement.is_some()
+            && target == Lang::Hangul
+            && lang == Lang::Hangul
+            && current_text
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_punctuation())
+            && current_text.chars().any(|c| c.is_ascii_digit())
+            && current_text != self.shown(lang, layouts);
         if self.held.as_ref().is_some_and(|h| h.symbols)
+            && !number
             && (judgement.is_none() && self.midword_from.is_none() || !whole_word)
         {
             return None;
         }
-        let h = self.take_held(target)?;
+        let h = if number {
+            self.held
+                .take_if(|h| h.symbols && h.alt.lang == Lang::Latin)?
+        } else {
+            self.take_held(target)?
+        };
         let text = format!("{}{}{current_text}", h.alt.text, h.trailing);
         let expect = format!("{}{}", h.screen, self.screen);
         // Undo restores both words; words from a romaji engine can't be restored.
@@ -7297,6 +7386,76 @@ mod flow_tests {
                 .any(|a| a.text.starts_with("M. ") && a.lang == Lang::Hangul),
             "{a:?}"
         );
+    }
+
+    #[test]
+    fn sebeolsik_reads_numbers_acronyms_and_marks() {
+        let on = |korean: crate::KoreanLayout| Settings {
+            layouts: Layouts {
+                korean,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        let texts = |keys: &str, settings: &Settings| {
+            let mut s = Session::new();
+            type_keys(&mut s, keys, Lang::Hangul, settings)
+                .into_iter()
+                .filter(|a| a.kind != ActionKind::None)
+                .map(|a| a.text)
+                .collect::<Vec<_>>()
+        };
+        let s390 = on(crate::KoreanLayout::Sebeolsik390);
+        // 4.0 typed with the number row, which types ㅛ and ㅋ.
+        assert_eq!(texts("4.0 ", &s390), ["4", "0"]);
+        // Capitals that type symbols and finals alone are an acronym.
+        assert_eq!(texts("KTX ", &s390), ["KTX"]);
+        let pc = format!("PC{} ", crate::KoreanLayout::Sebeolsik390.decompose("방"));
+        assert_eq!(texts(&pc, &s390), ["PC방"]);
+        // A number typed on jamo keys reads the symbols before it too.
+        assert_eq!(texts("---> 1) ", &s390)[0], "---> 1");
+        // : types 4 in Hangul mode on 최종; after an acronym it is a colon.
+        let mut s = Session::new();
+        let a = type_keys(
+            &mut s,
+            "NOTE: ",
+            Lang::Hangul,
+            &on(crate::KoreanLayout::SebeolsikFinal),
+        );
+        assert!(a.iter().any(|a| a.text == "NOTE:" && !a.pass_key), "{a:?}");
+        // Shift for a final after a syllable is Korean typing (결과값도).
+        let dubeol = crate::KoreanLayout::SebeolsikDubeol;
+        let keys = format!("{} ", dubeol.decompose("결과값도"));
+        assert!(
+            texts(&keys, &on(dubeol))
+                .iter()
+                .all(|t| !t.chars().any(|c| c.is_ascii_alphabetic())),
+            "{keys}"
+        );
+    }
+
+    #[test]
+    fn a_mark_after_an_acronym_follows_the_latin_layout() {
+        // Hangul mode reads > where the Latin layout types : (Gallium with
+        // us for Hangul).
+        let mut table = ['\0'; 95];
+        for (i, c) in (' '..='~').enumerate() {
+            table[i] = match c {
+                '>' => ':',
+                ':' => '>',
+                c => c,
+            };
+        }
+        let settings = Settings {
+            layouts: Layouts {
+                latin: crate::LatinLayout::from_table(table),
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        let mut s = Session::new();
+        let a = type_keys(&mut s, "NOTE> ", Lang::Hangul, &settings);
+        assert!(a.iter().any(|a| a.text == "NOTE:" && !a.pass_key), "{a:?}");
     }
 
     #[test]
