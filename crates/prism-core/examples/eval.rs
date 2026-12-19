@@ -409,12 +409,14 @@ fn type_until(
         match mode {
             Lang::Latin => (text, String::new()),
             Lang::Hangul if !typed.is_empty() => {
+                // Only the syllable in progress sits in the preedit, an
+                // archaic one as several jamo (ᅀᅣ); punctuation commits it.
                 let mut on: Vec<char> = text.chars().collect();
-                // Only Hangul sits in the preedit; punctuation commits it.
-                let pre = on
-                    .pop_if(|c| !c.is_ascii())
-                    .map(String::from)
-                    .unwrap_or_default();
+                let pending = layouts.korean.compose(typed).pending;
+                let pre: String = on
+                    .split_off(on.len() - pending.min(on.len()))
+                    .into_iter()
+                    .collect();
                 (on.into_iter().collect(), pre)
             }
             _ => (String::new(), text),

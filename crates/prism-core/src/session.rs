@@ -1616,11 +1616,11 @@ impl Session {
         // which belong to no word.
         if self.start_lang == Some(Lang::Hangul) {
             self.screen
-                .extend(text.chars().filter(|&c| crate::hangul::is_hangul(c)));
+                .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
         } else if self.keys.is_empty() && !self.token.is_empty() {
             // The rest of a word the engine flushed at punctuation (www.).
             self.token_screen
-                .extend(text.chars().filter(|&c| crate::hangul::is_hangul(c)));
+                .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
         }
     }
 
@@ -2114,7 +2114,7 @@ impl Session {
     fn letter(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         let counts_now = match lang {
             Lang::Latin => true,
-            Lang::Hangul => !settings.layouts.korean.is_jamo_key(ch),
+            Lang::Hangul => !settings.layouts.korean.composes(ch),
             Lang::Kana => false,
         };
         self.leave_snippet(ch, settings);

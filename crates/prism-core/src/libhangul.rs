@@ -191,7 +191,9 @@ impl<'a> Context<'a> {
     }
 
     pub(crate) fn finish(mut self) -> Composition {
+        let before = self.out.text.chars().count();
         self.save_commit();
+        self.out.pending = self.out.text.chars().count() - before;
         self.out
     }
 

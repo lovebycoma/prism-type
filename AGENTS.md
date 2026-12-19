@@ -171,6 +171,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   side only applies them: switch input method, delete, commit or replay keys.
 - Deletion counts come from the session (`on_screen`) plus the preedit text,
   never from commit-callback timing, because fcitx5 frontends may defer events.
+  A key that types an archaic jamo (ᅀ on the 옛글 keyboards, ᅌ on 안마태) is
+  composed by the engine like a jamo (`KoreanLayout::composes`), so it
+  counts only once committed, as conjoining jamo (`hangul::is_composed`);
+  the eval's engine model keeps the syllable in progress in the preedit
+  (`Composition::pending`).
   The addon ignores its own commits through a per-field queue.
 - Mid-word, Hangul mode switches to English once the keys spell English and
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,

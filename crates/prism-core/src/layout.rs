@@ -442,6 +442,13 @@ impl KoreanLayout {
         class_of(self.code(physical)).is_some()
     }
 
+    /// True when the engine composes what the key types: a jamo key, or
+    /// one that types an archaic jamo (ᅀ on the 옛글 keyboards, ᅌ on
+    /// 안마태), which waits in the preedit like any jamo.
+    pub fn composes(self, physical: char) -> bool {
+        self.is_jamo_key(physical) || crate::hangul::is_composed(self.symbol(physical))
+    }
+
     /// True when `keys` type a final consonant where no vowel comes before
     /// it in its syllable (CC as ㄻㄻ on 세벌식 390): Korean typing never
     /// leaves one, so such keys were meant as letters or digits.
@@ -887,6 +894,16 @@ mod tests {
                 assert_eq!(layout.compose(&keys).text, word, "{layout:?} {word} {keys}");
             }
         }
+    }
+
+    #[test]
+    fn archaic_jamo_wait_in_the_preedit() {
+        // Shift+A types ᅀ on 두벌식 옛글: the engine composes it.
+        let k = KoreanLayout::DubeolsikYetgeul;
+        assert!(!k.is_jamo_key('A') && k.composes('A'));
+        let c = k.compose("AI");
+        assert_eq!(c.pending, c.text.chars().count());
+        assert_eq!(KoreanLayout::Dubeolsik.compose("dkssud").pending, 1);
     }
 
     #[test]
