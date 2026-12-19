@@ -904,6 +904,57 @@ impl<'a> Detector<'a> {
             .find(|&stem| self.acronym_stem_at(keys, &latin, stem))
     }
 
+    /// Keys typed in Hangul mode right after a colon that starts the token
+    /// (:wq as :ㅈㅂ): a command, the letters, when the Hangul is no Korean
+    /// word and no chat of one jamo repeated (:ㅋㅋ).
+    pub fn colon_command(&self, keys: &str) -> Option<String> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        let r = self.readings(keys);
+        let first = r.ko.text.chars().next()?;
+        let repeated = r.ko.text.chars().count() >= 2 && r.ko.text.chars().all(|c| c == first);
+        let korean_word = ko_clean(&r.ko)
+            && (self.ko_rank(&r.ko.text).is_some() || self.ko_particle_rank(&r.ko.text).is_some());
+        (self.can(Lang::Hangul, Lang::Latin)
+            && keys
+                .chars()
+                .all(|k| korean.is_jamo_key(k) && latin.output(k).is_ascii_lowercase())
+            && !repeated
+            && !korean_word
+            && self.phrase(keys).is_none())
+        .then(|| latin.text(keys))
+    }
+
+    /// Letters whose first key types a mark in Hangul mode (Dvorak's W is
+    /// < there with `us` for Hangul, and Y on 세벌식 390): the mark and the
+    /// rest as letters, when the rest is an English word, in capitals or
+    /// common, and the whole is none (<ESC typed as WESC; not Sunt as :unt
+    /// on Dvorak). Typing knew Hangul mode for the mark.
+    pub fn mark_then_english(&self, keys: &str) -> Option<String> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        let first = keys.chars().next()?;
+        let rest = &keys[first.len_utf8()..];
+        let mark = korean.symbol(first);
+        if !self.can(Lang::Hangul, Lang::Latin)
+            || korean.is_jamo_key(first)
+            || !mark.is_ascii_punctuation()
+            || !latin.output(first).is_ascii_alphabetic()
+            || rest
+                .chars()
+                .filter(|&k| latin.output(k).is_ascii_alphabetic())
+                .count()
+                < 2
+        {
+            return None;
+        }
+        let r = self.readings(rest);
+        let capitals = r.latin.chars().all(|c| !c.is_ascii_lowercase());
+        (self
+            .en_rank(&r)
+            .is_some_and(|rank| capitals || rank < EN_RARE_RANK)
+            && self.en_rank(&self.readings(keys)).is_none())
+        .then(|| format!("{mark}{}", latin.text(rest)))
+    }
+
     /// A Korean word followed by an acronym without a space, and maybe a
     /// particle after it (캐시OS typed as zotlOS, 감사OS에): the Hangul and
     /// then the letters, with typing still in Hangul.

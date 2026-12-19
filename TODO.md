@@ -151,7 +151,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] Colemak: `AI가` → `미가`, `Issue에` → `Issues;`
 - [x] Romaja and Gallium with Japanese text: romaji joined to kana or kanji stays Japanese (ごとに not 고토니, けて not 케테, わない on Gallium's `;` key); README.ja 85% → 100% on Romaja
 - [x] Marks typed with the other layout's keys: `--->` typed in Hangul mode on 세벌식 390 stays (was `---P`), `---P` and `2v` typed in Latin mode change with the Korean after them, `2.` and `--->` typed in Hangul mode on Dvorak with 390
-- [ ] Marks that lead a word typed with the other layout (`<ESC>` as `YESC>` on 390, `WESC>` on Dvorak, `:help` as `{help` on Colemak-DH Wide), held marks across a number (`---> 1)` as `ㅌㅌㅌㅋ 1)` on Dvorak with 390), and single letters typed in Hangul mode in vimtutor (`e` → ㅣ)
+- [x] `<ESC>` typed as `WESC>` (Dvorak), `YESC>` (390), and the like; `:wq` typed in Hangul mode as `:ㅈㅂ`; `1;` for `1.` on 세벌식 옛글 with Gallium
+- [ ] `:help` as `{help` on Colemak-DH Wide (its `:` key types `{` in Hangul mode, which starts code and drops held words), held marks across a number (`---> 1)` as `ㅌㅌㅌㅋ 1)` on Dvorak with 390), and single letters typed in Hangul mode in vimtutor (`e` → ㅣ)
 - [x] Any other Latin layout is read from its XKB symbols, a user's own map in `~/.config/xkb` included (Gallium, QWERTZ)
 - [ ] Latin layouts that move letters to AltGr or type no Latin letters (AZERTY's digits on Shift, Cyrillic)
 - [ ] Japanese kana input (JIS かな入力) and SKK-style engines

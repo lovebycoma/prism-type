@@ -680,7 +680,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
   never join them. In Hangul mode marks alone, capitals that type marks
   there among them, are the marks shown (`token_parts`: `--->` stays on
   390, though its `>` is Shift+P; not `U)` on 안마태, where the mark ends
-  the word).
+  the word). A digit no key types in Hangul mode (세벌식 옛글's number row
+  is jamo) stands for itself in what keys typed in Latin mode meant there
+  (`1;` → `1.` with Gallium's `;` on the `.` key). Held text that the
+  Hangul engine wouldn't type back (digits, marks, English) is committed
+  in `Action::prefix` before a replay.
+- A letter whose key types a mark in Hangul mode, before an English word
+  in capitals or a common one, is that mark when the whole is no English
+  word (`Detector::mark_then_english`: `<ESC>` typed as `WESC>` on Dvorak
+  with `us` for Hangul, in Hangul mode or right after Korean; not Sunt as
+  `:unt`). Jamo right after a colon that starts the token are a command
+  (`Detector::colon_command`: `:wq` as `:ㅈㅂ`), unless they are a Korean
+  word or one jamo repeated (`:ㅋㅋ`).
 - A capital that starts the second word of a compound is English case
   (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other

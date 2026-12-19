@@ -2418,7 +2418,14 @@ impl Session {
                     && !h.screen.is_empty()
             })
         {
-            if h.bridged > 0 && action.kind == ActionKind::Replay {
+            // English, marks, and digits may type jamo through the engine
+            // (1 on 세벌식).
+            let replays = layouts
+                .korean
+                .compose(&layouts.korean.decompose(&h.alt.text))
+                .text
+                == h.alt.text;
+            if (h.bridged > 0 || !replays) && action.kind == ActionKind::Replay {
                 action.prefix = format!("{}{}", h.alt.text, h.trailing);
             } else {
                 action.text = format!(
@@ -3027,6 +3034,52 @@ impl Session {
             if stays {
                 judgement = None;
             }
+        }
+        // A command after a colon that starts the token (:wq typed in
+        // Hangul mode as :ㅈㅂ).
+        if judgement.is_none()
+            && user.is_none()
+            && phrase.is_none()
+            && lang == Lang::Hangul
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && self.converting(settings)
+            && {
+                let token = if self.token.is_empty() {
+                    &self.ended_token
+                } else {
+                    &self.token
+                };
+                let mut chars = token.chars();
+                chars.next().is_some_and(|k| {
+                    settings.layouts.latin.output(k) == ':'
+                        && !settings.layouts.korean.is_jamo_key(k)
+                        && settings.layouts.korean.symbol(k) == ':'
+                }) && chars.as_str().starts_with(self.keys.as_str())
+            }
+            && let Some(text) = detector(settings).colon_command(&self.keys)
+        {
+            judgement = Some((text, Lang::Latin));
+        }
+        // A mark typed by its Hangul-mode key before English (<ESC as WESC
+        // on Dvorak with us for Hangul), in Hangul mode or right after Korean.
+        if user.is_none()
+            && phrase.is_none()
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && self.converting(settings)
+            && match &judgement {
+                Some((text, Lang::Latin)) => {
+                    lang == Lang::Hangul && *text == settings.layouts.latin.text(&self.keys)
+                }
+                None => lang == Lang::Latin && self.prev_lang == Some(Lang::Hangul),
+                _ => false,
+            }
+            && let Some(text) = detector(settings).mark_then_english(&self.keys)
+        {
+            judgement = Some((text, Lang::Latin));
         }
         if user.is_none() && phrase.is_none() && self.kana_after_japanese(lang, settings) {
             judgement = None;
@@ -4592,6 +4645,19 @@ impl Session {
         let layouts = &settings.layouts;
         let symbol = |k: char, l: Lang| {
             let c = match l {
+                // A digit no key types in Hangul mode (세벌식 옛글) is one in
+                // what keys typed in Latin mode meant there.
+                Lang::Hangul
+                    if lang == Lang::Latin
+                        && layouts.korean.is_jamo_key(k)
+                        && layouts.latin.output(k).is_ascii_digit()
+                        && !(' '..='~').any(|p| {
+                            !layouts.korean.is_jamo_key(p)
+                                && layouts.korean.symbol(p) == layouts.latin.output(k)
+                        }) =>
+                {
+                    layouts.latin.output(k)
+                }
                 Lang::Hangul if layouts.korean.is_jamo_key(k) => return None,
                 Lang::Hangul => layouts.korean.symbol(k),
                 _ => layouts.latin.output(k),
@@ -8245,5 +8311,73 @@ mod flow_tests {
         let mut s = Session::new();
         let a = type_keys(&mut s, &format!("2, {korean} "), Lang::Latin, &dv2);
         assert!(a.iter().all(|a| !a.text.starts_with("2")), "{a:?}");
+    }
+
+    #[test]
+    fn commands_and_key_names_typed_with_the_other_layout() {
+        let settings = Settings::default();
+        let texts = |keys: &str, lang: Lang, settings: &Settings| {
+            let mut s = Session::new();
+            type_keys(&mut s, keys, lang, settings)
+                .into_iter()
+                .map(|a| a.text)
+                .collect::<Vec<_>>()
+        };
+        // :wq typed in Hangul mode is the command; :ㅋㅋ stays chat.
+        assert_eq!(texts(":wq ", Lang::Hangul, &settings), ["wq"]);
+        assert!(texts(":zz ", Lang::Hangul, &settings).is_empty());
+        // <ESC> with < typed by its Hangul-mode key on Dvorak (W in Latin
+        // mode) after Korean.
+        let dvorak = Settings {
+            layouts: Layouts {
+                latin: crate::LatinLayout::Dvorak,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        let keys = format!(
+            "{} <{} ",
+            crate::KoreanLayout::Dubeolsik.decompose("누르고"),
+            dvorak.layouts.latin.keys_for("ESC>")
+        );
+        let all = texts(&keys, Lang::Hangul, &dvorak);
+        assert_eq!(all.last().map(String::as_str), Some("<ESC>"), "{all:?}");
+        // A word that is English as a whole keeps its letter (West).
+        let keys = format!("<{} ", dvorak.layouts.latin.keys_for("est"));
+        assert!(
+            texts(&keys, Lang::Hangul, &dvorak)
+                .iter()
+                .all(|t| !t.starts_with('<')),
+        );
+        // 1. typed in Latin mode on 세벌식 옛글, whose digits are jamo keys in
+        // Hangul mode, with Gallium's ; on the . key, before Korean.
+        let mut table = ['\0'; 95];
+        for (i, c) in (' '..='~').enumerate() {
+            table[i] = match c {
+                '.' => ';',
+                ';' => '.',
+                c => c,
+            };
+        }
+        let yetgeul = Settings {
+            layouts: Layouts {
+                latin: crate::LatinLayout::from_table(table),
+                korean: crate::KoreanLayout::SebeolsikYetgeul,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        let keys = format!(
+            "1. {} {} ",
+            crate::KoreanLayout::SebeolsikYetgeul.decompose("아래"),
+            crate::KoreanLayout::SebeolsikYetgeul.decompose("방향키")
+        );
+        let mut s = Session::new();
+        let a = type_keys(&mut s, &keys, Lang::Latin, &yetgeul);
+        assert!(
+            a.iter()
+                .any(|a| a.prefix.starts_with("1. ") || a.text.starts_with("1. ")),
+            "{a:?}"
+        );
     }
 }
