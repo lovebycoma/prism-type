@@ -901,6 +901,8 @@ pub struct Session {
     /// The word follows a `-` or `--` that starts its token: a command
     /// line option (`ls -al`, `rm -rf`).
     option: bool,
+    /// The word follows a digit in its token: a unit (1km, 3kg).
+    after_number: bool,
 }
 
 /// Learned data a word just typed made use of, so it counts as used today.
@@ -1330,6 +1332,7 @@ impl Session {
         self.keyed = false;
         self.fixed = false;
         self.option = false;
+        self.after_number = false;
         self.following.clear();
     }
 
@@ -1861,6 +1864,12 @@ impl Session {
             self.latin_dot = dot
                 && (address_joined
                     || switched_word && action.kind == ActionKind::None
+                    // A word typed in Hangul mode that the dot turned
+                    // English (llama of llama.cpp on 세벌식 390, where no
+                    // key switched it before).
+                    || lang == Lang::Hangul
+                        && action.kind == ActionKind::Commit
+                        && action.lang == Lang::Latin
                     || lang == Lang::Hangul
                         && action.kind == ActionKind::Commit
                         && action.lang == Lang::Hangul
@@ -2124,10 +2133,19 @@ impl Session {
             }
             self.start_lang = Some(lang);
             self.option = {
-                let dashes = self.token.chars().rev().skip(1);
+                // By what the key types: 세벌식 최종 types `-` on another key.
+                let mut dashes = self.token.chars().rev().skip(1);
                 let n = self.token.chars().count();
-                (2..=3).contains(&n) && dashes.clone().all(|k| k == '-')
+                (2..=3).contains(&n)
+                    && dashes.all(|k| match classify(k, lang, &settings.layouts) {
+                        KeyClass::Other(c) => c == '-',
+                        _ => false,
+                    })
             };
+            self.after_number =
+                self.token.chars().rev().nth(1).is_some_and(|k| {
+                    matches!(classify(k, lang, &settings.layouts), KeyClass::Digit)
+                });
             // Typing into a word already on screen: its letters say the
             // language (어 into 단만 from Latin mode is Korean).
             let neighbor = self.inside_word.take();
@@ -2405,6 +2423,32 @@ impl Session {
             flipped = Some(Flipped {
                 screen: format!("{}{}", h.alt.text, h.trailing),
                 original: format!("{}{}", h.shown_text, h.trailing),
+            });
+        }
+        // Marks typed right before the word that type digits in Hangul mode
+        // were the number, since the word shows Hangul mode was meant (>시에
+        // for 3시에 on 세벌식 390, where Shift+. is 3).
+        if target == Lang::Hangul
+            && lang == Lang::Latin
+            && flipped.is_none()
+            && action.kind == ActionKind::Replay
+            && let Some(lead) = self.token.get(..self.word_at).filter(|lead| {
+                !lead.is_empty()
+                    && lead.chars().all(|k| {
+                        !layouts.korean.is_jamo_key(k)
+                            && layouts.korean.symbol(k).is_ascii_digit()
+                            && !layouts.latin.output(k).is_ascii_alphanumeric()
+                    })
+            })
+        {
+            let digits: String = lead.chars().map(|k| layouts.korean.symbol(k)).collect();
+            let shown = layouts.latin.text(lead);
+            action.expect = format!("{shown}{}", self.screen);
+            action.delete = Some(action.expect.chars().count());
+            action.prefix = digits.clone();
+            flipped = Some(Flipped {
+                screen: digits,
+                original: shown,
             });
         }
         self.pending_hint = Some(hint);
@@ -2875,6 +2919,7 @@ impl Session {
             if clean && (midword || self.fixed) && lang == Lang::Latin {
                 detector(settings)
                     .particle_split(&self.keys)
+                    .or_else(|| detector(settings).digits_then_korean(&self.keys))
                     .map(|j| (j.text, j.lang))
                     .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
                     .or_else(|| self.midword_retake(settings))
@@ -2888,6 +2933,10 @@ impl Session {
             }
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
+        } else if let Some(text) = self.dashed_option(lang, settings) {
+            user = Some(Lang::Latin);
+            by_context = true;
+            Some((text, Lang::Latin))
         } else if self.option_letters(settings) {
             // A command line option (rm -rf, ls -al) is letters, and the
             // next word can't change that.
@@ -2962,6 +3011,16 @@ impl Session {
         {
             judgement = None;
         }
+        if self.after_latin_dot
+            && judgement.is_none()
+            && user.is_none()
+            && phrase.is_none()
+            && lang == Lang::Hangul
+            && !self.dirty
+            && let Some(text) = detector(settings).letters_after_dot(&self.keys)
+        {
+            judgement = Some((text, Lang::Hangul));
+        }
         // An acronym keeps typing in Hangul (KTX 탔음), except in an
         // English sentence (open the CLI so).
         if let Some((text, to)) = &mut judgement
@@ -2988,6 +3047,19 @@ impl Session {
             && alt.lang == prev
         {
             judgement = Some((alt.text, alt.lang));
+        }
+        // Jamo chat right after a number was a unit (1km).
+        if judgement.is_none()
+            && phrase.is_none()
+            && user.is_none()
+            && convertible
+            && !self.snippet
+            && lang == Lang::Hangul
+            && self.after_number
+            && !is_excluded(&self.keys, settings, learned)
+            && let Some(text) = detector(settings).unit_after_number(&self.keys)
+        {
+            judgement = Some((text, Lang::Hangul));
         }
         // Jamo chat typed in Latin mode follows a Korean text, whose English
         // words are borrowed ones (release ㄱㄱ).
@@ -3707,6 +3779,36 @@ impl Session {
     /// an English word (ls -al), or whatever came before when its Hangul is
     /// no Korean word (rm -rf, not -ㄱㄹ). A listed Korean word after a
     /// hyphen stays (-안녕 in a list), and so does one jamo repeated (-ㅋㅋ).
+    /// A command line option typed in Hangul mode where `-` is on a letter
+    /// key, so the dashes are part of the word (-rf as Nrf on 세벌식 최종,
+    /// where Shift+N types `-`). Returns the option.
+    fn dashed_option(&self, lang: Lang, settings: &Settings) -> Option<String> {
+        let korean = settings.layouts.korean;
+        let dash = |k: char| !korean.is_jamo_key(k) && korean.symbol(k) == '-';
+        let lead = self.keys.chars().take_while(|&k| dash(k)).count();
+        let rest = &self.keys[lead..];
+        if lang != Lang::Hangul
+            || !(1..=2).contains(&lead)
+            || rest.is_empty()
+            || rest.len() > 12
+            || self.dirty
+            || self.code
+            || self.word_at != 0
+            || !rest.chars().all(|k| korean.is_jamo_key(k) && k.is_ascii_alphabetic())
+            || !settings.pairs.allows(Lang::Hangul, Lang::Latin)
+            // An English word (No, where Shift+N types `-`) is no option.
+            || detector(settings).is_word(&self.keys, Lang::Latin)
+        {
+            return None;
+        }
+        let hangul = korean.compose(rest).text;
+        let first = hangul.chars().next();
+        let repeated = hangul.chars().all(|c| Some(c) == first) && hangul.chars().count() > 1;
+        (self.prev_lang == Some(Lang::Latin)
+            || !repeated && !detector(settings).is_word(rest, Lang::Hangul))
+        .then(|| "-".repeat(lead) + &settings.layouts.latin.text(rest))
+    }
+
     fn option_letters(&self, settings: &Settings) -> bool {
         if !self.option
             || self.dirty
@@ -4162,14 +4264,20 @@ impl Session {
             && !self.token_converted
             && settings.pairs.allows(Lang::Latin, Lang::Hangul)
             && (self.prev_lang == Some(Lang::Hangul) || self.doc_lang == Some(Lang::Hangul));
+        // The particle's keys may type digits too (용 as j4a on 세벌식 390),
+        // so each digit may end the stem, the last first.
         let particle = (from.is_some() || korean_text)
-            .then(|| tail.rfind(|k: char| k.is_ascii_digit()))
-            .flatten()
-            .filter(|&digit| {
-                from.is_some() || tail[..digit].starts_with(|k: char| k.is_ascii_alphabetic())
+            .then(|| {
+                tail.char_indices()
+                    .rev()
+                    .filter(|&(_, k)| k.is_ascii_digit())
+                    .map(|(digit, _)| tail.split_at(digit + 1))
+                    .find(|(stem, end)| {
+                        (from.is_some() || stem.starts_with(|k: char| k.is_ascii_alphabetic()))
+                            && d.particle_keys(end)
+                    })
             })
-            .map(|digit| tail.split_at(digit + 1))
-            .filter(|(_, end)| d.particle_keys(end))
+            .flatten()
             .map(|(stem, end)| {
                 let text = format!(
                     "{}{}",
@@ -7432,6 +7540,51 @@ mod flow_tests {
                 .all(|t| !t.chars().any(|c| c.is_ascii_alphabetic())),
             "{keys}"
         );
+    }
+
+    #[test]
+    fn sebeolsik_reads_options_hyphens_and_numbers_typed_with_marks() {
+        let on = |korean: crate::KoreanLayout| Settings {
+            layouts: Layouts {
+                korean,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        let actions = |keys: &str, lang: Lang, settings: &Settings| {
+            let mut s = Session::new();
+            type_keys(&mut s, keys, lang, settings)
+                .into_iter()
+                .filter(|a| a.kind != ActionKind::None)
+                .collect::<Vec<_>>()
+        };
+        let fin = crate::KoreanLayout::SebeolsikFinal;
+        let sfin = on(fin);
+        // Shift+N types - on 최종: an option after a Korean word.
+        let keys = format!("{} Nrf ", fin.decompose("옵션"));
+        let a = actions(&keys, Lang::Hangul, &sfin);
+        assert!(a.iter().any(|a| a.text == "-rf"), "{a:?}");
+        // No is a word, not an option.
+        let a = actions("No ", Lang::Hangul, &sfin);
+        assert!(a.iter().all(|a| a.text != "-o"), "{a:?}");
+        // The - key types ) on 최종: between letters it is a hyphen.
+        let keys = format!("K-{} ", fin.decompose("팝"));
+        let a = actions(&keys, Lang::Hangul, &sfin);
+        assert!(a.iter().any(|a| a.text == "K-팝"), "{a:?}");
+        // Shift+. types 3 on 390: before Korean typed in Latin mode it was
+        // the number.
+        let s390 = crate::KoreanLayout::Sebeolsik390;
+        let keys = format!(">{}", s390.decompose("시에"));
+        let a = actions(&keys, Lang::Latin, &on(s390));
+        assert!(
+            a.iter()
+                .any(|a| a.prefix == "3" && a.expect.starts_with('>')),
+            "{a:?}"
+        );
+        // llama turns English at the dot; cpp를 after it is letters too.
+        let keys = format!("llama.cpp{} ", s390.decompose("를"));
+        let a = actions(&keys, Lang::Hangul, &on(s390));
+        assert!(a.iter().any(|a| a.text == "cpp를"), "{a:?}");
     }
 
     #[test]

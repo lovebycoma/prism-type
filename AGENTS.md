@@ -620,6 +620,34 @@ packaging/           PKGBUILD, Nix package, desktop entry
   it is never jamo chat typed in Hangul mode; a typo before a Korean word
   (ㄴㄹ을), a word still being typed, and letters typed in Latin mode
   still count it (`jamo_chat_typed`), so Korean typos keep their mode.
+- On 세벌식 digits sit on jamo keys and Shift letters type digits and
+  marks, so words mix them. In Hangul mode, letters and digits whose
+  Hangul is no Korean typing (a final with no vowel, or broken Hangul
+  with an English word in it) are the letters, maybe with a particle
+  (`Detector::hangul_letters_digits`: mp3는, rand32, S26U; not AIj8 for
+  AI의, nor punctuation the Hangul shows, 비교:); digit keys whose jamo
+  make no syllable before a listed Korean word are the number
+  (`hangul_number_then_word`: 3시에 as ㅂ시에), and keys that type digits
+  with letters in Latin mode (Shift+L is 3 on 최종) before a unit or one
+  capital are a number (`unit_after_number`: 1km, 3D, not OR; it also
+  reads jamo chat right after a digit, `Session::after_number`), before a
+  Korean word they stay (26만 as KUifs), and mid-word they wait while the
+  rest starts a Korean word. One capital whose Hangul is a final alone is
+  a letter (D as ㄺ, `capital_key`). In Latin mode a word whose digits
+  stayed in it (fcitx5j4a for fcitx5용) splits like a token
+  (`digits_then_korean`), `;` leading Hangul is 봐's ㅂ (`;/f`) unless the
+  letters after it start English (`hangul_prefix`, `;rand32`), and marks
+  right before a word that switches to Hangul that type digits there are
+  the number (`>시에` → 3시에 on 390, in `Action::prefix`, undone with the
+  word through `Flipped`). Two or more finals alone (`stray_finals`: sns
+  as ㄴㅅㄴ) are letters before a particle, not chat. A word turned
+  English at a dot makes the next part letters (`latin_dot`: llama.cpp를),
+  and that part typed in Hangul mode is letters too unless its Hangul is
+  a common word (`letters_after_dot`: md에 as 히에, not TODO.안녕). On
+  최종 `-` is Shift+N, so a word that starts with it is an option
+  (`Session::dashed_option`: -rf, not No), and the `-` key, which types
+  `)`, joins letters as a hyphen after a part that became letters
+  (`token_parts`: K-팝, not 가)와).
 - Digits and punctuation typed alone whose keys type other symbols in the
   other mode are held (`Session::hold_symbols`, `Held::symbols`: `1/` for
   `1.` typed in Hangul mode with Gallium's `.` key and `us` for Hangul,

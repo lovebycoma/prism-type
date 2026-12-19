@@ -38,6 +38,11 @@ fn main() {
                 .ok()
                 .and_then(|id| latin_by_name(&id)),
         },
+        // TRACE_SNIPPETS=off traces with snippets off, as a new config has them.
+        snippet_prefix: match std::env::var("TRACE_SNIPPETS").as_deref() {
+            Ok("off") => None,
+            _ => Settings::default().snippet_prefix,
+        },
         ..Settings::default()
     };
     let learned = Learned::default();

@@ -993,6 +993,193 @@ impl<'a> Detector<'a> {
         ko_clean(&word) && known
     }
 
+    /// Letters and digits typed in Hangul mode as one word, where digits
+    /// type jamo (세벌식's number row): mp3 as ㅎㅍㅂ, 3D, 1km, rand32,
+    /// maybe with a particle after them (mp3는). The keys must leave a final
+    /// consonant with no vowel before it, which Korean typing never does,
+    /// and the letters must look like English or an abbreviation. The text,
+    /// with typing still in Hangul, or `None`.
+    fn hangul_letters_digits(&self, keys: &str) -> Option<Judgement> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        let chars: Vec<char> = keys.chars().collect();
+        let last_digit = chars
+            .iter()
+            .rposition(|&k| korean.is_jamo_key(k) && latin.output(k).is_ascii_digit())?;
+        let whole = korean.compose(keys);
+        if ko_clean(&whole) && self.ko_rank(&whole.text).is_some() {
+            return None;
+        }
+        // The shortest stem first, so a particle splits off (mp3는).
+        (last_digit + 1..=chars.len()).find_map(|split| {
+            let stem: String = chars[..split].iter().collect();
+            let rest: String = chars[split..].iter().collect();
+            let particle = korean.compose(&rest);
+            if !rest.is_empty()
+                && !(rest.chars().all(|k| self.small_jamo_key(k))
+                    && ko_clean(&particle)
+                    && PARTICLES.contains(&particle.text.as_str()))
+            {
+                return None;
+            }
+            // Punctuation the Hangul shows was meant (비교: on Gallium, where
+            // the colon key is I).
+            if korean
+                .compose(&stem)
+                .text
+                .chars()
+                .any(|c| c.is_ascii_punctuation())
+            {
+                return None;
+            }
+            let text = latin.text(&stem);
+            let letters: Vec<&str> = text
+                .split(|c: char| c.is_ascii_digit())
+                .filter(|run| !run.is_empty())
+                .collect();
+            (self.english_with_digits(&text)
+                // Hangul broken in another way (ㅐㅇ십ㅆ for rand32) needs an
+                // English word among the letters.
+                && (korean.stray_final(&stem)
+                    || !ko_clean(&korean.compose(&stem))
+                        && letters.iter().any(|run| {
+                            run.len() >= 3
+                                && self.lex.en_rank(&run.to_ascii_lowercase()).is_some()
+                        }))
+                && !self.jamo_chat(&stem))
+            .then(|| Judgement {
+                text: text + &particle.text,
+                lang: Lang::Hangul,
+            })
+        })
+    }
+
+    /// Letters typed in Latin mode with digits on jamo keys, then a Korean
+    /// word or particle (fcitx5용 as fcitx5j4a on 세벌식 390, where those
+    /// digits stay in the word): the letters and the Korean, as the token
+    /// would read with the digits apart (fcitx5용 on 두벌식).
+    pub fn digits_then_korean(&self, keys: &str) -> Option<Judgement> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        if !self.can(Lang::Latin, Lang::Hangul) || !keys.is_ascii() {
+            return None;
+        }
+        let whole = korean.compose(keys);
+        if ko_clean(&whole) && self.ko_rank(&whole.text).is_some() {
+            return None;
+        }
+        keys.char_indices()
+            .rev()
+            .filter(|&(_, k)| korean.is_jamo_key(k) && latin.output(k).is_ascii_digit())
+            .map(|(i, _)| keys.split_at(i + 1))
+            .find(|(stem, rest)| {
+                let word = korean.compose(rest);
+                !rest.is_empty()
+                    && rest.chars().all(|k| self.small_jamo_key(k))
+                    && ko_clean(&word)
+                    && (PARTICLES.contains(&word.text.as_str())
+                        || self.ko_rank(&word.text).is_some())
+                    && self.english_with_digits(&latin.text(stem))
+            })
+            .map(|(stem, rest)| Judgement {
+                text: latin.text(stem) + &korean.compose(rest).text,
+                lang: Lang::Hangul,
+            })
+    }
+
+    /// Keys typed in Hangul mode after a name and a dot that turned into
+    /// letters (AGENTS.): the part is letters too, maybe with a particle
+    /// (md에 as 히에 on 세벌식 390), unless its Hangul is a common Korean
+    /// word (TODO.안녕). Returns the text.
+    pub fn letters_after_dot(&self, keys: &str) -> Option<String> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        // Keys that type no jamo (archaic ones on 안마태) are left to the
+        // engine, which composes them.
+        if !self.can(Lang::Hangul, Lang::Latin)
+            || !keys.is_ascii()
+            || !keys.chars().all(|k| korean.is_jamo_key(k))
+        {
+            return None;
+        }
+        let common = |keys: &str| {
+            let word = korean.compose(keys);
+            ko_clean(&word)
+                && self
+                    .ko_rank(&word.text)
+                    .is_some_and(|rank| rank <= ALT_KO_RANK)
+        };
+        if common(keys) {
+            return None;
+        }
+        // A particle first (md + 에, not mdjc).
+        (1..keys.len())
+            .rev()
+            .chain(std::iter::once(keys.len()))
+            .map(|i| keys.split_at(i))
+            .find(|(stem, rest)| {
+                (rest.is_empty() || self.particle_keys(rest))
+                    && latin.text(stem).chars().all(|c| c.is_ascii_alphanumeric())
+                    && !common(stem)
+                    && !self.jamo_chat(stem)
+            })
+            .map(|(stem, rest)| latin.text(stem) + &korean.compose(rest).text)
+    }
+
+    /// Digits typed on jamo keys in Hangul mode, then a Korean word (3시에
+    /// as ㅂ시에 on 세벌식, where the number row types jamo): the digits,
+    /// when their jamo make no syllable and no chat (ㅋㅋ진짜 stays).
+    fn hangul_number_then_word(&self, keys: &str) -> Option<Judgement> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        let lead = keys
+            .chars()
+            .take_while(|&k| korean.is_jamo_key(k) && latin.output(k).is_ascii_digit())
+            .count();
+        if lead == 0 || lead == keys.len() || !keys.is_ascii() {
+            return None;
+        }
+        let (number, rest) = keys.split_at(lead);
+        let (digits, word) = (korean.compose(number), korean.compose(rest));
+        let whole = korean.compose(keys);
+        let listed =
+            |text: &str| self.ko_rank(text).is_some() || self.ko_particle_rank(text).is_some();
+        (digits.syllables == 0
+            && whole.text == format!("{}{}", digits.text, word.text)
+            && !(ko_clean(&whole) && listed(&whole.text))
+            && !self.jamo_chat_typed(number)
+            && ko_clean(&word)
+            && word.syllables > 0
+            && listed(&word.text))
+        .then(|| Judgement {
+            text: latin.text(number) + &word.text,
+            lang: Lang::Hangul,
+        })
+    }
+
+    /// True when Latin text is letters and digits whose letters look like
+    /// English (mp3, fcitx5, S26U).
+    fn english_with_digits(&self, text: &str) -> bool {
+        let english = |run: &str| {
+            // Capitals running into a small letter are no English case
+            // (AIj8 for AI의 on 390).
+            if run.as_bytes().windows(3).any(|w| {
+                w[0].is_ascii_uppercase() && w[1].is_ascii_uppercase() && w[2].is_ascii_lowercase()
+            }) {
+                return false;
+            }
+            let r = self.readings(&self.layouts.latin.keys_for(run));
+            run.len() <= 2
+                || run.chars().all(|c| c.is_ascii_uppercase())
+                || self.en_rank(&r).is_some()
+                || self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN
+        };
+        let mut letters = text
+            .split(|c: char| c.is_ascii_digit())
+            .filter(|run| !run.is_empty())
+            .peekable();
+        text.chars().all(|c| c.is_ascii_alphanumeric())
+            && text.chars().any(|c| c.is_ascii_digit())
+            && letters.peek().is_some()
+            && letters.all(english)
+    }
+
     /// True for a key that types a jamo in Hangul mode without Shift (a
     /// small letter on 두벌식; `;` and `/` too on 세벌식).
     fn small_jamo_key(&self, k: char) -> bool {
@@ -1114,6 +1301,56 @@ impl<'a> Detector<'a> {
             return false;
         }
         r.lower.len() <= 2 || repeated || self.en_score(&r, true) < EN_IMPLAUSIBLE
+    }
+
+    /// True for one capital typed in Hangul mode that no Korean typing
+    /// explains: on a key Shift doesn't change (U, G), or one whose Hangul
+    /// is a final with no vowel (D as ㄺ on 세벌식 390).
+    fn capital_key(&self, keys: &str) -> bool {
+        let mut chars = keys.chars();
+        let (Some(k), None) = (chars.next(), chars.next()) else {
+            return false;
+        };
+        self.latin_capital(keys)
+            || self.layouts.latin.output(k).is_ascii_uppercase()
+                && self.layouts.korean.is_jamo_key(k)
+                && self.layouts.korean.stray_final(keys)
+    }
+
+    /// Jamo chat typed in Hangul mode right after a digit that is a common
+    /// English word was a unit (1km as 1ㄱㅎ on 세벌식 390): chat follows
+    /// no number, though one jamo repeated (3ㅋㅋ) still is chat. Returns
+    /// the letters. Keys that type the number in Hangul mode may lead them
+    /// (Shift+M for 1 on 390).
+    pub fn unit_after_number(&self, keys: &str) -> Option<String> {
+        let (whole, korean) = (keys, self.layouts.korean);
+        let digits = keys
+            .chars()
+            .take_while(|&k| !korean.is_jamo_key(k) && korean.symbol(k).is_ascii_digit())
+            .count();
+        let (number, keys) = keys.split_at(digits);
+        let number: String = number.chars().map(|k| korean.symbol(k)).collect();
+        // One capital after the number (3D as LD on 세벌식 최종), unless the
+        // letters are a common English word (OR, with O as 9 on 순아래).
+        if !number.is_empty()
+            && self.can(Lang::Hangul, Lang::Latin)
+            && self.capital_key(keys)
+            && self
+                .en_rank(&self.readings(whole))
+                .is_none_or(|rank| rank >= EN_OVER_SCARCE_RANK)
+        {
+            return Some(number + &self.layouts.latin.text(keys));
+        }
+        let r = self.readings(keys);
+        let first = r.ko.text.chars().next()?;
+        (self.can(Lang::Hangul, Lang::Latin)
+            && self.jamo_chat(keys)
+            && !r.ko.text.chars().all(|j| j == first)
+            && self
+                .lex
+                .en_main_rank(&r.lower)
+                .is_some_and(|rank| rank < EN_RARE_RANK))
+        .then(|| number + &self.layouts.latin.text(keys))
     }
 
     /// True when letters typed in Latin mode read better as jamo chat than
@@ -1522,7 +1759,17 @@ impl<'a> Detector<'a> {
             .filter(|j| j.lang == Lang::Hangul);
         let mut text = String::new();
         for (i, ((part, before), &lang)) in runs.iter().zip(&langs).enumerate() {
-            text.extend(before.chars().map(typed));
+            // A hyphen key that types other punctuation in Hangul mode joins
+            // letters as the hyphen it is in Latin mode (K-팝 on 세벌식 최종,
+            // where it types `)`), not between Korean parts (가)와).
+            let joins_letters = current == Lang::Hangul && i > 0 && langs[i - 1] == Lang::Latin;
+            text.extend(before.chars().map(|k| {
+                if joins_letters && latin.output(k) == '-' && !korean.is_jamo_key(k) {
+                    '-'
+                } else {
+                    typed(k)
+                }
+            }));
             match &last_split {
                 Some(j) if i + 1 == runs.len() => text.push_str(&j.text),
                 _ => text.push_str(&self.reading(part, lang)),
@@ -1627,12 +1874,46 @@ impl<'a> Detector<'a> {
         {
             return Some(j);
         }
+        // A number typed on keys with letters in Latin mode, then a unit or
+        // one capital (1km as Mkm on 세벌식 390), before acronyms take the
+        // capitals.
+        let number_keys = keys
+            .chars()
+            .take_while(|&k| {
+                !self.layouts.korean.is_jamo_key(k)
+                    && self.layouts.korean.symbol(k).is_ascii_digit()
+            })
+            .count();
+        if current == Lang::Hangul && number_keys > 0 {
+            if let Some(text) = self.unit_after_number(keys) {
+                return Some(Judgement {
+                    text,
+                    lang: Lang::Hangul,
+                });
+            }
+            // A Korean word after it was meant as shown (26만 as KUifs on
+            // 세벌식 최종), not an acronym, unless the letters are English
+            // (Our, with O as 9 on 세벌식 390).
+            let word = self.layouts.korean.compose(&keys[number_keys..]);
+            if ko_clean(&word)
+                && self
+                    .en_rank(&self.readings(keys))
+                    .is_none_or(|rank| rank >= EN_RARE_RANK)
+                && word.syllables > 0
+                && (self.ko_rank(&word.text).is_some()
+                    || self.ko_particle_rank(&word.text).is_some())
+            {
+                return None;
+            }
+        }
         if keys.chars().count() < 2 {
             // One capital on a key Shift doesn't change is a letter (U, G):
-            // nobody holds Shift for ㅕ. Typing stays in Hangul.
+            // nobody holds Shift for ㅕ. So is one whose Hangul is a final
+            // with no vowel (D as ㄺ on 세벌식 390): no Korean typing.
+            // Typing stays in Hangul.
             return (current == Lang::Hangul
                 && self.can(Lang::Hangul, Lang::Latin)
-                && self.latin_capital(keys))
+                && self.capital_key(keys))
             .then(|| Judgement {
                 text: self.layouts.latin.text(keys),
                 lang: Lang::Hangul,
@@ -1687,6 +1968,14 @@ impl<'a> Detector<'a> {
                     });
                 }
                 if let Some(j) = self.korean_then_acronym(keys) {
+                    return Some(j);
+                }
+                if let Some(j) = self.hangul_number_then_word(keys) {
+                    return Some(j);
+                }
+                if has(Lang::Latin)
+                    && let Some(j) = self.hangul_letters_digits(keys)
+                {
                     return Some(j);
                 }
                 if has(Lang::Latin) && self.shifted_english(keys) {
@@ -2268,6 +2557,15 @@ impl<'a> Detector<'a> {
                 && r.latin[..lead].chars().all(|c| c.is_ascii_uppercase())
                 && self.lex.en_rank(&r.lower[..lead]).is_some())
             && (self.ko_rank(&rest).is_some() || PARTICLES.contains(&rest.as_str()))
+            // Finals standing alone before a particle alone were letters
+            // when they spell English (sns에 as ㄴㅅㄴ에 on 세벌식 390); one
+            // alone is often a typo.
+            && !(PARTICLES.contains(&rest.as_str())
+                && self.layouts.korean.stray_finals(&keys[..lead.min(keys.len())]) >= 2
+                && self
+                    .lex
+                    .en_main_rank(&self.readings(&keys[..lead.min(keys.len())]).lower)
+                    .is_some())
     }
 
     /// Two chat jamo and one more consonant, which may start a Korean word
@@ -2620,7 +2918,10 @@ impl<'a> Detector<'a> {
             || loose
                 && r.latin.len() <= 3
                 && self.lex.en_main_rank(&r.lower).is_some()
-                && !self.jamo_chat_typed(stem)
+                // Finals standing alone are no chat (sns as ㄴㅅㄴ on 세벌식
+                // 390); one alone is often a typo.
+                && (!self.jamo_chat_typed(stem)
+                    || self.layouts.korean.stray_finals(stem) >= 2)
     }
 
     /// True when some particle's keys start with these.
@@ -2737,7 +3038,7 @@ impl<'a> Detector<'a> {
         head.len() >= 3
             && small(head)
             && self.capitals(&stem[head.len()..])
-            && self.latin_capital(&stem[head.len()..])
+            && self.capital_letters(&stem[head.len()..])
             && (self.particle_stem_word(head, ended, false)
                 || self.en_compound(head, &self.readings(head)))
     }
@@ -2927,6 +3228,23 @@ impl<'a> Detector<'a> {
                 if self.capitals(keys) {
                     return None;
                 }
+                // A number typed on keys with letters in Latin mode, then
+                // keys that start a Korean word (2개 as Kkr on 세벌식 최종).
+                let korean = self.layouts.korean;
+                let number = keys
+                    .chars()
+                    .take_while(|&k| !korean.is_jamo_key(k) && korean.symbol(k).is_ascii_digit())
+                    .count();
+                if number > 0
+                    && number < keys.len()
+                    && self.ko_keys_alive(&keys[number..])
+                    && self
+                        .lex
+                        .en_prefix_best_rank(&self.readings(keys).lower)
+                        .is_none_or(|rank| rank >= EN_OVER_SCARCE_RANK)
+                {
+                    return None;
+                }
                 let ko = self.layouts.korean.compose(keys);
                 // While the letters still read as romaji, English has to wait.
                 let reading = self.kana(keys);
@@ -3089,7 +3407,13 @@ impl<'a> Detector<'a> {
         if self.has_english_case(keys) {
             return false;
         }
-        if english_wins && !r.latin_broken && self.en_prefix(&r.lower) {
+        // A key that types a jamo on 세벌식 may lead a word typed in Latin
+        // mode (봐 as ;/f on 390): no English word starts with `;` and one
+        // letter after it, while `:` and `/` lead commands and paths (:wq
+        // on Dvorak) and ;rand32 is code.
+        let led = r.latin.starts_with(';') && !(r.lower.len() >= 2 && self.en_prefix(&r.lower));
+        let english_start = !led && self.en_prefix(&r.lower);
+        if english_wins && !r.latin_broken && english_start {
             return false;
         }
         if ko.lone_vowels > 0 || ko.lone_consonants > 1 {
@@ -3117,8 +3441,8 @@ impl<'a> Detector<'a> {
         // nothing like English (dlq → 입).
         let ko = self.lex.ko_score(&complete, false);
         ko > KO_UNSEEN_FLOOR
-            || (!english_wins || !self.en_prefix(&r.lower))
-                && self.en_score(&r, false) < EN_PREFIX_IMPLAUSIBLE
+            || (!english_wins || !english_start)
+                && (led || self.en_score(&r, false) < EN_PREFIX_IMPLAUSIBLE)
                 && ko > KO_PREFIX_FLOOR
     }
 
@@ -3796,5 +4120,59 @@ mod tests {
         let d = Detector::default().with_langs(Langs::of(&Lang::ALL));
         assert_eq!(d.judge_word("niri", Lang::Latin), None);
         assert!(d.judge_word("arigatou", Lang::Latin).is_some());
+    }
+
+    #[test]
+    fn sebeolsik_reads_letters_digits_and_units() {
+        let on = |korean| {
+            Detector::new(
+                Lexicon::global(),
+                Layouts {
+                    korean,
+                    ..Layouts::default()
+                },
+            )
+        };
+        let text = |d: &Detector, keys: &str, lang| d.judge_word(keys, lang).map(|j| j.text);
+        let s390 = crate::KoreanLayout::Sebeolsik390;
+        let d = on(s390);
+        let k = |text: &str| s390.decompose(text);
+        // 봐 typed in Latin mode starts with ; and /.
+        assert_eq!(d.judge_prefix(&k("봐"), Lang::Latin), Some(Lang::Hangul));
+        // Letters and digits typed in Hangul mode, maybe with a particle.
+        assert_eq!(
+            text(&d, &format!("mp3{}", k("는")), Lang::Hangul).as_deref(),
+            Some("mp3는")
+        );
+        assert_eq!(
+            text(&d, &format!("sns{}", k("에")), Lang::Hangul).as_deref(),
+            Some("sns에")
+        );
+        // AI의: capitals running into a small letter are no English case.
+        assert_ne!(text(&d, "AIj8", Lang::Hangul).as_deref(), Some("AIj8"));
+        // One capital typed as a final alone, and units after a number.
+        assert_eq!(text(&d, "D", Lang::Hangul).as_deref(), Some("D"));
+        assert_eq!(text(&d, "Mkm", Lang::Hangul).as_deref(), Some("1km"));
+        assert_eq!(
+            text(&d, &format!("3{}", k("시에")), Lang::Hangul).as_deref(),
+            Some("3시에")
+        );
+        assert_eq!(text(&d, "Our", Lang::Hangul).as_deref(), Some("Our"));
+        assert_eq!(
+            d.digits_then_korean(&format!("fcitx5{}", k("용")))
+                .map(|j| j.text)
+                .as_deref(),
+            Some("fcitx5용")
+        );
+        assert_eq!(
+            d.letters_after_dot(&format!("md{}", k("에"))).as_deref(),
+            Some("md에")
+        );
+        assert_eq!(d.letters_after_dot(&k("안녕")), None);
+        // On 최종 Shift+L types 3 and Shift+K types 2.
+        let d = on(crate::KoreanLayout::SebeolsikFinal);
+        assert_eq!(text(&d, "LD", Lang::Hangul).as_deref(), Some("3D"));
+        assert_eq!(text(&d, "Kkr", Lang::Hangul), None);
+        assert_eq!(text(&d, "KUifs", Lang::Hangul), None);
     }
 }
