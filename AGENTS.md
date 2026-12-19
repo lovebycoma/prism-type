@@ -232,7 +232,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   End, PageUp/Down) ends the word through `prism_session_pause` before the
   cursor moves. Letters joined to kana or kanji on screen that read as
   complete romaji are Japanese (の|kara), and a particle joined to English
-  is too (Kitchen|kara). A click can't be seen in time; only the pause helps.
+  is too (Kitchen|kara). Romaji there doesn't switch to Hangul or split off
+  a Korean particle mid-word (Romaja reads gotoni as 고토니), a pause
+  waits while its romaji is unfinished (iteir), small letters typed in
+  Kana mode stay kana whatever else they read as
+  (`Session::kana_after_japanese`: 続|けて, not the scarce 케테), and a
+  letter key that types a mark in Hangul mode stays a letter
+  (`hangul_symbol_meant`: 合|wanai on Gallium, whose i is the ; key). A click can't be seen in time; only the pause helps.
   The addon passes the rest of the line after the cursor; a word that reads
   well in two languages (would be held) follows its first word that isn't
   borrowed English (`Session::following_alternative`, `Rust alc| Unreal
@@ -491,7 +497,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   them there), `--example bench` times keys (one-time loads and the steady cost), and
   `--example trace LANG KEYS...` prints the actions for raw keys (⏸ is a
   pause; romaji
-  included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state).
+  included, which `eval --sentence` can't type; `TRACE_STATE=1` adds state,
+  `TRACE_BEFORE` and `TRACE_AFTER` set the text around the cursor).
 - In a romaji engine, capitals after Japanese (sekainoKitchenkara) stay with
   the engine; only a word that is English from its start leaves romaji.
 - An English word followed by a Japanese particle in romaji (`JA_PARTICLES`:
@@ -608,7 +615,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Layouts that type digits and punctuation on other keys in Hangul mode
   (세벌식's number row types jamo and Shift+M is 1 on 390; Dvorak's comma
   is the ㅈ key) are read by what a key types in each mode, never by its
-  name. In Hangul mode, digits or one punctuation mark typed on jamo keys
+  name. In Hangul mode, digits (maybe ending in one mark: 2. as ㅆㅕ on
+  390 with Dvorak) or one punctuation mark typed on jamo keys
   are those characters unless the jamo are a listed word (큐) or chat
   (`Detector::hangul_number`: 1. for ㅎ., ), for )ㅈ on Dvorak); a capital
   that types a digit is one only among numbers (`token_parts`: 1., 4.0,
@@ -663,7 +671,16 @@ packaging/           PKGBUILD, Nix package, desktop entry
   other characters (`””` for `**`): one typed in its own mode
   says nothing about the keys before it. After a word of the current mode
   on the line (`Session::word_before`, acronyms included: Lesson 1.1.1:,
-  LESSON 1.1) they were meant as typed, and they never join held words.
+  LESSON 1.1) they were meant as typed. One letter may end them when its
+  key types a mark in the other mode: a capital (`---P` for `--->` typed
+  in Latin mode on 390), or a small letter that ends a numbered item and
+  is the only key that reads otherwise (`2v` for `2.` on Dvorak with `us`
+  for Hangul; `2w` stays). Typed in Latin mode, they wait with held
+  Korean words after them (`---P 이 줄의` → `---> 이 줄의`); held words
+  never join them. In Hangul mode marks alone, capitals that type marks
+  there among them, are the marks shown (`token_parts`: `--->` stays on
+  390, though its `>` is Shift+P; not `U)` on 안마태, where the mark ends
+  the word).
 - A capital that starts the second word of a compound is English case
   (`en_compound`: fastText로, dataSet을), not a doubled consonant.
 - A word typed right after the switch key whose keys are a word in the other
@@ -738,6 +755,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
   are held: common English after them shows they were letters, and with no
   Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
+  So are three or more jamo whose keys type only marks in Latin mode
+  (`jamo_marks`: ㅌㅌㅌㅋ for `--->` on 390 with Dvorak), but not one jamo
+  repeated (ㅋㅋㅋ).
 - One letter before punctuation is a label: a capital typed in Hangul
   mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
   Capitals with a dot each are an abbreviation (P.S.). A converted token of

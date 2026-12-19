@@ -785,7 +785,13 @@ impl<'a> Detector<'a> {
     /// (ㅠㅠ). Punctuation counts one key alone. Typing stays in Hangul.
     pub fn hangul_number(&self, keys: &str) -> Option<Judgement> {
         let (latin, korean) = (self.layouts.latin, self.layouts.korean);
-        let digits = keys.chars().all(|k| latin.output(k).is_ascii_digit());
+        // Digits, maybe with a mark after them (2. as ㅆㅕ on 세벌식 390
+        // with Dvorak, whose . is the e key).
+        let n = keys.chars().count();
+        let digits = keys.chars().enumerate().all(|(i, k)| {
+            let c = latin.output(k);
+            c.is_ascii_digit() || n >= 2 && i == n - 1 && c.is_ascii_punctuation()
+        });
         let mark = keys.chars().count() == 1
             && keys.chars().all(|k| {
                 latin.output(k).is_ascii_punctuation() && !latin.output(k).is_ascii_alphanumeric()
@@ -1448,6 +1454,26 @@ impl<'a> Detector<'a> {
             && self.phrase(keys).is_none()
     }
 
+    /// True for three or more jamo typed in Hangul mode whose keys type
+    /// only marks in Latin mode (ㅌㅌㅌㅋ for ---> on 세벌식 390 with
+    /// Dvorak): chat, or marks typed in the wrong mode. One jamo repeated
+    /// (ㅋㅋㅋ) is chat.
+    pub fn jamo_marks(&self, keys: &str) -> bool {
+        let korean = self.layouts.korean;
+        let text = korean.compose(keys).text;
+        let first = text.chars().next();
+        keys.chars().count() >= 3
+            && keys.chars().all(|k| {
+                korean.is_jamo_key(k) && {
+                    let c = self.layouts.latin.output(k);
+                    c.is_ascii_punctuation()
+                }
+            })
+            && text.chars().all(crate::hangul::is_jamo)
+            && text.chars().any(|c| Some(c) != first)
+            && self.phrase(keys).is_none()
+    }
+
     /// True when the keys read as English that can start a noun phrase with
     /// the next word (en extra, api key): neither a function word (so, to)
     /// nor rare English (sk, rm). Words held for context don't wait past
@@ -1584,6 +1610,19 @@ impl<'a> Detector<'a> {
                 current
             };
             return Some((latin.text(token), to, false));
+        }
+        // Marks alone in Hangul mode, capitals that type marks there among
+        // them, are the marks shown (---> as ---P on 세벌식 390; not U) as ')
+        // on 안마태, where the mark ends the word).
+        if current == Lang::Hangul
+            && keys[..end]
+                .iter()
+                .any(|&k| !latin.output(k).is_ascii_alphanumeric())
+            && keys
+                .iter()
+                .all(|&k| !korean.is_jamo_key(k) && korean.symbol(k).is_ascii_punctuation())
+        {
+            return None;
         }
         if current == Lang::Latin
             && let Some(text) = self.hangul_number_word(&keys[..end])
@@ -2111,7 +2150,8 @@ impl<'a> Detector<'a> {
                 let common = self.en_rank(&r).is_some_and(|rank| rank < ALT_EN_RANK);
                 // Three or more different jamo may be letters too (ㅁㄴㅇㄹ
                 // hello is asdf hello); English after them decides.
-                let mash = current == Lang::Hangul && self.mashed_jamo(keys);
+                let mash =
+                    current == Lang::Hangul && (self.mashed_jamo(keys) || self.jamo_marks(keys));
                 (common || mash || current == Lang::Hangul && self.rare_syllable(keys, &r))
                     .then(|| to(r.latin.clone(), Lang::Latin))?
             }

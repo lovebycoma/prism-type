@@ -7,6 +7,7 @@
 //! and an argument starting with `@` is Hangul typed through the Korean
 //! layout (`@16자` on 세벌식 types the keys for 1, 6, and 자), one starting
 //! with `%` Latin text typed through the Latin layout (`%1.` on Gallium).
+//! `TRACE_BEFORE` and `TRACE_AFTER` are the text around the cursor.
 
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings,
@@ -56,6 +57,13 @@ fn main() {
             input
         };
         for ch in input.chars() {
+            if s.keys().is_empty() {
+                let before = std::env::var("TRACE_BEFORE").unwrap_or_default();
+                let after = std::env::var("TRACE_AFTER").unwrap_or_default();
+                if !before.is_empty() || !after.is_empty() {
+                    s.seed_context(&before, &after);
+                }
+            }
             if ch == '⏸' {
                 if let Some(a) = s.pause(lang, &settings, &learned) {
                     println!(
