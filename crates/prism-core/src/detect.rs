@@ -1538,6 +1538,19 @@ impl<'a> Detector<'a> {
     /// None for code (other punctuation, a dot inside), or when a part would
     /// go to Japanese.
     pub fn token_parts(&self, token: &str, current: Lang) -> Option<(String, Lang, bool)> {
+        self.token_parts_after(token, current, None)
+    }
+
+    /// `token_parts`, knowing the language of the word before the token:
+    /// marks typed in Hangul mode follow the letter typed before them, as
+    /// the Latin layout has them after English (---> on Dvorak with us for
+    /// Hangul) and as typed after Korean (8개( ).
+    pub fn token_parts_after(
+        &self,
+        token: &str,
+        current: Lang,
+        before_word: Option<Lang>,
+    ) -> Option<(String, Lang, bool)> {
         if current == Lang::Kana {
             return None;
         }
@@ -1759,13 +1772,19 @@ impl<'a> Detector<'a> {
             .filter(|j| j.lang == Lang::Hangul);
         let mut text = String::new();
         for (i, ((part, before), &lang)) in runs.iter().zip(&langs).enumerate() {
-            // A hyphen key that types other punctuation in Hangul mode joins
-            // letters as the hyphen it is in Latin mode (K-팝 on 세벌식 최종,
-            // where it types `)`), not between Korean parts (가)와).
-            let joins_letters = current == Lang::Hangul && i > 0 && langs[i - 1] == Lang::Latin;
+            // Marks next to letters were typed with the letters in mind, as
+            // the Latin layout has them (K-팝 on 세벌식 최종, where the hyphen
+            // key types `)`; ---> on Dvorak with us for Hangul), not between
+            // Korean parts (가)와).
+            let previous = if i > 0 {
+                Some(langs[i - 1])
+            } else {
+                before_word
+            };
+            let by_latin = current == Lang::Hangul && previous.unwrap_or(lang) == Lang::Latin;
             text.extend(before.chars().map(|k| {
-                if joins_letters && latin.output(k) == '-' && !korean.is_jamo_key(k) {
-                    '-'
+                if by_latin && !korean.is_jamo_key(k) {
+                    latin.output(k)
                 } else {
                     typed(k)
                 }
@@ -1775,7 +1794,14 @@ impl<'a> Detector<'a> {
                 _ => text.push_str(&self.reading(part, lang)),
             }
         }
-        text.extend(between.chars().map(typed));
+        let after_latin = current == Lang::Hangul && langs.last() == Some(&Lang::Latin);
+        text.extend(between.chars().map(|k| {
+            if after_latin && !korean.is_jamo_key(k) {
+                latin.output(k)
+            } else {
+                typed(k)
+            }
+        }));
         // Typing goes on in Korean when the token has Korean in it (ㄴㄴS26U
         // then 임), else in the last part's language.
         let capitals = runs
@@ -1930,13 +1956,33 @@ impl<'a> Detector<'a> {
                         lang: Lang::Hangul,
                     });
                 }
+                // A mark that leads letters (:q, :wq with : on a letter key
+                // on Dvorak) makes a command, not jamo chat; syllables may
+                // still be meant (봐 as ;/f on 세벌식 390).
                 if has(Lang::Hangul)
                     && let Some(j) = self.latin_to_hangul(keys)
+                    && !(self
+                        .layouts
+                        .latin
+                        .text(keys)
+                        .starts_with(|c: char| c.is_ascii_punctuation())
+                        && !j.text.chars().any(hangul::is_syllable))
                 {
                     return Some(j);
                 }
                 if has(Lang::Kana) {
                     let kana = self.to_kana(keys)?;
+                    // Marks that lead a word make no long vowels alone (--->
+                    // on 세벌식 순아래, where - is a jamo key).
+                    if self
+                        .layouts
+                        .latin
+                        .text(keys)
+                        .starts_with(|c: char| c.is_ascii_punctuation())
+                        && kana.text.chars().all(|c| c == 'ー' || c.is_ascii())
+                    {
+                        return None;
+                    }
                     // One real syllable (덤) beats kana that is no word (えじゃ).
                     let r = self.readings(keys);
                     let syllable = has(Lang::Hangul)

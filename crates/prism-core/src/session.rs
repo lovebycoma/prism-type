@@ -4291,7 +4291,7 @@ impl Session {
             _ => layouts.latin.output(k) == '-',
         };
         let parts = ((!self.token_converted || from.is_some()) && !self.keys.chars().any(hyphen))
-            .then(|| particle.or_else(|| d.token_parts(tail, lang)))
+            .then(|| particle.or_else(|| d.token_parts_after(tail, lang, self.word_before)))
             .flatten();
         let decimal = (lang == Lang::Hangul)
             .then(|| d.hangul_decimal_token(&self.token))
