@@ -367,8 +367,8 @@ Auto-conversion adds no delay you can feel to a key press, and the numbers below
 
 | What | Time |
 | --- | --- |
-| Handling one key | about 3 µs on average, 10 µs for 99% of keys, under 0.5 ms at worst |
-| Reading the text before the cursor when a word starts | about 15 µs |
+| Handling one key | about 3 µs on average, 12 µs for 99% of keys, about 1 ms at worst |
+| Reading the text before the cursor when a word starts | about 16 µs |
 | Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 43 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
