@@ -225,8 +225,14 @@ struct Field {
     std::string submitted;
     int pendingBackspaces = 0;
     std::string pendingCommits;
+    // fcitx5's Wayland frontend handles a report before the done event that
+    // raises its serial, and wlroots drops a commit sent meanwhile.
+    bool reporting = false;
 
     void commit(const std::string &s) {
+        if (reporting) {
+            return;
+        }
         if (batching) {
             pendingCommits += s;
         } else {
@@ -287,7 +293,9 @@ struct Field {
         if (gtk || lateCommits || reports) {
             const auto cursor = static_cast<unsigned>(utf8::length(text));
             ic->surroundingText().setText(text, cursor, cursor);
+            reporting = true;
             ic->updateSurroundingText();
+            reporting = false;
         }
         return handled;
     }
@@ -829,20 +837,6 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("cursor echoes right after a key keep the word", f.text, "ther 검색 ");
 
-    // Enter that sends a form waits until the client shows the conversion
-    // (vusgoka was posted instead of 편함).
-    f.reset("keyboard-us");
-    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
-    f.type("rk");
-    // A report that doesn't show the word, so it goes with BackSpace.
-    ic->surroundingText().setText("..", 2, 2);
-    ic->updateSurroundingText();
-    f.lateCommits = true;
-    f.submitted.clear();
-    f.press(Key(FcitxKey_Return));
-    f.lateCommits = false;
-    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
-    expect("Enter waits for the conversion", f.submitted, "가");
 
     // Zen: BackSpaces for Korean text must land before the English commit.
     f.reset("hangul");
@@ -1119,6 +1113,22 @@ void run(Instance *instance, const std::string &korean) {
     f.type("hello ");
     f.press(Key(FcitxKey_Hangul));
     expect("after a word 한/영 only switches", f.text, "hello ");
+
+    if (korean.empty()) {
+        // Enter that sends a form waits until the client shows the conversion
+        // (vusgoka was posted instead of 편함). The report that shows it ends
+        // the wait once the event loop turns; the driver checks then.
+        f.reset("keyboard-us");
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        f.type("rk");
+        // A report that doesn't show the word, so it goes with BackSpace.
+        ic->surroundingText().setText("..", 2, 2);
+        ic->updateSurroundingText();
+        f.lateCommits = true;
+        f.submitted.clear();
+        f.press(Key(FcitxKey_Return));
+        f.lateCommits = false;
+    }
 }
 
 std::string candidates(InputContext *ic) {
@@ -1317,6 +1327,17 @@ int main(int argc, char **argv) {
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 300000, 0,
                 [&instance](EventSourceTime *, uint64_t) {
                     finishPredict(&instance);
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
+        if (korean.empty()) {
+            // Sooner than the wait's timeout, so the report ended it.
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 30000, 0,
+                [&instance](EventSourceTime *, uint64_t) {
+                    expect("Enter waits for the conversion", field->submitted, "가");
                     instance.exit();
                     return true;
                 });

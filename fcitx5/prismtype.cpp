@@ -368,6 +368,7 @@ PrismType::PrismType(Instance *instance)
             state->reported = true;
             learnPair(ic, state);
             const auto &after = state->after;
+            const char *why = nullptr;
             if (after.run && !after.shows.empty()) {
                 const auto &text = surrounding.text();
                 const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
@@ -375,13 +376,25 @@ PrismType::PrismType(Instance *instance)
                 if (before.size() >= after.shows.size() &&
                     before.compare(before.size() - after.shows.size(), after.shows.size(),
                                    after.shows) == 0) {
-                    flushAfterKeys(state, "the client committed");
+                    why = "the client committed";
                 }
             } else if (after.run && after.known &&
                        (after.byCursor ? surrounding.cursor() <= after.cursor
                                        : utf8::length(surrounding.text()) <= after.length)) {
-                flushAfterKeys(state, "the client deleted");
+                why = "the client deleted";
             }
+            if (!why) {
+                return;
+            }
+            // The Wayland frontend reports surrounding text before the done
+            // event that raises its serial, and wlroots drops a commit sent
+            // with the old one. Flush once the batch has been handled.
+            dispatcher_.schedule(
+                [this, ref = ic->watch(), state, generation = after.generation, why]() {
+                    if (ref.get() && state->after.generation == generation) {
+                        flushAfterKeys(state, why);
+                    }
+                });
         }));
 
     handlers_.emplace_back(instance_->watchEvent(

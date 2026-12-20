@@ -306,7 +306,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   commit sent right after BackSpaces lands first. After a BackSpace deletion
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
   surrounding report shows the deletion, a key is pressed or released, or
-  100 ms pass. The integration test's `gtk` field models this order.
+  100 ms pass. The integration test's `gtk` field models this order. A
+  report ends the wait only on the dispatcher: fcitx5's Wayland frontend
+  reports surrounding text before the `done` that raises its serial, and
+  wlroots drops a commit sent with the old serial.
 - Enter that follows a commit may send the text away (a web form), and on
   Wayland it can reach the client before the commit (Chromium). It waits
   (`afterCommit`) until a report shows the commit before the cursor, the
