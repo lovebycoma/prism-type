@@ -1,5 +1,5 @@
 Name:           prism-type
-Version:        0.3.9
+Version:        0.3.10
 Release:        1%{?dist}
 Summary:        AI writing presets and offline English/Korean/Japanese auto-conversion for fcitx5
 License:        MIT AND CC-BY-SA-4.0 AND LicenseRef-IPAdic
@@ -50,6 +50,11 @@ make install PREFIX=%{_prefix} DESTDIR=%{buildroot}
 %{_datadir}/licenses/%{name}/
 
 %changelog
+* Sun Dec 20 2026 Prism Type contributors - 0.3.10-1
+- Conversions no longer vanish on wlroots compositors (Sway, Hyprland
+  and others) when a word typed in the wrong mode was deleted with
+  BackSpace first (#3).
+
 * Sat Dec 19 2026 Prism Type contributors - 0.3.9-1
 - Keyboard layouts follow fcitx5 with no setting: every keyboard
   fcitx5-hangul offers (세벌식 두벌 배열, 옛글, Romaja, 안마태 added) and
