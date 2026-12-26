@@ -447,6 +447,37 @@ const KO: &[(&str, &str)] = &[
     (r#"It answered in {} s"#, r#"{}초 만에 답했습니다"#),
     (r#"Search"#, r#"검색"#),
     (r#"{} files"#, r#"파일 {}개"#),
+    (
+        r#"Never runs: the answer above ends the automation."#,
+        r#"실행되지 않습니다: 위의 답변 블록에서 자동화가 끝납니다."#,
+    ),
+    (
+        r#"No block before this one makes {}."#,
+        r#"이 블록 앞에 {}을(를) 만드는 블록이 없습니다."#,
+    ),
+    (
+        r#"Nothing starts it yet: add a trigger."#,
+        r#"아직 시작할 방법이 없습니다. 트리거를 추가하세요."#,
+    ),
+    (
+        r#"Nothing comes of it yet: add a block that gives the answer or runs a command."#,
+        r#"아직 결과가 없습니다. 답변을 주거나 명령을 실행하는 블록을 추가하세요."#,
+    ),
+    (r#"Add the answer"#, r#"답변 블록 추가"#),
+    (r#"No key yet."#, r#"아직 키가 없습니다."#),
+    (r#"No shortcut yet."#, r#"아직 단축키가 없습니다."#),
+    (
+        r#"{} already has this shortcut."#,
+        r#"{}이(가) 이미 이 단축키를 씁니다."#,
+    ),
+    (
+        r#"Pausing auto-conversion already has this shortcut."#,
+        r#"자동 변환 일시 정지가 이미 이 단축키를 씁니다."#,
+    ),
+    (
+        r#"Programs use this shortcut themselves, and would no longer get it."#,
+        r#"프로그램이 직접 쓰는 단축키라서, 프로그램에서 더는 동작하지 않게 됩니다."#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),

@@ -502,6 +502,79 @@ fn block_problem(step: &Step, blocks: usize) -> Option<&'static str> {
     }
 }
 
+/// Names older prompts read that no block makes.
+const GIVEN: [&str; 4] = ["instruction", "original", "language", "target_language"];
+
+/// The variables block `index` reads that have no value there.
+fn unknown_names(automation: &Automation, index: usize) -> Vec<String> {
+    let known = automation.variables(index);
+    let mut unknown: Vec<String> = Vec::new();
+    let mut check = |name: &str| {
+        let name = name.trim();
+        let made = known.iter().any(|known| known == name) || GIVEN.contains(&name);
+        if names_variable(name) && !made && !unknown.iter().any(|n| n == name) {
+            unknown.push(name.to_string());
+        }
+    };
+    let step = &automation.steps[index];
+    if let Step::OnlyIf(condition) = step {
+        check(&condition.value);
+    }
+    for template in step.templates() {
+        let mut rest = template;
+        while let Some(start) = rest.find('{') {
+            // `${HOME}` is the shell's.
+            let shell = rest[..start].ends_with('$');
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('}') else { break };
+            if !shell {
+                check(&after[..end]);
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    unknown
+}
+
+/// What is wrong with block `index` where it stands in its automation.
+fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
+    let steps = &automation.steps;
+    if let Some(why) = block_problem(&steps[index], steps.len()) {
+        return Some(t(why).into());
+    }
+    if steps[..index]
+        .iter()
+        .any(|step| matches!(step, Step::Reply { .. }))
+    {
+        return Some(t("Never runs: the answer above ends the automation.").into());
+    }
+    let unknown = unknown_names(automation, index);
+    unknown
+        .first()
+        .map(|name| tf("No block before this one makes {}.", &format!("{{{name}}}")))
+}
+
+/// Whether running it leaves anything behind: an answer, a command, or
+/// the list of automations.
+fn has_effect(automation: &Automation) -> bool {
+    automation.runs_command()
+        || (automation.steps.iter()).any(|step| matches!(step, Step::Reply { .. } | Step::Palette))
+}
+
+const NO_TRIGGER: &str = "Nothing starts it yet: add a trigger.";
+const NO_EFFECT: &str =
+    "Nothing comes of it yet: add a block that gives the answer or runs a command.";
+
+/// Shortcuts programs use themselves.
+const TAKEN_KEYS: [&str; 6] = [
+    "control+c",
+    "control+v",
+    "control+x",
+    "control+z",
+    "control+a",
+    "control+s",
+];
+
 /// The secrets file's entries, as the Secrets section edits them.
 fn read_secrets() -> Vec<(String, String)> {
     std::fs::read_to_string(paths::secrets_file())
@@ -1007,13 +1080,16 @@ impl Settings {
             kinds(&On::KINDS, trigger_label),
             |s, kind| s.add_trigger(kind),
         );
-        let count = automation.steps.len();
+        let mut triggers: Vec<El<'a>> = triggers.collect();
+        if triggers.is_empty() {
+            triggers.push(ui::callout(ui::Tone::Info, t(NO_TRIGGER)));
+        }
         let blocks = automation.steps.iter().enumerate().map(|(index, step)| {
             let list = List::Blocks;
             let name = t(block_label(step.kind()));
             let entry = entry(Item { list, index }, name, block_summary(step))
                 .number(index + 1)
-                .problem(block_problem(step, count).map(|why| t(why).into()));
+                .problem(flow_problem(automation, index));
             self.draggable(Item { list, index }, entry)
         });
         let add_block = self.select(
@@ -1022,17 +1098,26 @@ impl Settings {
             kinds(&Step::KINDS, block_label),
             |s, kind| s.add_step(kind),
         );
+        let mut blocks: Vec<El<'a>> = blocks.collect();
+        if !has_effect(automation) {
+            let add = ui::button(t("Add the answer")).on_press(msg(|s| s.add_step("reply")));
+            blocks.push(
+                column![ui::callout(ui::Tone::Info, t(NO_EFFECT)), add]
+                    .spacing(8)
+                    .into(),
+            );
+        }
         column![
             ui::side_list(
                 t("When"),
                 t("Any one of these starts it."),
-                triggers.collect(),
+                triggers,
                 add_trigger.width(Length::Fill),
             ),
             ui::side_list(
                 t("Do"),
                 t("Blocks run from top to bottom and pass values on in variables."),
-                blocks.collect(),
+                blocks,
                 add_block.width(Length::Fill),
             ),
         ]
@@ -1083,6 +1168,10 @@ impl Settings {
             On::Program { program } => {
                 prism_config::rule_pattern_error(program).map(|_| t(BAD_PATTERN).into())
             }
+            On::Hotkey { keys } => self.hotkey_problem(at, keys),
+            On::Key { keys } if keys.iter().all(|key| key.trim().is_empty()) => {
+                Some(t("No key yet.").into())
+            }
             _ => None,
         };
         own.or_else(|| {
@@ -1091,6 +1180,35 @@ impl Settings {
                 .find_map(|condition| condition_problem(condition, &trigger.on))
                 .map(|why| t(why).into())
         })
+    }
+
+    /// Why a shortcut can't be used as it is: none yet, one that
+    /// something else has, or one programs need.
+    fn hotkey_problem(&self, at: Place, keys: &str) -> Option<String> {
+        let wanted = keys.trim().to_lowercase();
+        if wanted.is_empty() {
+            return Some(t("No shortcut yet.").into());
+        }
+        let p = &profile!(self);
+        let all = p.automations.iter().enumerate();
+        let other = all.filter(|(_, other)| other.enabled).find_map(|(a, other)| {
+            let mut triggers = other.triggers.iter().enumerate();
+            triggers
+                .any(|(item, trigger)| {
+                    (a, item) != (at.automation, at.item)
+                        && matches!(&trigger.on, On::Hotkey { keys } if keys.trim().to_lowercase() == wanted)
+                })
+                .then(|| other.name.clone())
+        });
+        if let Some(other) = other {
+            return Some(tf("{} already has this shortcut.", &other));
+        }
+        if p.conversion.toggle_hotkey.trim().to_lowercase() == wanted {
+            return Some(t("Pausing auto-conversion already has this shortcut.").into());
+        }
+        TAKEN_KEYS
+            .contains(&wanted.as_str())
+            .then(|| t("Programs use this shortcut themselves, and would no longer get it.").into())
     }
 
     fn text_problem(&self, at: Place, typed: &str) -> Option<String> {
@@ -1109,12 +1227,10 @@ impl Settings {
             };
             self.trigger_problem(at, trigger)
         });
-        in_trigger.or_else(|| {
-            let mut blocks = automation.steps.iter();
-            blocks
-                .find_map(|step| block_problem(step, automation.steps.len()))
-                .map(|why| t(why).into())
-        })
+        in_trigger
+            .or_else(|| (0..automation.steps.len()).find_map(|i| flow_problem(automation, i)))
+            .or_else(|| automation.triggers.is_empty().then(|| t(NO_TRIGGER).into()))
+            .or_else(|| (!has_effect(automation)).then(|| t(NO_EFFECT).into()))
     }
 
     fn trigger_panel<'a>(&'a self, at: Place, trigger: &'a Trigger, count: usize) -> El<'a> {
