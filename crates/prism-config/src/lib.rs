@@ -3,6 +3,7 @@
 pub mod automation;
 pub mod exec;
 pub mod instructions;
+mod older_models;
 pub mod paths;
 pub mod recent;
 
@@ -14,6 +15,7 @@ use prism_core::{KoreanLayout, Langs, LatinLayout, Layouts};
 use serde::{Deserialize, Serialize};
 
 pub use automation::Automation;
+use older_models::{Kind, OlderModel};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -41,8 +43,8 @@ pub struct Config {
     pub words: BTreeMap<String, String>,
     /// When learned data that goes unused is forgotten.
     pub forget: Forget,
-    /// The models presets can use, shared by every profile: local GGUF
-    /// files, CLI tools, and APIs.
+    /// The models automations can use, shared by every profile: local GGUF
+    /// files.
     pub models: Vec<Model>,
     /// The local model server, shared by every local model.
     pub providers: Providers,
@@ -557,112 +559,27 @@ pub struct Local {
     pub extra_args: Vec<String>,
 }
 
-/// What a model runs on.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelKind {
-    /// A GGUF file run by llama.cpp.
-    #[default]
-    Local,
-    /// A command-line AI tool the user is signed in to, such as Vibe or Claude Code.
-    Command,
-    /// A cloud API model of an older config. Prism Type no longer calls APIs
-    /// (CLI tools cover them), so these are dropped when a config is read.
-    #[serde(other)]
-    Removed,
-}
-
-impl ModelKind {
-    pub const ALL: [ModelKind; 2] = [ModelKind::Local, ModelKind::Command];
-
-    /// The name configs and `provider[:model]` routes use.
-    pub fn id(self) -> &'static str {
-        match self {
-            ModelKind::Local => "local",
-            ModelKind::Command => "command",
-            ModelKind::Removed => "removed",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<ModelKind> {
-        ModelKind::ALL.into_iter().find(|k| k.id() == id.trim())
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ModelKind::Local => "Local",
-            ModelKind::Command => "CLI tool",
-            ModelKind::Removed => "Removed",
-        }
-    }
-}
-
-/// The command a new CLI tool starts with.
-pub const DEFAULT_COMMAND: &str = "vibe -p {prompt}";
-
-/// A model presets pick by name: a local GGUF file or a CLI tool.
+/// A local model automations pick by name.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Model {
     pub name: String,
-    pub kind: ModelKind,
-    /// Local: a GGUF file, as a path or a file name in the models folder.
+    /// A GGUF file, as a path or a file name in the models folder.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
-    /// CLI tool: the command line, run without a shell. `{prompt}` (system
-    /// and user text), `{system}`, and `{user}` are replaced in its
-    /// arguments; without one, the prompt goes to standard input.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub command: String,
 }
 
 impl Model {
-    pub fn new(kind: ModelKind, name: &str) -> Model {
+    /// A model named after its file.
+    pub fn new(file: &str) -> Model {
+        let stem = Path::new(file).file_stem();
+        let name = stem.map(|s| s.to_string_lossy().to_string());
         Model {
-            name: name.into(),
-            kind,
-            command: if kind == ModelKind::Command {
-                DEFAULT_COMMAND.into()
-            } else {
-                String::new()
-            },
-            ..Default::default()
+            name: name
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "Local".into()),
+            model: file.into(),
         }
-    }
-
-    /// Switches the kind, starting the new kind's settings fresh.
-    pub fn set_kind(&mut self, kind: ModelKind) {
-        if kind == self.kind {
-            return;
-        }
-        let fresh = Model::new(kind, &self.name);
-        self.kind = kind;
-        self.model.clear();
-        self.command = fresh.command;
-    }
-
-    /// What it runs: the file or the program.
-    pub fn summary(&self) -> String {
-        match self.kind {
-            ModelKind::Command => self.command.split_whitespace().next().unwrap_or("").into(),
-            _ => self.model.clone(),
-        }
-    }
-}
-
-/// A name for a model: its file, program, or model id.
-pub fn model_name(m: &Model) -> String {
-    let name = match m.kind {
-        ModelKind::Local => Path::new(&m.model)
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default(),
-        _ => m.summary(),
-    };
-    if name.trim().is_empty() {
-        m.kind.label().to_string()
-    } else {
-        name
     }
 }
 
@@ -1719,6 +1636,10 @@ impl Config {
                     .to_string()
             })
             .collect();
+        let mut models: Vec<OlderModel> = match doc.get("models") {
+            Some(models) => models.clone().try_into()?,
+            None => Vec::new(),
+        };
         let mut config: Config = doc.try_into()?;
         if older {
             for (p, has) in config.profiles.iter_mut().zip(&has_presets) {
@@ -1849,7 +1770,7 @@ impl Config {
                 p.presets.insert(i, english);
             }
         }
-        config.move_providers_to_models();
+        config.move_providers_to_models(&mut models);
         for (i, p) in config.profiles.iter_mut().enumerate() {
             p.assistant.palette_hotkey.clear();
             let presets = std::mem::take(&mut p.presets);
@@ -1866,6 +1787,7 @@ impl Config {
                 p.automations = automation::from_older(&presets, &snippets, palette);
             }
         }
+        config.move_tools_to_blocks(&models);
         let joined = join_lists(&mut config.profiles, base);
         let rules = std::mem::take(&mut config.rules);
         let key_rules = std::mem::take(&mut config.key_rules);
@@ -1890,78 +1812,73 @@ impl Config {
 
     /// Turns the per-provider settings of older configs into models, and
     /// `provider[:model]` routes into model names.
-    fn move_providers_to_models(&mut self) {
+    fn move_providers_to_models(&mut self, models: &mut Vec<OlderModel>) {
         let local = self.providers.local.model.trim().to_string();
-        let command = self.providers.command.take();
+        let command = self.providers.command.take().map(|c| c.template);
+        let command = command.filter(|c| !c.trim().is_empty());
         self.providers.local.model.clear();
-        if self.models.is_empty() {
-            let legacy = |kind: ModelKind| {
-                let mut m = Model::new(kind, "");
-                match kind {
-                    ModelKind::Local => m.model = local.clone(),
-                    _ => {
-                        if let Some(c) = &command
-                            && !c.template.trim().is_empty()
-                        {
-                            m.command = c.template.clone();
-                        }
-                    }
-                }
-                m
-            };
-            let add = |mut m: Model, models: &mut Vec<Model>| -> String {
-                m.name = unique_name(&model_name(&m), models.iter().map(|m| m.name.as_str()));
+        if models.is_empty() {
+            let add = |mut m: OlderModel, models: &mut Vec<OlderModel>| -> String {
+                let name = match m.kind {
+                    Kind::Local => Model::new(&m.model).name,
+                    _ => m.command.split_whitespace().next().unwrap_or("").into(),
+                };
+                m.name = unique_name(&name, models.iter().map(|m| m.name.as_str()));
                 let name = m.name.clone();
                 models.push(m);
                 name
             };
-            let mut models = Vec::new();
             if !local.is_empty() {
-                add(legacy(ModelKind::Local), &mut models);
+                let m = OlderModel {
+                    model: local.clone(),
+                    ..OlderModel::default()
+                };
+                add(m, models);
             }
             // Old `provider[:model]` routes; cloud APIs fall back to the default.
-            let name_of = |route: &str, models: &mut Vec<Model>| -> String {
+            let name_of = |route: &str, models: &mut Vec<OlderModel>| -> String {
                 let (provider, model) = split_route(route);
-                let Some(kind) = ModelKind::from_id(&provider) else {
-                    let api = matches!(provider.as_str(), "openai" | "anthropic" | "gemini");
-                    return if api {
-                        String::new()
-                    } else {
-                        route.trim().to_string()
-                    };
+                let m = match provider.as_str() {
+                    "local" => OlderModel {
+                        model: model.unwrap_or_else(|| local.clone()),
+                        ..OlderModel::default()
+                    },
+                    "command" => OlderModel {
+                        kind: Kind::Command,
+                        command: command.clone().unwrap_or("vibe -p {prompt}".into()),
+                        ..OlderModel::default()
+                    },
+                    "openai" | "anthropic" | "gemini" => return String::new(),
+                    _ => return route.trim().to_string(),
                 };
-                let mut m = legacy(kind);
-                if let Some(model) = model {
-                    m.model = model;
-                }
-                if kind == ModelKind::Local && m.model.is_empty() {
+                if m.kind == Kind::Local && m.model.is_empty() {
                     return String::new();
                 }
-                match models
-                    .iter()
-                    .find(|e| e.kind == kind && (kind == ModelKind::Command || e.model == m.model))
-                {
+                let same = |e: &&OlderModel| e.kind == m.kind && e.model == m.model;
+                match models.iter().find(same) {
                     Some(e) => e.name.clone(),
                     None => add(m, models),
                 }
             };
             for p in &mut self.profiles {
-                p.assistant.default_route = name_of(&p.assistant.default_route, &mut models);
+                p.assistant.default_route = name_of(&p.assistant.default_route, models);
                 for preset in &mut p.presets {
-                    preset.route = name_of(&preset.route, &mut models);
+                    preset.route = name_of(&preset.route, models);
                 }
             }
-            self.models = models;
         }
-        // Cloud API models of older configs: presets using them fall back to
-        // the default model.
-        let removed: Vec<String> = self
-            .models
+        // Presets using a model that is gone fall back to the default model.
+        for m in models.iter_mut() {
+            if m.kind == Kind::Command && m.command.trim().is_empty() {
+                m.kind = Kind::Removed;
+            }
+        }
+        let removed: Vec<String> = models
             .iter()
-            .filter(|m| m.kind == ModelKind::Removed)
+            .filter(|m| m.kind == Kind::Removed)
             .map(|m| m.name.trim().to_lowercase())
             .collect();
-        self.models.retain(|m| m.kind != ModelKind::Removed);
+        models.retain(|m| m.kind != Kind::Removed);
         let gone = |route: &str| removed.contains(&route.trim().to_lowercase());
         for p in &mut self.profiles {
             if gone(&p.assistant.default_route) {
@@ -1975,16 +1892,47 @@ impl Config {
         }
     }
 
-    /// The model a route names: a model's name, or `provider[:model]` as the
-    /// CLI takes it. Empty means the first model.
+    /// Makes blocks that run them of the CLI tools among older models, and
+    /// keeps the local ones.
+    fn move_tools_to_blocks(&mut self, models: &[OlderModel]) {
+        let base = self.base_index();
+        for a in &mut self.automations {
+            let mut home = (self.profiles.iter()).filter(|p| a.runs_in(&p.name));
+            let first = self.profiles.get(base).filter(|p| a.runs_in(&p.name));
+            if let Some(p) = first.or_else(|| home.next()) {
+                older_models::tools_to_commands(a, &p.assistant, models);
+            }
+        }
+        for p in &mut self.profiles {
+            for a in &mut p.automations {
+                older_models::tools_to_commands(a, &p.assistant, models);
+            }
+        }
+        for p in &mut self.profiles {
+            if older_models::is_tool(models, &p.assistant.default_route) {
+                p.assistant.default_route.clear();
+            }
+        }
+        self.models = models
+            .iter()
+            .filter(|m| m.kind == Kind::Local)
+            .map(|m| Model {
+                name: m.name.clone(),
+                model: m.model.clone(),
+            })
+            .collect();
+    }
+
+    /// The model a route names: a model's name, or `local[:file]` as the CLI
+    /// takes it. Empty means the first model.
     pub fn resolve_model(&self, route: &str) -> Result<Model, String> {
         let route = route.trim();
         if route.is_empty() {
-            return self
-                .models
-                .first()
-                .cloned()
-                .ok_or_else(|| "No model yet. Add one in Settings → Models.".to_string());
+            return self.models.first().cloned().ok_or_else(|| {
+                "No model yet: add a local model on the Models page, or run a CLI tool \
+                     with a Command block."
+                    .to_string()
+            });
         }
         if let Some(m) = self
             .models
@@ -1994,14 +1942,16 @@ impl Config {
             return Ok(m.clone());
         }
         let (provider, model) = split_route(route);
-        let kind = ModelKind::from_id(&provider)
-            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → Models."))?;
+        if provider != "local" {
+            return Err(format!(
+                "No model named \"{route}\". Pick one in Settings → Models."
+            ));
+        }
         let mut m = self
             .models
-            .iter()
-            .find(|m| m.kind == kind)
+            .first()
             .cloned()
-            .unwrap_or_else(|| Model::new(kind, kind.label()));
+            .unwrap_or_else(|| Model::new(""));
         if let Some(model) = model {
             m.model = model;
         }
@@ -2540,6 +2490,14 @@ mod tests {
             .unwrap_or("-")
     }
 
+    /// The command of an automation's command block.
+    fn tool_of(a: &Automation) -> Option<&str> {
+        a.steps.iter().find_map(|step| match step {
+            automation::Step::Command { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+    }
+
     #[test]
     fn moves_providers_into_models() {
         let text = r#"
@@ -2574,27 +2532,17 @@ prompt = "x"
 route = "openai"
 "#;
         let config = Config::parse(text).unwrap();
-        let summary: Vec<(&str, ModelKind, &str)> = config
-            .models
-            .iter()
-            .map(|m| (m.name.as_str(), m.kind, m.summary().leak() as &str))
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                (
-                    "gemma-4-E4B-it-Q4_0",
-                    ModelKind::Local,
-                    "gemma-4-E4B-it-Q4_0.gguf"
-                ),
-                ("claude", ModelKind::Command, "claude"),
-            ]
-        );
+        assert_eq!(config.models, [Model::new("gemma-4-E4B-it-Q4_0.gguf")]);
         let p = &config.profiles[0];
         assert_eq!(p.assistant.default_route, "gemma-4-E4B-it-Q4_0");
         // Cloud API routes fall back to the default model.
         let routes: Vec<&str> = p.automations.iter().map(model_of).collect();
-        assert_eq!(routes[1..], ["", "claude", ""]);
+        assert_eq!(routes[1..], ["", "-", ""]);
+        // The CLI tool is no model any more: its preset runs a command.
+        assert_eq!(
+            tool_of(p.automation("B").unwrap()),
+            Some("claude -p {prompt} < /dev/null")
+        );
         // The old sections are not written back, and a second read keeps the models.
         let saved = config.to_toml().unwrap();
         assert!(!saved.contains("[providers.openai]"), "{saved}");
@@ -2609,24 +2557,30 @@ route = "openai"
         .unwrap();
         assert!(config.models.is_empty());
         assert_eq!(config.profiles[0].assistant.default_route, "");
-        assert!(config.resolve_model("").unwrap_err().contains("Add one"));
+        assert!(
+            config
+                .resolve_model("")
+                .unwrap_err()
+                .contains("add a local")
+        );
     }
 
     #[test]
     fn resolves_names_and_provider_routes() {
-        let mut config = Config::default();
-        let mut local = Model::new(ModelKind::Local, "Gemma");
-        local.model = "gemma.gguf".into();
-        config.models = vec![Model::new(ModelKind::Command, "Vibe"), local];
-        assert_eq!(config.resolve_model("").unwrap().name, "Vibe");
-        assert_eq!(config.resolve_model("gemma").unwrap().model, "gemma.gguf");
+        let config = Config {
+            models: vec![Model::new("gemma.gguf"), Model::new("Other.gguf")],
+            ..Config::default()
+        };
+        assert_eq!(config.resolve_model("").unwrap().name, "gemma");
+        assert_eq!(config.resolve_model("other").unwrap().model, "Other.gguf");
         let other = config.resolve_model("local:qwen.gguf").unwrap();
         assert_eq!(
             (other.name.as_str(), other.model.as_str()),
-            ("Gemma", "qwen.gguf")
+            ("gemma", "qwen.gguf")
         );
         assert!(config.resolve_model("nope").is_err());
         assert!(config.resolve_model("openai:gpt").is_err());
+        assert!(config.resolve_model("command").is_err());
     }
 
     #[test]
@@ -2634,9 +2588,9 @@ route = "openai"
         let config = Config::parse(
             r#"
 [[models]]
-name = "Vibe"
-kind = "command"
-command = "vibe -p {prompt}"
+name = "Gemma"
+kind = "local"
+model = "gemma.gguf"
 [[models]]
 name = "Fast"
 kind = "openai"
@@ -2654,7 +2608,7 @@ route = "Fast"
         )
         .unwrap();
         let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["Vibe"]);
+        assert_eq!(names, ["Gemma"]);
         assert_eq!(config.profiles[0].assistant.default_route, "");
         let a = config.profiles[0].automation("A").unwrap();
         assert_eq!(model_of(a), "");
@@ -3259,5 +3213,108 @@ name = "Work"
         assert_eq!(config.rules[0].profile, "");
         assert_eq!(config.rules[0].input_method, "ko");
         assert!(config.automations.iter().all(|a| a.name != "First"));
+    }
+
+    #[test]
+    fn cli_tools_among_the_models_become_command_blocks() {
+        use automation::Step;
+        let text = r#"
+[[models]]
+name = "Claude"
+kind = "command"
+command = "claude -p {prompt}"
+[[models]]
+name = "Gemma"
+model = "gemma.gguf"
+[[models]]
+name = "Pipe"
+kind = "command"
+command = "my-tool --quiet"
+[[profiles]]
+name = "Default"
+[[profiles.automations]]
+name = "Fix"
+triggers = [{ on = "panel" }]
+steps = [{ do = "ai", prompt = "Fix it.", into = "fixed" }, { do = "reply", text = "{fixed}" }]
+[[profiles.automations]]
+name = "Two"
+steps = [
+  { do = "ask", into = "prompt" },
+  { do = "ai", prompt = "{prompt}: {text}", model = "pipe", into = "a" },
+  { do = "ai", prompt = "Again: {a}", into = "b" },
+  { do = "ai", prompt = "Local", model = "Gemma" },
+]
+[[profiles]]
+name = "Terms"
+[profiles.assistant]
+dictionary = ["Prism"]
+default_route = "Claude"
+[[profiles]]
+name = "Offline"
+[profiles.assistant]
+default_route = "Gemma"
+"#;
+        let config = Config::parse(&format!("rules = []\nkey_rules = []\n{text}")).unwrap();
+        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Gemma"]);
+        let fix = config.profiles[0].automation("Fix").unwrap();
+        assert_eq!(fix.steps.len(), 4);
+        assert!(fix.needs_text());
+        assert_eq!(
+            fix.steps[1..3],
+            [
+                Step::Set {
+                    name: "prompt".into(),
+                    value: "Fix it.\n\n<text>\n{text}\n</text>\n\n\
+                            Reply with only the result, nothing else."
+                        .into(),
+                },
+                Step::Command {
+                    command: "claude -p {prompt} < /dev/null".into(),
+                    root: false,
+                    timeout: 300,
+                    into: "fixed".into(),
+                },
+            ]
+        );
+        // The variable is one the automation doesn't use.
+        let two = config.profiles[0].automation("Two").unwrap();
+        let commands: Vec<&str> = (two.steps.iter())
+            .filter_map(|step| match step {
+                Step::Command { command, .. } => Some(command.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "printf '%s' {prompt2} | my-tool --quiet",
+                "claude -p {prompt3} < /dev/null"
+            ]
+        );
+        assert_eq!(model_of(two), "Gemma");
+        // Each profile's own terms and default model still count.
+        let terms = config.profiles[1].automation("Fix").unwrap();
+        assert!(matches!(
+            &terms.steps[1],
+            Step::Set { value, .. } if value.starts_with("Never change these terms: Prism.\n\nFix it.")
+        ));
+        assert_eq!(config.profiles[1].assistant.default_route, "");
+        let offline = config.profiles[2].automation("Fix").unwrap();
+        assert_eq!(offline.steps.len(), 2);
+        assert_eq!(config.profiles[2].assistant.default_route, "Gemma");
+
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("kind = "), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap(), config);
+        // The one list is moved the same way.
+        let list = "[[models]]\nname = \"T\"\nkind = \"command\"\ncommand = \"t {user}\"\n\
+             [[automations]]\nname = \"A\"\nsteps = [{ do = \"ai\", prompt = \"x\" }]\n";
+        let config = Config::parse(list).unwrap();
+        assert_eq!(
+            tool_of(&config.automations[0]),
+            Some("t {prompt} < /dev/null")
+        );
+        assert!(config.models.is_empty());
     }
 }

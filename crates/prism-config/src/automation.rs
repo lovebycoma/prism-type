@@ -726,19 +726,26 @@ impl Automation {
             .unwrap_or(Output::None)
     }
 
-    /// Whether it can only run on some text: a model block's prompt names
-    /// nothing asked, typed, or made before it that could stand in for it.
+    /// Whether it can only run on some text: a block goes on only with
+    /// one, or a model block asks about it.
     pub fn needs_text(&self) -> bool {
-        self.steps.iter().enumerate().any(|(at, step)| {
-            let Step::Ai { prompt, .. } = step else {
-                return false;
-            };
-            let made = self.variables(at);
-            !made
-                .iter()
-                .filter(|name| !BUILT_IN.contains(&name.as_str()))
-                .any(|name| mentions(prompt, name))
+        self.steps.iter().enumerate().any(|(at, step)| match step {
+            Step::OnlyIf(c) => c.value.trim() == TEXT && c.test == Test::NotEmpty,
+            _ => self.asks_about_text(at),
         })
+    }
+
+    /// Whether block `at` is a model block whose prompt names nothing
+    /// asked, typed, or made before it that could stand in for the text.
+    pub(crate) fn asks_about_text(&self, at: usize) -> bool {
+        let Some(Step::Ai { prompt, .. }) = self.steps.get(at) else {
+            return false;
+        };
+        let made = self.variables(at);
+        !made
+            .iter()
+            .filter(|name| !BUILT_IN.contains(&name.as_str()))
+            .any(|name| mentions(prompt, name))
     }
 
     /// Whether any block runs a command.

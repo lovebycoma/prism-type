@@ -19,7 +19,7 @@ Writing (reads stdin when TEXT is omitted):
   run -p PROMPT [TEXT]           Run a one-off prompt; {text} marks the text
       Options: --profile NAME uses that profile's automations and settings
                -r MODEL uses another model (its name in Settings,
-                  or PROVIDER[:MODEL] such as local:gemma.gguf)
+                  or a file, such as local:gemma.gguf)
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
                -i INSTRUCTION answers an automation that asks,
                   such as Instruction: `run instruction -i \"fix typos\"`
@@ -267,7 +267,6 @@ fn model(args: &[String]) {
             let used: Vec<_> = config
                 .models
                 .iter()
-                .filter(|m| m.kind == prism_config::ModelKind::Local)
                 .filter_map(|m| catalog::resolve(&m.model))
                 .collect();
             for (path, bytes) in catalog::files() {
