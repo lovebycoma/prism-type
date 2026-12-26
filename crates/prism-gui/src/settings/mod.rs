@@ -267,7 +267,7 @@ impl Settings {
             learned,
             typed,
             input_methods: prism_config::fcitx_input_methods(),
-            hangul_layout: prism_config::fcitx_hangul_layout().label().to_string(),
+            hangul_layout: hangul_keyboard(),
             automation_view: Default::default(),
             selected_automation: 0,
             dragged: None,
@@ -484,7 +484,11 @@ impl Settings {
                 has(&|n| n.starts_with("keyboard-")),
                 "a keyboard layout",
             ),
-            (Lang::Hangul, has(&|n| n == "hangul"), "fcitx5-hangul"),
+            (
+                Lang::Hangul,
+                has(&|n| n == "hangul" || n == "semoe"),
+                "fcitx5-hangul",
+            ),
             (Lang::Kana, has(&|n| n == "mozc"), "fcitx5-mozc"),
         ]
     }
@@ -853,4 +857,27 @@ impl Settings {
             window.into()
         }
     }
+}
+
+/// Whether the group's Korean input method is fcitx5-semoe: the first of
+/// the two in the group is the one conversion follows.
+fn semoe_first() -> bool {
+    prism_config::fcitx_input_methods()
+        .iter()
+        .find(|n| *n == "hangul" || *n == "semoe")
+        .is_some_and(|n| n == "semoe")
+}
+
+/// The keyboard Korean is typed with, as the General page names it.
+fn hangul_keyboard() -> String {
+    if !semoe_first() {
+        return prism_config::fcitx_hangul_layout().label().to_string();
+    }
+    let conf = std::fs::read_to_string(prism_config::fcitx_semoe_conf()).unwrap_or_default();
+    let style = match prism_core::semoe::Options::from_conf(&conf) {
+        Some(options) if options.chord => "Chords",
+        Some(_) => "Sequential",
+        None => "Old Hangul: no conversion",
+    };
+    format!("세모이 · {}", t(style))
 }

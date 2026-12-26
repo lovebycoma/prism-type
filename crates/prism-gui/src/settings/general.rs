@@ -25,10 +25,14 @@ impl Settings {
             }
             Lang::Hangul => {
                 let on = self.langs().contains(&Lang::Hangul);
-                (
-                    "fcitx5-hangul".into(),
-                    on.then(|| self.hangul_layout.clone()),
-                )
+                let name = if self.input_methods.iter().any(|n| n == "semoe")
+                    && self.hangul_layout.starts_with("세모이")
+                {
+                    "fcitx5-semoe"
+                } else {
+                    "fcitx5-hangul"
+                };
+                (name.into(), on.then(|| self.hangul_layout.clone()))
             }
             Lang::Kana => ("fcitx5-mozc".into(), None),
         }
