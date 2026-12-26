@@ -9,7 +9,7 @@ use std::sync::Arc;
 use iced::widget::{self, text_editor};
 use iced::{Alignment, Element, Length, Task, keyboard};
 
-use super::Settings;
+use super::{Change, Settings};
 use crate::i18n::t;
 use crate::keys;
 use crate::ui;
@@ -53,6 +53,8 @@ pub enum Msg {
     Tick,
     /// The page was scrolled.
     Scrolled,
+    /// The window is asked to close.
+    Close(iced::window::Id),
     Appearance(iced::theme::Mode),
 }
 
@@ -69,6 +71,7 @@ impl fmt::Debug for Msg {
             Msg::Tick => "Tick",
             Msg::Appearance(_) => "Appearance",
             Msg::Scrolled => "Scrolled",
+            Msg::Close(_) => "Close",
         })
     }
 }
@@ -217,6 +220,12 @@ impl Settings {
         }
         // Typing changes one field, and the clock mostly nothing.
         let whole = !matches!(message, Msg::Typed { .. } | Msg::Edit { .. } | Msg::Tick);
+        let change = match message {
+            Msg::Typed { .. } | Msg::Edit { .. } => Change::Typed,
+            Msg::Tick | Msg::Appearance(_) => Change::Clock,
+            _ => Change::Other,
+        };
+        let drafted = self.drafting();
         let before = self.config.clone();
         match message {
             Msg::Do(act) => {
@@ -274,6 +283,12 @@ impl Settings {
             Msg::Key(event) => self.key(event),
             Msg::Settle => self.settle(),
             Msg::Tick | Msg::Scrolled => {}
+            // What was typed last, or drafted, is saved on the way out.
+            Msg::Close(window) => {
+                self.settle();
+                self.close();
+                self.run(iced::window::close(window));
+            }
             Msg::Appearance(mode) => {
                 if !self.fixed_look {
                     self.dark = mode == iced::theme::Mode::Dark;
@@ -284,6 +299,7 @@ impl Settings {
             self.config.track_overrides(&before);
         }
         self.after();
+        self.autosave(change, drafted);
         if whole {
             self.screens = self.screens.wrapping_add(1);
         }
@@ -334,9 +350,13 @@ impl Settings {
         let name = key_name(&key);
         let Some(recording) = &self.recording else {
             let save = name == "s" && modifiers.control() && !modifiers.alt() && !modifiers.shift();
+            let ctrl = modifiers.control() && !modifiers.alt();
             if save && self.dirty() {
                 self.settle();
                 self.save();
+            } else if ctrl && (name == "z" || name == "y") {
+                self.settle();
+                self.step_back(name == "y" || modifiers.shift());
             } else if name == "escape" {
                 self.settle();
                 self.automation_up();

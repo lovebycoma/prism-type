@@ -315,6 +315,7 @@ fn main() {
             .theme(settings::Settings::theme)
             .style(settings::Settings::style)
             .subscription(settings::Settings::subscription)
+            .exit_on_close_request(false)
             .default_font(ui::regular())
             .window(options("prism-type", SETTINGS_SIZE, false)),
             SETTINGS_SIZE,

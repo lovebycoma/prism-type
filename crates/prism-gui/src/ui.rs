@@ -1557,6 +1557,29 @@ pub fn progress<'a, M: 'a>(done: f32) -> Element<'a, M> {
         .into()
 }
 
+/// What floats over the page: a few words about the settings' state and
+/// the buttons for it.
+pub fn floating<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    let p = palette();
+    container(content)
+        .padding(Padding::from([8.0, 10.0]).left(16))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.card)),
+            border: Border {
+                radius: (CONTROL / 2.0 + 8.0).into(),
+                width: 1.0,
+                color: p.line,
+            },
+            shadow: Shadow {
+                color: alpha(Color::BLACK, 0.18),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 20.0,
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// A filled area along an edge of the window.
 pub fn bar<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,

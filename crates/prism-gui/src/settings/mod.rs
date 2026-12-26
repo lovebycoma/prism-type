@@ -12,6 +12,7 @@ mod profile;
 mod rules;
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use iced::widget::{self, column, container, mouse_area, space};
 use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task};
@@ -121,6 +122,20 @@ type Pair = (String, String, u32, String);
 /// The page's scrolling area, by name.
 const PAGE: &str = "page";
 
+/// How long typing must stop before the settings are saved, how long a
+/// note about what happened stays, and how many saves can be taken back.
+const SAVE_AFTER: Duration = Duration::from_millis(700);
+const NOTE_FOR: Duration = Duration::from_secs(5);
+const UNDO_STEPS: usize = 50;
+
+/// What a message was, for saving.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Change {
+    Typed,
+    Clock,
+    Other,
+}
+
 pub struct Settings {
     page: Page,
     /// How often what the window shows changed as a whole.
@@ -128,6 +143,14 @@ pub struct Settings {
     profile: usize,
     config: Config,
     saved: Config,
+    /// The settings before each save, to take one back, and the ones
+    /// taken back.
+    undo: Vec<Config>,
+    redo: Vec<Config>,
+    /// When typing has stopped long enough to save.
+    save_at: Option<Instant>,
+    /// What just happened, shown for a while, and whether it was a save.
+    note: Option<(String, Instant, bool)>,
     status: String,
     learned: Learned,
     typed: TypedWords,
@@ -262,6 +285,10 @@ impl Settings {
                 .and_then(|name| config.profiles.iter().position(|p| p.name == name))
                 .unwrap_or_else(|| config.base_index()),
             saved: config.clone(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            save_at: None,
+            note: None,
             config,
             status,
             learned,
@@ -346,7 +373,8 @@ impl Settings {
         } else {
             Subscription::none()
         };
-        Subscription::batch([keys, drop, look, clock])
+        let close = iced::window::close_requests().map(Msg::Close);
+        Subscription::batch([keys, drop, look, clock, close])
     }
 
     /// Whether the page shows something that changes on its own.
@@ -357,6 +385,8 @@ impl Settings {
                 .is_ok_and(|d| !d.finished && d.error.is_none())
         });
         downloading
+            || self.save_at.is_some()
+            || self.note.is_some()
             || matches!(
                 self.page,
                 Page::Models | Page::Rules | Page::Data | Page::About
@@ -443,18 +473,94 @@ impl Settings {
             }
     }
 
+    /// Whether the screen's changes wait for Save or for the screen to be
+    /// left: an automation's command typed halfway must never run.
+    pub(super) fn drafting(&self) -> bool {
+        self.page == Page::Profile(Part::Automation)
+            && !matches!(self.automation_view, automation::View::List)
+    }
+
     fn save(&mut self) {
+        self.save_at = None;
         match self.synced().and_then(|c| c.save().map(|_| c)) {
             Ok(c) => {
-                self.config = c.clone();
-                self.saved = c;
-                self.status = match self.save_secrets() {
-                    Ok(()) => t("Saved").into(),
-                    Err(e) => e,
-                };
+                let before = std::mem::replace(&mut self.saved, c);
+                if before != self.saved {
+                    self.undo.push(before);
+                    if self.undo.len() > UNDO_STEPS {
+                        self.undo.remove(0);
+                    }
+                    self.redo.clear();
+                }
+                match self.save_secrets() {
+                    Ok(()) => self.tell(t("Saved"), true),
+                    Err(e) => self.status = e,
+                }
             }
             Err(e) => self.status = tf("Not saved: {}", &e),
         }
+    }
+
+    pub(super) fn close(&mut self) {
+        if self.dirty() && self.synced().is_ok() {
+            self.save();
+        }
+    }
+
+    /// Shows what just happened for a while.
+    fn tell(&mut self, text: &str, saved: bool) {
+        self.note = Some((text.to_string(), Instant::now() + NOTE_FOR, saved));
+    }
+
+    /// Saves what changed: at once, or once typing has stopped. A screen
+    /// that drafts is saved when it is left.
+    pub(super) fn autosave(&mut self, change: Change, drafted: bool) {
+        let now = Instant::now();
+        if !self.status.is_empty() {
+            let status = std::mem::take(&mut self.status);
+            self.tell(&status, false);
+        }
+        if self.note.as_ref().is_some_and(|(_, until, _)| *until < now) {
+            self.note = None;
+        }
+        let Ok(config) = self.synced() else { return };
+        if config == self.saved && !self.secrets_edited {
+            self.save_at = None;
+            return;
+        }
+        if self.drafting() {
+            return;
+        }
+        match change {
+            Change::Typed if !drafted => self.save_at = Some(now + SAVE_AFTER),
+            Change::Clock if self.save_at.is_some_and(|at| at > now) => {}
+            _ => self.save(),
+        }
+    }
+
+    /// Takes the last save back, or with `again` the last one taken back.
+    pub(super) fn step_back(&mut self, again: bool) {
+        if self.drafting() {
+            return;
+        }
+        if self.dirty() {
+            self.save();
+        }
+        let (from, to) = if again {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let Some(config) = from.pop() else { return };
+        if let Err(e) = config.save() {
+            from.push(config);
+            self.status = tf("Not saved: {}", &e);
+            return;
+        }
+        to.push(std::mem::replace(&mut self.saved, config.clone()));
+        self.config = config;
+        self.replaced = true;
+        self.tell(t(if again { "Redone" } else { "Undone" }), !again);
     }
 
     /// Goes back to the saved settings, on the page that is open.
@@ -467,6 +573,8 @@ impl Settings {
             ),
         };
         let open = self.open_automation_name();
+        self.replaced = true;
+        self.save_at = None;
         self.saved = config.clone();
         self.config = config;
         self.status = status;
@@ -694,39 +802,42 @@ impl Settings {
         .into()
     }
 
-    /// Unsaved changes and what happened last, with the buttons that save
-    /// or drop the changes.
-    fn save_bar(&self, dirty: bool) -> Element<'_, Msg> {
+    /// What floats over the page's end: why the settings can't be saved,
+    /// a draft's buttons, or what just happened.
+    fn notice(&self, dirty: bool) -> Option<Element<'_, Msg>> {
         let p = ui::palette();
-        let problem = self.synced().err();
-        let mut state = widget::Row::new()
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .width(Length::Fill);
-        if dirty {
-            state = state
-                .push(ui::dot(p.accent))
-                .push(ui::label(t("Unsaved changes")));
-        }
-        state = state.push(match problem {
-            Some(problem) => ui::error(problem),
-            None => ui::note(self.status.as_str()),
-        });
-        ui::bar(
+        fn row<'a>(state: Element<'a, Msg>) -> widget::Row<'a, Msg> {
             widget::Row::new()
                 .spacing(12)
                 .align_y(Alignment::Center)
                 .push(state)
-                .push(ui::button(t("Revert")).on_press_maybe(msg_if(dirty, |s| s.revert())))
-                .push(
-                    ui::primary_button(format!("{}  Ctrl+S", t("Save")))
-                        .on_press_maybe(msg_if(dirty, |s| s.save())),
-                ),
-            p.card,
-        )
-        .padding([10, 20])
-        .width(Length::Fill)
-        .into()
+        }
+        let revert = || ui::button(t("Revert")).on_press(msg(|s| s.revert()));
+        if let Some(problem) = self.synced().err() {
+            let state = row(ui::dot(p.danger)).push(ui::error(problem));
+            return Some(ui::floating(state.push(revert())));
+        }
+        if dirty && self.drafting() {
+            let state = row(ui::dot(p.accent))
+                .push(ui::label(t("Not saved yet")))
+                .push(ui::note("Ctrl+S"));
+            return Some(ui::floating(
+                state
+                    .push(revert())
+                    .push(ui::primary_button(t("Save")).on_press(msg(|s| s.save()))),
+            ));
+        }
+        let (text, _, saved) = self.note.as_ref()?;
+        let mut state = if *saved {
+            row(ui::icon(ui::Icon::Check, 16.0, p.success).into())
+        } else {
+            widget::Row::new().spacing(12).align_y(Alignment::Center)
+        };
+        state = state.push(ui::label(text.as_str()));
+        if *saved && !self.undo.is_empty() && !self.drafting() {
+            state = state.push(ui::button(t("Undo")).on_press(msg(|s| s.step_back(false))));
+        }
+        Some(ui::floating(state))
     }
 
     /// The addon writes the file as instructions run; read at most once a
@@ -826,15 +937,24 @@ impl Settings {
         let column = container(container(page).max_width(ui::PAGE_WIDTH))
             .center_x(Length::Fill)
             .padding(Padding::from([0.0, side]).top(32).bottom(48));
-        let mut content = column![
+        let content = column![
             ui::scroll(column)
                 .id(PAGE)
                 .on_scroll(|_| Msg::Scrolled)
                 .height(Length::Fill)
         ];
-        if dirty || !self.status.is_empty() {
-            content = content.push(ui::divider()).push(self.save_bar(dirty));
-        }
+        let content: Element<'_, Msg> = match self.notice(dirty) {
+            Some(notice) => widget::Stack::new()
+                .push(content)
+                .push(
+                    container(notice)
+                        .center_x(Length::Fill)
+                        .align_bottom(Length::Fill)
+                        .padding(16),
+                )
+                .into(),
+            None => content.into(),
+        };
         let all: Element<'_, Msg> = if narrow {
             column![self.top_bar(), ui::divider(), content].into()
         } else {
