@@ -177,7 +177,7 @@ where
         emulator.update(&program, message);
         pump(&mut emulator, true);
     }
-    // PRISM_GUI_DO="click 300,200; click Save; keys ctrl-a x; type hello":
+    // PRISM_GUI_DO="click 300,200; click Save; scroll 200; keys ctrl-a x; type hello":
     // what to do in the window before the picture, to try a page without
     // a display.
     for step in std::env::var("PRISM_GUI_DO").unwrap_or_default().split(';') {
@@ -242,6 +242,12 @@ where
             "keys" => {
                 for key in rest.split_whitespace() {
                     emulator.update(&program, (remote.key)(key_press(key)));
+                    pump(&mut emulator, true);
+                }
+            }
+            "scroll" => {
+                if let Some(message) = rest.parse().ok().and_then(remote.scroll) {
+                    emulator.update(&program, message);
                     pump(&mut emulator, true);
                 }
             }

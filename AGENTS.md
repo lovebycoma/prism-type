@@ -1021,7 +1021,7 @@ GUI screenshots for review: `cargo build --release -p prism-gui --features scree
 then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
 `PRISM_GUI_TAB=automation` to pick a page (the Automations page), `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
 layout, `PRISM_GUI_SCROLL=1200` to scroll down, `PRISM_GUI_FONT=Family` another font, `PRISM_GUI_THEME=dark` the dark appearance,
-`PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
+`PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; scroll 200; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), scrolls, and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
 with `popup --preset NAME --result TEXT` and the text on stdin it draws the result window).
 The image is drawn without a display, at twice the size, by running the real program in `iced_test`'s emulator, so a click does what it does in the window: point `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` at scratch folders too before clicking a button that removes files. Fonts in
 `~/.local/share/fonts` are found through `XDG_DATA_HOME`, so leave that alone or link the folder into a scratch one.
