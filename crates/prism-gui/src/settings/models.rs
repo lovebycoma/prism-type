@@ -64,6 +64,8 @@ impl Settings {
             .subtitle(t("The models automations ask. Every profile shares them."))
             .push(self.models_card())
             .push(self.model_files())
+            .push(self.ai_section())
+            .push(self.generation_section())
             .push(self.server_card())
             .push(self.service_card())
             .into()

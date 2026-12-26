@@ -691,6 +691,15 @@ const KO: &[(&str, &str)] = &[
         r#"Used where no automation picks another. The other profiles follow its settings."#,
         r#"다른 프로필을 고르는 자동화가 없는 곳에서 씁니다. 다른 프로필은 이 프로필의 설정을 따릅니다."#,
     ),
+    (
+        r#"For every automation, in every profile."#,
+        r#"모든 프로필의 모든 자동화에 적용됩니다."#,
+    ),
+    (r#"How models are asked"#, r#"모델에 묻는 방식"#),
+    (
+        r#"For every automation; a block has its own prompt and can pick its own model."#,
+        r#"모든 자동화에 적용됩니다. 블록마다 프롬프트가 따로 있고 모델도 따로 고를 수 있습니다."#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),

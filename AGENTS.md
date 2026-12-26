@@ -1019,7 +1019,7 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=automation` to pick a page (the Automations page; `ai` is the profile's Automation settings page), `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
+`PRISM_GUI_TAB=automation` to pick a page (the Automations page), `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
 layout, `PRISM_GUI_SCROLL=1200` to scroll down, `PRISM_GUI_FONT=Family` another font, `PRISM_GUI_THEME=dark` the dark appearance,
 `PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
 with `popup --preset NAME --result TEXT` and the text on stdin it draws the result window).
@@ -1129,13 +1129,16 @@ so run these locally before merging.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (Automation settings, Auto-conversion, Word
-  suggestions), and pages of features that are off are hidden. The
-  Automation switch sets `assistant.enabled` and `snippets.enabled`
-  together, and the profile's Automation settings page
-  (`Settings::automation_settings_page`) holds how results are shown, the
-  pause of conversion in typed triggers, the default model, the common
-  prompt, terms, and generation settings. A profile also has an
+  on gets a page under it (Auto-conversion, Word suggestions), and pages
+  of features that are off are hidden. The Automation switch sets
+  `assistant.enabled` and `snippets.enabled` together and has no page
+  under it: what automations share is set once for every profile, how
+  models are asked (the default model, the common prompt, terms,
+  generation) on the Models page and how results are shown and the pause
+  of conversion in typed triggers under Options on the Automations page.
+  The file still keeps these in each profile's `assistant` and
+  `snippets`, so the GUI writes them to every profile (`shared` in
+  `settings/automation.rs`) and shows the default profile's. A profile also has an
   Input method page (what follows the input method itself: the mode shown at
   the cursor) and a Learning page. What every profile
   shares has pages of its own (`SHARED`): Automations, Models, Learned data.

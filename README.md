@@ -266,7 +266,7 @@ Type the trigger's text, then Space or Enter, and the automation takes its place
 
 `{random}` alone gives 32 characters with capitals, small letters, digits, and symbols.
 
-**Triggers of more words.** A trigger can have spaces and placeholders. Space starts it once its text is typed in full and no longer trigger could still follow (with `;today date {format} utc` also saved, it waits for the next word); Enter starts it at any time. A word in braces takes the word you type there and becomes a variable for the blocks. Words that match no trigger stay as typed, and Enter goes on as usual. Text typed by Space keeps the space after it. Auto-conversion pauses after the first word (a switch on the profile's Automation settings page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
+**Triggers of more words.** A trigger can have spaces and placeholders. Space starts it once its text is typed in full and no longer trigger could still follow (with `;today date {format} utc` also saved, it waits for the next word); Enter starts it at any time. A word in braces takes the word you type there and becomes a variable for the blocks. Words that match no trigger stay as typed, and Enter goes on as usual. Text typed by Space keeps the space after it. Auto-conversion pauses after the first word (the switch under Options on the Automations page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
 
 | Placeholder | Takes |
 | --- | --- |
@@ -304,7 +304,7 @@ Grammar, polish, rewrite, translate, and explain come as default automations. To
 
 **Tell it what to do.** The Instruction automation (`Ctrl+Alt+I`) asks first: type what you want (`fix the spelling`, `make it shorter and polite`) in the line that opens next to the cursor, with your input method as usual, Korean and Japanese kanji conversion included, and press Enter. On an empty line the instruction alone writes new text at the cursor (`a two-line thank-you note`). ↑ brings back earlier instructions. The last 20 are kept in the runtime folder (`$XDG_RUNTIME_DIR/prism-type/instructions.txt`), which is gone when you log out; the profile's Learning page turns this off, and Settings → Learned data removes them. Tab opens the window with what you typed. Any automation with an Ask for text block asks the same way.
 
-**Local models.** A model is a .gguf file that runs on your computer with no internet. Add it under Settings → Models, where "Try it" shows whether it answers. A block that names no model uses the profile's default one.
+**Local models.** A model is a .gguf file that runs on your computer with no internet. Add it under Settings → Models, where "Try it" shows whether it answers. A block that names no model uses the default model set on that page.
 
 **CLI tools.** An AI tool you're signed in to answers through a Run a command block, in its headless mode. Your personal subscription works, no API key needed. The recipe "Ask a CLI tool" has the blocks: it asks what to do, puts that and your text into `{prompt}`, runs `claude -p {prompt} < /dev/null`, and shows the answer. For another tool, change the command. Install the tool and sign in once.
 

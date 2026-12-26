@@ -32,7 +32,6 @@ use crate::ui;
 #[derive(PartialEq, Clone, Copy)]
 enum Part {
     Overview,
-    Automation,
     Conversion,
     Prediction,
     Input,
@@ -40,9 +39,8 @@ enum Part {
 }
 
 /// A profile's pages. The feature pages show while their feature is on.
-const PARTS: [(Part, &str); 6] = [
+const PARTS: [(Part, &str); 5] = [
     (Part::Overview, "Overview"),
-    (Part::Automation, "Automation settings"),
     (Part::Conversion, "Auto-conversion"),
     (Part::Prediction, "Word suggestions"),
     (Part::Input, "Input method"),
@@ -53,7 +51,6 @@ impl Part {
     fn shown(self, profile: &Profile) -> bool {
         match self {
             Part::Overview | Part::Input => true,
-            Part::Automation => profile.assistant.enabled || profile.snippets.enabled,
             Part::Conversion => profile.conversion.enabled,
             Part::Prediction => profile.prediction.enabled,
             // Only features that learn something.
@@ -68,7 +65,6 @@ impl Part {
     fn icon(self) -> ui::Icon {
         match self {
             Part::Overview => ui::Icon::Overview,
-            Part::Automation => ui::Icon::Route,
             Part::Conversion => ui::Icon::Languages,
             Part::Prediction => ui::Icon::Lightbulb,
             Part::Input => ui::Icon::Keyboard,
@@ -235,8 +231,7 @@ fn initial_page() -> Page {
     match wanted.as_str() {
         "features" | "profile" | "profiles" => Page::Profile(Part::Overview),
         "automation" | "presets" | "actions" | "snippets" | "rules" | "apps" => Page::Automations,
-        "ai" | "assistant" => Page::Profile(Part::Automation),
-        "models" => Page::Models,
+        "models" | "ai" | "assistant" => Page::Models,
         "learning" => Page::Profile(Part::Learning),
         "input" => Page::Profile(Part::Input),
         "data" | "learned" | "privacy" => Page::Data,
@@ -778,15 +773,6 @@ impl Settings {
         own.contains(key) || (key.ends_with('.') && own.iter().any(|k| k.starts_with(key)))
     }
 
-    /// The mark of a setting that has no row of its own, such as a list.
-    fn own_mark<'a>(&self, key: &str) -> Option<Element<'a, Msg>> {
-        self.follow(key).map(|follow| {
-            ui::button(t("Follow the default profile again"))
-                .on_press(follow)
-                .into()
-        })
-    }
-
     /// The pages of the profile on screen.
     fn parts(&self) -> Vec<(Part, &'static str)> {
         let profile = &self.config.profiles[self.profile];
@@ -1016,7 +1002,6 @@ impl Settings {
         let page = match self.page {
             Page::General => self.general_page(),
             Page::Profile(Part::Overview) => self.overview_page(),
-            Page::Profile(Part::Automation) => self.automation_settings_page(),
             Page::Automations => self.automation_page(),
             Page::Profile(Part::Conversion) => self.conversion_page(),
             Page::Profile(Part::Prediction) => self.prediction_page(),

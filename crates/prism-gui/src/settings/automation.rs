@@ -112,6 +112,19 @@ fn block_about(kind: &str) -> &'static str {
 /// The list is searched from this many automations on.
 const SEARCHED_FROM: usize = 12;
 
+/// The default profile, which holds what every profile shares.
+macro_rules! base {
+    ($s:expr) => {
+        $s.config.profiles[$s.config.base_index()]
+    };
+}
+
+/// Sets something every profile shares: in each of them, so that none
+/// keeps a value of its own.
+fn shared(s: &mut Settings, change: impl Fn(&mut prism_config::Profile)) {
+    s.config.profiles.iter_mut().for_each(change);
+}
+
 /// A field of a block: where its text is in the block.
 type Slot = fn(&mut Step) -> Option<&mut String>;
 
@@ -903,7 +916,14 @@ impl Settings {
                 ))
                 .push_maybe(self.automations_off())
                 .push(self.automations())
-                .push(shared_screens()),
+                .push(self.automation_main().push(
+                    ui::entry(
+                        t("Secrets"),
+                        t("Tokens and addresses that commands read"),
+                        msg(|s| s.show(View::Secrets)),
+                    )
+                    .opens(),
+                )),
             View::Add => screen("Add")
                 .push(ui::section().push(empty_automation()))
                 .push(self.recipes()),
@@ -952,15 +972,6 @@ impl Settings {
         .into()
     }
 
-    /// A profile's settings for the automations that run in it.
-    pub(super) fn automation_settings_page(&self) -> El<'_> {
-        self.profile_page(Part::Automation)
-            .push(self.automation_main())
-            .push(self.ai_section())
-            .push(self.generation_section())
-            .into()
-    }
-
     /// Says so when no profile runs automations.
     fn automations_off(&self) -> Option<ui::Section<'_, Msg>> {
         let on = |p: &prism_config::Profile| p.assistant.enabled || p.snippets.enabled;
@@ -981,35 +992,34 @@ impl Settings {
     }
 
     fn automation_main(&self) -> ui::Section<'_, Msg> {
-        let p = &profile!(self);
+        let p = &base!(self);
         let popup = self.segmented(
             &p.assistant.popup,
             &[
                 (Popup::Panel, t("Next to the cursor").into()),
                 (Popup::Window, t("In a window").into()),
             ],
-            |s, popup| profile!(s).assistant.popup = popup,
+            |s, popup| shared(s, |p| p.assistant.popup = popup),
         );
         let pause = self.switch(p.snippets.pause_conversion, |s, on| {
-            profile!(s).snippets.pause_conversion = on
+            shared(s, |p| p.snippets.pause_conversion = on)
         });
         ui::section()
+            .title(t("Options"))
+            .description(t("For every automation, in every profile."))
             .push(
-                self.row("assistant.popup", t("Show results"))
+                ui::row(t("Show results"))
                     .description(t(
                         "Next to the cursor uses the input method's candidate window",
                     ))
                     .wide(popup),
             )
             .push(
-                self.row(
-                    "snippets.pause_conversion",
-                    t("Pause auto-conversion in typed triggers"),
-                )
-                .description(t(
-                    "Words after a trigger's first word stay as typed until it ends",
-                ))
-                .control(pause),
+                ui::row(t("Pause auto-conversion in typed triggers"))
+                    .description(t(
+                        "Words after a trigger's first word stay as typed until it ends",
+                    ))
+                    .control(pause),
             )
     }
 
@@ -2537,22 +2547,24 @@ impl Settings {
         }
     }
 
-    fn ai_section(&self) -> ui::Section<'_, Msg> {
-        let a = &profile!(self).assistant;
+    pub(super) fn ai_section(&self) -> ui::Section<'_, Msg> {
+        let a = &base!(self).assistant;
         let model = self.model_picker(&a.default_route, false, |s, route| {
-            profile!(s).assistant.default_route = route
+            shared(s, |p| p.assistant.default_route = route.clone())
         });
         let system = self.area(
             "assistant.system_prompt",
             &a.system_prompt,
             text().rows(3, 12),
-            |s, text| profile!(s).assistant.system_prompt = text,
+            |s, text| shared(s, |p| p.assistant.system_prompt = text.clone()),
         );
         let restore: Option<El<'_>> =
             (a.system_prompt != Assistant::default().system_prompt).then(|| {
                 ui::button(t("Restore default"))
                     .on_press(msg(|s| {
-                        profile!(s).assistant.system_prompt = Assistant::default().system_prompt;
+                        shared(s, |p| {
+                            p.assistant.system_prompt = Assistant::default().system_prompt
+                        });
                     }))
                     .into()
             });
@@ -2564,29 +2576,29 @@ impl Settings {
                 .hint(t("One per line, such as product names"))
                 .rows(3, 12),
             |s, text| {
-                profile!(s).assistant.dictionary = text.split('\n').map(str::to_string).collect();
+                let terms: Vec<String> = text.split('\n').map(str::to_string).collect();
+                shared(s, |p| p.assistant.dictionary = terms.clone());
             },
         );
         let explain = self.code(
             "assistant.explain_changes_prompt",
             &a.explain_changes_prompt,
             text().rows(4, 14),
-            |s, text| profile!(s).assistant.explain_changes_prompt = text,
+            |s, text| shared(s, |p| p.assistant.explain_changes_prompt = text.clone()),
         );
         ui::section()
+            .title(t("How models are asked"))
+            .description(t(
+                "For every automation; a block has its own prompt and can pick its own model.",
+            ))
             .push(
-                self.row("assistant.default_route", t("Default model"))
+                ui::row(t("Default model"))
                     .description(t("A block can pick its own model"))
                     .wide(model),
             )
             .push(
                 ui::block()
-                    .push(heading(
-                        "Common prompt",
-                        self.own_mark("assistant.system_prompt")
-                            .into_iter()
-                            .chain(restore),
-                    ))
+                    .push(heading("Common prompt", restore))
                     .push(ui::note(t(
                         "Sent with every block that asks a model, before the block's own prompt.",
                     )))
@@ -2594,18 +2606,12 @@ impl Settings {
             )
             .push(
                 ui::block()
-                    .push(heading(
-                        "Never change these terms",
-                        self.own_mark("assistant.dictionary"),
-                    ))
+                    .push(heading("Never change these terms", None))
                     .push(terms),
             )
             .push(
                 ui::block()
-                    .push(heading(
-                        "Explain changes",
-                        self.own_mark("assistant.explain_changes_prompt"),
-                    ))
+                    .push(heading("Explain changes", None))
                     .push(ui::note(t(
                         "{original} is the text before the change, and {text} the text after it.",
                     )))
@@ -2613,8 +2619,8 @@ impl Settings {
             )
     }
 
-    fn generation_section(&self) -> ui::Section<'_, Msg> {
-        let a = &profile!(self).assistant;
+    pub(super) fn generation_section(&self) -> ui::Section<'_, Msg> {
+        let a = &base!(self).assistant;
         let mut degrees = whole(0, 1).step(0.05).decimals(2);
         degrees.max = 1.5;
         let temperature = self.number(
@@ -2622,43 +2628,44 @@ impl Settings {
             // Written as a decimal, 0.2 and not the f32 nearest to it.
             (a.temperature as f64 * 100.0).round() / 100.0,
             degrees,
-            |s, v| profile!(s).assistant.temperature = ((v * 100.0).round() / 100.0) as f32,
+            |s, v| {
+                shared(s, |p| {
+                    p.assistant.temperature = ((v * 100.0).round() / 100.0) as f32
+                })
+            },
         );
         let tokens = self.number(
             "assistant.max_output_tokens",
             a.max_output_tokens as f64,
             whole(64, 32768).step(256.0),
-            |s, v| profile!(s).assistant.max_output_tokens = v as _,
+            |s, v| shared(s, |p| p.assistant.max_output_tokens = v as _),
         );
         let chars = self.number(
             "assistant.max_input_chars",
             a.max_input_chars as f64,
             whole(100, 200_000).step(1000.0),
-            |s, v| profile!(s).assistant.max_input_chars = v as _,
+            |s, v| shared(s, |p| p.assistant.max_input_chars = v as _),
         );
         let strict = self.switch(a.structured_output, |s, on| {
-            profile!(s).assistant.structured_output = on
+            shared(s, |p| p.assistant.structured_output = on)
         });
         ui::section()
             .title(t("Generation"))
             .push(
-                self.row("assistant.structured_output", t("Strict reply format"))
+                ui::row(t("Strict reply format"))
                     .description(t(
                         "Models must answer as JSON, so a confused model can't add chatter. Turn off for models that reject it.",
                     ))
                     .control(strict),
             )
             .push(
-                self.row("assistant.temperature", t("Temperature"))
-                    .control(temperature),
+                ui::row(t("Temperature")).control(temperature),
             )
             .push(
-                self.row("assistant.max_output_tokens", t("Max output tokens"))
-                    .control(tokens),
+                ui::row(t("Max output tokens")).control(tokens),
             )
             .push(
-                self.row("assistant.max_input_chars", t("Max input characters"))
-                    .control(chars),
+                ui::row(t("Max input characters")).control(chars),
             )
     }
 
@@ -2944,18 +2951,6 @@ fn place_note<'a>(panel: ui::Panel<'a, Msg>, automation: &Automation) -> ui::Pan
             "With a program trigger it applies when you come into the program. With a key trigger it applies from that key on, until another key changes it.",
         ))),
     }
-}
-
-/// The screens with what automations share.
-fn shared_screens<'a>() -> ui::Section<'a, Msg> {
-    let open = |name: &'static str, about: &'static str, view: View| {
-        ui::entry(t(name), t(about), msg(move |s| s.show(view))).opens()
-    };
-    ui::section().title(t("Shared by automations")).push(open(
-        "Secrets",
-        "Tokens and addresses that commands read",
-        View::Secrets,
-    ))
 }
 
 fn empty_automation<'a>() -> ui::Row<'a, Msg> {
