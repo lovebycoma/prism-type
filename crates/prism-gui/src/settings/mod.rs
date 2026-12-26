@@ -10,6 +10,7 @@ mod general;
 mod models;
 mod profile;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -179,6 +180,8 @@ pub struct Settings {
     /// The fcitx5 group in use, read again and again on a thread, since
     /// it changes while the window is open.
     group: Arc<Mutex<Group>>,
+    /// The window is not the one in use: nothing is read again meanwhile.
+    away: Arc<AtomicBool>,
     /// The screen the Automation page shows, and the automation open in it.
     automation_view: automation::View,
     selected_automation: usize,
@@ -299,6 +302,7 @@ impl Settings {
         );
         let forced = ui::forced_dark();
         let group = Group::read();
+        let away = Arc::new(AtomicBool::new(false));
         let mut settings = Settings {
             page: initial_page(),
             screens: 0,
@@ -324,7 +328,8 @@ impl Settings {
             typed,
             input_methods: group.input_methods.clone(),
             hangul_layout: group.hangul.clone(),
-            group: watch_group(group),
+            group: watch_group(group, away.clone()),
+            away,
             automation_view: Default::default(),
             selected_automation: 0,
             dragged: None,
@@ -407,7 +412,17 @@ impl Settings {
             Subscription::none()
         };
         let close = iced::window::close_requests().map(Msg::Close);
-        Subscription::batch([keys, drop, look, clock, close])
+        // A window left for another reads nothing until it is back.
+        let focus = iced::event::listen_with(|event, _, _| match event {
+            iced::Event::Window(iced::window::Event::Focused) => {
+                Some(msg(|s| s.away.store(false, Ordering::Relaxed)))
+            }
+            iced::Event::Window(iced::window::Event::Unfocused) => {
+                Some(msg(|s| s.away.store(true, Ordering::Relaxed)))
+            }
+            _ => None,
+        });
+        Subscription::batch([keys, drop, look, clock, close, focus])
     }
 
     /// Whether the page shows something that changes on its own.
@@ -417,15 +432,17 @@ impl Settings {
                 .lock()
                 .is_ok_and(|d| !d.finished && d.error.is_none())
         });
-        downloading
+        let busy = downloading
             || self.trial.as_ref().is_some_and(|trial| trial.running())
             || self.save_at.is_some()
-            || self.note.is_some()
-            // The fcitx5 group may change under the pages that show it.
-            || matches!(
-                self.page,
-                Page::General | Page::Profile(_) | Page::Models | Page::Data | Page::About
-            )
+            || self.note.is_some();
+        // Files and the fcitx5 group may change under the pages that show
+        // them, which only matters while the window is the one in use.
+        let shows = matches!(
+            self.page,
+            Page::General | Page::Profile(_) | Page::Models | Page::Data | Page::About
+        );
+        busy || (shows && !self.away.load(Ordering::Relaxed))
     }
 
     /// Runs after every message: keeps the page and the profile on screen
@@ -1151,8 +1168,8 @@ fn current_group() -> Option<String> {
 }
 
 /// Keeps reading the group in use on a thread, for as long as the window
-/// lives.
-fn watch_group(first: Group) -> Arc<Mutex<Group>> {
+/// lives and is the one in use.
+fn watch_group(first: Group, away: Arc<AtomicBool>) -> Arc<Mutex<Group>> {
     let shared = Arc::new(Mutex::new(first));
     let weak = Arc::downgrade(&shared);
     std::thread::spawn(move || {
@@ -1161,6 +1178,9 @@ fn watch_group(first: Group) -> Arc<Mutex<Group>> {
             let Some(shared) = weak.upgrade() else {
                 return;
             };
+            if away.load(Ordering::Relaxed) {
+                continue;
+            }
             let group = Group::read();
             if let Ok(mut held) = shared.lock() {
                 *held = group;
