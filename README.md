@@ -234,7 +234,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Select an input method | Switches to English, Korean, or Japanese input ([Profiles](#profiles)). |
 | Give the answer | Ends the automation with its text: typed at the cursor at once, shown as changes to accept, shown as replacement text, or shown as an answer only. |
 
-Every automation starts with `{text}` (the selected text or the current line), `{program}`, `{field}`, `{mode}`, `{your_language}`, `{date}`, and `{time}`. `{date:FORMAT}`, `{time:FORMAT}`, and `{random:OPTIONS}` also work right inside text.
+Every automation starts with `{text}` (the selected text or the current line), `{program}`, `{field}`, `{mode}`, `{your_language}`, `{date}`, and `{time}`.
 
 **Examples.**
 
@@ -255,16 +255,16 @@ Every automation starts with `{text}` (the selected text or the current line), `
 
 #### Typed triggers
 
-Type the trigger's text, then Space or Enter, and the automation takes its place: `;sig` → your signature. The first character opens the trigger and can be any mark, but not a letter, digit, or space, so `;sig` and `!calc` work side by side. A trigger of one word can also run as soon as it is typed, without Space or Enter (a switch on the trigger): the last letter of `!bk` starts it, no space is added, and a longer trigger that starts the same can then no longer be typed. For text you type often, one Give the answer block is enough:
+Type the trigger's text, then Space or Enter, and the automation takes its place: `;sig` → your signature. The first character opens the trigger and can be any mark, but not a letter, digit, or space, so `;sig` and `!calc` work side by side. A trigger of one word can also run as soon as it is typed, without Space or Enter (a switch on the trigger): the last letter of `!bk` starts it, no space is added, and a longer trigger that starts the same can then no longer be typed. For text you type often, a Give the answer block is enough, with a Date, Time, or Random text block before it for a value made at that moment:
 
-| Trigger | Give the answer | You type | You get |
+| Trigger | Blocks | You type | You get |
 | --- | --- | --- | --- |
-| `;date` | `{date}` | `;date` | today's date |
-| `;rand32` | `{random}` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (new each time) |
-| `;id` | `{random:16 lower digits}` | `;id` | 16 small letters and digits |
-| `;today date {format}` | `{date:{format}}` | `;today date yyyymmdd` + Enter | `20261217` |
+| `;date` | Give the answer `{date}` | `;date` | today's date |
+| `;rand32` | Random text saved as `key`, then Give the answer `{key}` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (new each time) |
+| `;id` | Random text of 16 small letters and digits saved as `id`, then Give the answer `{id}` | `;id` | 16 small letters and digits |
+| `;today date {format}` | Date with the format `{format}` saved as `day`, then Give the answer `{day}` | `;today date yyyymmdd` + Enter | `20261217` |
 
-`{random}` alone gives 32 characters with capitals, small letters, digits, and symbols.
+A Random text block gives 32 characters with capitals, small letters, digits, and symbols until you set it otherwise.
 
 **Triggers of more words.** A trigger can have spaces and placeholders. Space starts it once its text is typed in full and no longer trigger could still follow (with `;today date {format} utc` also saved, it waits for the next word); Enter starts it at any time. A word in braces takes the word you type there and becomes a variable for the blocks. Words that match no trigger stay as typed, and Enter goes on as usual. Text typed by Space keeps the space after it. Auto-conversion pauses after the first word (the switch under Options on the Automations page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
 

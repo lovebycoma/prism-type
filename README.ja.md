@@ -234,7 +234,7 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | Select an input method | 英語、韓国語、日本語の入力メソッドに切り替えます([プロファイル](#プロファイル))。 |
 | Give the answer | 文章を渡してオートメーションを終えます。カーソルの位置にすぐ入力する、変更として見せて適用してもらう、置き換える文章として見せる、答えだけ見せる、から選びます。 |
 
-`{text}`(選択した文章かいまの行)、`{program}`、`{field}`、`{mode}`、`{your_language}`、`{date}`、`{time}` は、どのオートメーションでも最初から使えます。`{date:形式}`、`{time:形式}`、`{random:オプション}` は文章の中に直接書いてもかまいません。
+`{text}`(選択した文章かいまの行)、`{program}`、`{field}`、`{mode}`、`{your_language}`、`{date}`、`{time}` は、どのオートメーションでも最初から使えます。
 
 **例。**
 
@@ -255,16 +255,16 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 #### 入力トリガー
 
-トリガーの文字を打ってスペースか Enter を押すと、その場でオートメーションが動きます: `;sig` → 署名。最初の 1 文字がトリガーを開く文字で、文字、数字、スペースでなければどの記号でもかまいません。`;sig` と `!calc` を一緒に使えます。1 語のトリガーは、スペースや Enter なしで、打ち終えたらすぐ動くようにもできます(トリガーのスイッチ)。`!bk` の最後の文字を打った瞬間に動き、スペースは付かず、同じ文字で始まるもっと長いトリガーは打てなくなります。よく使う文章なら、Give the answer のブロックひとつで足ります。
+トリガーの文字を打ってスペースか Enter を押すと、その場でオートメーションが動きます: `;sig` → 署名。最初の 1 文字がトリガーを開く文字で、文字、数字、スペースでなければどの記号でもかまいません。`;sig` と `!calc` を一緒に使えます。1 語のトリガーは、スペースや Enter なしで、打ち終えたらすぐ動くようにもできます(トリガーのスイッチ)。`!bk` の最後の文字を打った瞬間に動き、スペースは付かず、同じ文字で始まるもっと長いトリガーは打てなくなります。よく使う文章なら Give the answer のブロックで足り、そのつど作る値はその前に Date、Time、Random text のブロックを置きます。
 
-| トリガー | Give the answer | 打つもの | 出るもの |
+| トリガー | ブロック | 打つもの | 出るもの |
 | --- | --- | --- | --- |
-| `;date` | `{date}` | `;date` | 今日の日付 |
-| `;rand32` | `{random}` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (毎回新しく) |
-| `;id` | `{random:16 lower digits}` | `;id` | 小文字と数字 16 文字 |
-| `;today date {format}` | `{date:{format}}` | `;today date yyyymmdd` + Enter | `20261217` |
+| `;date` | Give the answer `{date}` | `;date` | 今日の日付 |
+| `;rand32` | Random text を `key` に保存し、Give the answer `{key}` | `;rand32` | `eE2qdftZ7=ZF.1)hjOQI$!pUF;n7Ihfq` (毎回新しく) |
+| `;id` | 小文字と数字 16 文字の Random text を `id` に保存し、Give the answer `{id}` | `;id` | 小文字と数字 16 文字 |
+| `;today date {format}` | 形式が `{format}` の Date を `day` に保存し、Give the answer `{day}` | `;today date yyyymmdd` + Enter | `20261217` |
 
-`{random}` だけなら、大文字、小文字、数字、記号を混ぜた 32 文字になります。
+Random text のブロックは、何も決めなければ大文字、小文字、数字、記号を混ぜた 32 文字を作ります。
 
 **複数の単語のトリガー。** トリガーにはスペースとプレースホルダーを入れられます。Space はトリガーを最後まで打ち、それより長いトリガーが続きえないときに始めます(`;today date {format} utc` も保存してあれば次の単語を待ちます)。Enter はいつでも始めます。波かっこで囲んだ単語はその位置に打った単語を受け取り、ブロックで使える変数になります。どのトリガーにも合わない単語は打ったまま残り、Enter もいつもどおり動きます。Space で入れた文章のあとにはスペースが残ります。最初の単語のあとは自動変換が止まるので(Automations ページの Options にあるスイッチ)、単語は打ったまま残ります。プレースホルダーの位置にハングルモードで打った英字(yyyy のつもりの ㅛㅛㅛㅛ)は英字として読みます。
 

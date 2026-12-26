@@ -304,6 +304,7 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Placeholders: text, its language, your language, translation target
 - [x] Turn the writing assistant on or off, independently of auto-conversion
 - [x] Works for any language, without Korean or Japanese input methods
+- [ ] In the version after the next release: stop reading `{date:…}`, `{time:…}`, `{random}`, and `{random:…}` written inside a text. The Date, Time, and Random text blocks give them as variables; the settings (since 2026-12-26) and the READMEs no longer offer the written form, and only the engine still fills it, for files that have it. Move such texts to blocks when an older file is parsed
 
 ### Checks
 - [x] Grammar, spelling, punctuation, and spacing, including Korean 띄어쓰기 and particles (default preset)
