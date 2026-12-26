@@ -159,6 +159,8 @@ pub struct Settings {
     redo: Vec<Config>,
     /// When typing has stopped long enough to save.
     save_at: Option<Instant>,
+    /// The date and time formats being written by hand, by their field.
+    own_formats: std::collections::BTreeSet<String>,
     /// What the lists of learned data are searched for, by list.
     sought: std::collections::BTreeMap<&'static str, String>,
     /// A model or an automation being tried.
@@ -307,6 +309,7 @@ impl Settings {
             undo: Vec::new(),
             redo: Vec::new(),
             save_at: None,
+            own_formats: Default::default(),
             sought: Default::default(),
             trial: None,
             note: None,

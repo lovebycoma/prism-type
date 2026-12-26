@@ -1279,12 +1279,41 @@ pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Scrollable<'a, M
 }
 
 /// The height a list scrolls past, and the height of its rows.
-pub const LIST_HEIGHT: f32 = 264.0;
-pub const LIST_ROW: f32 = 40.0;
+pub const LIST_TEXT: f32 = 13.0;
+pub const LIST_HEIGHT: f32 = 262.0;
+pub const LIST_ROW: f32 = 34.0;
 
-/// A list inside a card: rows with a line between them, scrolling past a
-/// height.
-pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
+/// What sets a list apart from the settings around it: a box of its own
+/// in the card, a shade apart, with rows closer together than settings.
+fn list_box<'a, M: 'a>(caption: String, rows: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    let p = palette();
+    // The line on top says what the rows are, as a table's head does.
+    let head = container(label_text(caption, 11.5, p.muted).font(medium()))
+        .padding(Padding::from([5.0, 6.0]).left(12))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.hover)),
+            ..container::Style::default()
+        });
+    container(column![head, divider(), rows.into()])
+        .width(Length::Fill)
+        .padding(1)
+        .clip(true)
+        .style(move |_| container::Style {
+            border: Border {
+                color: p.line,
+                width: 1.0,
+                radius: RADIUS.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A list inside a card: rows with a line between them in a box of their
+/// own, scrolling past a height.
+pub fn list<'a, M: 'a>(caption: impl Into<String>, rows: Vec<Element<'a, M>>) -> Element<'a, M> {
+    let caption = caption.into();
     let count = rows.len();
     let faint = alpha(palette().line, 0.6);
     let mut lines = Column::new().width(Length::Fill);
@@ -1297,9 +1326,9 @@ pub fn list<'a, M: 'a>(rows: Vec<Element<'a, M>>) -> Element<'a, M> {
         lines = lines.push(row);
     }
     if count as f32 * (LIST_ROW + 1.0) <= LIST_HEIGHT {
-        lines.into()
+        list_box(caption, lines)
     } else {
-        scroll(lines).height(LIST_HEIGHT).into()
+        list_box(caption, scroll(lines).height(LIST_HEIGHT))
     }
 }
 
@@ -1335,7 +1364,7 @@ impl<'a, M: 'a> From<ListRow<'a, M>> for Element<'a, M> {
     fn from(item: ListRow<'a, M>) -> Self {
         let p = palette();
         let mut line = widget::row![
-            container(label_text(item.name, BODY, p.ink).wrapping(text::Wrapping::None))
+            container(label_text(item.name, LIST_TEXT, p.ink).wrapping(text::Wrapping::None))
                 .width(Length::Fill)
                 .clip(true)
         ]
@@ -1348,7 +1377,7 @@ impl<'a, M: 'a> From<ListRow<'a, M>> for Element<'a, M> {
             line = line.push(trailing);
         }
         container(line)
-            .padding([4.0, PAD_X])
+            .padding(Padding::from([1.0, 6.0]).left(12))
             .height(LIST_ROW)
             .align_y(Alignment::Center)
             .width(Length::Fill)
@@ -1663,6 +1692,7 @@ pub fn checkbox<'a, M: 'a>(
 
 /// A `list` that builds only the rows in view: there can be 30,000.
 pub fn long_list<'a, M: 'a>(
+    caption: impl Into<String>,
     count: usize,
     row: impl Fn(usize) -> Element<'a, M> + 'a,
 ) -> Element<'a, M> {
@@ -1672,9 +1702,9 @@ pub fn long_list<'a, M: 'a>(
         built: Vec::new(),
     });
     if count as f32 * ROW_STEP <= LIST_HEIGHT {
-        rows
+        list_box(caption.into(), rows)
     } else {
-        scroll(rows).height(LIST_HEIGHT).into()
+        list_box(caption.into(), scroll(rows).height(LIST_HEIGHT))
     }
 }
 

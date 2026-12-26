@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use iced::Length;
-use iced::widget::{self, space};
 
 use prism_config::{Forget, Profile, lang_code, lang_from_code, paths};
 use prism_core::{Lang, Learned, TypedWords};
@@ -172,7 +171,7 @@ impl Settings {
             .push(ui::block().push(form).push(ui::note(t(
                 "Write the word the way it should end up: 뜸, github, ありがとう.",
             ))))
-            .push_maybe((!rows.is_empty()).then(|| ui::list(rows)))
+            .push_maybe((!rows.is_empty()).then(|| ui::block().push(ui::list(tf("{} words", &rows.len().to_string()), rows))))
             .push(
                 ui::block()
                     .push(ui::label(t("Never convert these words")))
@@ -243,42 +242,43 @@ impl Settings {
                     s.sought.insert(id, text);
                 },
             );
-            let state: El<'_> = match &found {
-                Some(found) => ui::note(tf("{} found", &found.len().to_string())).into(),
-                None => space().into(),
-            };
-            ui::block().push(
-                widget::row![field.width(Length::Fill), state]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-            )
+            field.width(Length::Fill)
         });
         let mut section = ui::section()
             .title(t(data.title))
             .description(data.about)
             .push(
-                ui::row(data.count)
+                ui::row(data.count.clone())
                     .control(ui::line(buttons))
                     .below(ui::path(&data.path, |path| {
                         msg(move |s| s.copy(path.clone()))
                     })),
             )
-            .push_maybe(search)
-            .push_maybe((shown > 0).then(|| {
-                ui::long_list(shown, move |n| {
-                    let i = found.as_ref().map_or(n, |found| found[n]);
-                    let Entry {
-                        text,
-                        detail,
-                        remove,
-                    } = entry(i);
-                    let row = ui::list_row(text).detail(detail);
-                    match remove {
-                        Some(remove) => row.trailing(ui::remove_button(kept(remove, path.clone()))),
-                        None => row,
-                    }
-                    .into()
-                })
+            .push_maybe((data.entries > 0).then(|| {
+                let list = (shown > 0).then(|| {
+                    let caption = match found.as_ref() {
+                        Some(found) => format!("{} / {}", found.len(), data.entries),
+                        None => data.count.clone(),
+                    };
+                    ui::long_list(caption, shown, move |n| {
+                        let i = found.as_ref().map_or(n, |found| found[n]);
+                        let Entry {
+                            text,
+                            detail,
+                            remove,
+                        } = entry(i);
+                        let row = ui::list_row(text).detail(detail);
+                        match remove {
+                            Some(remove) => {
+                                row.trailing(ui::remove_button(kept(remove, path.clone())))
+                            }
+                            None => row,
+                        }
+                        .into()
+                    })
+                });
+                let parts = search.map(El::from).into_iter().chain(list);
+                parts.fold(ui::block(), |block, part| block.push(part))
             }));
         if let Some([learning, learned]) = data.days {
             let row = |key: &str, days: Days, label: &str, about: &str| {

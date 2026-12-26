@@ -569,7 +569,18 @@ impl Settings {
 
     fn open_automation(&mut self, a: usize) {
         self.selected_automation = a;
-        self.show(View::Editor(None));
+        // Next to the lists, the first block's settings show at once.
+        let first = (profile!(self).automations.get(a))
+            .filter(|_| !ui::stacked())
+            .and_then(|automation| {
+                let list = match (automation.steps.len(), automation.triggers.len()) {
+                    (0, 0) => return None,
+                    (0, _) => List::Triggers,
+                    _ => List::Blocks,
+                };
+                Some(Item { list, index: 0 })
+            });
+        self.show(View::Editor(first));
         self.scroll_up();
     }
 
@@ -2007,11 +2018,20 @@ impl Settings {
                 Step::Time { format, into }
             })
         };
-        let known = formats.contains(&format);
-        let choices = formats
+        // No format is the first one: the block's own default.
+        let own = self.made_key(spot, "own");
+        let written = formats.contains(&format) || format.is_empty();
+        let known = written && !self.own_formats.contains(&own);
+        let format = if format.is_empty() {
+            formats[0]
+        } else {
+            format
+        };
+        let mut choices: Vec<(String, String)> = formats
             .iter()
             .map(|known| (known.to_string(), made(known)))
             .collect();
+        choices.push((String::new(), t("My own").into()));
         let shown = if known {
             made(format)
         } else {
@@ -2020,31 +2040,44 @@ impl Settings {
         let pick = self
             .select(
                 shown,
-                known.then(|| format.to_string()),
+                Some(if known {
+                    format.to_string()
+                } else {
+                    String::new()
+                }),
                 choices,
-                move |s, to: String| s.set_made(spot, |format| *format = to),
-            )
-            .width(Length::Fill);
-        let hint = if date { "yyyy-MM-dd" } else { "HH:mm" };
-        let own = self
-            .input(
-                &self.made_key(spot, "format"),
-                format,
-                text().hint(hint),
-                move |s, typed| {
-                    // A brace would end the text it is written in.
-                    if spot.token.is_none() || !typed.contains(['{', '}']) {
-                        s.set_made(spot, |format| *format = typed)
+                move |s, to: String| {
+                    if to.is_empty() {
+                        s.own_formats.insert(own.clone());
+                    } else {
+                        s.own_formats.remove(&own);
+                        s.set_made(spot, |format| *format = to);
                     }
                 },
             )
-            .font(ui::mono_font())
-            .size(13);
-        vec![
-            ui::field(t("Looks like"), pick),
-            ui::field(t("Format"), own),
-            ui::note(format!("→ {}", made(format))).into(),
-        ]
+            .width(Length::Fill);
+        let mut controls = vec![ui::field(t("Looks like"), pick)];
+        if !known {
+            let hint = if date { "yyyy-MM-dd" } else { "HH:mm" };
+            let own = self
+                .input(
+                    &self.made_key(spot, "format"),
+                    format,
+                    text().hint(hint),
+                    move |s, typed| {
+                        // A brace would end the text it is written in.
+                        if spot.token.is_none() || !typed.contains(['{', '}']) {
+                            s.set_made(spot, |format| *format = typed)
+                        }
+                    },
+                )
+                .font(ui::mono_font())
+                .size(13);
+            controls.push(ui::field(t("Format"), own));
+            controls.push(ui::note(t(FORMAT_LETTERS)).into());
+            controls.push(ui::note(format!("→ {}", made(format))).into());
+        }
+        controls
     }
 
     /// The controls for random text: its length first, then what it is

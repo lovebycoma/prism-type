@@ -290,7 +290,8 @@ impl Settings {
             msg(move |s| s.copy(path.clone()))
         }))];
         if !rows.is_empty() {
-            folder = folder.push(ui::list(rows));
+            folder = folder
+                .push(ui::block().push(ui::list(tf("{} files", &rows.len().to_string()), rows)));
         }
         let link = self.input(
             "model-link",

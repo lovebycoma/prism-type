@@ -446,7 +446,7 @@ const KO: &[(&str, &str)] = &[
     (r#"Waiting for the answer"#, r#"답을 기다리는 중"#),
     (r#"It answered in {} s"#, r#"{}초 만에 답했습니다"#),
     (r#"Search"#, r#"검색"#),
-    (r#"{} found"#, r#"{}개 찾음"#),
+    (r#"{} files"#, r#"파일 {}개"#),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),
