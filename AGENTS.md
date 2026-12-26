@@ -747,7 +747,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   that opens them (`prism_core::Snippets`; never a letter, a digit, or a
   space), names without that character; the session remembers the opener
   of the word (`Session::opener`) and looks only in its table. There is
-  no prefix setting.
+  no prefix setting. An opener typed right after a word ends that word
+  and opens a snippet like one typed alone (`prism!email`); a syllable
+  the Hangul engine flushes at it is before it on screen
+  (`Session::committed`).
 - Snippet names of more words (`prism_core::sentence`,
   `Session::sentence_key`) open the same way: when Space ends a
   `;name` word that a longer name may continue

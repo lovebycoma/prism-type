@@ -1746,7 +1746,10 @@ impl Session {
         // the keys, and a romaji engine commits earlier text, never this word.
         // Some frontends also deliver unused keys such as Space as late commits,
         // which belong to no word.
-        if self.start_lang == Some(Lang::Hangul) {
+        // An opener typed right after a word flushed that word's last
+        // syllable, which is before the opener on screen.
+        let opened = self.snippet && self.keys.is_empty();
+        if self.start_lang == Some(Lang::Hangul) && !opened {
             self.screen
                 .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
         } else if self.keys.is_empty() && !self.token.is_empty() {
@@ -2360,6 +2363,22 @@ impl Session {
             && self.held.is_none()
         {
             self.held = Some(held);
+        }
+        // An opener right after a word ends that word and opens a snippet
+        // like one typed alone (prism!email).
+        if self.keys.is_empty()
+            && !self.code
+            && !self.snippet
+            && lang != Lang::Kana
+            && !ch.is_alphanumeric()
+            && !ch.is_whitespace()
+            && action.kind == ActionKind::None
+            && settings.snippets.contains_key(&ch)
+        {
+            self.start_lang = Some(lang);
+            self.snippet = true;
+            self.opener = Some(ch);
+            self.screen = ch.to_string();
         }
         action
     }
@@ -6529,6 +6548,28 @@ mod tests {
         f.type_latin("!now ");
         let undo = f.session.undo(&f.settings).expect("undo");
         assert_eq!(undo.text, "!now ");
+    }
+
+    #[test]
+    fn an_opener_right_after_a_word_opens_a_snippet() {
+        let mut settings = Settings::default();
+        let bang = settings.snippets.entry('!').or_default();
+        bang.text.insert("email".into(), "me@example.com".into());
+        for (lang, word, ok) in [
+            (Lang::Latin, "prism", "ok"),
+            (Lang::Hangul, "rkwk", "dkssud"),
+        ] {
+            let live = |keys: &str| typed_live(keys, lang, &settings).0;
+            let plain = |keys: &str| typed_live(keys, lang, &Settings::default()).0;
+            assert_eq!(
+                live(&format!("{word}!email ")),
+                format!("{}me@example.com ", live(word)),
+                "{lang:?}"
+            );
+            // A word that is no name stays as typed.
+            let other = format!("{word}!{ok} {word}! ");
+            assert_eq!(live(&other), plain(&other), "{lang:?}");
+        }
     }
 
     #[test]

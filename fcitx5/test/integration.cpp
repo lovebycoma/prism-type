@@ -1163,6 +1163,12 @@ void run(Instance *instance, const std::string &korean) {
     f.reset("hangul");
     f.type(";rd4 ");
     expect("a snippet name with a digit expands in Hangul mode", f.text, "four ");
+    f.reset("keyboard-us");
+    f.type("prism;sig ");
+    expect("a snippet opens right after a word", f.text, "prismBest regards ");
+    f.reset("hangul");
+    f.type("rkwk;sig ");
+    expect("a snippet opens right after a Korean word", f.text, "가자Best regards ");
 
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
         std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
