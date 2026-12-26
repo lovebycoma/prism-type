@@ -354,10 +354,13 @@ impl Settings {
     /// each click, key, and scroll. The software renderer draws
     /// the window once for every part that changed, with a mask over
     /// everything else, which took up to half a second for a new page on
-    /// a 4K screen; a new background makes it draw the window once.
+    /// a 4K screen; a new background makes it draw the window once. It
+    /// also misses parts that changed (text in the same place as before),
+    /// so the shade must differ however many changes come before a frame:
+    /// with two shades, a click followed by a scroll came back to the first.
     pub fn style(&self, theme: &iced::Theme) -> iced::theme::Style {
         let mut style = iced::theme::Base::base(theme);
-        style.background_color.b -= (self.screens % 2) as f32 * 1e-4;
+        style.background_color.b -= (self.screens % 64) as f32 * 1e-5;
         style
     }
 
