@@ -991,11 +991,7 @@ impl Settings {
         } else {
             size.width - ui::SIDEBAR - 1.0 - 2.0 * side
         };
-        // Lists beside what they hold use the room a wide window has.
-        let width = match self.page {
-            Page::Automations | Page::Models => ui::WIDE_PAGE,
-            _ => ui::PAGE_WIDTH,
-        };
+        let width = ui::PAGE_WIDTH;
         ui::set_look(ui::Look {
             dark: self.dark,
             room: room.min(width),
