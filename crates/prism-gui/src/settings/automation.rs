@@ -1468,7 +1468,7 @@ impl Settings {
             List::Scope => Some(self.scope_panel(automation)),
             List::Conditions => {
                 let condition = automation.conditions.get(item.index)?;
-                let panel = self.item_panel(item, automation.conditions.len(), t("Condition"));
+                let panel = self.item_panel(item, t("Condition"));
                 let tests = Tests::Automation(at.automation);
                 Some(
                     panel
@@ -1478,7 +1478,7 @@ impl Settings {
             }
             List::Triggers => {
                 let trigger = automation.triggers.get(item.index)?;
-                Some(self.trigger_panel(at, trigger, automation.triggers.len()))
+                Some(self.trigger_panel(at, trigger))
             }
             List::Blocks => {
                 automation.steps.get(item.index)?;
@@ -1487,22 +1487,10 @@ impl Settings {
         }
     }
 
-    /// The head of the selected entry's properties, with the buttons that
-    /// move it and remove it.
-    fn item_panel<'a>(&self, item: Item, count: usize, title: &str) -> ui::Panel<'a, Msg> {
-        let i = item.index;
-        ui::panel(title)
-            .trailing(ui::icon_button(
-                ui::Icon::ArrowUp,
-                t("Move up"),
-                msg_if(i > 0, move |s| s.reorder(item, i - 1)),
-            ))
-            .trailing(ui::icon_button(
-                ui::Icon::ArrowDown,
-                t("Move down"),
-                msg_if(i + 1 < count, move |s| s.reorder(item, i + 1)),
-            ))
-            .trailing(ui::remove_button(msg(move |s| s.remove_item(item))))
+    /// The head of the selected entry's properties. Its place in the list
+    /// is changed by dragging it there.
+    fn item_panel<'a>(&self, item: Item, title: &str) -> ui::Panel<'a, Msg> {
+        ui::panel(title).trailing(ui::remove_button(msg(move |s| s.remove_item(item))))
     }
 
     /// What is wrong with a trigger, the first thing its fields tell.
@@ -1603,7 +1591,7 @@ impl Settings {
             .or_else(|| (!has_effect(automation)).then(|| t(NO_EFFECT).into()))
     }
 
-    fn trigger_panel<'a>(&'a self, at: Place, trigger: &'a Trigger, count: usize) -> El<'a> {
+    fn trigger_panel<'a>(&'a self, at: Place, trigger: &'a Trigger) -> El<'a> {
         let key = |part: &str| {
             format!(
                 "auto-{}-{}-trigger-{}-{part}",
@@ -1628,7 +1616,7 @@ impl Settings {
             index: at.item,
         };
         let panel = self
-            .item_panel(item, count, trigger_name(&trigger.on))
+            .item_panel(item, trigger_name(&trigger.on))
             .push(ui::field(t("Started by"), picker.width(Length::Fill)));
         let panel = match &trigger.on {
             On::Snippet { text: value, .. } => {
@@ -2135,7 +2123,7 @@ impl Settings {
             index: at.item,
         };
         let panel = self
-            .item_panel(item, automation.steps.len(), t(block_label(step.kind())))
+            .item_panel(item, t(block_label(step.kind())))
             .number(at.item + 1);
         let save_as = |value: &str| self.step_into(at, t("Save as"), value, "", writes_to);
         let panel = match step {

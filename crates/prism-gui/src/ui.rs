@@ -269,6 +269,7 @@ pub enum Icon {
     Close,
     Copy,
     Database,
+    Ellipsis,
     GraduationCap,
     Grip,
     Info,
@@ -304,6 +305,7 @@ icons! {
     Close => "x",
     Copy => "copy",
     Database => "database",
+    Ellipsis => "ellipsis",
     GraduationCap => "graduation-cap",
     Grip => "grip-vertical",
     Info => "info",
@@ -1604,16 +1606,233 @@ pub fn floating<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M>
         .into()
 }
 
-/// A button that opens a short menu of what else can be done.
+/// How wide the menu of a `more` button is.
+const MENU_WIDTH: f32 = 168.0;
+
+/// A square button that opens a short menu of what else can be done.
 pub fn more<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
     choices: Vec<(T, String)>,
     pick: impl Fn(T) -> M + 'a,
-) -> Select<'a, T, M> {
-    select("···", None, choices, pick)
-        .handle(pick_list::Handle::None)
-        .text_size(15)
-        .padding([CONTROL_PAD - 1.0, 11.0])
-        .width(CONTROL + 6.0)
+) -> Element<'a, M> {
+    let choices = choices
+        .into_iter()
+        .map(|(value, name)| Choice { value, name })
+        .collect();
+    let symbol = container(icon(Icon::Ellipsis, 16.0, palette().ink))
+        .center_x(CONTROL)
+        .center_y(CONTROL);
+    tip(
+        Element::new(More {
+            symbol: symbol.into(),
+            choices,
+            pick: Box::new(move |choice: Choice<T>| pick(choice.value)),
+            menu: Box::new(|_| menu_style()),
+        }),
+        t("More"),
+    )
+}
+
+fn menu_style() -> iced::overlay::menu::Style {
+    let p = palette();
+    iced::overlay::menu::Style {
+        background: Background::Color(p.card),
+        border: Border {
+            color: p.line,
+            width: 1.0,
+            radius: RADIUS.into(),
+        },
+        text_color: p.ink,
+        selected_text_color: p.accent,
+        selected_background: Background::Color(p.accent_soft),
+        shadow: Shadow {
+            color: alpha(Color::BLACK, 0.18),
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
+    }
+}
+
+struct More<'a, T, M> {
+    symbol: Element<'a, M>,
+    choices: Vec<Choice<T>>,
+    pick: Box<dyn Fn(Choice<T>) -> M + 'a>,
+    menu: iced::overlay::menu::StyleFn<'a, iced::Theme>,
+}
+
+struct MoreState {
+    menu: iced::overlay::menu::State,
+    open: bool,
+    hovered: Option<usize>,
+    over: bool,
+}
+
+impl<T: Clone, M: Clone> Widget<M, iced::Theme, iced::Renderer> for More<'_, T, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<MoreState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(MoreState {
+            menu: iced::overlay::menu::State::new(),
+            open: false,
+            hovered: None,
+            over: false,
+        })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.symbol)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.symbol));
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(CONTROL), Length::Fixed(CONTROL))
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let symbol = (self.symbol.as_widget_mut()).layout(&mut tree.children[0], renderer, limits);
+        layout::Node::with_children(Size::new(CONTROL, CONTROL), vec![symbol])
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<MoreState>();
+        let over = cursor.is_over(layout.bounds());
+        if over != state.over {
+            state.over = over;
+            shell.request_redraw();
+        }
+        let pressed = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                | Event::Touch(iced::touch::Event::FingerPressed { .. })
+        );
+        if pressed && (state.open || over) {
+            // A press the menu didn't take was beside it, or on the button.
+            state.open = !state.open;
+            state.hovered = None;
+            shell.capture_event();
+            shell.request_redraw();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let p = palette();
+        let state = tree.state.downcast_ref::<MoreState>();
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: layout.bounds(),
+                border: Border {
+                    color: p.line,
+                    width: 1.0,
+                    radius: RADIUS.into(),
+                },
+                ..renderer::Quad::default()
+            },
+            if state.open || state.over {
+                p.hover
+            } else {
+                p.card
+            },
+        );
+        if let Some(place) = layout.children().next() {
+            self.symbol.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                place,
+                cursor,
+                viewport,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        _renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
+        let state = tree.state.downcast_mut::<MoreState>();
+        if !state.open {
+            return None;
+        }
+        let MoreState {
+            menu,
+            open,
+            hovered,
+            ..
+        } = state;
+        let pick = &self.pick;
+        let bounds = layout.bounds();
+        let menu = iced::overlay::menu::Menu::new(
+            menu,
+            &self.choices,
+            hovered,
+            move |choice| {
+                *open = false;
+                pick(choice)
+            },
+            None,
+            &self.menu,
+        )
+        .width(MENU_WIDTH)
+        .padding([CONTROL_PAD, 12.0])
+        .font(medium())
+        .text_size(13);
+        // The menu ends where the button does, so it stays in the window.
+        let start = Vector::new(bounds.width - MENU_WIDTH, 0.0);
+        Some(menu.overlay(
+            layout.position() + translation + start,
+            *viewport,
+            bounds.height,
+            Length::Shrink,
+        ))
+    }
 }
 
 /// A filled area along an edge of the window.

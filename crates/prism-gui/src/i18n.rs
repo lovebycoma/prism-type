@@ -686,6 +686,7 @@ const KO: &[(&str, &str)] = &[
         r#"Types the answer at the cursor, replaces the text, or shows it first"#,
         r#"답을 커서 자리에 입력하거나, 글을 바꾸거나, 먼저 보여 줍니다"#,
     ),
+    (r#"More"#, r#"더 보기"#),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),

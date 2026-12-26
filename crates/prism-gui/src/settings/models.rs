@@ -126,7 +126,6 @@ impl Settings {
             2 => msg(|s| s.move_model(true)),
             _ => msg(Self::remove_model),
         })
-        .into()
     }
 
     fn model_detail(&self, m: &Model) -> El<'_> {
