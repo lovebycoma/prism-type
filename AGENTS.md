@@ -14,10 +14,10 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    answer), which pass values on in variables. Grammar, fluency, rewrite,
    translate, and explain are only default automations, not code paths.
    Models are a global list (`[[models]]`,
-   `Model`), managed like automations: each is a local GGUF file the user
-   downloads by link, or a CLI tool the user is signed in to (Vibe, Claude
-   Code, Codex, Antigravity CLI, opencode) run in its headless mode. There are no
-   cloud API clients and no default models.
+   `Model`): each is a local GGUF file the user downloads by link. There
+   are no cloud API clients and no default models. A CLI tool the user is
+   signed in to (Vibe, Claude Code, Codex, Antigravity CLI, opencode)
+   answers through a command block, in its headless mode.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
@@ -97,7 +97,7 @@ language. Keep languages pluggable.
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
 crates/prism-config  Config schema (TOML), XDG paths, automations and rules
 crates/prism-diff    Word diff of an automation's result and line layout for the panel
-crates/prism-ai      Prompts, the local llama.cpp client, CLI tools, model catalog
+crates/prism-ai      Automation runs, prompts, the local llama.cpp client, model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (iced)
@@ -974,20 +974,20 @@ packaging/           PKGBUILD, Nix package, desktop entry
   behavior settings in the profile, not at the top level.
 - An `ai` block's `model` (and `assistant.default_route`) names a model; empty
   means the default, and an empty default means the first model.
-  `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
-  Older configs' `[providers.*]` sections and `provider[:model]` routes move
-  into `models` when parsed (`move_providers_to_models`); `providers.local`
-  stays for the llama.cpp server settings. Cloud API models of older configs
-  read as `ModelKind::Removed` and are dropped, and blocks using them fall
-  back to the default model. Renaming or removing a model in settings updates
-  the blocks that use it.
-- A `command` model runs a signed-in CLI tool (`command::complete`,
-  default `vibe -p {prompt}`) without a shell, in the runtime folder, with
-  structured output off; it is how personal subscriptions work without API
-  keys. Its prompt asks for the reply between `<result>` and `</result>`
-  (`task::tagged_result`, streamed through `tagged_partial`), so the
-  original or a note a tool writes around the result is left out; without
-  tags, `clean_output` still drops an original followed by an arrow.
+  Without any model the error says to add one or to use a command block;
+  nothing falls back to a CLI tool. `Config::resolve_model` also takes
+  `local:file` for the CLI's `-r`. Renaming or removing a model in settings
+  updates the blocks that use it.
+- Older models (`prism_config::older_models`, read only) are moved when
+  parsed: `[providers.*]` sections and `provider[:model]` routes become
+  models (`move_providers_to_models`; `providers.local` stays for the
+  llama.cpp server settings), cloud API models are dropped, so that blocks
+  using them fall back to the default model, and a CLI tool that was a model
+  becomes blocks (`tools_to_commands`): each `ai` block that used it, by
+  name or by default, is a `set` with the prompt and a `command` with the
+  tool's command line, its arguments quoted for the shell, stdin empty when
+  the prompt is an argument. An `only_if` on `text` comes first when the
+  prompt works on nothing else, which `Automation::needs_text` also reads.
 - Local replies use structured output (`ChatRequest::structured`): a JSON
   schema llama.cpp turns into a grammar. `task::partial_result` streams the
   decoded `result`.
