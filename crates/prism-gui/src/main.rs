@@ -313,6 +313,7 @@ fn main() {
             )
             .title("Prism Type")
             .theme(settings::Settings::theme)
+            .style(settings::Settings::style)
             .subscription(settings::Settings::subscription)
             .default_font(ui::regular())
             .window(options("prism-type", SETTINGS_SIZE, false)),

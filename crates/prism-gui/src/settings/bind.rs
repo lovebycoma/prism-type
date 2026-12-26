@@ -51,6 +51,8 @@ pub enum Msg {
     Settle,
     /// Time passed: files other programs write are read again.
     Tick,
+    /// The page was scrolled.
+    Scrolled,
     Appearance(iced::theme::Mode),
 }
 
@@ -66,6 +68,7 @@ impl fmt::Debug for Msg {
             Msg::Settle => "Settle",
             Msg::Tick => "Tick",
             Msg::Appearance(_) => "Appearance",
+            Msg::Scrolled => "Scrolled",
         })
     }
 }
@@ -208,6 +211,12 @@ impl Settings {
     /// Applies a message. What a profile sets itself is tracked here, so
     /// no control has to.
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
+        if matches!(message, Msg::Scrolled) {
+            self.screens = self.screens.wrapping_add(1);
+            return Task::none();
+        }
+        // Typing changes one field, and the clock mostly nothing.
+        let whole = !matches!(message, Msg::Typed { .. } | Msg::Edit { .. } | Msg::Tick);
         let before = self.config.clone();
         match message {
             Msg::Do(act) => {
@@ -264,7 +273,7 @@ impl Settings {
             }
             Msg::Key(event) => self.key(event),
             Msg::Settle => self.settle(),
-            Msg::Tick => {}
+            Msg::Tick | Msg::Scrolled => {}
             Msg::Appearance(mode) => {
                 if !self.fixed_look {
                     self.dark = mode == iced::theme::Mode::Dark;
@@ -275,6 +284,9 @@ impl Settings {
             self.config.track_overrides(&before);
         }
         self.after();
+        if whole {
+            self.screens = self.screens.wrapping_add(1);
+        }
         Task::batch(std::mem::take(&mut self.tasks))
     }
 

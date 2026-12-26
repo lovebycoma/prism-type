@@ -123,6 +123,8 @@ const PAGE: &str = "page";
 
 pub struct Settings {
     page: Page,
+    /// How often what the window shows changed as a whole.
+    screens: u32,
     profile: usize,
     config: Config,
     saved: Config,
@@ -254,6 +256,7 @@ impl Settings {
         let forced = ui::forced_dark();
         let mut settings = Settings {
             page: initial_page(),
+            screens: 0,
             // PRISM_GUI_PROFILE opens another profile, for screenshots.
             profile: std::env::var("PRISM_GUI_PROFILE")
                 .ok()
@@ -301,6 +304,17 @@ impl Settings {
 
     pub fn theme(&self) -> iced::Theme {
         ui::theme(self.dark)
+    }
+
+    /// The window's background, a shade the eye can't tell apart after
+    /// each click, key, and scroll. The software renderer draws
+    /// the window once for every part that changed, with a mask over
+    /// everything else, which took up to half a second for a new page on
+    /// a 4K screen; a new background makes it draw the window once.
+    pub fn style(&self, theme: &iced::Theme) -> iced::theme::Style {
+        let mut style = iced::theme::Base::base(theme);
+        style.background_color.b -= (self.screens % 2) as f32 * 1e-4;
+        style
     }
 
     /// Keys for shortcuts and Ctrl+S, the system's appearance, and, while
@@ -810,7 +824,12 @@ impl Settings {
         let column = container(container(page).max_width(ui::PAGE_WIDTH))
             .center_x(Length::Fill)
             .padding(Padding::from([0.0, side]).top(32).bottom(48));
-        let mut content = column![ui::scroll(column).id(PAGE).height(Length::Fill)];
+        let mut content = column![
+            ui::scroll(column)
+                .id(PAGE)
+                .on_scroll(|_| Msg::Scrolled)
+                .height(Length::Fill)
+        ];
         if dirty || !self.status.is_empty() {
             content = content.push(ui::divider()).push(self.save_bar(dirty));
         }
