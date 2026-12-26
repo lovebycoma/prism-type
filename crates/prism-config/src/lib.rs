@@ -2089,7 +2089,7 @@ pub fn lang_code(lang: prism_core::Lang) -> &'static str {
     }
 }
 
-/// Input methods in fcitx5's groups, from its profile. Read only.
+/// Input methods of fcitx5's current group, from its profile. Read only.
 pub fn fcitx_input_methods() -> Vec<String> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
@@ -2100,19 +2100,41 @@ pub fn fcitx_input_methods() -> Vec<String> {
                 .unwrap_or_default()
         });
     let text = std::fs::read_to_string(base.join("fcitx5/profile")).unwrap_or_default();
-    let mut in_item = false;
-    let mut names = Vec::new();
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_item = line.contains("/Items/");
-        } else if in_item
-            && let Some(name) = line.strip_prefix("Name=")
-            && !names.iter().any(|n| n == name)
-        {
-            names.push(name.to_string());
+    group_input_methods(&text)
+}
+
+/// The input methods of the group in use in an fcitx5 profile: the first
+/// of `[GroupOrder]`, which fcitx5 keeps in front, else the first group.
+fn group_input_methods(profile: &str) -> Vec<String> {
+    // Each group: its name and its input methods, in the file's order.
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    let mut current = None;
+    let (mut in_group, mut in_item, mut in_order) = (false, false, false);
+    for line in profile.lines().map(str::trim) {
+        if let Some(section) = line.strip_prefix('[') {
+            let section = section.trim_end_matches(']');
+            in_order = section == "GroupOrder";
+            in_item = section.contains("/Items/");
+            in_group = section.starts_with("Groups/") && !in_item;
+            if in_group {
+                groups.push(Default::default());
+            }
+        } else if let Some(name) = line.strip_prefix("Name=") {
+            match groups.last_mut() {
+                Some(group) if in_group => group.0 = name.to_string(),
+                Some(group) if in_item && !group.1.iter().any(|n| n == name) => {
+                    group.1.push(name.to_string());
+                }
+                _ => {}
+            }
+        } else if in_order && let Some(name) = line.strip_prefix("0=") {
+            current = Some(name.to_string());
         }
     }
-    names
+    let at = current
+        .and_then(|name| groups.iter().position(|group| group.0 == name))
+        .unwrap_or(0);
+    groups.into_iter().nth(at).map(|g| g.1).unwrap_or_default()
 }
 
 /// fcitx5-hangul's config file, read for its keyboard and never written.
@@ -3316,5 +3338,21 @@ default_route = "Gemma"
             Some("t {prompt} < /dev/null")
         );
         assert!(config.models.is_empty());
+    }
+
+    #[test]
+    fn input_methods_come_from_the_group_in_use() {
+        let profile = "[Groups/0]\nName=New\nDefaultIM=semoe\n\n[Groups/0/Items/0]\nName=keyboard-gallium_colstag\n\n[Groups/0/Items/1]\nName=semoe\n\n[Groups/1]\nName=Default\n\n[Groups/1/Items/0]\nName=keyboard-us\n\n[Groups/1/Items/1]\nName=hangul\n\n[GroupOrder]\n0=Default\n1=New\n";
+        assert_eq!(group_input_methods(profile), ["keyboard-us", "hangul"]);
+        let first = profile.replace("0=Default\n1=New", "0=New\n1=Default");
+        assert_eq!(
+            group_input_methods(&first),
+            ["keyboard-gallium_colstag", "semoe"]
+        );
+        let unordered = profile.split("[GroupOrder]").next().unwrap();
+        assert_eq!(
+            group_input_methods(unordered),
+            ["keyboard-gallium_colstag", "semoe"]
+        );
     }
 }

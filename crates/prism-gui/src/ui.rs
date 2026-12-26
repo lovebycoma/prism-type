@@ -2752,17 +2752,24 @@ pub fn variable<'a, M: Clone + 'a>(
     .into()
 }
 
-/// What something is set to, in gray when it is off, with a mark that
-/// says more about it (an input method and its keyboard).
+/// What something is set to, as a badge, in gray when it is off, with a
+/// mark before it that says more (an input method and its keyboard).
 pub fn state<'a, M: 'a>(
     content: impl text::IntoFragment<'a>,
     mark: Option<String>,
     on: bool,
 ) -> Element<'a, M> {
     let p = palette();
-    let name = label_text(content, BODY, if on { p.ink } else { p.faint });
+    let (fill, ink) = if on {
+        (p.selected, p.ink)
+    } else {
+        (alpha(p.selected, 0.5), p.faint)
+    };
+    let name = container(label_text(content, 12.0, ink).font(medium()))
+        .padding([3, 8])
+        .style(move |_| filled(fill, 10.0));
     match mark {
-        Some(mark) => widget::row![name, badge(mark, false)]
+        Some(mark) => widget::row![label_text(mark, SMALL, p.muted), name]
             .spacing(8)
             .align_y(Alignment::Center)
             .into(),

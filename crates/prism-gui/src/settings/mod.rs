@@ -171,7 +171,7 @@ pub struct Settings {
     typed: TypedWords,
     input_methods: Vec<String>,
     /// The keyboard fcitx5-hangul is set to, by its name.
-    hangul_layout: String,
+    hangul_layout: Option<String>,
     /// The screen the Automation page shows, and the automation open in it.
     automation_view: automation::View,
     selected_automation: usize,
@@ -1064,16 +1064,16 @@ fn semoe_first() -> bool {
         .is_some_and(|n| n == "semoe")
 }
 
-/// The keyboard Korean is typed with, as the General page names it.
-fn hangul_keyboard() -> String {
+/// What the General page says beside the Korean input method:
+/// fcitx5-hangul's keyboard, and for fcitx5-semoe only that Old Hangul
+/// keeps it out of conversion.
+fn hangul_keyboard() -> Option<String> {
     if !semoe_first() {
-        return prism_config::fcitx_hangul_layout().label().to_string();
+        return Some(prism_config::fcitx_hangul_layout().label().to_string());
     }
     let conf = std::fs::read_to_string(prism_config::fcitx_semoe_conf()).unwrap_or_default();
-    let style = match prism_core::semoe::Options::from_conf(&conf) {
-        Some(options) if options.chord => "Chords",
-        Some(_) => "Sequential",
-        None => "Old Hangul: no conversion",
-    };
-    format!("세모이 · {}", t(style))
+    match prism_core::semoe::Options::from_conf(&conf) {
+        Some(_) => None,
+        None => Some(t("Old Hangul: no conversion").to_string()),
+    }
 }
