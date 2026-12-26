@@ -1,7 +1,7 @@
 //! A profile's own page: its name, the features it turns on, and what can
 //! be done with the profile itself.
 
-use super::{El, Page, Part, Settings, msg, msg_if};
+use super::{El, Page, Part, Settings, msg};
 use crate::i18n::t;
 use crate::ui;
 
@@ -45,6 +45,23 @@ impl Settings {
                 s.rename_profile(name)
             })
             .width(220);
+        // What is done to the profile as a whole.
+        let mut whole = vec![(false, t("Duplicate").to_string())];
+        if count > 1 {
+            whole.push((true, t("Delete profile").to_string()));
+        }
+        let more = ui::more(whole, |remove| {
+            if remove {
+                msg(|s| s.remove_profile())
+            } else {
+                msg(|s| s.add_profile(Some(s.profile)))
+            }
+        });
+        let name_field = iced::widget::Row::new()
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .push(name_field)
+            .push(more);
         let default_switch = self.switch(is_default, |s, on| {
             if on {
                 let name = s.config.profiles[s.profile].name.clone();
@@ -58,7 +75,7 @@ impl Settings {
                     .push(
                         ui::row(t("Default profile").to_string())
                             .description(
-                                t("Used where no rule picks another. The other profiles follow its settings.")
+                                t("Used where no automation picks another. The other profiles follow its settings.")
                                     .to_string(),
                             )
                             .control(if is_default {
@@ -104,26 +121,6 @@ impl Settings {
                             .control(self.switch(prediction,
                                 |s, on| s.config.profiles[s.profile].prediction.enabled = on,
                             )),
-                    ),
-            )
-            .push(
-                ui::section()
-                    .title(t("This profile").to_string())
-                    .description(t("Rules decide where each profile is used.").to_string())
-                    .push(
-                        ui::row(t("Duplicate").to_string())
-                            .description(
-                                t("A new profile with this one's settings").to_string(),
-                            )
-                            .control(ui::button(t("Duplicate")).on_press(msg(|s| s.add_profile(Some(s.profile))))),
-                    )
-                    .push(
-                        ui::row(t("Delete profile").to_string())
-                            .description(
-                                t("Rules that pick it go back to the default profile").to_string(),
-                            )
-                            .control(ui::danger_button(t("Delete profile"))
-                                    .on_press_maybe(msg_if(count > 1, |s| s.remove_profile()))),
                     ),
             )
             .into()

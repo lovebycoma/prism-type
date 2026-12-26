@@ -248,11 +248,11 @@ impl Settings {
             .title(t(data.title))
             .description(data.about)
             .push(
-                ui::row(data.count.clone())
-                    .control(ui::line(buttons))
-                    .below(ui::path(&data.path, |path| {
+                ui::block()
+                    .push(ui::path(&data.path, |path| {
                         msg(move |s| s.copy(path.clone()))
-                    })),
+                    }))
+                    .push(ui::line(buttons)),
             )
             .push_maybe((data.entries > 0).then(|| {
                 let list = (shown > 0).then(|| {

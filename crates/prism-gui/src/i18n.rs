@@ -687,6 +687,10 @@ const KO: &[(&str, &str)] = &[
         r#"답을 커서 자리에 입력하거나, 글을 바꾸거나, 먼저 보여 줍니다"#,
     ),
     (r#"More"#, r#"더 보기"#),
+    (
+        r#"Used where no automation picks another. The other profiles follow its settings."#,
+        r#"다른 프로필을 고르는 자동화가 없는 곳에서 씁니다. 다른 프로필은 이 프로필의 설정을 따릅니다."#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),
