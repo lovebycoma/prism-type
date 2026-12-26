@@ -178,15 +178,42 @@ impl Settings {
     /// when they are forgotten, and a way to forget one or all of them.
     fn learnt_section<'a>(&'a self, data: Learnt<'a>) -> ui::Section<'a, Msg> {
         let id = data.id;
+        // A removal keeps the file as it was, so that it can be taken back.
+        let kept = |remove: Msg, path: std::path::PathBuf| match remove {
+            Msg::Do(act) => msg(move |s| {
+                s.keep_file(&path);
+                act(s);
+                s.confirm_delete = None;
+                s.tell(t("Forgotten"), super::Back::Removal);
+            }),
+            other => other,
+        };
+        let asked = format!("forget:{id}");
         let mut buttons = Vec::new();
-        if let Some(refresh) = data.refresh {
-            buttons.push(ui::button(t("Refresh")).on_press(refresh).into());
+        if self.confirm_delete.as_ref() == Some(&asked) {
+            buttons.push(
+                ui::button(t("Keep"))
+                    .on_press(msg(|s| s.confirm_delete = None))
+                    .into(),
+            );
+            buttons.push(
+                ui::danger_button(t("Forget all"))
+                    .on_press(kept(data.forget_all, data.path.clone()))
+                    .into(),
+            );
+        } else {
+            if let Some(refresh) = data.refresh {
+                buttons.push(ui::button(t("Refresh")).on_press(refresh).into());
+            }
+            buttons.push(
+                ui::button(t("Forget all"))
+                    .on_press_maybe(
+                        (data.any).then(|| msg(move |s| s.confirm_delete = Some(asked.clone()))),
+                    )
+                    .into(),
+            );
         }
-        buttons.push(
-            ui::button(t("Forget all"))
-                .on_press_maybe(data.any.then_some(data.forget_all))
-                .into(),
-        );
+        let path = data.path.clone();
 
         let entry = data.entry;
         let mut section = ui::section()
@@ -208,7 +235,7 @@ impl Settings {
                     } = entry(i);
                     let row = ui::list_row(text).detail(detail);
                     match remove {
-                        Some(remove) => row.trailing(ui::remove_button(remove)),
+                        Some(remove) => row.trailing(ui::remove_button(kept(remove, path.clone()))),
                         None => row,
                     }
                     .into()

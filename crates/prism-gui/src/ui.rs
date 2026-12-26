@@ -38,9 +38,11 @@ const CONTROL_PAD: f32 = (CONTROL - 17.0) / 2.0;
 pub const RADIUS: f32 = 8.0;
 pub const CARD_RADIUS: f32 = 12.0;
 
-/// The widest a page's column gets, the width under which the sidebar
-/// becomes a bar on top, and the sidebar's own width.
-pub const PAGE_WIDTH: f32 = 760.0;
+/// The widest a page of settings gets, and a page that is a list beside
+/// what it holds; the width under which the sidebar becomes a bar on top,
+/// and the sidebar's own width.
+pub const PAGE_WIDTH: f32 = 800.0;
+pub const WIDE_PAGE: f32 = 1240.0;
 pub const NARROW: f32 = 720.0;
 pub const SIDEBAR: f32 = 232.0;
 

@@ -3,8 +3,9 @@
 
 use super::bind::whole;
 use super::{El, Msg, Part, Settings};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::ui;
+use prism_core::Lang;
 
 /// The conversion settings of the profile on screen.
 macro_rules! conversion {
@@ -15,6 +16,29 @@ macro_rules! conversion {
 
 impl Settings {
     /// A switch row for one of the profile's conversion settings.
+    /// A language pair's switch: locked, with what is missing, while one
+    /// of its input methods is not in the fcitx5 group.
+    fn pair_switch<'a>(
+        &self,
+        key: &'static str,
+        label: &str,
+        pair: [Lang; 2],
+        get: fn(&prism_config::Conversion) -> bool,
+        set: fn(&mut prism_config::Conversion, bool),
+    ) -> ui::Row<'a, Msg> {
+        let langs = self.langs();
+        match pair.into_iter().find(|lang| !langs.contains(lang)) {
+            Some(missing) => {
+                let name = self.input_method(missing).0;
+                let why = tf("{} is not in your fcitx5 group.", &name);
+                self.conversion_switch(key, label, "", get, set)
+                    .description(why)
+                    .when_on(false)
+            }
+            None => self.conversion_switch(key, label, "", get, set),
+        }
+    }
+
     fn conversion_switch<'a>(
         &self,
         key: &'static str,
@@ -65,24 +89,24 @@ impl Settings {
                         t("Pairs conversion switches between, in both directions. A pair needs both input methods in your fcitx5 group.")
                             .to_string(),
                     )
-                    .push(self.conversion_switch(
+                    .push(self.pair_switch(
                         "english_korean",
                         t("English ↔ Korean"),
-                        "",
+                        [Lang::Latin, Lang::Hangul],
                         |c| c.english_korean,
                         |c, on| c.english_korean = on,
                     ))
-                    .push(self.conversion_switch(
+                    .push(self.pair_switch(
                         "english_japanese",
                         t("English ↔ Japanese"),
-                        "",
+                        [Lang::Latin, Lang::Kana],
                         |c| c.english_japanese,
                         |c, on| c.english_japanese = on,
                     ))
-                    .push(self.conversion_switch(
+                    .push(self.pair_switch(
                         "korean_japanese",
                         t("Korean ↔ Japanese"),
-                        "",
+                        [Lang::Hangul, Lang::Kana],
                         |c| c.korean_japanese,
                         |c, on| c.korean_japanese = on,
                     )),

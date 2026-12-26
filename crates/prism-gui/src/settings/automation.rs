@@ -1633,12 +1633,11 @@ impl Settings {
         }
         let known = automation.variables(at.item).into_iter().map(|name| {
             let written = format!("{{{name}}}");
-            let copied = written.clone();
-            ui::variable(written, msg(move |s| s.copy(copied.clone())))
+            ui::variable(written.clone(), Msg::Insert(written))
         });
         panel
             .push(ui::field(
-                t("Variables (click to copy)"),
+                t("Variables (click to put one in)"),
                 ui::line(known.collect()),
             ))
             .into()

@@ -128,6 +128,16 @@ const SAVE_AFTER: Duration = Duration::from_millis(700);
 const NOTE_FOR: Duration = Duration::from_secs(5);
 const UNDO_STEPS: usize = 50;
 
+/// How what a note tells about can be taken back.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Back {
+    No,
+    /// The last save of the settings.
+    Save,
+    /// The last removal of learned data.
+    Removal,
+}
+
 /// What a message was, for saving.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
@@ -149,8 +159,11 @@ pub struct Settings {
     redo: Vec<Config>,
     /// When typing has stopped long enough to save.
     save_at: Option<Instant>,
-    /// What just happened, shown for a while, and whether it was a save.
-    note: Option<(String, Instant, bool)>,
+    /// What just happened, shown for a while, and how to take it back.
+    note: Option<(String, Instant, Back)>,
+    /// A file of learned data as it was before the last removal from it;
+    /// nothing if it didn't exist.
+    erased: Option<(std::path::PathBuf, Option<Vec<u8>>)>,
     status: String,
     learned: Learned,
     typed: TypedWords,
@@ -200,6 +213,8 @@ pub struct Settings {
     /// shortcut being recorded.
     typing: Option<bind::Typing>,
     areas: bind::Areas,
+    /// The multi-line field used last, and how it writes its text.
+    edited: Option<(String, bind::Set)>,
     recording: Option<bind::Recording>,
     /// The message being applied replaced the whole config, so nothing in
     /// it is a profile's own change.
@@ -289,6 +304,7 @@ impl Settings {
             redo: Vec::new(),
             save_at: None,
             note: None,
+            erased: None,
             config,
             status,
             learned,
@@ -319,6 +335,7 @@ impl Settings {
             fixed_look: forced.is_some(),
             typing: None,
             areas: bind::Areas::new(),
+            edited: None,
             recording: None,
             replaced: false,
             tasks: Vec::new(),
@@ -493,7 +510,7 @@ impl Settings {
                     self.redo.clear();
                 }
                 match self.save_secrets() {
-                    Ok(()) => self.tell(t("Saved"), true),
+                    Ok(()) => self.tell(t("Saved"), Back::Save),
                     Err(e) => self.status = e,
                 }
             }
@@ -508,8 +525,41 @@ impl Settings {
     }
 
     /// Shows what just happened for a while.
-    fn tell(&mut self, text: &str, saved: bool) {
-        self.note = Some((text.to_string(), Instant::now() + NOTE_FOR, saved));
+    pub(super) fn tell(&mut self, text: &str, back: Back) {
+        self.note = Some((text.to_string(), Instant::now() + NOTE_FOR, back));
+    }
+
+    /// Keeps a file of learned data as it is, before something is removed
+    /// from it.
+    pub(super) fn keep_file(&mut self, path: &std::path::Path) {
+        self.erased = Some((path.to_path_buf(), std::fs::read(path).ok()));
+    }
+
+    /// Puts the file back as it was before the last removal.
+    fn restore_file(&mut self) {
+        let Some((path, bytes)) = self.erased.take() else {
+            return;
+        };
+        let done = match bytes {
+            Some(bytes) => prism_config::write_private(&path, &bytes),
+            None => std::fs::remove_file(&path),
+        };
+        if let Err(e) = done {
+            self.status = tf("Not saved: {}", &e.to_string());
+            return;
+        }
+        self.read_learned();
+        self.tell(t("Undone"), Back::No);
+    }
+
+    /// Reads what was learned from its files.
+    fn read_learned(&mut self) {
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        self.learned = Learned::parse(&read(paths::learned_file()));
+        self.typed = TypedWords::parse(&read(paths::typed_words_file()));
+        self.pairs = None;
+        self.recent = None;
+        self.instructions = None;
     }
 
     /// Saves what changed: at once, or once typing has stopped. A screen
@@ -518,7 +568,7 @@ impl Settings {
         let now = Instant::now();
         if !self.status.is_empty() {
             let status = std::mem::take(&mut self.status);
-            self.tell(&status, false);
+            self.tell(&status, Back::No);
         }
         if self.note.as_ref().is_some_and(|(_, until, _)| *until < now) {
             self.note = None;
@@ -560,7 +610,8 @@ impl Settings {
         to.push(std::mem::replace(&mut self.saved, config.clone()));
         self.config = config;
         self.replaced = true;
-        self.tell(t(if again { "Redone" } else { "Undone" }), !again);
+        let back = if again { Back::No } else { Back::Save };
+        self.tell(t(if again { "Redone" } else { "Undone" }), back);
     }
 
     /// Goes back to the saved settings, on the page that is open.
@@ -827,15 +878,18 @@ impl Settings {
                     .push(ui::primary_button(t("Save")).on_press(msg(|s| s.save()))),
             ));
         }
-        let (text, _, saved) = self.note.as_ref()?;
-        let mut state = if *saved {
-            row(ui::icon(ui::Icon::Check, 16.0, p.success).into())
-        } else {
-            widget::Row::new().spacing(12).align_y(Alignment::Center)
-        };
+        let (text, _, back) = self.note.as_ref()?;
+        let mut state = row(ui::icon(ui::Icon::Check, 16.0, p.success).into());
         state = state.push(ui::label(text.as_str()));
-        if *saved && !self.undo.is_empty() && !self.drafting() {
-            state = state.push(ui::button(t("Undo")).on_press(msg(|s| s.step_back(false))));
+        let undo = match back {
+            Back::Save if !self.undo.is_empty() && !self.drafting() => {
+                Some(msg(|s| s.step_back(false)))
+            }
+            Back::Removal if self.erased.is_some() => Some(msg(Settings::restore_file)),
+            _ => None,
+        };
+        if let Some(undo) = undo {
+            state = state.push(ui::button(t("Undo")).on_press(undo));
         }
         Some(ui::floating(state))
     }
@@ -915,9 +969,14 @@ impl Settings {
         } else {
             size.width - ui::SIDEBAR - 1.0 - 2.0 * side
         };
+        // Lists beside what they hold use the room a wide window has.
+        let width = match self.page {
+            Page::Profile(Part::Automation) | Page::Models | Page::Rules => ui::WIDE_PAGE,
+            _ => ui::PAGE_WIDTH,
+        };
         ui::set_look(ui::Look {
             dark: self.dark,
-            room: room.min(ui::PAGE_WIDTH),
+            room: room.min(width),
         });
         let p = ui::palette();
         let dirty = self.dirty();
@@ -934,7 +993,7 @@ impl Settings {
             Page::Data => self.data_page(),
             Page::About => self.about_page(),
         };
-        let column = container(container(page).max_width(ui::PAGE_WIDTH))
+        let column = container(container(page).max_width(width))
             .center_x(Length::Fill)
             .padding(Padding::from([0.0, side]).top(32).bottom(48));
         let content = column![

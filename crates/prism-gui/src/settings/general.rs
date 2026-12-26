@@ -3,14 +3,14 @@
 
 use prism_core::Lang;
 
-use super::{El, Settings, lang_label};
+use super::{El, Msg, Page, Part, Settings, lang_label, msg};
 use crate::i18n::t;
 use crate::ui;
 
 impl Settings {
     /// The input method a language is typed with, or the one it would
     /// need, and its keyboard.
-    fn input_method(&self, lang: Lang) -> (String, Option<String>) {
+    pub(super) fn input_method(&self, lang: Lang) -> (String, Option<String>) {
         match lang {
             Lang::Latin => {
                 let keyboard = self
@@ -36,6 +36,31 @@ impl Settings {
             }
             Lang::Kana => ("fcitx5-mozc".into(), None),
         }
+    }
+
+    /// Where to go while the profile in use has every feature off: the
+    /// switch above says on, and nothing would happen.
+    fn nothing_on(&self) -> Option<ui::Section<'_, Msg>> {
+        let profile = &self.config.profiles[self.config.base_index()];
+        let on = profile.conversion.enabled
+            || profile.assistant.enabled
+            || profile.snippets.enabled
+            || profile.prediction.enabled;
+        let base = self.config.base_index();
+        (!on && self.config.enabled).then(|| {
+            ui::section().push(
+                ui::row(t("No feature is on yet"))
+                    .description(t(
+                        "Turn on auto-conversion, automations, or word suggestions in the profile.",
+                    ))
+                    .control(
+                        ui::primary_button(t("Choose features")).on_press(msg(move |s| {
+                            s.profile = base;
+                            s.open(Page::Profile(Part::Overview));
+                        })),
+                    ),
+            )
+        })
     }
 
     pub(super) fn general_page(&self) -> El<'_> {
@@ -75,6 +100,7 @@ impl Settings {
                         )),
                 ),
             )
+            .push_maybe(self.nothing_on())
             .push(languages)
             .push(
                 ui::section().title(t("Appearance").to_string()).push(

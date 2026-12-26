@@ -431,6 +431,18 @@ const KO: &[(&str, &str)] = &[
     (r#"All data deleted."#, r#"모든 데이터를 지웠습니다."#),
     (r#"Off"#, r#"끄기"#),
     (r#"Default"#, r#"기본"#),
+    (r#"Forgotten"#, r#"잊었습니다"#),
+    (
+        r#"{} is not in your fcitx5 group."#,
+        r#"fcitx5 그룹에 {} 입력기가 없습니다."#,
+    ),
+    (r#"No feature is on yet"#, r#"아직 켠 기능이 없습니다"#),
+    (
+        r#"Turn on auto-conversion, automations, or word suggestions in the profile."#,
+        r#"프로필에서 자동 변환, 자동화, 단어 추천을 켜세요."#,
+    ),
+    (r#"Choose features"#, r#"기능 고르기"#),
+    (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),
     (r#"Redone"#, r#"다시 적용했습니다"#),
@@ -864,7 +876,10 @@ const KO: &[(&str, &str)] = &[
         r#"This ends the automation."#,
         r#"여기서 자동화가 끝납니다."#,
     ),
-    (r#"Variables (click to copy)"#, r#"변수 (누르면 복사)"#),
+    (
+        r#"Variables (click to put one in)"#,
+        r#"변수 (누르면 커서 자리에 들어갑니다)"#,
+    ),
     (
         r#"Ready automations made of the same blocks as yours; change them as you like. Tools they run must be installed."#,
         r#"내 자동화와 같은 블록으로 만든 완성품입니다. 원하는 대로 고쳐 쓰세요. 실행하는 도구는 설치되어 있어야 합니다."#,

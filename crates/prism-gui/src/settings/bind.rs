@@ -17,7 +17,7 @@ use crate::ui;
 /// Changes the settings.
 pub(super) type Act = Arc<dyn Fn(&mut Settings) + Send + Sync>;
 /// Writes a field's text into the settings.
-type Set = Arc<dyn Fn(&mut Settings, String) + Send + Sync>;
+pub(super) type Set = Arc<dyn Fn(&mut Settings, String) + Send + Sync>;
 
 /// What happens in the settings window.
 #[derive(Clone)]
@@ -39,6 +39,8 @@ pub enum Msg {
         action: text_editor::Action,
         set: Set,
     },
+    /// Text to put where the cursor is in the multi-line field used last.
+    Insert(String),
     /// The shortcut field `key` was clicked.
     Record {
         key: String,
@@ -65,6 +67,7 @@ impl fmt::Debug for Msg {
             Msg::Typed { .. } => "Typed",
             Msg::Enter(_) => "Enter",
             Msg::Edit { .. } => "Edit",
+            Msg::Insert(_) => "Insert",
             Msg::Record { .. } => "Record",
             Msg::Key(_) => "Key",
             Msg::Settle => "Settle",
@@ -221,7 +224,7 @@ impl Settings {
         // Typing changes one field, and the clock mostly nothing.
         let whole = !matches!(message, Msg::Typed { .. } | Msg::Edit { .. } | Msg::Tick);
         let change = match message {
-            Msg::Typed { .. } | Msg::Edit { .. } => Change::Typed,
+            Msg::Typed { .. } | Msg::Edit { .. } | Msg::Insert(_) => Change::Typed,
             Msg::Tick | Msg::Appearance(_) => Change::Clock,
             _ => Change::Other,
         };
@@ -256,8 +259,31 @@ impl Settings {
                 act(self);
                 self.areas = Areas::new();
             }
+            Msg::Insert(text) => {
+                self.settle();
+                let field = self
+                    .edited
+                    .clone()
+                    .filter(|(key, _)| self.areas.as_mut().contains_key(key));
+                match field {
+                    Some((key, set)) => {
+                        let paste = text_editor::Edit::Paste(Arc::new(text));
+                        return self.update(Msg::Edit {
+                            key,
+                            action: text_editor::Action::Edit(paste),
+                            set,
+                        });
+                    }
+                    // No field to put it in: it can be pasted instead.
+                    None => {
+                        self.copy(text);
+                        self.tell(t("Copied"), super::Back::No);
+                    }
+                }
+            }
             Msg::Edit { key, action, set } => {
                 self.settle();
+                self.edited = Some((key.clone(), Arc::clone(&set)));
                 let edit = action.is_edit();
                 let text = self.areas.as_mut().get_mut(&key).map(|area| {
                     area.content.perform(action);
