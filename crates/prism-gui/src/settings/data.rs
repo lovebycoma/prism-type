@@ -3,6 +3,9 @@
 
 use std::path::PathBuf;
 
+use iced::Length;
+use iced::widget::{self, space};
+
 use prism_config::{Forget, Profile, lang_code, lang_from_code, paths};
 use prism_core::{Lang, Learned, TypedWords};
 
@@ -44,6 +47,9 @@ fn lang_choices() -> Vec<(Lang, String)> {
         .map(|lang| (lang, lang_label(lang).into()))
         .collect()
 }
+
+/// A list with more entries than this can be searched.
+const SEARCHED_FROM: usize = 12;
 
 /// One learned entry, and the message that forgets it.
 struct Entry {
@@ -215,7 +221,38 @@ impl Settings {
         }
         let path = data.path.clone();
 
-        let entry = data.entry;
+        // A long list is searched instead of scrolled through.
+        let entry = std::rc::Rc::new(data.entry);
+        let sought = self.sought.get(id).map_or("", String::as_str);
+        let wanted = sought.trim().to_lowercase();
+        let found: Option<Vec<usize>> = (!wanted.is_empty()).then(|| {
+            (0..data.entries)
+                .filter(|i| {
+                    let Entry { text, detail, .. } = entry(*i);
+                    text.to_lowercase().contains(&wanted) || detail.to_lowercase().contains(&wanted)
+                })
+                .collect()
+        });
+        let shown = found.as_ref().map_or(data.entries, Vec::len);
+        let search = (data.entries > SEARCHED_FROM).then(|| {
+            let field = self.input(
+                &format!("sought.{id}"),
+                sought,
+                text().hint(t("Search")),
+                move |s, text| {
+                    s.sought.insert(id, text);
+                },
+            );
+            let state: El<'_> = match &found {
+                Some(found) => ui::note(tf("{} found", &found.len().to_string())).into(),
+                None => space().into(),
+            };
+            ui::block().push(
+                widget::row![field.width(Length::Fill), state]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+            )
+        });
         let mut section = ui::section()
             .title(t(data.title))
             .description(data.about)
@@ -226,8 +263,10 @@ impl Settings {
                         msg(move |s| s.copy(path.clone()))
                     })),
             )
-            .push_maybe((data.entries > 0).then(|| {
-                ui::long_list(data.entries, move |i| {
+            .push_maybe(search)
+            .push_maybe((shown > 0).then(|| {
+                ui::long_list(shown, move |n| {
+                    let i = found.as_ref().map_or(n, |found| found[n]);
                     let Entry {
                         text,
                         detail,

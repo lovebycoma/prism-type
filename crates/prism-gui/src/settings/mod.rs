@@ -159,6 +159,8 @@ pub struct Settings {
     redo: Vec<Config>,
     /// When typing has stopped long enough to save.
     save_at: Option<Instant>,
+    /// What the lists of learned data are searched for, by list.
+    sought: std::collections::BTreeMap<&'static str, String>,
     /// A model or an automation being tried.
     trial: Option<crate::worker::Trial>,
     /// What just happened, shown for a while, and how to take it back.
@@ -305,6 +307,7 @@ impl Settings {
             undo: Vec::new(),
             redo: Vec::new(),
             save_at: None,
+            sought: Default::default(),
             trial: None,
             note: None,
             erased: None,
