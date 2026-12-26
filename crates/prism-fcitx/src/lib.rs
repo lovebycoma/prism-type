@@ -28,6 +28,12 @@ use prism_core::{
 
 /// Where a `prism-xkb` thread puts the layout it read.
 type LatinSlot = Arc<Mutex<Option<Option<LatinLayout>>>>;
+/// Where a `prism-semoe` thread puts fcitx5-semoe's keyboard, or why it
+/// can't be followed.
+type SemoeSlot = Arc<Mutex<Option<Result<KoreanLayout, String>>>>;
+
+/// fcitx5-semoe's input method.
+const SEMOE_IM: &str = "semoe";
 
 pub struct PrismEngine {
     config: Config,
@@ -41,6 +47,14 @@ pub struct PrismEngine {
     /// The layout fcitx5 gives fcitx5-hangul, whose characters it reads.
     hangul_base: LatinLayout,
     hangul_pending: Option<(String, LatinSlot)>,
+    /// The group's Hangul input method, as the addon reports it.
+    hangul_im: String,
+    /// fcitx5-semoe's keyboard with the options of its config, once a
+    /// group has it and a thread has read it; `None` while it can't be
+    /// followed, and Hangul then stays out of conversion.
+    semoe: Option<KoreanLayout>,
+    semoe_pending: Option<SemoeSlot>,
+    semoe_wanted: bool,
     /// The layout fcitx5 gives the romaji engine, whose letters it reads.
     kana_base: Option<LatinLayout>,
     kana_pending: Option<(String, LatinSlot)>,
@@ -124,6 +138,8 @@ struct Hotkey {
 
 pub struct PrismSession {
     session: Session,
+    /// The chords a chord keyboard's engine reads from the keys.
+    chords: prism_core::semoe::Chords,
     text: CString,
     expect: CString,
     prefix: CString,
@@ -210,7 +226,7 @@ fn lang_of(code: u32) -> Lang {
 /// Input methods that compose romaji in a preedit, like mozc.
 const KANA_IMS: [&str; 1] = ["mozc"];
 
-fn watched_files() -> [PathBuf; 7] {
+fn watched_files() -> [PathBuf; 8] {
     [
         paths::config_file(),
         paths::learned_file(),
@@ -219,6 +235,7 @@ fn watched_files() -> [PathBuf; 7] {
         paths::word_pairs_file(),
         paths::recent_fields_file(),
         paths::instructions_file(),
+        prism_config::fcitx_semoe_conf(),
     ]
 }
 
@@ -226,6 +243,7 @@ fn watched_files() -> [PathBuf; 7] {
 const PAIRS_STAMP: usize = 4;
 const RECENT_STAMP: usize = 5;
 const INSTRUCTIONS_STAMP: usize = 6;
+const SEMOE_STAMP: usize = 7;
 
 /// Unsaved word pairs are written after this many changes or this long, and
 /// on exit; each save rewrites the whole file.
@@ -259,6 +277,10 @@ impl PrismEngine {
             latin_pending: None,
             korean: KoreanLayout::default(),
             hangul_base: LatinLayout::Qwerty,
+            hangul_im: String::new(),
+            semoe: None,
+            semoe_pending: None,
+            semoe_wanted: false,
             hangul_pending: None,
             kana_base: None,
             kana_pending: None,
@@ -331,6 +353,10 @@ impl PrismEngine {
         }
         let config = Config::load_or_default();
         self.korean = prism_config::fcitx_hangul_layout();
+        // fcitx5-semoe's options may have changed.
+        if self.semoe_wanted && old.get(SEMOE_STAMP) != self.stamps.get(SEMOE_STAMP) {
+            self.read_semoe();
+        }
         self.commands_refused = prism_config::commands_refused(&paths::config_file());
         // What keys changed stays while the rules and profiles do.
         let names = |c: &Config| {
@@ -419,6 +445,64 @@ impl PrismEngine {
         if let Some(read) = take_read(&mut self.kana_pending) {
             self.set_base(Lang::Kana, read);
         }
+        self.take_semoe();
+    }
+
+    /// Reads fcitx5-semoe's keyboard on a thread: fcitx5's main thread
+    /// reads no files.
+    fn read_semoe(&mut self) {
+        let slot: SemoeSlot = Arc::new(Mutex::new(None));
+        self.semoe_pending = Some(slot.clone());
+        let started = std::thread::Builder::new()
+            .name("prism-semoe".into())
+            .spawn(move || {
+                let layout = prism_config::semoe_layout();
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
+            });
+        if started.is_err() {
+            self.semoe_pending = None;
+        }
+    }
+
+    /// Takes the keyboard a `prism-semoe` thread read, once it is there.
+    fn take_semoe(&mut self) {
+        let Some(slot) = self.semoe_pending.as_ref() else {
+            return;
+        };
+        let Some(read) = slot.try_lock().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        self.semoe_pending = None;
+        let layout = match read {
+            Ok(layout) => Some(layout),
+            Err(why) => {
+                self.log(&format!("semoe: {why}; Hangul is left out of conversion"));
+                None
+            }
+        };
+        if layout != self.semoe {
+            self.semoe = layout;
+            self.rebuild_settings();
+        }
+    }
+
+    /// True when conversion can follow fcitx5-semoe. The first question
+    /// starts reading its keyboard.
+    fn semoe_ready(&mut self) -> bool {
+        if !self.semoe_wanted {
+            self.semoe_wanted = true;
+            self.read_semoe();
+        }
+        self.take_semoe();
+        self.semoe.is_some()
+    }
+
+    /// The keyboard of the group's Hangul input method.
+    fn korean_layout(&self) -> KoreanLayout {
+        match self.semoe {
+            Some(semoe) if self.hangul_im == SEMOE_IM => semoe,
+            _ => self.korean,
+        }
     }
 
     fn set_base(&mut self, lang: Lang, layout: LatinLayout) {
@@ -435,7 +519,7 @@ impl PrismEngine {
     fn rebuild_settings(&mut self) {
         let detected = Layouts {
             latin: self.latin,
-            korean: self.korean.on(self.hangul_base),
+            korean: self.korean_layout().on(self.hangul_base),
             kana: self.kana_base,
         };
         self.warm(detected.korean);
@@ -762,6 +846,23 @@ pub unsafe extern "C" fn prism_engine_set_im_layout(
         };
         if let Some(layout) = resolve_layout(&im, pending) {
             e.set_base(lang, layout);
+        }
+    })
+}
+
+/// Reports the group's Hangul input method (`hangul`, `semoe`), whose
+/// keyboard conversion follows.
+///
+/// # Safety
+/// `engine` must come from `prism_engine_new`; `im` must be a valid C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_set_hangul_im(engine: *mut PrismEngine, im: *const c_char) {
+    // SAFETY: valid pointers from the addon.
+    let (e, im) = unsafe { (&mut *engine, str_arg(im)) };
+    guard((), || {
+        if e.hangul_im != im {
+            e.hangul_im = im.to_string();
+            e.rebuild_settings();
         }
     })
 }
@@ -1323,16 +1424,23 @@ pub unsafe extern "C" fn prism_engine_hotkey_passes(engine: *mut PrismEngine, in
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_lang_of_im(
-    _engine: *mut PrismEngine,
+    engine: *mut PrismEngine,
     name: *const c_char,
     is_keyboard: bool,
 ) -> i32 {
-    // SAFETY: valid string from the addon.
-    let name = unsafe { str_arg(name) };
+    // SAFETY: valid pointers from the addon.
+    let (e, name) = unsafe { (&mut *engine, str_arg(name)) };
     if is_keyboard {
         Lang::Latin.code() as i32
     } else if name == "hangul" {
         Lang::Hangul.code() as i32
+    } else if name == SEMOE_IM {
+        // Only once its keyboard is read, and not with Old Hangul on.
+        if guard(false, || e.semoe_ready()) {
+            Lang::Hangul.code() as i32
+        } else {
+            -1
+        }
     } else if KANA_IMS.contains(&name) {
         Lang::Kana.code() as i32
     } else {
@@ -1361,6 +1469,7 @@ pub unsafe extern "C" fn prism_engine_set_langs(engine: *mut PrismEngine, mask: 
 pub extern "C" fn prism_session_new() -> *mut PrismSession {
     Box::into_raw(Box::new(PrismSession {
         session: Session::new(),
+        chords: Default::default(),
         text: CString::default(),
         expect: CString::default(),
         prefix: CString::default(),
@@ -1480,6 +1589,92 @@ pub unsafe extern "C" fn prism_session_set_on_screen(session: *mut PrismSession,
     unsafe { &mut *session }
         .session
         .set_on_screen(chars as usize);
+}
+
+/// Reports a key press before `prism_session_key`, for keyboards whose
+/// engine reads chords (fcitx5-semoe): `code` pairs the press with its
+/// release, `kind` is 0 for a key that types a character (`physical`), 1
+/// for Space, 2 for BackSpace, and 3 for any other key, and `time_ms` is
+/// monotonic. Returns false when the session must not see the key: the
+/// engine ignores it (a held key repeating), or types it another way
+/// than the session reads it (Caps Lock on).
+///
+/// # Safety
+/// `engine` and `session` must be valid pointers from this library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_press(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    code: u32,
+    physical: u32,
+    kind: u32,
+    lang: u32,
+    caps_lock: bool,
+    time_ms: u64,
+) -> bool {
+    use prism_core::semoe::Press;
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&mut *engine, &mut *session) };
+    guard(true, || {
+        let Some(korean) = e.profiles.get(e.current).map(|p| p.layouts.korean) else {
+            return true;
+        };
+        if !korean.commits_all() {
+            return true;
+        }
+        let hangul = lang_of(lang) == Lang::Hangul;
+        let press = match kind {
+            0 => match char::from_u32(physical) {
+                Some(key) if korean.chord_key(key) => Press::Chord,
+                Some(_) => Press::Symbol,
+                None => Press::Other,
+            },
+            1 => Press::Space,
+            2 => Press::BackSpace,
+            _ => Press::Other,
+        };
+        let active = hangul && korean.chorded();
+        let Some(joined) = s
+            .chords
+            .press(code, press, active, time_ms, korean.chord_timeout_ms())
+        else {
+            return false;
+        };
+        // The engine reads the keys as if Caps Lock were off.
+        if hangul && caps_lock {
+            s.session.reset();
+            return false;
+        }
+        s.session.join_next(joined && korean.chorded());
+        true
+    })
+}
+
+/// Reports a key release, for keyboards whose engine reads chords.
+///
+/// # Safety
+/// `session` must come from `prism_session_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_release(session: *mut PrismSession, code: u32) {
+    // SAFETY: valid session pointer.
+    let s = unsafe { &mut *session };
+    guard((), || s.chords.release(code))
+}
+
+/// True when replays into the Hangul input method press keys together
+/// (`\x02` before a key in an action's text joins it to the key before).
+///
+/// # Safety
+/// `engine` must come from `prism_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hangul_chords(engine: *const PrismEngine) -> bool {
+    // SAFETY: a valid pointer from the addon.
+    let e = unsafe { &*engine };
+    guard(false, || {
+        e.profiles
+            .get(e.current)
+            .is_some_and(|p| p.layouts.korean.commits_all())
+    })
 }
 
 #[unsafe(no_mangle)]

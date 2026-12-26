@@ -228,6 +228,8 @@ pub struct Lexicon {
     /// Korean words as the keys that type them, one index per layout.
     /// Scarce web words have an index of their own.
     ko_keys: [OnceLock<(KeyIndex, KeyIndex)>; KoreanLayout::ALL.len()],
+    /// The same for keyboards read from a file, kept for the process's life.
+    ko_keys_read: std::sync::Mutex<Vec<(KoreanLayout, &'static KeyIndexes)>>,
     /// Japanese words as the romaji that types them, with their ranks.
     ja_romaji: OnceLock<RomajiIndex>,
     /// Use only this many Korean words, to test with words the lists lack.
@@ -282,6 +284,9 @@ impl RomajiIndex {
             .min()
     }
 }
+
+/// The common Korean words and the scarce ones, as keys.
+type KeyIndexes = (KeyIndex, KeyIndex);
 
 /// Sorted key sequences packed into one string.
 struct KeyIndex {
@@ -781,11 +786,7 @@ impl Lexicon {
         // remapped one shares its index.
         let keys = &layout.base_keys(keys);
         let layout = layout.kind();
-        let slot = KoreanLayout::ALL
-            .iter()
-            .position(|&l| l == layout)
-            .unwrap_or(0);
-        let (common, rest) = self.ko_keys[slot].get_or_init(|| {
+        let build = || {
             let ko = self.ko();
             let (common, scarce) = ko.ranks.words.split_at(ko.scarce_at);
             std::thread::scope(|s| {
@@ -794,7 +795,22 @@ impl Lexicon {
                 let rest = rest.join().unwrap_or_else(|_| KeyIndex::build(&[], layout));
                 (common, rest)
             })
-        });
+        };
+        let (common, rest) = match KoreanLayout::ALL.iter().position(|&l| l == layout) {
+            Some(slot) => self.ko_keys[slot].get_or_init(build),
+            // A keyboard read from a file (Semoe) is indexed when first used.
+            None => {
+                let mut read = self.ko_keys_read.lock().unwrap_or_else(|e| e.into_inner());
+                match read.iter().find(|(l, _)| *l == layout) {
+                    Some((_, index)) => *index,
+                    None => {
+                        let index: &'static KeyIndexes = Box::leak(Box::new(build()));
+                        read.push((layout, index));
+                        index
+                    }
+                }
+            }
+        };
         // Normalize alternative keys and a late Shift release.
         let typed = layout.decompose(&layout.compose(keys).text);
         common.has_prefix(&typed) || scarce && rest.has_prefix(&typed)

@@ -94,5 +94,10 @@ if(PRISM_BUILD_TESTS)
     add_test(NAME prismtype-automations
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run-inline.sh"
                 "$<TARGET_FILE:prismtype-test>" "${PRISM_TEST_BIN_DIR}" automations)
+    # The real fcitx5-semoe, in both of its input styles; skipped without it.
+    add_test(NAME prismtype-semoe COMMAND prismtype-test semoe)
+    add_test(NAME prismtype-semoe-sequential COMMAND prismtype-test semoe-sequential)
+    set_tests_properties(prismtype-semoe prismtype-semoe-sequential PROPERTIES
+        ENVIRONMENT "${test_env}" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
     set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-predict prismtype-pause prismtype-rules prismtype-command prismtype-inline prismtype-automations PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
 endif()

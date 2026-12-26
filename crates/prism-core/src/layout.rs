@@ -5,6 +5,7 @@
 use crate::hangul::{self, Composition};
 use crate::layout_tables as t;
 use crate::libhangul;
+use crate::semoe::Semoe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum LatinLayout {
@@ -36,6 +37,9 @@ pub enum KoreanLayout {
     /// it maps the character a key types to a jamo, so on a group whose
     /// layout is Dvorak or Gallium the jamo move with the letters.
     Remapped(&'static Remap),
+    /// The Semoe keyboard of fcitx5-semoe, read from its layout file
+    /// (`KoreanLayout::semoe`).
+    Semoe(&'static Semoe),
 }
 
 /// A Korean keyboard and the Latin layout whose characters it reads.
@@ -289,6 +293,7 @@ impl KoreanLayout {
     pub fn id(self) -> &'static str {
         match self {
             KoreanLayout::Remapped(r) => r.kind.id(),
+            KoreanLayout::Semoe(_) => "semoe",
             KoreanLayout::Dubeolsik => "dubeolsik",
             KoreanLayout::Sebeolsik390 => "sebeolsik-390",
             KoreanLayout::SebeolsikFinal => "sebeolsik-final",
@@ -304,6 +309,7 @@ impl KoreanLayout {
     pub fn label(self) -> &'static str {
         match self {
             KoreanLayout::Remapped(r) => r.kind.label(),
+            KoreanLayout::Semoe(_) => "세모이 (Semoe)",
             KoreanLayout::Dubeolsik => "두벌식 (Dubeolsik)",
             KoreanLayout::Sebeolsik390 => "세벌식 390 (Sebeolsik 390)",
             KoreanLayout::SebeolsikFinal => "세벌식 최종 (Sebeolsik Final)",
@@ -334,6 +340,119 @@ impl KoreanLayout {
             "Ahnmatae" => KoreanLayout::Ahnmatae,
             _ => return None,
         })
+    }
+
+    /// The Semoe keyboard from the text of fcitx5-semoe's `semoe.layout`,
+    /// typed with `options`. Kept for the process's life, once for each
+    /// text and options, so a layout stays `Copy`.
+    pub fn semoe(text: &str, options: crate::semoe::Options) -> Result<Self, String> {
+        use std::hash::{Hash, Hasher};
+        type Kept = Vec<(u64, crate::semoe::Options, &'static Semoe)>;
+        static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut hasher);
+        let hash = hasher.finish();
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((.., l)) = kept.iter().find(|(h, o, _)| *h == hash && *o == options) {
+            return Ok(KoreanLayout::Semoe(l));
+        }
+        let l: &'static Semoe = Box::leak(Box::new(Semoe::parse(text, options)?));
+        kept.push((hash, options, l));
+        Ok(KoreanLayout::Semoe(l))
+    }
+
+    fn as_semoe(self) -> Option<&'static Semoe> {
+        match self {
+            KoreanLayout::Semoe(l) => Some(l),
+            KoreanLayout::Remapped(r) => r.kind.as_semoe(),
+            _ => None,
+        }
+    }
+
+    /// True when a syllable's keys are pressed together, in any order, and
+    /// the engine commits the syllable when they are released.
+    pub fn chorded(self) -> bool {
+        self.as_semoe().is_some_and(|l| l.options().chord)
+    }
+
+    /// True when everything a key types in Hangul mode comes from the
+    /// engine's commits, symbols and digits too, some of them later or as
+    /// other text (abbreviations).
+    pub fn commits_all(self) -> bool {
+        self.as_semoe().is_some()
+    }
+
+    /// How long after its last key press a chord ends, in milliseconds.
+    pub fn chord_timeout_ms(self) -> u32 {
+        self.as_semoe().map_or(0, |l| l.options().timeout_ms)
+    }
+
+    /// The symbol stage after a key typed in `stage`, and whether the key
+    /// belongs to a symbol extension, where keys type other text than they
+    /// do alone. Keyboards without one stay at stage 0.
+    pub fn stage_step(self, stage: i32, physical: char) -> (bool, i32) {
+        match self.as_semoe() {
+            Some(l) => l.stage_step(stage, self.engine_key(physical)),
+            None => (false, 0),
+        }
+    }
+
+    /// True when the key joins or opens a chord.
+    pub fn chord_key(self, physical: char) -> bool {
+        self.as_semoe()
+            .is_some_and(|l| l.chord_key(self.engine_key(physical)))
+    }
+
+    /// Physical keys for a replay into the engine, with `semoe::JOIN`
+    /// before each key to press in the chord of the key before it.
+    pub fn replay_keys(self, keys: &str) -> String {
+        match self {
+            KoreanLayout::Semoe(l) => l.mark(keys),
+            KoreanLayout::Remapped(r) if r.kind.commits_all() => {
+                r.physical(&r.kind.replay_keys(&r.keys(keys)))
+            }
+            _ => keys.to_string(),
+        }
+    }
+
+    /// The keys someone presses for `text`: `decompose`, and on a chord
+    /// keyboard each syllable's keys as one chord (`semoe::JOIN` before a
+    /// key that joins), last key first with `reversed`, since a chord's
+    /// keys go down in any order.
+    pub fn typed_keys(self, text: &str, reversed: bool) -> String {
+        let keys = self.decompose(text);
+        if !self.chorded() {
+            return keys;
+        }
+        // Nobody pressed these keys: no record says how.
+        crate::semoe::set_stream(&[]);
+        let marked = self.replay_keys(&keys);
+        if !reversed {
+            return marked;
+        }
+        let mut chords: Vec<Vec<char>> = Vec::new();
+        let mut joins = false;
+        for key in marked.chars() {
+            if key == crate::semoe::JOIN {
+                joins = true;
+                continue;
+            }
+            match chords.last_mut() {
+                Some(chord) if joins => chord.push(key),
+                _ => chords.push(vec![key]),
+            }
+            joins = false;
+        }
+        let mut out = String::with_capacity(marked.len());
+        for chord in chords {
+            for (i, key) in chord.into_iter().rev().enumerate() {
+                if i > 0 {
+                    out.push(crate::semoe::JOIN);
+                }
+                out.push(key);
+            }
+        }
+        out
     }
 
     /// The keyboard itself, read on QWERTY.
@@ -389,6 +508,8 @@ impl KoreanLayout {
     fn table(self) -> &'static [u32; 95] {
         match self {
             KoreanLayout::Remapped(r) => r.kind.table(),
+            // Read from its file; `code` answers for it.
+            KoreanLayout::Semoe(_) => &[0; 95],
             KoreanLayout::Dubeolsik => &t::DUBEOLSIK,
             KoreanLayout::Sebeolsik390 => &t::SEBEOLSIK_390,
             KoreanLayout::SebeolsikFinal => &t::SEBEOLSIK_FINAL,
@@ -405,6 +526,7 @@ impl KoreanLayout {
     fn combinations(self) -> &'static [(u32, u32, u32)] {
         match self {
             KoreanLayout::Remapped(r) => r.kind.combinations(),
+            KoreanLayout::Semoe(_) => &[],
             KoreanLayout::Romaja => &t::COMBINATIONS_ROMAJA,
             KoreanLayout::Ahnmatae => &t::COMBINATIONS_AHN,
             _ => &t::COMBINATIONS,
@@ -423,13 +545,16 @@ impl KoreanLayout {
             | KoreanLayout::Ahnmatae => libhangul::Kind::Jaso,
             KoreanLayout::SebeolsikYetgeul => libhangul::Kind::JasoYet,
             KoreanLayout::Romaja => libhangul::Kind::Romaja,
-            KoreanLayout::Dubeolsik => return None,
+            KoreanLayout::Dubeolsik | KoreanLayout::Semoe(_) => return None,
         })
     }
 
     fn code(self, physical: char) -> u32 {
         if let KoreanLayout::Remapped(r) = self {
             return r.kind.code(r.key(physical));
+        }
+        if let KoreanLayout::Semoe(l) = self {
+            return l.code(physical);
         }
         table_index(physical)
             .map(|i| self.table()[i])
@@ -496,6 +621,9 @@ impl KoreanLayout {
         if let KoreanLayout::Remapped(r) = self {
             return r.kind.compose(&r.keys(keys));
         }
+        if let KoreanLayout::Semoe(l) = self {
+            return l.compose(keys);
+        }
         if let Some(kind) = self.libhangul_kind() {
             let mut c = libhangul::Context::new(kind, self.combinations());
             for k in keys.chars() {
@@ -515,6 +643,7 @@ impl KoreanLayout {
                 return hangul::decompose(text);
             }
             KoreanLayout::Romaja => return self.romaja_keys(text),
+            KoreanLayout::Semoe(l) => return l.decompose(text),
             _ => {}
         }
         let mut out = String::new();
@@ -711,7 +840,7 @@ impl KoreanLayout {
     }
 }
 
-fn compat_to_conjoining(ch: char) -> Option<u32> {
+pub(crate) fn compat_to_conjoining(ch: char) -> Option<u32> {
     if let Some(i) = COMPAT_CHO.iter().position(|&c| c == ch) {
         return Some(0x1100 + i as u32);
     }

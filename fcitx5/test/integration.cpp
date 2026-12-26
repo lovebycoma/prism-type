@@ -3,6 +3,8 @@
 // types into a simulated text field. It never talks to the user's running fcitx5.
 
 #include <unistd.h>
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +12,7 @@
 #include <memory>
 #include <fstream>
 #include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -319,6 +322,31 @@ struct Field {
         }
     }
 
+    // Keys pressed together and then let go, as on a chord keyboard; with
+    // `space`, Space goes down before they come up.
+    void chord(const std::string &physical, bool space = false) {
+        std::vector<Key> keys;
+        for (char c : physical) {
+            KeyStates states;
+            if (isShifted(c)) {
+                states |= KeyState::Shift;
+            }
+            keys.emplace_back(Key::keySymFromUnicode(static_cast<unsigned char>(c)), states,
+                              codeFor(c));
+        }
+        if (space) {
+            keys.emplace_back(FcitxKey_space, KeyStates(), codeFor(' '));
+        }
+        for (const Key &key : keys) {
+            if (!sendBatch(key, false)) {
+                text += Key::keySymToUTF8(key.sym());
+            }
+        }
+        for (const Key &key : keys) {
+            sendBatch(key, true);
+        }
+    }
+
     void press(Key key) {
         if (!send(key) && key.sym() == FcitxKey_BackSpace) {
             popChar(text);
@@ -388,11 +416,101 @@ void finishInline(Instance *instance) {
            "Applies when done · Esc cancel");
 }
 
+// fcitx5-semoe, the real addon: a chord keyboard that commits all it types.
+// `sequential` is its other input style, one key after another.
+void semoeSteps(Instance *instance, bool sequential) {
+    Field &f = *field;
+    auto shown = [&f]() {
+        return f.text + f.ic->inputPanel().clientPreedit().toString() +
+               f.ic->inputPanel().preedit().toString();
+    };
+    // A syllable's keys, as the style types them: in one chord and in any
+    // order, or one after another.
+    auto syllable = [&f, sequential](const std::string &inOrder, const std::string &scrambled) {
+        if (sequential) {
+            f.type(inOrder);
+        } else {
+            f.chord(scrambled);
+        }
+    };
+    f.reset("semoe");
+    syllable("jfs", "sfj");
+    syllable("uta", "atu");
+    f.type(" ");
+    expect("Korean typed in Semoe mode stays", f.text, "안녕 ");
+    syllable("hf", "fh");
+    syllable("nc", "cn");
+    f.type(" ");
+    expect("and so does the next word", f.text, "안녕 하세 ");
+    expect("in the same input method", instance->inputMethod(f.ic), "semoe");
+
+    f.reset("semoe");
+    f.type("hello ");
+    expect("English typed in Semoe mode turns English", f.text, "hello ");
+    expect("and the input method follows", instance->inputMethod(f.ic), "keyboard-us");
+    f.type("there ");
+    expect("typing goes on in English", f.text, "hello there ");
+
+    f.reset("semoe");
+    f.type("there ");
+    expect("a word turns English at its end too", f.text, "there ");
+    f.press(Key(FcitxKey_Hangul));
+    // Back to what Semoe typed for the keys: jamo, whatever its layout.
+    const bool letters = std::any_of(f.text.begin(), f.text.end(),
+                                     [](char c) { return std::isalpha(static_cast<unsigned char>(c)); });
+    expect("the switch key takes the conversion back",
+           f.text.empty() || letters ? f.text : "jamo", "jamo");
+    expect("and goes back to Semoe", instance->inputMethod(f.ic), "semoe");
+    f.press(Key(FcitxKey_Hangul));
+    expect("the key again brings the conversion back", f.text, "there ");
+
+    f.reset("keyboard-us");
+    syllable("jfs", "sfj");
+    syllable("uta", "atu");
+    syllable("hf", "fh");
+    expect("Semoe keys typed in English mode turn into Hangul mid-word",
+           instance->inputMethod(f.ic), "semoe");
+    expect("typed again as the keyboard reads them", shown(), "안녕하");
+    syllable("nc", "cn");
+    f.type(" ");
+    expect("and the word goes on in Semoe", f.text, "안녕하세 ");
+
+    f.reset("keyboard-us");
+    syllable("kf", "fk");
+    f.type(" ");
+    expect("a short word turns into Hangul at Space", f.text, "가 ");
+    expect("with the input method", instance->inputMethod(f.ic), "semoe");
+    f.press(Key(FcitxKey_Hangul));
+    expect("the switch key brings the letters back", f.text, sequential ? "kf " : "fk ");
+    expect("and English", instance->inputMethod(f.ic), "keyboard-us");
+
+    if (!sequential) {
+        // An abbreviation types a word and its space; the word after it is
+        // typed as usual.
+        f.reset("semoe");
+        f.chord("sk");
+        expect("an abbreviation stays", f.text, "기는 ");
+        f.chord("sfj");
+        f.chord("atu");
+        f.type(" ");
+        expect("and so does the word after it", f.text, "기는 안녕 ");
+        // Space pressed inside a chord ends the word there.
+        f.reset("semoe");
+        f.chord("sfj", true);
+        f.chord("atu", true);
+        expect("Space inside a chord ends a word as typed", f.text, "안 녕 ");
+        expect("in Semoe", instance->inputMethod(f.ic), "semoe");
+        f.type("hello ");
+        expect("English after it still turns English", f.text, "안 녕 hello ");
+    }
+}
+
 void run(Instance *instance, const std::string &korean) {
+    const bool semoe = korean.rfind("semoe", 0) == 0;
     auto group = instance->inputMethodManager().currentGroup();
     group.inputMethodList().clear();
     group.inputMethodList().push_back(InputMethodGroupItem("keyboard-us"));
-    group.inputMethodList().push_back(InputMethodGroupItem("hangul"));
+    group.inputMethodList().push_back(InputMethodGroupItem(semoe ? "semoe" : "hangul"));
     group.setDefaultInputMethod("");
     instance->inputMethodManager().setGroup(group);
 
@@ -433,8 +551,8 @@ void run(Instance *instance, const std::string &korean) {
                          })
         .release();
 
-    if (korean == "automations") {
-        return; // See `automationSteps`.
+    if (korean == "automations" || semoe) {
+        return; // See `automationSteps` and `semoeSteps`.
     }
 
     if (korean == "command") {
@@ -1598,9 +1716,36 @@ int main(int argc, char **argv) {
         std::ofstream(dir / "hangul.conf")
             << "Keyboard=" << (korean == "390" ? "Sebeolsik 390" : "Dubeolsik") << "\n";
     }
+    const bool semoe = korean.rfind("semoe", 0) == 0;
+    if (semoe) {
+        // The real addon, when it is installed.
+        bool installed = false;
+        if (const char *dirs = std::getenv("FCITX_DATA_DIRS")) {
+            std::stringstream list(dirs);
+            for (std::string dir; std::getline(list, dir, ':');) {
+                installed |= std::filesystem::exists(std::filesystem::path(dir) / "addon/semoe.conf") &&
+                             std::filesystem::exists(std::filesystem::path(dir) / "semoe/semoe.layout");
+            }
+        }
+        if (!installed) {
+            std::printf("SKIP  fcitx5-semoe is not installed\n");
+            return 77;
+        }
+        if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+            std::ofstream(std::filesystem::path(config) / "fcitx5/conf/semoe.conf")
+                << "InputStyle=\""
+                << (korean == "semoe-sequential" ? "Sequential (이어치기 & 중종성 모아치기)"
+                                                 : "Chord (한 번에 모아치기)")
+                << "\"\n";
+        }
+    }
     char arg0[] = "prismtype-test";
     char arg1[] = "--disable=all";
     char arg2[] = "--enable=testfrontend,keyboard,hangul,mozc,prismtype";
+    char arg2semoe[] = "--enable=testfrontend,keyboard,semoe,prismtype";
+    if (semoe) {
+        std::memcpy(arg2, arg2semoe, sizeof arg2semoe);
+    }
     char *args[] = {arg0, arg1, arg2};
     Log::setLogRule(std::getenv("PRISM_TEST_LOG") ? std::getenv("PRISM_TEST_LOG") : "default=1");
     Instance instance(3, args);
@@ -1615,6 +1760,20 @@ int main(int argc, char **argv) {
     dispatcher.attach(&instance.eventLoop());
     dispatcher.schedule([&instance, korean, &poll, &waited]() {
         run(&instance, korean);
+        if (korean.rfind("semoe", 0) == 0) {
+            // The first key makes the addon read Semoe's keyboard, on a
+            // thread; the word lists load meanwhile.
+            field->reset("semoe");
+            field->type(" ");
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 500000, 0,
+                [&instance, korean](EventSourceTime *, uint64_t) {
+                    semoeSteps(&instance, korean == "semoe-sequential");
+                    instance.exit();
+                    return true;
+                });
+            return;
+        }
         if (korean == "pause") {
             poll = instance.eventLoop().addTimeEvent(
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 500000, 0,

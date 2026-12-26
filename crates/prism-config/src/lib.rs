@@ -2005,6 +2005,15 @@ pub fn fcitx_input_methods() -> Vec<String> {
 
 /// fcitx5-hangul's config file, read for its keyboard and never written.
 pub fn fcitx_hangul_conf() -> PathBuf {
+    fcitx_conf("hangul.conf")
+}
+
+/// fcitx5-semoe's config file. Read only.
+pub fn fcitx_semoe_conf() -> PathBuf {
+    fcitx_conf("semoe.conf")
+}
+
+fn fcitx_conf(name: &str) -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -2013,7 +2022,45 @@ pub fn fcitx_hangul_conf() -> PathBuf {
                 .map(Path::to_path_buf)
                 .unwrap_or_default()
         });
-    base.join("fcitx5/conf/hangul.conf")
+    base.join("fcitx5/conf").join(name)
+}
+
+/// The folders fcitx5 finds an addon's data in, in its order: the user's
+/// first (where fcitx5-semoe's own installer puts it).
+fn fcitx_data_dirs() -> Vec<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let home = var("HOME").map(PathBuf::from);
+    let mut dirs: Vec<PathBuf> = var("FCITX_DATA_HOME")
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    dirs.extend(
+        var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".local/share")))
+            .map(|d| d.join("fcitx5")),
+    );
+    if let Some(more) = var("FCITX_DATA_DIRS") {
+        dirs.extend(std::env::split_paths(&more));
+    }
+    let shared = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    dirs.extend(std::env::split_paths(&shared).map(|d| d.join("fcitx5")));
+    dirs.extend(["/usr/share/fcitx5", "/usr/local/share/fcitx5"].map(PathBuf::from));
+    dirs
+}
+
+/// The Semoe keyboard as fcitx5-semoe types it here: its layout file
+/// from fcitx5's data folders, with the options of its config. Read only.
+/// An error says why conversion can't follow it (no file, Old Hangul on).
+pub fn semoe_layout() -> Result<KoreanLayout, String> {
+    let conf = std::fs::read_to_string(fcitx_semoe_conf()).unwrap_or_default();
+    let options = prism_core::semoe::Options::from_conf(&conf)
+        .ok_or("fcitx5-semoe's Old Hangul is on, which conversion can't follow")?;
+    let text = fcitx_data_dirs()
+        .iter()
+        .find_map(|d| std::fs::read_to_string(d.join("semoe/semoe.layout")).ok())
+        .ok_or("fcitx5-semoe's semoe.layout is in none of fcitx5's data folders")?;
+    KoreanLayout::semoe(&text, options)
 }
 
 /// The folders libxkbcommon (and so fcitx5) finds keyboard layouts in, in
@@ -2026,6 +2073,20 @@ fn xkb_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = config.into_iter().map(|c| c.join("xkb")).collect();
     dirs.extend(home.map(|h| h.join(".xkb")));
     dirs.push("/etc/xkb".into());
+    // Layouts that packages add next to xkeyboard-config's own.
+    for extra in [
+        "/usr/share/xkeyboard-config.d",
+        "/usr/local/share/xkeyboard-config.d",
+    ] {
+        let mut packages: Vec<PathBuf> = std::fs::read_dir(extra)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        packages.sort();
+        dirs.extend(packages);
+    }
     match std::env::var_os("XKB_CONFIG_ROOT") {
         Some(root) => dirs.push(root.into()),
         None => dirs.extend(

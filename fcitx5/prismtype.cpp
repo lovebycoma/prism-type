@@ -82,6 +82,12 @@ uint32_t physicalChar(const Key &raw, const Key &key) {
     return 0;
 }
 
+// What pairs a key's press with its release, as fcitx5-semoe counts it.
+uint32_t keyId(const Key &raw) {
+    return raw.code() ? static_cast<uint32_t>(raw.code())
+                      : 0x80000000U | static_cast<uint32_t>(raw.sym());
+}
+
 // `typed` is the character the key types for the input method it goes to.
 Key keyForPhysical(char c, uint32_t typed) {
     for (const auto &k : kKeys) {
@@ -598,6 +604,9 @@ int PrismType::modeOf(InputContext *ic) {
     if (found[PRISM_LATIN] != ims_[PRISM_LATIN]) {
         prism_engine_set_latin_im(engine_, found[PRISM_LATIN].c_str());
     }
+    if (found[PRISM_HANGUL] != ims_[PRISM_HANGUL]) {
+        prism_engine_set_hangul_im(engine_, found[PRISM_HANGUL].c_str());
+    }
     // fcitx5-hangul maps the characters its layout types to jamo, and mozc
     // reads them as romaji: on a group whose layout is not QWERTY the jamo
     // move with the letters.
@@ -779,12 +788,26 @@ void PrismType::onKey(KeyEvent &event) {
     }
     // A key is released well after the client handled keys forwarded at its press.
     if (event.isRelease()) {
+        const uint32_t id = keyId(event.rawKey());
+        std::erase_if(state->down, [id](const Key &k) { return keyId(k) == id; });
+        prism_session_release(state->session, id);
         if (state->after.shows.empty()) {
             flushAfterKeys(state, "key release");
         }
         return;
     }
     const uint64_t pressed = now(CLOCK_MONOTONIC);
+    if (!event.key().isModifier()) {
+        const uint32_t id = keyId(event.rawKey());
+        if (std::none_of(state->down.begin(), state->down.end(),
+                         [id](const Key &k) { return keyId(k) == id; })) {
+            // A release that went to another field leaves its key here.
+            if (state->down.size() >= 16) {
+                state->down.clear();
+            }
+            state->down.push_back(event.rawKey());
+        }
+    }
     if (state->lastKey != 0 && pressed - state->lastKey > kModeIdleUsec &&
         !event.key().isModifier()) {
         showModeLater(ic);
@@ -872,6 +895,27 @@ void PrismType::onKey(KeyEvent &event) {
         debugLog(std::string("field flags=") + hex + " program=\"" + ic->program() + "\"");
     }
 
+    // A chord keyboard's engine reads keys by when they go down and up.
+    {
+        const KeyStates mods{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper};
+        const auto sym = key.sym();
+        uint32_t kind = 3;
+        if (key.states().testAny(mods)) {
+            // A shortcut: the engine commits what it holds.
+        } else if (key.check(FcitxKey_BackSpace)) {
+            kind = 2;
+        } else if (key.check(FcitxKey_space)) {
+            kind = 1;
+        } else if (sym >= 0x21 && sym <= 0x7e) {
+            kind = 0;
+        }
+        if (!prism_session_press(engine_, state->session, keyId(event.rawKey()),
+                                 physicalChar(event.rawKey(), key), kind, lang,
+                                 event.rawKey().states().test(KeyState::CapsLock),
+                                 pressed / 1000)) {
+            return;
+        }
+    }
     if (isLanguageKey(key)) {
         PrismAction action{};
         if (prism_engine_undo_enabled(engine_) &&
@@ -1241,7 +1285,68 @@ void PrismType::commit(InputContext *ic, State *state, const std::string &text) 
     ic->commitString(text);
 }
 
+// Keys for an input method that reads chords: \x02 before a key presses it
+// while the key before it is down. Keys of the last chord that are really
+// down stay down, since more keys may join them; their releases come from
+// the keyboard.
+void PrismType::replayChords(InputContext *ic, State *state, const std::string &keys) {
+    std::vector<std::vector<Key>> chords;
+    bool joins = false;
+    for (char c : keys) {
+        if (c == '\x02') {
+            joins = true;
+            continue;
+        }
+        const Key key = keyFor(PRISM_HANGUL, c);
+        if (joins && !chords.empty()) {
+            chords.back().push_back(key);
+        } else {
+            chords.push_back({key});
+        }
+        joins = false;
+    }
+    state->replaying = true;
+    for (size_t i = 0; i < chords.size(); i++) {
+        for (const Key &key : chords[i]) {
+            KeyEvent press(ic, key);
+            if (!ic->keyEvent(press)) {
+                const auto ch = Key::keySymToUnicode(key.sym());
+                if (ch >= 0x20 && ch != 0x7f) {
+                    ic->commitString(utf8::UCS4ToUTF8(ch));
+                }
+            }
+        }
+        for (const Key &key : chords[i]) {
+            const bool held =
+                i + 1 == chords.size() && key.code() != 0 &&
+                std::any_of(state->down.begin(), state->down.end(),
+                            [&key](const Key &k) { return k.code() == key.code(); });
+            if (!held) {
+                KeyEvent release(ic, key, true);
+                ic->keyEvent(release);
+            }
+        }
+    }
+    state->replaying = false;
+}
+
+// Tells the input method the keys that are down went up: after a switch
+// it never sees their releases, and a chord keyboard's engine takes the
+// next press of a key it holds for a repeat, a replayed one too.
+void PrismType::releaseHeld(InputContext *ic, State *state) {
+    state->replaying = true;
+    for (const Key &key : state->down) {
+        KeyEvent release(ic, key, true);
+        ic->keyEvent(release);
+    }
+    state->replaying = false;
+}
+
 void PrismType::replay(InputContext *ic, State *state, const std::string &keys, uint32_t lang) {
+    if (lang == PRISM_HANGUL && prism_engine_hangul_chords(engine_)) {
+        replayChords(ic, state, keys);
+        return;
+    }
     state->replaying = true;
     for (char c : keys) {
         // Kana replays hold typed characters already.
@@ -1314,7 +1419,10 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
     // applies deletions before commits. A romaji engine's preedit may also
     // hold earlier Japanese not yet confirmed, which is committed, not lost.
     const std::string preedit = preeditText(ic);
-    if (!preedit.empty()) {
+    // A chord keyboard's engine may hold more than its preedit shows (a
+    // space that joined the chord).
+    const bool chords = current == PRISM_HANGUL && prism_engine_hangul_chords(engine_);
+    if (!preedit.empty() || chords) {
         const std::string kept =
             current == PRISM_KANA
                 ? prism_session_preedit_kept(engine_, state->session, preedit.c_str())
@@ -1324,6 +1432,9 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
             debugLog("kept the preedit before the word: \"" + kept + "\"");
             commit(ic, state, kept);
         }
+    }
+    if (chords) {
+        releaseHeld(ic, state);
     }
     if (action.lang != current) {
         switchTo(ic, action.lang);

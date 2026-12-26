@@ -924,7 +924,34 @@ pub struct Session {
     option: bool,
     /// The word follows a digit in its token: a unit (1km, 3kg).
     after_number: bool,
+    /// The layouts, while the Korean one commits everything it types
+    /// (`KoreanLayout::commits_all`): the engine's commits are then all
+    /// that is known to be on screen in Hangul mode.
+    engine: Option<Layouts>,
+    /// The keys typed lately as a chord keyboard's engine reads them, and
+    /// whether each was pressed while the chord before it was open
+    /// (`semoe::set_stream`).
+    chords: Vec<(char, bool)>,
+    /// The next key was pressed while a chord was open.
+    join_next: bool,
+    /// The key being handled joined the open chord.
+    in_chord: bool,
+    /// Space joined a chord and ended its word: keys that still join that
+    /// chord belong to the word before.
+    chord_ended: bool,
+    /// The engine's symbol stage (`KoreanLayout::stage_step`).
+    stage: i32,
+    /// What the engine still commits for the word that just ended, by the
+    /// keys; when it commits something else, nothing is known about the
+    /// text before the cursor.
+    expected: Option<String>,
+    /// What the engine commits for the words a replay types before the
+    /// current one (held words that flipped with it): not this word's.
+    replayed_before: String,
 }
+
+/// How many keys back a chord keyboard's key record goes.
+const CHORD_RECORD: usize = 240;
 
 /// Learned data a word just typed made use of, so it counts as used today.
 #[derive(Debug, Clone, PartialEq)]
@@ -1403,6 +1430,66 @@ impl Session {
         self.kept = None;
         self.missed.clear();
         self.paste_before = None;
+        self.chords.clear();
+        self.join_next = false;
+        self.chord_ended = false;
+        self.stage = 0;
+        self.expected = None;
+        self.replayed_before.clear();
+    }
+
+    /// Forgets the words before the current one: what the screen shows for
+    /// them is no longer known, so nothing may replace them.
+    fn forget_before(&mut self) {
+        self.held = None;
+        self.token_held = None;
+        self.missed.clear();
+        self.last = None;
+        self.late = None;
+        self.undone = None;
+        self.kept = None;
+    }
+
+    /// Ends the word without judging it: the engine's own way of typing
+    /// showed it was meant in Hangul (a space pressed inside a chord, an
+    /// abbreviation that ends in a space).
+    fn end_unjudged(&mut self) {
+        self.end_word();
+        self.forget_before();
+        self.pending = None;
+        self.token.clear();
+        self.token_screen.clear();
+        self.token_tail.clear();
+        self.attached = false;
+        self.after_acronym = false;
+        self.wide_space = false;
+        self.context_known = true;
+        self.prev_lang = Some(Lang::Hangul);
+        self.word_before = Some(Lang::Hangul);
+    }
+
+    /// Tells the layout how the keys typed lately were pressed.
+    fn show_chords(&self) {
+        if self.engine.is_some_and(|l| l.korean.chorded()) {
+            crate::semoe::set_stream(&self.chords);
+        }
+    }
+
+    /// The word typed in Hangul mode as the keys say the engine shows it.
+    fn engine_text(&self, layouts: &Layouts) -> String {
+        format!(
+            "{}{}",
+            self.opener
+                .filter(|_| self.snippet)
+                .map_or_else(String::new, String::from),
+            self.shown(Lang::Hangul, layouts)
+        )
+    }
+
+    /// The next key is pressed while the chord before it is open (a chord
+    /// keyboard's engine then adds it to that chord's syllable).
+    pub fn join_next(&mut self, joined: bool) {
+        self.join_next = joined;
     }
 
     /// The user pasted (Ctrl+V) after held words, with `before` the text
@@ -1652,6 +1739,9 @@ impl Session {
             h.kana_pending = false;
             return;
         }
+        if let Some(layouts) = self.engine {
+            return self.engine_committed(text, &layouts);
+        }
         // Only Hangul is composed by the engine; Latin letters are counted from
         // the keys, and a romaji engine commits earlier text, never this word.
         // Some frontends also deliver unused keys such as Space as late commits,
@@ -1663,6 +1753,45 @@ impl Session {
             // The rest of a word the engine flushed at punctuation (www.).
             self.token_screen
                 .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
+        }
+    }
+
+    /// A commit of an engine that commits everything it types: the word's
+    /// text on screen is what it committed, and it must be what the keys
+    /// say, or the word is left alone.
+    fn engine_committed(&mut self, text: &str, layouts: &Layouts) {
+        self.show_chords();
+        let mut text = text;
+        while let Some(want) = self.replayed_before.chars().next() {
+            let Some(got) = text.chars().next() else {
+                return;
+            };
+            if got != want {
+                self.replayed_before.clear();
+                self.forget_before();
+                self.dirty = true;
+                return;
+            }
+            self.replayed_before.drain(..want.len_utf8());
+            text = &text[got.len_utf8()..];
+        }
+        // Some frontends deliver a key nobody used, such as Space, as a
+        // late commit, which belongs to no word.
+        if text.trim().is_empty() {
+            return;
+        }
+        if self.start_lang == Some(Lang::Hangul) && !self.keys.is_empty() {
+            // The word is over on screen (an abbreviation such as 기는 ).
+            if text.contains(char::is_whitespace) {
+                self.end_unjudged();
+                return;
+            }
+            self.screen.push_str(text);
+            if !self.engine_text(layouts).starts_with(&self.screen) {
+                self.dirty = true;
+            }
+        } else if self.expected.take().is_some_and(|rest| rest != text) {
+            self.forget_before();
         }
     }
 
@@ -1717,6 +1846,8 @@ impl Session {
         self.prev_lang = None;
         self.kept = None;
         self.missed.clear();
+        self.stage = 0;
+        self.chord_ended = false;
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
@@ -1730,8 +1861,26 @@ impl Session {
         let before = self.keys.len();
         self.wide_space = false;
         self.token_latin_from = None;
+        self.engine = layouts.korean.commits_all().then_some(*layouts);
+        self.stage = 0;
+        self.chord_ended = false;
+        if self.expected.take().is_some_and(|rest| !rest.is_empty()) {
+            self.forget_before();
+        }
+        self.show_chords();
         self.backspace_keys(lang, preedit_empty, layouts);
         let gone = before - self.keys.len().min(before);
+        // The record loses the keys that went, or what is typed next
+        // would not follow the word's keys in it.
+        let kept = self
+            .chords
+            .len()
+            .saturating_sub(gone.max(usize::from(before == 0)));
+        self.chords.truncate(kept);
+        if self.dirty || before == 0 {
+            self.chords.clear();
+        }
+        self.show_chords();
         // The token loses the same keys, so a later phrase or part check
         // doesn't bring back deleted text.
         if gone > 0
@@ -1833,6 +1982,103 @@ impl Session {
     /// names the key by what it types on US QWERTY; `\n` and `\t` stand for
     /// Return and Tab.
     pub fn key(
+        &mut self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Action {
+        // Tests and benchmarks mark a key pressed in the chord before it.
+        if physical == crate::semoe::JOIN {
+            self.join_next = true;
+            return Action::none();
+        }
+        self.in_chord = std::mem::take(&mut self.join_next);
+        let korean = settings.layouts.korean;
+        if !korean.commits_all() {
+            self.engine = None;
+            return self.key_typed(physical, lang, settings, learned);
+        }
+        self.engine = Some(settings.layouts);
+        if korean.chorded() {
+            if self.chords.len() >= CHORD_RECORD {
+                self.chords.drain(..CHORD_RECORD / 2);
+            }
+            self.chords
+                .push((korean.engine_key(physical), self.in_chord));
+        }
+        self.show_chords();
+        if lang != Lang::Hangul {
+            self.stage = 0;
+            self.chord_ended = false;
+        } else {
+            // The symbol extension types text the keys don't tell.
+            let (extension, stage) = korean.stage_step(self.stage, physical);
+            if extension {
+                self.reset();
+                self.stage = stage;
+                return Action::none();
+            }
+            self.stage = stage;
+            if std::mem::take(&mut self.chord_ended) && self.in_chord {
+                self.chord_ended = true;
+                return Action::none();
+            }
+            // A space pressed inside a chord is the engine's own way to
+            // end a word: it types the syllable and then the space.
+            if physical == ' ' && self.in_chord && korean.chorded() {
+                self.end_unjudged();
+                self.chord_ended = true;
+                return Action::none();
+            }
+        }
+        // What the engine was to commit for the word before never came.
+        if self.expected.take().is_some_and(|rest| !rest.is_empty()) {
+            self.forget_before();
+        }
+        if !std::mem::take(&mut self.replayed_before).is_empty() {
+            self.forget_before();
+            self.dirty = true;
+        }
+        let word = (lang == Lang::Hangul
+            && self.start_lang == Some(Lang::Hangul)
+            && !self.keys.is_empty())
+        .then(|| (self.engine_text(&settings.layouts), self.screen.clone()));
+        let action = self.key_typed(physical, lang, settings, learned);
+        if lang == Lang::Hangul && action.kind == ActionKind::None && self.keys.is_empty() {
+            // The word ended as typed: the engine commits the rest of it.
+            if let Some((text, screen)) = word {
+                match text.strip_prefix(screen.as_str()) {
+                    Some(rest) => self.expected = Some(rest.to_string()),
+                    None => self.forget_before(),
+                }
+            }
+            // A symbol may wait in the engine or turn into a word there.
+            if !matches!(physical, ' ' | '\n' | '\t') {
+                self.forget_before();
+            }
+        }
+        self.replayed(action, settings)
+    }
+
+    /// An action as the addon gets it: keys replayed into a chord keyboard
+    /// say which of them to press together.
+    fn replayed(&mut self, mut action: Action, settings: &Settings) -> Action {
+        if action.kind == ActionKind::Replay && action.lang == Lang::Hangul {
+            let korean = settings.layouts.korean;
+            if korean.chorded() {
+                action.text = korean.replay_keys(&action.text);
+            }
+            if korean.commits_all()
+                && let Some(at) = action.text.rfind(' ')
+            {
+                self.replayed_before = korean.compose(&action.text[..=at]).text;
+            }
+        }
+        action
+    }
+
+    fn key_typed(
         &mut self,
         physical: char,
         lang: Lang,
@@ -2039,8 +2285,10 @@ impl Session {
             if self.snippet {
                 self.keys.push(physical);
                 if lang == Lang::Hangul {
-                    self.screen_after
-                        .push(typed(physical, lang, &settings.layouts));
+                    if !settings.layouts.korean.commits_all() {
+                        self.screen_after
+                            .push(typed(physical, lang, &settings.layouts));
+                    }
                 } else if lang != Lang::Kana {
                     self.screen.push(typed(physical, lang, &settings.layouts));
                 }
@@ -2061,8 +2309,10 @@ impl Session {
             }
             self.code = true;
             if lang == Lang::Hangul {
-                self.screen_after
-                    .push(typed(physical, lang, &settings.layouts));
+                if !settings.layouts.korean.commits_all() {
+                    self.screen_after
+                        .push(typed(physical, lang, &settings.layouts));
+                }
             } else if lang != Lang::Kana {
                 self.screen.push(typed(physical, lang, &settings.layouts));
             }
@@ -2152,7 +2402,9 @@ impl Session {
     fn letter(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
         let counts_now = match lang {
             Lang::Latin => true,
-            Lang::Hangul => !settings.layouts.korean.composes(ch),
+            Lang::Hangul => {
+                !settings.layouts.korean.commits_all() && !settings.layouts.korean.composes(ch)
+            }
             Lang::Kana => false,
         };
         self.leave_snippet(ch, settings);
@@ -2255,6 +2507,15 @@ impl Session {
         {
             return self.midword(Some(ch), lang, Lang::Kana, settings);
         }
+        // On a chord keyboard the keys of a chord come in any order, so
+        // only whole chords are judged: when a key opens the next one.
+        let chords = lang == Lang::Hangul && settings.layouts.korean.chorded();
+        if chords && (self.in_chord || self.keys.is_empty()) {
+            self.keys.push(ch);
+            return Action::none();
+        }
+        let whole = candidate;
+        let candidate = if chords { self.keys.clone() } else { whole };
         let blocked = self.dirty
             // The second word may decide a held first one only at its end.
             || settings.first_word_only && self.words_since_focus >= 2
@@ -2523,6 +2784,22 @@ impl Session {
     /// ended it and converts it the way a mid-word switch does, so typing can
     /// go on in the new mode.
     pub fn pause(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        self.engine = settings
+            .layouts
+            .korean
+            .commits_all()
+            .then_some(settings.layouts);
+        self.show_chords();
+        let action = self.pause_typed(lang, settings, learned)?;
+        Some(self.replayed(action, settings))
+    }
+
+    fn pause_typed(
+        &mut self,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Option<Action> {
         if self.sentence.is_some() && settings.sentence_pauses_conversion {
             return None;
         }
@@ -2536,8 +2813,15 @@ impl Session {
     /// The cursor is about to leave the word (a movement key): the word has
     /// ended for sure, so it is judged as Space would judge it.
     pub fn leave(&mut self, lang: Lang, settings: &Settings, learned: &Learned) -> Option<Action> {
+        self.engine = settings
+            .layouts
+            .korean
+            .commits_all()
+            .then_some(settings.layouts);
+        self.show_chords();
         let action = self.word_end(lang, settings, learned, true)?;
-        Some(self.narrow_space(lang, action))
+        let action = self.narrow_space(lang, action);
+        Some(self.replayed(action, settings))
     }
 
     fn word_end(
@@ -4372,6 +4656,9 @@ impl Session {
         settings: &Settings,
     ) -> Option<Action> {
         let layouts = &settings.layouts;
+        if lang == Lang::Hangul && layouts.korean.commits_all() {
+            return None;
+        }
         let typed = layouts.latin.output(physical);
         if layouts.korean.is_jamo_key(physical)
             || !matches!(typed, '.' | '/' | ':' | '@')
@@ -4432,6 +4719,8 @@ impl Session {
             || !self.converting(settings)
             || self.snippet
             || self.option_letters(settings)
+            // Marks typed there may wait in the engine or change later.
+            || lang == Lang::Hangul && settings.layouts.korean.commits_all()
         {
             return None;
         }
@@ -4738,6 +5027,9 @@ impl Session {
             Lang::Hangul => Lang::Latin,
             Lang::Kana => return None,
         };
+        if lang == Lang::Hangul && settings.layouts.korean.commits_all() {
+            return None;
+        }
         // After a word of this mode they were meant as typed (Lesson 1.1.1:).
         if !self.converting(settings)
             || !settings.pairs.allows(lang, other)
@@ -4996,6 +5288,19 @@ impl Session {
     /// Reports the language toggle key. Returns an action that reverts the
     /// conversion that just happened, if any.
     pub fn undo(&mut self, settings: &Settings) -> Option<Action> {
+        self.engine = settings
+            .layouts
+            .korean
+            .commits_all()
+            .then_some(settings.layouts);
+        self.show_chords();
+        self.stage = 0;
+        self.chord_ended = false;
+        let action = self.undo_typed(settings)?;
+        Some(self.replayed(action, settings))
+    }
+
+    fn undo_typed(&mut self, settings: &Settings) -> Option<Action> {
         if let Some(undone) = self.undone.take() {
             return Some(self.redo(undone));
         }
@@ -8840,5 +9145,254 @@ mod flow_tests {
                 .any(|a| a.prefix.starts_with("1. ") || a.text.starts_with("1. ")),
             "{a:?}"
         );
+    }
+}
+
+/// A chord keyboard whose engine commits everything it types
+/// (fcitx5-semoe), on a small layout of the test's own.
+#[cfg(test)]
+mod chord_tests {
+    use super::*;
+    use crate::KoreanLayout;
+    use crate::semoe::{JOIN, Options};
+
+    struct Field {
+        session: Session,
+        settings: Settings,
+        learned: Learned,
+        text: String,
+        /// The word's keys, as the engine got them.
+        typed: String,
+        lang: Lang,
+        actions: Vec<Action>,
+    }
+
+    impl Field {
+        fn new(lang: Lang, options: Options) -> Self {
+            let korean = KoreanLayout::semoe(&crate::semoe::tests::small_text(), options)
+                .expect("the layout parses");
+            Field {
+                session: Session::new(),
+                settings: Settings {
+                    layouts: Layouts {
+                        korean,
+                        ..Layouts::default()
+                    },
+                    ..Settings::default()
+                },
+                learned: Learned::default(),
+                text: String::new(),
+                typed: String::new(),
+                lang,
+                actions: Vec::new(),
+            }
+        }
+
+        /// What the engine has committed of the word, and its preedit.
+        fn engine(&self) -> (String, String) {
+            let c = self.settings.layouts.korean.compose(&self.typed);
+            let mut on: Vec<char> = c.text.chars().collect();
+            let pre = on.split_off(on.len() - c.pending.min(on.len()));
+            (on.into_iter().collect(), pre.into_iter().collect())
+        }
+
+        /// Types keys; `+` between two presses them in one chord.
+        fn keys(&mut self, keys: &str) {
+            for key in keys.chars() {
+                let key = if key == '+' { JOIN } else { key };
+                let action = self
+                    .session
+                    .key(key, self.lang, &self.settings, &self.learned);
+                if key == JOIN {
+                    self.typed.push(key);
+                    continue;
+                }
+                if action.kind != ActionKind::None {
+                    self.apply(&action);
+                    self.actions.push(action.clone());
+                    if !action.pass_key {
+                        continue;
+                    }
+                }
+                self.pass(key);
+            }
+        }
+
+        fn apply(&mut self, action: &Action) {
+            for _ in 0..action.delete.unwrap_or(self.session.on_screen()) {
+                self.text.pop();
+            }
+            self.text.push_str(&action.prefix);
+            self.typed.clear();
+            self.lang = action.lang;
+            self.session.applied();
+            match action.kind {
+                ActionKind::Commit => self.text.push_str(&action.text),
+                _ if action.lang == Lang::Hangul => {
+                    self.typed = action.text.clone();
+                    let on = self.engine().0;
+                    self.text.push_str(&on);
+                    if !on.is_empty() {
+                        self.session.committed(&on);
+                    }
+                }
+                _ => self.text.push_str(&action.text),
+            }
+        }
+
+        /// The key reaches the input method.
+        fn pass(&mut self, key: char) {
+            if self.lang != Lang::Hangul {
+                self.text.push(key);
+                return;
+            }
+            let before = self.engine().0;
+            if key == ' ' && !self.typed.ends_with(JOIN) {
+                let rest = self.engine().1;
+                if !rest.is_empty() {
+                    self.session.committed(&rest);
+                }
+                self.text.push_str(&rest);
+                self.text.push(' ');
+                self.typed.clear();
+                return;
+            }
+            self.typed.push(key);
+            let on = self.engine().0;
+            let new = on[before.len()..].to_string();
+            if !new.is_empty() {
+                self.session.committed(&new);
+                self.text.push_str(&new);
+            }
+            // The engine typed the word's end itself.
+            if new.ends_with(' ') {
+                self.typed.clear();
+            }
+        }
+
+        fn shown(&self) -> String {
+            match self.lang {
+                Lang::Hangul => format!("{}{}", self.text, self.engine().1),
+                _ => self.text.clone(),
+            }
+        }
+    }
+
+    const SEQUENTIAL: Options = Options {
+        chord: false,
+        abbreviations: true,
+        aliases: false,
+        timeout_ms: 40,
+    };
+
+    #[test]
+    fn korean_chords_stay_in_any_order() {
+        for word in ["z+a+r x+f+q ", "r+a+z q+f+x ", "a+r a+w ", "e+d w+a+c "] {
+            let mut f = Field::new(Lang::Hangul, Options::default());
+            f.keys(word);
+            assert!(f.actions.is_empty(), "{word}: {:?}", f.actions);
+            assert_eq!(f.lang, Lang::Hangul);
+        }
+        let mut f = Field::new(Lang::Hangul, SEQUENTIAL);
+        f.keys("razqfx rawa ");
+        assert!(f.actions.is_empty(), "{:?}", f.actions);
+        assert_eq!(f.text, "한국 하나 ");
+    }
+
+    #[test]
+    fn english_typed_in_hangul_mode_turns_english() {
+        for options in [Options::default(), SEQUENTIAL] {
+            let mut f = Field::new(Lang::Hangul, options);
+            f.keys("read ");
+            assert_eq!(f.text, "read ", "{options:?}");
+            assert_eq!(f.lang, Lang::Latin);
+            let undo = f.session.undo(&f.settings).expect("undo");
+            f.apply(&undo);
+            assert_eq!(f.lang, Lang::Hangul);
+            assert!(!f.text.contains("read"), "{}", f.text);
+        }
+    }
+
+    #[test]
+    fn chords_typed_in_latin_mode_turn_into_hangul() {
+        for (typed, options) in [
+            ("z+a+r x+f+q ", Options::default()),
+            ("r+a+z q+f+x ", Options::default()),
+            ("raz qfx ", SEQUENTIAL),
+        ] {
+            let mut f = Field::new(Lang::Latin, options);
+            f.keys(typed);
+            assert_eq!(f.shown(), "한 국 ", "{typed}");
+            assert_eq!(f.lang, Lang::Hangul);
+        }
+        // Keys replayed into the engine say which were pressed together.
+        let mut f = Field::new(Lang::Latin, Options::default());
+        f.keys("z+a+rx+f+q");
+        f.keys(" ");
+        let replays: Vec<&Action> = f
+            .actions
+            .iter()
+            .filter(|a| a.kind == ActionKind::Replay)
+            .collect();
+        for a in &replays {
+            assert!(
+                a.text.starts_with(&format!("z{JOIN}a{JOIN}rx")),
+                "{:?}",
+                a.text
+            );
+        }
+        assert_eq!(f.shown(), "한국 ");
+    }
+
+    #[test]
+    fn space_inside_a_chord_ends_the_word_unjudged() {
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        // Keys that would read as English one after another.
+        f.keys("r+e+a+d+ ");
+        assert!(f.actions.is_empty(), "{:?}", f.actions);
+        assert!(f.session.keys().is_empty());
+        // Keys still joining that chord belong to the word that ended.
+        f.keys("+z");
+        assert!(f.session.keys().is_empty());
+        f.typed.clear();
+        f.keys("read ");
+        assert_eq!(f.lang, Lang::Latin);
+        assert!(f.text.ends_with("read "), "{}", f.text);
+    }
+
+    #[test]
+    fn an_abbreviation_with_a_space_ends_the_word() {
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        f.keys("z+q");
+        // The engine commits it when the chord's keys come up.
+        f.session.committed("그는 ");
+        assert!(f.session.keys().is_empty());
+        f.typed.clear();
+        f.text = "그는 ".into();
+        f.keys("a+ra+w ");
+        assert!(f.actions.is_empty(), "{:?}", f.actions);
+        assert_eq!(f.text, "그는 하나 ");
+    }
+
+    #[test]
+    fn the_symbol_extension_is_left_alone() {
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        f.keys("reaJ");
+        assert!(f.session.keys().is_empty());
+        f.keys("q");
+        assert!(f.session.keys().is_empty());
+        assert!(f.actions.is_empty());
+    }
+
+    #[test]
+    fn a_word_the_engine_typed_otherwise_is_left_alone() {
+        let mut f = Field::new(Lang::Hangul, SEQUENTIAL);
+        for key in "read".chars() {
+            f.session.key(key, Lang::Hangul, &f.settings, &f.learned);
+        }
+        // Not what the keys say.
+        f.session.committed("흐");
+        let action = f.session.key(' ', Lang::Hangul, &f.settings, &f.learned);
+        assert_eq!(action.kind, ActionKind::None);
     }
 }

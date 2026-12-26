@@ -9,6 +9,7 @@ pub mod lexicon;
 mod libhangul;
 pub mod predict;
 pub mod romaji;
+pub mod semoe;
 mod sentence;
 pub mod session;
 pub mod snippet;

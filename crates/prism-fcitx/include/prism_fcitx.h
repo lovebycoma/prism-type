@@ -48,6 +48,13 @@ void prism_engine_set_latin_im(PrismEngine *engine, const char *im_name);
 /* Reports the layout fcitx5 gives the PRISM_HANGUL or PRISM_KANA input
    method, e.g. "us" or "gallium": it reads the characters that layout types. */
 void prism_engine_set_im_layout(PrismEngine *engine, uint32_t lang, const char *layout);
+/* Reports the group's Hangul input method ("hangul", "semoe"), whose
+   keyboard conversion follows. */
+void prism_engine_set_hangul_im(PrismEngine *engine, const char *im_name);
+/* True when the Hangul input method commits all it types and reads chords
+   (fcitx5-semoe): \x02 before a key in a replay joins it to the chord of
+   the key before, and the input method is reset before a switch away. */
+bool prism_engine_hangul_chords(const PrismEngine *engine);
 /* The character fcitx5-hangul reads for a physical key (a replay's keysym). */
 uint32_t prism_engine_hangul_key(const PrismEngine *engine, uint32_t physical);
 /* The character the Latin input method types for a physical key. */
@@ -166,6 +173,14 @@ void prism_session_backspace(PrismEngine *engine, PrismSession *session, uint32_
                              bool preedit_empty);
 uint32_t prism_session_on_screen(PrismSession *session);
 void prism_session_set_on_screen(PrismSession *session, uint32_t chars);
+/* Reports a key press before prism_session_key, for input methods that
+   read chords: `code` pairs it with its release, `kind` is 0 for a key that
+   types a character (`physical`), 1 Space, 2 BackSpace, 3 any other key;
+   `time_ms` is monotonic. False when the session must not see the key. */
+bool prism_session_press(PrismEngine *engine, PrismSession *session, uint32_t code,
+                         uint32_t physical, uint32_t kind, uint32_t lang, bool caps_lock,
+                         uint64_t time_ms);
+void prism_session_release(PrismSession *session, uint32_t code);
 /* `physical` is the key's US QWERTY character; '\n' is Return, '\t' is Tab. */
 void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t physical,
                        uint32_t lang, PrismAction *out);

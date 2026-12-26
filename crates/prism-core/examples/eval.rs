@@ -11,6 +11,7 @@
 //! through from Latin (or Hangul) mode, with Japanese on too given `ja`, and
 //! prints the result; EVAL_TRACE=1 shows each action.
 
+use prism_core::semoe::JOIN;
 use prism_core::{
     ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session, Settings, romaji,
 };
@@ -41,14 +42,40 @@ const JAPANESE: &str = "ありがとう こんにちは すみません おは�
 とうきょうに いきます おなかが すいた しゅくだいを わすれました だいじょうぶ ですか よろしく \
 おねがいします";
 
+/// The keys someone presses for Korean `text`. On a chord keyboard a
+/// syllable's keys are one chord, pressed last key first unless
+/// `EVAL_SEMOE_ORDER=plain`: a chord's keys go down in any order.
+fn typed_korean(korean: KoreanLayout, text: &str) -> String {
+    let plain = std::env::var("EVAL_SEMOE_ORDER").is_ok_and(|o| o == "plain");
+    korean.typed_keys(text, !plain)
+}
+
+/// The Korean keyboard `EVAL_KOREAN` names. `semoe` is read from
+/// fcitx5-semoe's layout file (`EVAL_SEMOE`, or the installed one), typed
+/// in chords unless `EVAL_SEMOE_STYLE=sequential`.
+fn korean_by_name(id: &str) -> Option<KoreanLayout> {
+    if id != "semoe" {
+        return KoreanLayout::from_id(id);
+    }
+    let file = std::env::var("EVAL_SEMOE")
+        .unwrap_or_else(|_| "/usr/share/fcitx5/semoe/semoe.layout".into());
+    let text = std::fs::read_to_string(&file)
+        .unwrap_or_else(|e| panic!("EVAL_KOREAN=semoe needs {file}: {e}"));
+    let options = prism_core::semoe::Options {
+        chord: std::env::var("EVAL_SEMOE_STYLE").map_or(true, |s| s != "sequential"),
+        ..Default::default()
+    };
+    Some(KoreanLayout::semoe(&text, options).unwrap_or_else(|e| panic!("{file}: {e}")))
+}
+
 /// Renders keys typed in `lang` the way the input method would show them.
 fn render(keys: &str, lang: Lang, layouts: &Layouts) -> String {
     match lang {
-        Lang::Latin => layouts.latin.text(keys),
+        Lang::Latin => layouts.latin.text(&keys.replace(JOIN, "")),
         Lang::Hangul => layouts.korean.compose(keys).text,
         Lang::Kana => {
             // A romaji engine keeps letters as typed from a capital on.
-            let text = layouts.romaji(keys);
+            let text = layouts.romaji(&keys.replace(JOIN, ""));
             let cut = text
                 .find(|c: char| c.is_ascii_uppercase())
                 .unwrap_or(text.len());
@@ -108,7 +135,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
                     session.applied();
                 }
             }
-            if ch != ' ' && action.pass_key {
+            if ch != ' ' && action.pass_key && !(ch == JOIN && mode != Lang::Hangul) {
                 typed.push(ch);
             }
         }
@@ -351,7 +378,7 @@ fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
             hangul.push(ch);
             continue;
         }
-        keys.push_str(&layouts.korean.decompose(&std::mem::take(&mut hangul)));
+        keys.push_str(&typed_korean(layouts.korean, &std::mem::take(&mut hangul)));
         if ch == ' ' {
             keys.push(' ');
         } else if let Some(k) = (!ch.is_alphabetic() && hangul_around(i))
@@ -363,7 +390,7 @@ fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
             keys.push_str(&layouts.latin.keys_for(&ch.to_string()));
         }
     }
-    keys.push_str(&layouts.korean.decompose(&hangul));
+    keys.push_str(&typed_korean(layouts.korean, &hangul));
     keys
 }
 
@@ -472,6 +499,10 @@ fn type_until(
             }
         }
         let Some(ch) = ch else { continue };
+        if ch == JOIN {
+            typed.push(ch);
+            continue;
+        }
         if action.kind == ActionKind::None || action.pass_key {
             if ch == ' ' {
                 let (on, pre) = committed(&typed, mode);
@@ -606,7 +637,7 @@ fn dict_stress(n: usize, quiet: bool) {
     let ko: Vec<_> = dict_words(KO_DICT, n)
         .into_iter()
         .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
-        .map(|w| (layouts.korean.decompose(&w), w))
+        .map(|w| (typed_korean(layouts.korean, &w), w))
         .collect();
     // Kana words whose romaji reads back as the same kana.
     let ja: Vec<_> = dict_words(JA_DICT, n)
@@ -806,6 +837,13 @@ fn typos(n: usize, quiet: bool) {
             if detector.is_word(&typed, Lang::Latin) || detector.is_word(&typed, Lang::Hangul) {
                 continue;
             }
+            // On a chord keyboard the typo is a wrong key in a chord.
+            let typed = if meant == Lang::Hangul {
+                prism_core::semoe::set_stream(&[]);
+                layouts.korean.replay_keys(&typed)
+            } else {
+                typed
+            };
             total += 1;
             let shown = type_sentence(&format!("{typed} "), mode, &settings);
             let ok = match meant {
@@ -840,7 +878,7 @@ fn held_out_korean(quiet: bool) {
         .collect();
     let mut switched = Vec::new();
     for w in &words {
-        let keys = layouts.korean.decompose(w);
+        let keys = typed_korean(layouts.korean, w);
         let chars: Vec<char> = keys.chars().collect();
         if let Some(n) = (3..=chars.len()).find(|&n| {
             d.judge_prefix(&chars[..n].iter().collect::<String>(), Lang::Hangul)
@@ -911,7 +949,7 @@ fn generated_own_mode(quiet: bool) {
                 continue;
             }
             total += 1;
-            let keys = layouts.korean.decompose(&word);
+            let keys = typed_korean(layouts.korean, &word);
             if let Some(j) = d.judge_word(&keys, Lang::Hangul)
                 && j.text != word
             {
@@ -1628,7 +1666,7 @@ fn main() {
             words.iter().map(|w| (keys(w), w.clone())).collect()
         };
         let en_pairs = pairs(&en, &|w| latin.keys_for(w));
-        let ko_pairs = pairs(&ko, &|w| korean.decompose(w));
+        let ko_pairs = pairs(&ko, &|w| typed_korean(korean, w));
         let ja_pairs = pairs(&ja, &|w| kana_keys(&layouts, &romaji::romaji(w)));
         for (langs, label) in [
             (Langs::of(&[Lang::Latin, Lang::Hangul]), "en+ko"),
@@ -2017,7 +2055,7 @@ fn eval_layouts() -> Layouts {
             .and_then(|id| latin_by_name(&id))
             .unwrap_or_default(),
         korean: pick("EVAL_KOREAN")
-            .and_then(|id| KoreanLayout::from_id(&id))
+            .and_then(|id| korean_by_name(&id))
             .unwrap_or_default()
             .on(base),
     }
@@ -2034,7 +2072,17 @@ fn latin_by_name(name: &str) -> Option<LatinLayout> {
     LatinLayout::from_id(name).or_else(|| {
         let config = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
-        let dirs = [format!("{config}/xkb"), "/usr/share/X11/xkb".into()];
+        let mut dirs = vec![format!("{config}/xkb")];
+        // Layouts that packages add next to xkeyboard-config's own.
+        let mut packages: Vec<String> = std::fs::read_dir("/usr/share/xkeyboard-config.d")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().to_string_lossy().into_owned())
+            .collect();
+        packages.sort();
+        dirs.extend(packages);
+        dirs.push("/usr/share/X11/xkb".into());
         let file = |n: &str| {
             dirs.iter()
                 .find_map(|d| std::fs::read_to_string(format!("{d}/symbols/{n}")).ok())

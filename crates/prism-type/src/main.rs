@@ -213,8 +213,12 @@ fn convert(args: &[String]) {
                 let id = it
                     .next()
                     .unwrap_or_else(|| fail("--korean needs a layout id"));
-                layouts.korean = KoreanLayout::from_id(id)
-                    .unwrap_or_else(|| fail(format!("unknown layout {id}")));
+                layouts.korean = match id.as_str() {
+                    // fcitx5-semoe's keyboard, read from its files.
+                    "semoe" => prism_config::semoe_layout().unwrap_or_else(|e| fail(e)),
+                    _ => KoreanLayout::from_id(id)
+                        .unwrap_or_else(|| fail(format!("unknown layout {id}"))),
+                };
             }
             _ => rest.push(arg.clone()),
         }
@@ -397,6 +401,9 @@ fn main() {
                 println!("latin   {:20} {}", l.id(), l.label());
             }
             for l in KoreanLayout::ALL {
+                println!("korean  {:20} {}", l.id(), l.label());
+            }
+            if let Ok(l) = prism_config::semoe_layout() {
                 println!("korean  {:20} {}", l.id(), l.label());
             }
         }

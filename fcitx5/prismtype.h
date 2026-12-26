@@ -60,6 +60,9 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
+    // Keys held down, as the input method pairs a press with its release
+    // (`keyId`): a chord keyboard's engine reads which keys are down.
+    std::vector<fcitx::Key> down;
     // The client's last surrounding text report.
     std::string lastText;
     unsigned int lastCursor = 0;
@@ -216,6 +219,8 @@ private:
     void flushAfterKeys(State *state, const char *why);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
+    void replayChords(fcitx::InputContext *ic, State *state, const std::string &keys);
+    void releaseHeld(fcitx::InputContext *ic, State *state);
     std::string preeditText(fcitx::InputContext *ic) const;
     PendingAi capture(fcitx::InputContext *ic);
     void startAi(fcitx::InputContext *ic, const std::string &preset,
