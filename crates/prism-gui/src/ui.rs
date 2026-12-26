@@ -1564,32 +1564,6 @@ pub fn field<'a, M: 'a>(
     .into()
 }
 
-/// Fields that belong to one thing inside a form, under its name and set
-/// apart by a line around them.
-pub fn group<'a, M: 'a>(
-    name: impl text::IntoFragment<'a>,
-    children: Vec<Element<'a, M>>,
-) -> Element<'a, M> {
-    let p = palette();
-    let mut inside = Column::new().spacing(12).width(Length::Fill);
-    inside = inside.push(label_text(name, BODY, p.ink).font(medium()));
-    for child in children {
-        inside = inside.push(child);
-    }
-    container(inside)
-        .padding(PAD_Y)
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            border: Border {
-                color: p.line,
-                width: 1.0,
-                radius: RADIUS.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
-}
-
 /// Controls in a line that wraps.
 pub fn line<'a, M: 'a>(children: Vec<Element<'a, M>>) -> Element<'a, M> {
     widget::Row::with_children(children)
@@ -1617,10 +1591,25 @@ pub fn progress<'a, M: 'a>(done: f32) -> Element<'a, M> {
 
 /// What floats over the page: a few words about the settings' state and
 /// the buttons for it.
-pub fn floating<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+pub fn floating<'a, M: 'a>(
+    state: impl Into<Element<'a, M>>,
+    buttons: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
     let p = palette();
+    // Buttons sit as far from the edge on every side; words alone get
+    // the same room left and right.
+    let padding = if buttons.is_empty() {
+        Padding::from([12.0, 18.0])
+    } else {
+        Padding::from(10.0).left(16)
+    };
+    let content = widget::Row::new()
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .push(state)
+        .extend(buttons);
     container(content)
-        .padding(Padding::from([10.0, 10.0]).left(16))
+        .padding(padding)
         .style(move |_| container::Style {
             background: Some(Background::Color(p.card)),
             border: Border {

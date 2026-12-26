@@ -2148,14 +2148,14 @@ impl Settings {
             )),
             Step::Date { format, into } | Step::Time { format, into } => {
                 let date = matches!(step, Step::Date { .. });
-                let spot = Spot { at, token: None };
+                let spot = Spot { at };
                 let mut made = self.format_controls(spot, date, format).into_iter();
                 let panel = panel.push(pair(made.next().unwrap_or_else(gap), save_as(into)));
                 made.fold(panel, ui::Panel::push)
                     .push(ui::note(t(FORMAT_LETTERS)))
             }
             Step::Random { options, into } => {
-                let spot = Spot { at, token: None };
+                let spot = Spot { at };
                 let mut made = self.random_controls(spot, options).into_iter();
                 let panel = panel.push(pair(made.next().unwrap_or_else(gap), save_as(into)));
                 made.fold(panel, ui::Panel::push)
@@ -2309,7 +2309,6 @@ impl Settings {
                 });
                 panel
                     .push(ui::field(t("Answer"), area))
-                    .push(self.made_buttons(at))
                     .push(ui::field(t("How it is given"), show))
                     .push(ui::note(t("This ends the automation.")))
             }
@@ -2350,24 +2349,6 @@ impl Settings {
                 }
             }
         };
-        let mut panel = panel;
-        if !matches!(
-            step,
-            Step::Date { .. } | Step::Time { .. } | Step::Random { .. }
-        ) {
-            let mut probe = step.clone();
-            let written = content(&mut probe).cloned().unwrap_or_default();
-            for (n, (made, options)) in made_in(&written).into_iter().enumerate() {
-                let spot = Spot { at, token: Some(n) };
-                let inner = &written[options];
-                let (name, controls) = match made {
-                    Made::Date => ("Date", self.format_controls(spot, true, inner)),
-                    Made::Time => ("Time", self.format_controls(spot, false, inner)),
-                    Made::Random => ("Random text", self.random_controls(spot, inner)),
-                };
-                panel = panel.push(ui::group(t(name), controls));
-            }
-        }
         if step.templates().is_empty() {
             return panel.into();
         }
@@ -2674,22 +2655,11 @@ impl Settings {
             )
     }
 
-    /// Changes the format or options at a spot: a block's own, or those
-    /// of a `{date:…}`, `{time:…}`, or `{random:…}` written in its text.
+    /// Changes a date, time, or random text block's format or options.
     fn set_made(&mut self, spot: Spot, change: impl FnOnce(&mut String)) {
         self.with_step(spot.at, |step| {
-            let Some(text) = content(step) else {
-                return;
-            };
-            match spot.token {
-                None => change(text),
-                Some(n) => {
-                    if let Some((_, range)) = made_in(text).into_iter().nth(n) {
-                        let mut inner = text[range.clone()].to_string();
-                        change(&mut inner);
-                        text.replace_range(range, &inner);
-                    }
-                }
+            if let Some(text) = content(step) {
+                change(text);
             }
         });
     }
@@ -2709,34 +2679,7 @@ impl Settings {
     }
 
     fn made_key(&self, spot: Spot, part: &str) -> String {
-        match spot.token {
-            None => self.step_key(spot.at, part),
-            Some(n) => self.step_key(spot.at, &format!("made-{n}-{part}")),
-        }
-    }
-
-    /// Buttons that write a date, a time, or random text into a block's
-    /// text, to set up below it.
-    fn made_buttons<'a>(&self, at: Place) -> El<'a> {
-        let add = |name: &'static str, written: &'static str| -> El<'a> {
-            ui::button(t(name))
-                .on_press(msg(move |s| {
-                    s.with_step(at, |step| {
-                        if let Some(text) = content(step) {
-                            text.push_str(written);
-                        }
-                    })
-                }))
-                .into()
-        };
-        ui::field(
-            t("Add to the answer"),
-            ui::line(vec![
-                add("Date", "{date:yyyy-MM-dd}"),
-                add("Time", "{time:HH:mm}"),
-                add("Random text", "{random:16}"),
-            ]),
-        )
+        self.step_key(spot.at, part)
     }
 
     /// The controls for a date or time format: a choice of common ones
@@ -2798,12 +2741,7 @@ impl Settings {
                     &self.made_key(spot, "format"),
                     format,
                     text().hint(hint),
-                    move |s, typed| {
-                        // A brace would end the text it is written in.
-                        if spot.token.is_none() || !typed.contains(['{', '}']) {
-                            s.set_made(spot, |format| *format = typed)
-                        }
-                    },
+                    move |s, typed| s.set_made(spot, |format| *format = typed),
                 )
                 .font(ui::mono_font())
                 .size(13);
@@ -2823,11 +2761,7 @@ impl Settings {
                     &self.made_key(spot, "options"),
                     options,
                     text().hint("16 lower digits"),
-                    move |s, typed| {
-                        if spot.token.is_none() || !typed.contains(['{', '}']) {
-                            s.set_made(spot, |options| *options = typed)
-                        }
-                    },
+                    move |s, typed| s.set_made(spot, |options| *options = typed),
                 )
                 .font(ui::mono_font())
                 .size(13);
@@ -2856,9 +2790,6 @@ impl Settings {
         .spacing(20)
         .wrap();
         let most = snippet::Random::MAX_LENGTH;
-        // In a block the length may be a variable; written in text, a
-        // brace would end the text.
-        let variable_ok = spot.token.is_none();
         let length_field = self
             .input(
                 &self.made_key(spot, "length"),
@@ -2869,11 +2800,10 @@ impl Settings {
                     let number = typed
                         .parse::<usize>()
                         .is_ok_and(|n| (1..=most).contains(&n));
-                    let variable = variable_ok
-                        && typed
-                            .strip_prefix('{')
-                            .and_then(|rest| rest.strip_suffix('}'))
-                            .is_some_and(|name| !name.is_empty() && names_variable(name));
+                    let variable = typed
+                        .strip_prefix('{')
+                        .and_then(|rest| rest.strip_suffix('}'))
+                        .is_some_and(|name| !name.is_empty() && names_variable(name));
                     if number || variable {
                         s.set_random(spot, |length, _| *length = typed.clone());
                     }
@@ -2899,6 +2829,7 @@ impl Settings {
         let options = random_written(&length, &r);
         let mut controls = vec![
             ui::field(t("Length"), length_field),
+            ui::note(t("A number, or a variable such as {n}.")).into(),
             ui::field(t("Characters"), kinds),
             pair(
                 ui::when_on(r.digits, ui::field(t("Digits at least"), digits)),
@@ -2906,12 +2837,6 @@ impl Settings {
             ),
             clear,
         ];
-        if variable_ok {
-            controls.insert(
-                1,
-                ui::note(t("A number, or a variable such as {n}.")).into(),
-            );
-        }
         if !options.contains('{') {
             let into = String::new();
             let made = example(&Step::Random { options, into });
@@ -2988,45 +2913,10 @@ fn item_title(item: Item, automation: &Automation) -> String {
     title.unwrap_or_default()
 }
 
-/// The format or options the controls write: a block's own, or those of
-/// the nth `{date:…}`, `{time:…}`, or `{random:…}` in its text.
+/// The block whose format or options the controls write.
 #[derive(Clone, Copy)]
 struct Spot {
     at: Place,
-    token: Option<usize>,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Made {
-    Date,
-    Time,
-    Random,
-}
-
-/// The dates, times, and random text written right in a text, each with
-/// where its format or options stand.
-fn made_in(text: &str) -> Vec<(Made, std::ops::Range<usize>)> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(open) = text[from..].find('{').map(|i| from + i) {
-        let Some(close) = text[open..].find('}').map(|i| open + i) else {
-            break;
-        };
-        let inner = &text[open + 1..close];
-        let kinds = [
-            ("date:", Made::Date),
-            ("time:", Made::Time),
-            ("random:", Made::Random),
-        ];
-        match kinds.iter().find(|(name, _)| inner.starts_with(name)) {
-            Some((name, made)) if !inner.contains('{') => {
-                found.push((*made, open + 1 + name.len()..close));
-                from = close + 1;
-            }
-            _ => from = open + 1,
-        }
-    }
-    found
 }
 
 fn gap<'a>() -> El<'a> {
@@ -3135,18 +3025,7 @@ mod tests {
     }
 
     #[test]
-    fn made_text_is_found_where_it_is_written() {
-        let text = "{date} on {date:yyyy-MM-dd} at {time:HH:mm}: {random:16 lower} {x:y}";
-        let found = made_in(text);
-        let inner: Vec<_> = found.iter().map(|(m, r)| (*m, &text[r.clone()])).collect();
-        assert_eq!(
-            inner,
-            [
-                (Made::Date, "yyyy-MM-dd"),
-                (Made::Time, "HH:mm"),
-                (Made::Random, "16 lower")
-            ]
-        );
+    fn random_options_keep_a_length_from_a_variable() {
         assert_eq!(random_written("{n}", &snippet::Random::default()), "{n}");
         let (length, r) = random_parts("{n} lower digits").unwrap();
         assert_eq!(length, "{n}");

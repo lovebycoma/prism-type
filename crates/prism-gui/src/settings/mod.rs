@@ -928,26 +928,18 @@ impl Settings {
     /// What floats over the page's end: why the settings can't be saved,
     /// a draft's buttons, or what just happened.
     fn notice(&self, dirty: bool) -> Option<Element<'_, Msg>> {
-        fn row<'a>(state: Element<'a, Msg>) -> widget::Row<'a, Msg> {
-            widget::Row::new()
-                .spacing(12)
-                .align_y(Alignment::Center)
-                .push(state)
-        }
-        let revert = || ui::button(t("Revert")).on_press(msg(|s| s.revert()));
+        let revert = || ui::button(t("Revert")).on_press(msg(|s| s.revert())).into();
         if let Some(problem) = self.synced().err() {
-            let state = row(ui::error(problem).into());
-            return Some(ui::floating(state.push(revert())));
+            return Some(ui::floating(ui::error(problem), vec![revert()]));
         }
         if dirty && self.drafting() {
             let save = ui::primary_button(t("Save")).on_press(msg(|s| s.save()));
-            let state = row(ui::label(t("Not saved yet")).into());
             return Some(ui::floating(
-                state.push(revert()).push(ui::tip(save, "Ctrl+S")),
+                ui::label(t("Not saved yet")),
+                vec![revert(), ui::tip(save, "Ctrl+S")],
             ));
         }
         let (text, _, back) = self.note.as_ref()?;
-        let mut state = row(ui::label(text.as_str()).into());
         let undo = match back {
             Back::Save if !self.undo.is_empty() && !self.drafting() => {
                 Some(msg(|s| s.step_back(false)))
@@ -955,10 +947,11 @@ impl Settings {
             Back::Removal if self.erased.is_some() => Some(msg(Settings::restore_file)),
             _ => None,
         };
-        if let Some(undo) = undo {
-            state = state.push(ui::button(t("Undo")).on_press(undo));
-        }
-        Some(ui::floating(state))
+        let undo = undo.map(|undo| ui::button(t("Undo")).on_press(undo).into());
+        Some(ui::floating(
+            ui::label(text.as_str()),
+            undo.into_iter().collect(),
+        ))
     }
 
     /// The addon writes the file as instructions run; read at most once a

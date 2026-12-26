@@ -1165,10 +1165,11 @@ so run these locally before merging.
   (`automation_problem`: `flow_problem`, `trigger_problem`,
   `hotkey_problem`, `model_problem`, and `Automation::rule_problem`). A
   date, time, or random text block picks its
-  format or options with controls, and so does a `{date:…}`, `{time:…}`,
-  or `{random:…}` written in a block's text (`made_in`, `Spot`,
-  `Settings::format_controls`, `random_controls`, in a `ui::group`
-  under the text): nobody should have to write `16 lower digits`. Triggers,
+  format or options with controls (`Settings::format_controls`,
+  `random_controls`): nobody should have to write `16 lower digits`. A
+  text takes them as variables of those blocks; `{date:…}`, `{time:…}`,
+  and `{random:…}` written in a text still work, but the settings offer
+  nothing for them. Triggers,
   conditions, blocks, and automations are reordered by dragging their grip
   (`Settings::draggable`, `ui::drop_place`; the release comes from a
   subscription in a window and from the root `mouse_area` in the

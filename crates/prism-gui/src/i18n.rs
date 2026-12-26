@@ -974,7 +974,6 @@ const KO: &[(&str, &str)] = &[
         r#"A number, or a variable such as {n}."#,
         r#"숫자를 쓰거나 {n} 같은 변수를 씁니다."#,
     ),
-    (r#"Add to the answer"#, r#"답변에 넣기"#),
     (r#"Old Hangul: no conversion"#, r#"옛한글: 변환 안 함"#),
     (r#"List the automations"#, r#"자동화 목록 열기"#),
     (
