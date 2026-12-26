@@ -51,9 +51,9 @@ today; unchecked items are planned or open.
 - [x] Actions: presets and snippets on one GUI page (how it starts, what it takes, what it runs, what happens); presets may run commands ("Only run it" included), snippets may start presets, recipes (webhook, Home Assistant, argos-translate, sdcv, qalc, notes), and `secrets.env` for tokens
 - [x] Automations instead of presets and snippets: one `automations` list per profile, each with triggers (typed text with its own opener, a shortcut, a key that still reaches the program, the input panel, a program) that may have conditions (`program`, `field`, `mode`), and blocks that pass variables on (set, date, time, random, ask, a model, a command, only if, give the answer); older files are converted when read
 - [x] Automations: the palette is an automation (the block "List the automations" behind a shortcut) instead of a setting, typed triggers of one word can run as soon as they are typed, and the Automation page is a tree of screens (list, one automation with entries left and properties right, one screen each when narrow) with drag and drop
-- [ ] Typed triggers: an opener whose key types a jamo on the Korean layout (`!`, `;`, `'`, `/` on 세벌식 390, similar on 최종, 순아래, 옛글, 안마태) never opens a trigger in Latin mode; warn on the Automation page, or open it while keeping Korean typed with those keys (`;/f` = 봐)
+- [ ] Typed triggers: an opener whose key types a jamo on the Korean layout (`!`, `;`, `'`, `/` on 세벌식 390, similar on 최종, 순아래, 옛글, 안마태) never opens a trigger in Latin mode; warn on the Automations page, or open it while keeping Korean typed with those keys (`;/f` = 봐)
 - [ ] Typed triggers at once: a Korean name fires as soon as its syllables match (`!가` on the way to `!각`), and a Space typed out of habit after one ends the chance to undo
-- [ ] Automation page: try drag and drop in a real window (a release outside the page), and the long list of blocks beside the properties when it scrolls
+- [ ] Automations page: try drag and drop in a real window (a release outside the page), and the long list of blocks beside the properties when it scrolls
 - [x] Auto-conversion with fcitx5-semoe (the Semoe chord keyboard), chord and sequential style, read from its installed layout file and settings
 - [ ] Semoe: try it in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend; after a replay Semoe's chord window starts later than the model's (a mismatch leaves the word alone)
 - [ ] Semoe: an abbreviation that ends in a space, typed in English mode, is not converted; Space pressed inside a chord in English mode splits the word
@@ -61,7 +61,13 @@ today; unchecked items are planned or open.
 - [ ] Semoe: Old Hangul mode (conversion is off for Korean while it is on); Caps Lock, and Semoe read through a layout other than `us`, are untested; `--mixed` and `--text` were not run with it
 - [ ] Semoe: report upstream that held keys survive reset and deactivate (the addon works around it)
 - [ ] Marks typed on a Latin layout's letter keys after Korean (`고치기:` on Gallium) turn the word into letters, with 두벌식 too
-- [ ] Automations: a block that changes the profile or the input method, so that rules and key rules can become automations too (profiles as modes)
+- [x] Automations: one global list instead of one per profile, with conditions for every trigger and the profiles each runs in; blocks that change the profile or the input method, so rules and key rules are automations too and the Rules page is gone (older files are converted when read)
+- [x] Automations page: triggers, conditions, and blocks in three lists, a screen that says what each trigger and block is for, programs and field kinds picked instead of typed, what an automation still lacks, and recipes for a program, Vim, a game's chat, and a CLI tool
+- [ ] Automations: "Use a profile" and "Select an input method" can't be combined with other blocks yet, nor started by a shortcut or typed text
+- [ ] Automation editor: try an automation from it, without leaving for a program
+- [ ] Automation editor: undo of single steps (now Revert drops the whole draft)
+- [ ] Automation editor: keep a trigger's values when its kind changes (they are lost)
+- [ ] CLI tools as command blocks: the answer no longer streams into the panel, the `<result>` tags that cut notes around it are gone, and "Explain changes" needs a local model
 - [ ] Automations: typed triggers that start with a letter or a digit, and a `mode` condition on typed triggers
 - [ ] Automations: try in real programs, not only the private test instance: a key trigger on Enter with an `ask` block, a program trigger where a program has no text field, an answer typed at the cursor over a selection in programs that report no surrounding text (it may replace the selection), and the result window (`popup = "window"`) with an automation that types at the cursor
 - [ ] Automations: branches (an `only_if` only ends the run), loops, and a block that starts another automation
@@ -86,7 +92,7 @@ today; unchecked items are planned or open.
 - [x] Words inserted into a sentence convert on a pause or a movement key (世界の|から|Kitchen)
 - [x] Edits inside text judged by the text on both sides: a pause before following text ends the word like a space, waits while the word may go on, and word starts and ends follow the word on screen (`eval --insert`, English, Korean, Japanese)
 - [x] One capital before a Korean word (A씨, B형)
-- [x] Key rules on the Rules page (`[[key_rules]]`): a key changes the profile of matching programs and fields from then on and selects an input method; vim in a terminal by default (Esc → off and English, i/a/o → back on), a game's chat as an example
+- [x] Key rules (automations with a key trigger since): a key changes the profile of matching programs and fields from then on and selects an input method; vim in a terminal by default (Esc → off and English, i/a/o → back on), a game's chat as an example
 - [ ] Key rules by window: the state is kept by program and field kind, so two terminals share it
 - [ ] Editing inside text, still open: a token of both languages typed in Hangul mode part by part (LG|디스플레이는, about half right), English between Japanese that reads as romaji (nano, mixi), `to` typed in Kana mode in English text (새), and a pause after one letter of romaji
 - [ ] Clicking away right after typing an inserted word, before the pause
@@ -207,12 +213,12 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Reset the word when the cursor moves (text after the cursor changes)
 - [ ] Korean auto-correct: fix common spelling mistakes as you type (됬다 → 됐다, 할께요 → 할게요), with undo
 - [ ] English auto-correct: proper noun capitals (korean → Korean), contractions (ive → I've, dont → don't), `i` → `I`, and common typos (teh → the), with undo
-- [x] Rules with regular expressions over the program and the field kind: a profile or Off
-- [x] Starting input method per rule: one of the group's languages (Korean, English, Japanese)
+- [x] A profile or Off by program and field kind, with regular expressions (automations now)
+- [x] Starting input method per program or field: one of the group's languages (Korean, English, Japanese)
 - [x] An Input fields profile for email and number fields in a new setup, instead of the Fields list in Auto-conversion
 - [x] Profiles follow the default profile; settings changed in a profile are marked and can follow again
 - [x] Option "First word only": only the first word after focus comes in converts; a held first word is decided by the second word, which converts only with it (user feedback, 2026-12-13)
-- [ ] Rules by window title or web address (needs more than fcitx5 reports)
+- [ ] Automations by window title or web address (needs more than fcitx5 reports)
 - [x] Turn Prism Type off and on from fcitx5's addon settings
 - [x] Turn each language pair on or off (English ↔ Korean, English ↔ Japanese, Korean ↔ Japanese)
 - [x] Every feature starts off; the user turns on what they want
@@ -283,7 +289,7 @@ Right from the first day, with no learning period: people don't put up with the 
 - [ ] Auto-correction on Space: define what it covers beyond the context fix (open question)
 - [x] Next-word suggestions after a space and a pause, from word pairs learned while typing (English, Korean), per profile
 - [x] Learned word pairs listed in settings, each removable
-- [x] CLI tool provider (Claude Code, Codex, Antigravity CLI, or any command) for personal subscriptions without API keys
+- [x] CLI tools (Claude Code, Codex, Antigravity CLI, or any command) for personal subscriptions without API keys, now through a "Run a command" block
 - [x] Your-language setting removed from settings; {{your_language}} follows the locale
 - [x] Learned-from-typing words shown as known and learning
 - [x] Translation as one preset per language (To English, To Korean) instead of a separate target setting
@@ -334,7 +340,9 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Local server via llama.cpp, started on demand, unloaded when idle
 - [x] Cloud API providers removed: CLI tools (Claude Code, Codex, Antigravity CLI, opencode, Vibe) cover them; older configs drop their API models
 - [x] Per-preset model and a default model
-- [x] Models managed like presets: a list of local files and CLI tools, each with its own settings; old provider settings migrate
+- [x] Models managed like presets: a list of local files, each with its own settings; old provider settings migrate, and CLI tools that were models become command blocks
+- [x] Try a model from its page
+- [ ] Try the model trial ("Try it") against a real llama-server; so far it has not been run against one
 - [x] Streaming results
 - [x] Expert knobs: llama.cpp arguments, context, GPU layers
 
@@ -374,9 +382,11 @@ A feature of its own in the profile, off by default, Korean only (Japanese has n
 - [ ] GUI on iced: not built on FreeBSD or OpenBSD yet, nor with Rust 1.88 (`cargo metadata` shows no dependency that asks for more, with `uuid` held at 1.18.1 in `Cargo.lock`); run the CI VMs before a release
 - [ ] GUI on iced: try the windows by hand with a Korean and a Japanese input method (preedit in the fields, shortcut recording while an input method is on); the headless screenshots can't show it
 - [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)
-- [x] Recently used programs and fields on the Rules page (kept in the runtime folder until logout), with a rule from one click
+- [x] Recently used programs (kept in the runtime folder until logout), to pick for a trigger or a condition; the switch and the list are on the Learned data page
+- [x] Settings save as they change, with undo (Ctrl+Z, Ctrl+Y, the notice's button); the automation editor is a draft until Save or until its screen is left, and removed learned data can be brought back
+- [ ] None of the new settings (the Automations page, saving, the menu button, the notice) was tried in a real window with an input method, only in headless screenshots
 - [x] Sidebar and pages styled after shadcn/ui: one page title, sections of title and card, rows with lines between them, one type scale
-- [x] Settings menu: the profile name opens its page, one AI page for presets and models, pages of features that are off hidden
+- [x] Settings menu: the profile name opens its page, pages of features that are off hidden, and pages of their own for what every profile shares (Automations, Models, Learned data)
 - [x] No system settings changed; per-user install under `~/.local`
 - [x] Clean removal: manifest-based uninstall plus `prism-type purge`
 - [x] fcitx5 integration test with a private instance (`make test`)

@@ -24,7 +24,7 @@ Writing takes more than writing. You find the input mode was wrong, delete the w
 | AI assistant | Corrects, polishes, or translates a sentence with one shortcut, with a local model or a CLI tool you are signed in to. | `I am miss you` → `I miss you` |
 | Word suggestions | Learns from what you write and suggests the next word. | `good` → `night` |
 
-Everything starts off, so turn on only what you need. Auto-conversion and word suggestions run only on your computer, with no network at all, and an automation goes online only when a command or CLI tool you put in it does.
+Everything starts off, so turn on only what you need. Auto-conversion and word suggestions run only on your computer, with no network at all, and an automation goes online only when a command you put in it does.
 
 The goal is a typing assistant that knows what you meant to write. It is still far from that, and where it stands now is written down honestly below.
 
@@ -33,7 +33,7 @@ The goal is a typing assistant that knows what you meant to write. It is still f
 - [What to expect](#what-to-expect)
 - [Quick start](#quick-start)
 - [Usage](#usage)
-  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Automation](#automation) · [Typed triggers](#typed-triggers) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles and rules](#profiles-and-rules) · [Command line](#command-line)
+  - [Auto-conversion](#auto-conversion) · [When it gets in the way](#when-it-gets-in-the-way) · [Automation](#automation) · [Typed triggers](#typed-triggers) · [AI](#ai) · [Word suggestions](#word-suggestions) · [Profiles](#profiles) · [Command line](#command-line)
 - [How it works](#how-it-works)
   - [How does auto-conversion work?](#how-does-auto-conversion-work) · [How fast is it?](#how-fast-is-it)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -139,9 +139,9 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 **Update:** The same way as installing. Run the lines for your system again and restart fcitx5: the package commands fetch and install the latest release, and the FreeBSD, OpenBSD, and build-from-source lines fetch the newest source and build it. On NixOS, run `nix flake update prism-type` and rebuild. Your settings and learned words stay.
 
-**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, automation (text you type often, commands, and AI), and word suggestions. Each feature you turn on gets its own menu.
+**Turn it on:** Everything starts off. Open the settings with `prism-type-gui` and, on your profile's page, turn on what you need: auto-conversion per language, automation (text you type often, commands, and AI), and word suggestions. Each feature you turn on gets its own menu. Settings are saved as you change them, and Ctrl+Z takes a change back; only an automation you are editing waits until you press Save or leave its screen, so a half-typed command never runs.
 
-**AI (if you want it):** Under Settings → Models, press Add and pick a local model or a CLI tool. Models have names, and each automation can use a different one. There is no default model. For a local model, install llama.cpp and download the model's GGUF file: paste the link under Model files, or put a .gguf file you already have in `~/.local/share/prism-type/models`.
+**AI (if you want it):** For a model on your computer, install llama.cpp and get the model's GGUF file: paste its link under Settings → Models → Model files, or put a .gguf file you already have in `~/.local/share/prism-type/models`. Then press Add and choose the file. Models have names, and each automation can use a different one. There is no default model. To use a CLI tool you are signed in to instead, add the "Ask a CLI tool" recipe ([AI](#ai)).
 
 ## Usage
 
@@ -192,19 +192,19 @@ An input method sees keys, not what you are doing. In a game or in vim's normal 
 
 | Where | What to do |
 | --- | --- |
-| Games | Settings → Rules: add a rule for the game (or `steam`) with the profile set to Off. |
-| vim, neovim, helix in a terminal | Works out of the box through the key rules on the Rules page ("Keys"): in a terminal, Esc or Ctrl+[ turns Prism Type off and selects English, so `jjjj` and `dd` are letters and nothing converts them; i, a, o and the other keys that start insert mode turn it back on, with the input method left as it is. Change or remove the keys there. fcitx5 sees keys, not vim's mode, so an `i` inside a command (`ciw`) turns it on early; the next Esc sets it right. |
-| One program in a terminal (nvim, yazi) | fcitx5 reports the terminal's name, not what runs in it, so give the window a name of its own when you start it: `foot --app-id=nvim nvim`, `kitty --class yazi yazi`. Rules and key rules then match that name as the program: the vim keys only for `nvim`, Prism Type off for `yazi`, each window keeping its own state. A program started by typing its name in a shell keeps the terminal's name. |
-| A game with chat | On the Rules page, "Add a game's chat" adds two key rules; put the game's program name in both. Enter turns Prism Type off and selects English, so the movement keys are letters; Enter again brings the usual profile back for the chat. Each rule has its own keys, profile, and input method. A chat closed with the mouse is not seen, and the next Enter sets it right. |
+| Games | Settings → Automations → New automation: add the recipe "Off in a program" and put the game's name (or `steam_.*` for Steam games) in its Program trigger. To start in English there too, add a Select an input method block. |
+| vim, neovim, helix in a terminal | Works out of the box through two automations, "Vim commands" and "Vim insert mode": in a terminal, Esc or Ctrl+[ turns Prism Type off and selects English, so `jjjj` and `dd` are letters and nothing converts them; i, a, o and the other keys that start insert mode turn it back on, with the input method left as it is. Change the keys in their triggers, or turn the two off. fcitx5 sees keys, not vim's mode, so an `i` inside a command (`ciw`) turns it on early; the next Esc sets it right. |
+| One program in a terminal (nvim, yazi) | fcitx5 reports the terminal's name, not what runs in it, so give the window a name of its own when you start it: `foot --app-id=nvim nvim`, `kitty --class yazi yazi`. Automations then see that name as the program: the vim keys only for `nvim` (a Program condition), Prism Type off for `yazi`, each window keeping its own state. A program started by typing its name in a shell keeps the terminal's name. |
+| A game with chat | The recipe "A game's chat" adds two automations; put the game's program name in the Program condition of both. Enter turns Prism Type off and selects English, so the movement keys are letters; Enter again brings the usual profile back for the chat. Each has its own keys, profile, and input method. A chat closed with the mouse is not seen, and the next Enter sets it right. |
 | Not sure which mode you are in | Turn on "Show the input mode" on the Input method page: A, 한, or あ shows at the cursor when you enter a field and when you type again after a while. fcitx5 has a display of its own for switching and focus (Global options, Behavior); use only one of the two, since with both on fcitx5's label (en) shows instead of A. |
-| Code editors | Give the editor a profile with auto-conversion off, or one that only starts in English. Code-like words (`build.sh`, `a/b`, `x_y`) are left alone in any case. |
+| Code editors | Give the editor a profile with auto-conversion off, or only start it in English, with an automation ([Profiles](#profiles)). Code-like words (`build.sh`, `a/b`, `x_y`) are left alone in any case. |
 | Email and number fields | A new setup already has an "Input fields" profile without auto-conversion for these. |
 
-Not sure what a program is called? Turn on "Remember where you typed last" in Settings → Rules: it lists the last 8 programs and fields you typed in, with a button that writes the rule for you.
+Not sure what a program is called? Turn on "Remember where you typed last" in Settings → Learned data: the last 8 programs you typed in then show under a Program trigger or condition, to pick with a click.
 
 ### Automation
 
-An automation does something for you when you start it: types a signature, asks an AI model, runs a command. You put it together from blocks, as in Tasker on Android or Shortcuts on the iPhone. Settings → Automation lists them all; each has a name, a switch, **triggers** that start it, and **blocks** that run from top to bottom.
+An automation does something for you when you start it: types a signature, asks an AI model, runs a command. You put it together from blocks, as in Tasker on Android or Shortcuts on the iPhone. Settings → Automations lists them all, for every profile. Each has a name, a switch, and three lists: **When**, the triggers that start it; **Conditions**; and **Do**, the blocks that run from top to bottom. "Add trigger" and "Add block" show every kind with what it is for, and the list says what an automation still lacks, such as a trigger or a model.
 
 **Triggers.** Any one of them starts the automation.
 
@@ -216,7 +216,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Input panel | You pick it from the list of automations that opens next to the cursor (the Palette automation, `Ctrl+Alt+Space`). |
 | Program | You come into that program from another one. |
 
-**Conditions.** A trigger can have conditions, and all of them must hold. They test `program` (the program's name), `field` (the kind of field: `email`, `number`, `url`, `terminal`, `name`, or `text` for the rest), and `mode` (the input mode: `en`, `ko`, or `ja`; not for typed text). The tests are is, is not, contains, matches (a regular expression), is empty, and is not empty. When two automations share a shortcut, the first in the list whose conditions hold runs.
+**Conditions.** They hold for every trigger of the automation, and a trigger can have more of its own; all of them must hold. Here you also pick the profiles the automation runs in (every profile unless you choose). Conditions test `program` (the program's name), `field` (the kind of field: `email`, `number`, `url`, `terminal`, `name`, or `text` for the rest), and `mode` (the input mode: `en`, `ko`, or `ja`; not for typed text). The tests are is, is not, contains, matches (a regular expression), is empty, and is not empty. When two automations share a shortcut, the first in the list whose conditions hold runs.
 
 **Blocks.** Each block can save what it makes in a variable, and the blocks after it use that as `{name}`.
 
@@ -226,10 +226,12 @@ An automation does something for you when you start it: types a signature, asks 
 | Date, Time | Saves the date or time in a format such as `yyyy-MM-dd` or `HH:mm`. |
 | Random text | Saves new random text, such as a password, by options such as `16 lower digits` or `20 digits=3 clear` (`clear` leaves out look-alike characters). On the page you pick the length and the kinds of characters with controls; the options are only how the file writes them. |
 | Ask for text | Asks you in a line next to the cursor before the rest runs. |
-| Ask a model | Sends a prompt to a local model or a CLI tool ([AI](#ai)). Each block can use its own model. |
+| Ask a model | Sends a prompt to a local model ([AI](#ai)). Each block can use its own model. |
 | Run a command | Runs a command such as `notify-send` or `curl`, with `{text}` on its input, and saves its output, or just runs it when no variable is named ([Commands](#typed-triggers)). |
 | Only if | Ends the automation here when its condition doesn't hold. |
 | List the automations | Opens the list of the automations with an Input panel trigger next to the cursor. The default Palette automation is this block with a shortcut; give it another shortcut or trigger like any other. |
+| Use a profile | Changes the profile where you are, or turns Prism Type off there ([Profiles](#profiles)). |
+| Select an input method | Switches to English, Korean, or Japanese input ([Profiles](#profiles)). |
 | Give the answer | Ends the automation with its text: typed at the cursor at once, shown as changes to accept, shown as replacement text, or shown as an answer only. |
 
 Every automation starts with `{text}` (the selected text or the current line), `{program}`, `{field}`, `{mode}`, `{your_language}`, `{date}`, and `{time}`. `{date:FORMAT}`, `{time:FORMAT}`, and `{random:OPTIONS}` also work right inside text.
@@ -245,11 +247,11 @@ Every automation starts with `{text}` (the selected text or the current line), `
 | Shortcut `Ctrl+Alt+E`, only when `program` matches `foot\|kitty` | Ask for text, saved as `instruction` → Ask a model `Write one shell command for this: {instruction}` → Give the answer `{result}`, typed at the cursor | In a terminal, it writes a command from your description. |
 | Shortcut `Ctrl+Alt+E`, no condition, lower in the list | Ask a model `Make this politer: {text}` → Give the answer `{result}`, shown as changes | Everywhere else, the same shortcut makes your sentence politer. |
 
-**Recipes.** The page has a few ready to add: ask AI anywhere (`;ai … !`), send to a webhook, run a Home Assistant script (`;ha lights_off`), translate offline with `argos-translate`, look up a word with `sdcv`, calculate with `qalc` (`;calc 12*7.5?`, or a conversion such as `;calc 1 GiB to MB?`), save to notes, show a notification (`;notify call back at 3 !`), and type today's date (`;today`). They are ordinary automations you can change, and the tools they run must be installed.
+**Recipes.** "New automation" has a few ready to add: turn Prism Type off in a program, Vim in a terminal, a game's chat, ask a CLI tool, ask AI anywhere (`;ai … !`), send to a webhook, run a Home Assistant script (`;ha lights_off`), translate offline with `argos-translate`, look up a word with `sdcv`, calculate with `qalc` (`;calc 12*7.5?`, or a conversion such as `;calc 1 GiB to MB?`), save to notes, show a notification (`;notify call back at 3 !`), and type today's date (`;today`). They are ordinary automations you can change, and the tools they run must be installed.
 
-**Secrets.** Tokens and addresses that commands need (`WEBHOOK_URL`, `HA_TOKEN`) go under Secrets on the Automation page, not in `config.toml`. They are kept in `~/.config/prism-type/secrets.env`, a file only you can read, and commands get them as environment variables (`"$WEBHOOK_URL"`). If others can read the file, commands don't run until you fix it (`chmod 600`).
+**Secrets.** Tokens and addresses that commands need (`WEBHOOK_URL`, `HA_TOKEN`) go under Secrets on the Automations page, not in `config.toml`. They are kept in `~/.config/prism-type/secrets.env`, a file only you can read, and commands get them as environment variables (`"$WEBHOOK_URL"`). If others can read the file, commands don't run until you fix it (`chmod 600`).
 
-**Coming from an older version?** Your presets and snippets turn into automations by themselves, with the same shortcuts and typed names.
+**Coming from an older version?** Your presets, snippets, rules, and key rules turn into automations by themselves, with the same shortcuts, typed names, and keys, and the automations of each profile join the one list. A CLI tool that was a model becomes a Run a command block.
 
 #### Typed triggers
 
@@ -264,14 +266,14 @@ Type the trigger's text, then Space or Enter, and the automation takes its place
 
 `{random}` alone gives 32 characters with capitals, small letters, digits, and symbols.
 
-**Triggers of more words.** A trigger can have spaces and placeholders. Space starts it once its text is typed in full and no longer trigger could still follow (with `;today date {format} utc` also saved, it waits for the next word); Enter starts it at any time. A word in braces takes the word you type there and becomes a variable for the blocks. Words that match no trigger stay as typed, and Enter goes on as usual. Text typed by Space keeps the space after it. Auto-conversion pauses after the first word (a switch on the Automation page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
+**Triggers of more words.** A trigger can have spaces and placeholders. Space starts it once its text is typed in full and no longer trigger could still follow (with `;today date {format} utc` also saved, it waits for the next word); Enter starts it at any time. A word in braces takes the word you type there and becomes a variable for the blocks. Words that match no trigger stay as typed, and Enter goes on as usual. Text typed by Space keeps the space after it. Auto-conversion pauses after the first word (a switch on the profile's Automation settings page), so the words stay as typed; letters typed in Hangul mode for a placeholder (ㅛㅛㅛㅛ for yyyy) count as the letters.
 
 | Placeholder | Takes |
 | --- | --- |
 | `{name}` | one word |
 | `{name:number}` | one number, such as `16` or `2.5` |
 | `{name:word}` | one word of letters, digits, `_`, `.`, and `-` after the start |
-| `{name:text}` | a whole sentence; the trigger needs something after it that ends the sentence, such as `;ai {instruction:text} !` or `;claude {prompt:text};`, and the end may join the last word (`…make it shorter!`). A trigger without one never starts, and the Automation page says so. |
+| `{name:text}` | a whole sentence; the trigger needs something after it that ends the sentence, such as `;ai {instruction:text} !` or `;claude {prompt:text};`, and the end may join the last word (`…make it shorter!`). A trigger without one never starts, and the Automations page says so. |
 
 **Commands.** While a command runs, a note at the cursor says so, and an error shows there too. A command whose output is saved stops after 30 seconds by default; set the time in the block (0 waits as long as it takes, for slow tools such as AI).
 
@@ -279,7 +281,7 @@ Commands work this way to stay safe:
 
 - **Values are never code.** A command runs with `/bin/sh` as you, from your home folder, and every placeholder and variable reaches it only as an argument (`"$1"`), quoted for where it sits. With `echo {x}`, typing `a; rm -rf ~` prints `a; rm -rf ~`.
 - **No surprise options.** A typed value that starts with `-` is refused in `{x}` and `{x:text}`, since the command could read it as an option (`rm {x}` with `-rf`), and the text stays as typed with a note why. Options belong in the command itself; use `{x:number}` or `{x:word}` to accept only those.
-- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, commands are off until you fix it (`chmod go-w`), checked again right before each command runs; the Automation page shows why.
+- **Only your own config runs commands.** If `config.toml` or its folder belongs to someone else or others can write to it, commands are off until you fix it (`chmod go-w`), checked again right before each command runs; the automation's page shows why.
 - **Root asks every time.** "Run as root" runs the command through polkit (`pkexec`), which asks for your password each time.
 - **A miss sends nothing.** Words that match no trigger stay as typed, and a sentence placeholder needs its end, so a half-typed sentence never runs.
 
@@ -288,7 +290,7 @@ A command is still a program you wrote, so write it to take only what you mean i
 | Trigger | Run a command | Then | You type | You get |
 | --- | --- | --- | --- | --- |
 | `;up` | `uptime -p` | type the output | `;up` + Space | `up 3 hours, 12 minutes` |
-| `;claude {prompt:text};` | `claude -p {prompt}` (time 0) | type the output | `;claude write a two-line thank-you note for the gift;` + Enter | the AI's answer, typed in place |
+| `;claude {prompt:text};` | `claude -p {prompt} < /dev/null` (time 0) | type the output | `;claude write a two-line thank-you note for the gift;` + Enter | the AI's answer, typed in place |
 | `;ko {sentence:text} .` | `trans -b :ko {sentence}` | type the output | `;ko see you tomorrow.` + Enter | `내일 봐요` |
 | `;restart {unit:word}` | `systemctl restart {unit}` (as root) | nothing | `;restart bluetooth` + Enter | the service restarts after polkit asks |
 
@@ -302,37 +304,36 @@ Grammar, polish, rewrite, translate, and explain come as default automations. To
 
 **Tell it what to do.** The Instruction automation (`Ctrl+Alt+I`) asks first: type what you want (`fix the spelling`, `make it shorter and polite`) in the line that opens next to the cursor, with your input method as usual, Korean and Japanese kanji conversion included, and press Enter. On an empty line the instruction alone writes new text at the cursor (`a two-line thank-you note`). ↑ brings back earlier instructions. The last 20 are kept in the runtime folder (`$XDG_RUNTIME_DIR/prism-type/instructions.txt`), which is gone when you log out; the profile's Learning page turns this off, and Settings → Learned data removes them. Tab opens the window with what you typed. Any automation with an Ask for text block asks the same way.
 
-| Model type | What it is | How to add |
-| --- | --- | --- |
-| Local | Runs on your computer with no internet. | Pick Local and choose a .gguf file you downloaded. |
-| CLI tool | Uses an AI tool you're signed in to, in its headless mode. Your personal subscription works, no API key needed. | Pick CLI tool and enter its command (by default `vibe -p {prompt}`). |
+**Local models.** A model is a .gguf file that runs on your computer with no internet. Add it under Settings → Models, where "Try it" shows whether it answers. A block that names no model uses the profile's default one.
 
-Example commands for CLI tools. The prompt goes where `{prompt}` is, and the command runs without a shell. Install the tool and sign in once.
+**CLI tools.** An AI tool you're signed in to answers through a Run a command block, in its headless mode. Your personal subscription works, no API key needed. The recipe "Ask a CLI tool" has the blocks: it asks what to do, puts that and your text into `{prompt}`, runs `claude -p {prompt} < /dev/null`, and shows the answer. For another tool, change the command. Install the tool and sign in once.
 
 | Tool | Command |
 | --- | --- |
-| Mistral Vibe | `vibe -p {prompt}` |
-| Claude Code | `claude -p {prompt}` |
-| Codex | `codex exec {prompt}` |
-| Antigravity CLI | `agy -p {prompt}` |
-| opencode | `opencode run {prompt}` |
+| Claude Code | `claude -p {prompt} < /dev/null` |
+| Codex | `codex exec {prompt} < /dev/null` |
+| Mistral Vibe | `vibe -p {prompt} < /dev/null` |
+| Antigravity CLI | `agy -p {prompt} < /dev/null` |
+| opencode | `opencode run {prompt} < /dev/null` |
+
+A tool's answer shows once it is complete, not while it is written, and "Explain changes" in the result window needs a local model.
 
 ### Word suggestions
 
 Pause for a moment after a space and the words you often type next show up. Press Tab to insert one, or Alt+number to pick. It learns from what you write, so it starts empty and gets better over time. The learned pairs are in Settings → Learned data.
 
-### Profiles and rules
+### Profiles
 
-A profile is a set of settings. Use more than one when you want different behavior per app, for example auto-conversion off in your code editor only. Every profile follows the default profile and keeps only what you change in it; changed settings are marked, and a click on the mark follows the default again.
+A profile is a set of settings. Use more than one when you want different behavior per app, for example auto-conversion off in your code editor only. Every profile follows the default profile and keeps only what you change in it; changed settings are marked, and a click on the mark follows the default again. Automations, models, and learned data are shared by all profiles.
 
-Settings → Rules decides where each profile is used: by program name, by what a field is for (`email`, `number`, `url`, `terminal`, `name`, or `text` for the rest), or both, as regular expressions. A rule can also set the input method a program or field starts in (English, Korean, or Japanese), or turn Prism Type off there. Automations can't switch the profile or the input method yet; rules and key rules do that.
+Automations decide where each profile is used. Two blocks do this: **Use a profile** (a profile, Off, or the usual one) and **Select an input method** (English, Korean, or Japanese). With a Program trigger, the profile applies in that program (with no name, in any, as long as a condition gives the field) and the input method is selected when you come into it; the first automation in the list that fits decides. With a Key trigger, they apply from that key on, until another key changes it. Conditions can limit them to a program or a kind of field, such as `email` or `terminal`, with is or matches. They work even in a profile with automation off. They can't be mixed with other blocks yet, or started by a shortcut or typed text.
 
 ### Command line
 
 ```sh
 echo "I am miss you" | prism-type grammar
 prism-type run "To English" "오늘 저녁에 뭐 먹을래?"
-prism-type grammar -r Vibe "I am miss you"   # with another model
+prism-type grammar -r Gemma "I am miss you"   # with another model
 prism-type run instruction -i "make it polite" "send me the file"
 prism-type run "My reply" -v tone=casual "See you at 3."   # your own automation, with {tone} set
 prism-type automations               # list them
@@ -414,7 +415,7 @@ Measured on a Ryzen desktop with `cargo run --release -p prism-core --example be
 - **No disk on the key path.** Learned words and word pairs are saved by a separate thread. A safe write to disk takes about 5 ms on a fast SSD and far longer on a slow or busy disk, and no key waits for it.
 - **No extra processes.** Detection runs inside fcitx5 itself, with no AI and no network. The AI daemon starts only when an automation needs it and exits when idle.
 - **Compact data.** Word ranks sit in one flat table of 24 bytes a word with a fast hash, and the lists are part of the program, so nothing is read from disk while you type.
-- **Nothing when off.** In apps where a rule turns Prism Type off, keys pass straight through.
+- **Nothing when off.** In apps where an automation turns Prism Type off, keys pass straight through.
 
 ## When something goes wrong
 
@@ -423,7 +424,7 @@ Measured on a Ryzen desktop with `cargo run --release -p prism-core --example be
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing or updating (`fcitx5 -rd`). |
 | A word converts wrongly | Press the switch key (한/영) to undo it, right away or while you type the next word; press it again to take the undo back. A word you undo several times stops converting, and you can add words under Learned data. If it looks like a mistake others would hit too, [send a debug log](#send-a-debug-log). |
 | Keys stop working in a game, or vim commands come out in Korean | See [When it gets in the way](#when-it-gets-in-the-way). |
-| Problems in one app only | Turn auto-conversion off for that app, or give it another profile, in Settings → Rules. |
+| Problems in one app only | Give that app a profile with auto-conversion off, or turn Prism Type off there, with an automation ([Profiles](#profiles)). |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
 
 ### Why apps behave differently
@@ -441,11 +442,11 @@ The log holds the keys you typed and the text around them, so check it for priva
 
 ## Privacy
 
-Auto-conversion and word suggestions stay on your computer, and so do automations that only type text. Text only goes out when you set the AI assistant to use a CLI tool, and then only through that tool to its service, or when a command you added sends it (a webhook).
+Auto-conversion and word suggestions stay on your computer, and so do automations that only type text. So does text you give a local model. Text only goes out when a command you added sends it: a webhook, or a CLI tool, which sends it to its own service.
 
-What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Instructions typed for automations are kept only until you log out, in `$XDG_RUNTIME_DIR/prism-type`, and not at all with Remember instructions I type off. Settings → Learned data shows all of it and removes one entry or everything, and each kind of learning has its own switch on the profile's Learning page.
+What Prism Type learns from your typing (words in no dictionary, conversions you undid, and word pairs for suggestions) is kept in `~/.local/share/prism-type` and nowhere else. Instructions typed for automations are kept only until you log out, in `$XDG_RUNTIME_DIR/prism-type`, and not at all with Remember instructions I type off. Settings → Learned data shows all of it and removes one entry or everything (Undo brings it back right after), and each kind of learning has its own switch on the profile's Learning page.
 
-To help you write rules, you can turn on a list of where you typed last in Settings → Rules (`recent_fields = true`, off by default): the last 8 programs and field kinds you typed in (names only, never text) are then listed there with the profile each gets. That list lives in `$XDG_RUNTIME_DIR/prism-type`, is gone when you log out, and can be cleared in Learned data.
+So that you can pick a program instead of typing its name, you can turn on a list of where you typed last under Settings → Learned data (`recent_fields = true`, off by default): the last 8 programs and field kinds you typed in (names only, never text). That list lives in `$XDG_RUNTIME_DIR/prism-type`, is gone when you log out, and can be cleared on the same page.
 
 ## Uninstall
 

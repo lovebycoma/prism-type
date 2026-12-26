@@ -1016,7 +1016,7 @@ socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=automation` to pick a page, `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
+`PRISM_GUI_TAB=automation` to pick a page (the Automations page; `ai` is the profile's Automation settings page), `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
 layout, `PRISM_GUI_SCROLL=1200` to scroll down, `PRISM_GUI_FONT=Family` another font, `PRISM_GUI_THEME=dark` the dark appearance,
 `PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
 with `popup --preset NAME --result TEXT` and the text on stdin it draws the result window).
@@ -1126,30 +1126,64 @@ so run these locally before merging.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (Automation, Auto-conversion, Word suggestions),
-  and pages of features that are off are hidden. The Automation page
-  (`settings/automation.rs`; its switch sets `assistant.enabled` and
-  `snippets.enabled` together) is a tree of screens (`automation::View`,
-  `ui::subpage` with `ui::crumbs`, the path to the screen set where a
-  page's title is and in its type; Esc and a level of the path go back): the list of automations, then one automation with its triggers
-  and blocks as entries on the left (`ui::entry`) and the properties of
-  the chosen one on the right (`ui::panel`); when the page is too narrow
-  for both, the properties are a screen of their own. Add, AI, and
-  Secrets are screens too. A date, time, or random text block picks its
+  on gets a page under it (Automation settings, Auto-conversion, Word
+  suggestions), and pages of features that are off are hidden. The
+  Automation switch sets `assistant.enabled` and `snippets.enabled`
+  together, and the profile's Automation settings page
+  (`Settings::automation_settings_page`) holds how results are shown, the
+  pause of conversion in typed triggers, the default model, the common
+  prompt, terms, and generation settings. A profile also has an
+  Input method page (what follows the input method itself: the mode shown at
+  the cursor) and a Learning page. What every profile
+  shares has pages of its own (`SHARED`): Automations, Models, Learned data.
+- The Automations page (`settings/automation.rs`) is a tree of screens
+  (`automation::View`, `ui::subpage` with `ui::crumbs`, the path to the
+  screen set where a page's title is and in its type; Esc and a level of
+  the path go back): the list of all automations (with a search field past
+  12), then one automation with three lists on the left (`Settings::flow`,
+  `ui::side_list`, `ui::entry`): When (the triggers), Conditions, and Do
+  (the blocks), and the properties of the chosen entry on the right
+  (`ui::panel`); when the page is too narrow for both, the properties are
+  a screen of their own. Conditions holds one entry for the profiles it
+  runs in (`List::Scope`, not shown for a rule) and one for each condition
+  that counts for every trigger (`List::Conditions`); a trigger's own
+  conditions are among its properties, and both are edited by the same
+  code (`Tests` says whose they are). "Add trigger" and "Add block" open a
+  screen (`View::Pick`) that lists every kind with what it is for, blocks
+  by group (`BLOCK_GROUPS`): give a new kind its line there. Add (an empty
+  automation and the recipes) and Secrets are screens too. Programs, field
+  kinds, and input modes are picked with a click (`program_picks`,
+  `FIELD_KINDS`), never known by heart: the programs come from
+  `recent_fields`, which can be turned on right there. What an
+  automation still lacks is said on its entry and in the list
+  (`automation_problem`: `flow_problem`, `trigger_problem`,
+  `hotkey_problem`, `model_problem`, and `Automation::rule_problem`). A
+  date, time, or random text block picks its
   format or options with controls, and so does a `{date:…}`, `{time:…}`,
   or `{random:…}` written in a block's text (`made_in`, `Spot`,
   `Settings::format_controls`, `random_controls`, in a `ui::group`
   under the text): nobody should have to write `16 lower digits`. Triggers,
-  blocks, and automations are reordered by dragging their grip
+  conditions, blocks, and automations are reordered by dragging their grip
   (`Settings::draggable`, `ui::drop_place`; the release comes from a
   subscription in a window and from the root `mouse_area` in the
-  emulator). Don't build features around a name
-  such as "AI" or "snippet"; add a trigger or a block. A profile also has an
-  Input method page (what follows the input method itself: the mode shown at
-  the cursor) and a Learning page. What every profile
-  shares has pages of its own: Models, Rules, Learned data. Every feature
-  page runs in one order: the main card, then the feature's sections. There
-  is no "Advanced" section, folded or not: a setting few people change
+  emulator). What is done to an automation or a model as a whole
+  (Duplicate, Remove, Move) is in a `ui::more` menu, never in a row of
+  buttons. Don't build features around a name
+  such as "AI" or "snippet"; add a trigger or a block.
+- Settings save as they change (`Settings::autosave`, after every message):
+  at once, or `SAVE_AFTER` after the last key while typing. Each save keeps
+  the settings before it (`UNDO_STEPS`), for Ctrl+Z and Ctrl+Y
+  (`Settings::step_back`) and the Undo of the notice that floats over the
+  page's end (`Settings::notice`, `ui::floating`; `Settings::tell` puts a
+  text there for a while). Every screen of the Automations page but the
+  list is a draft (`Settings::drafting`), so that a command typed halfway
+  never runs: Save, Ctrl+S, or going back to the list saves it, and Revert
+  drops all of it. Closing the window saves what is left. Settings that
+  can't be saved (`Settings::synced`: two of one name) say why there.
+  Removing learned data writes its file at once and keeps the old one for
+  Undo (`Settings::keep_file`).
+- Every feature page runs in one order: the main card, then the feature's
+  sections. There is no "Advanced" section, folded or not: a setting few people change
   sits with the settings it belongs to (the keyboard layouts after the
   language pairs, the llama.cpp server after the model files). A setting
   that only counts while a switch is on sits right under that switch as
@@ -1161,7 +1195,9 @@ so run these locally before merging.
   (`Settings::learning_page`, one card per feature that is on), never on a
   feature page. Its entries are seen and removed only on the Learned data
   page (`Settings::data_page`): one card per file with what it is, which
-  profiles learn it, the file's path, a `ui::list`, and Forget all.
+  profiles learn it, the file's path, a `ui::long_list` (with a search field
+  past 12 entries), and Forget all, which asks once more. The card of the
+  programs typed in last has their switch (`recent_fields`, global).
   Words added by hand (`words`, `never_convert`: global, not a profile's)
   are there too (`Settings::words_card`), and it is the only place a word is
   added by hand: the typed words card only lists what was learned. A new kind of
@@ -1181,13 +1217,18 @@ so run these locally before merging.
 - The GUI is iced: `view` only reads the state and draws, and every
   change is a message (`settings/bind.rs`: `Msg::Do` carries a closure
   over `Settings`), so nothing is read from a file while drawing
-  (`Settings::after` does that after a message). `ui.rs` is the design
+  (`Settings::after` does that after a message). `after` also calls
+  `Config::distribute` every time, so the lists made from the automations
+  (each profile's, the rules, the key rules) follow any change. `ui.rs` is the design
   system and the only
   place a color, a size, or a component's look is set: the palette (light
   and dark, `ui::theme`, and `ui::set_look` at the start of each frame), the type
   scale, and `page`, `section` (a card with a title), `row` (a setting:
   text on the left, its control on the right, stacked when they don't
-  fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. Pages
+  fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. A list
+  of entries (words, files) is never drawn as setting rows: `list`, and
+  `long_list` for thousands (it builds only the rows in view), put it in a
+  box of its own (`list_box`) with a caption line and smaller rows. Pages
   never style a control themselves.
 - The software renderer draws the whole scene once for every part that
   changed since the last frame, with a clip mask over the rest
@@ -1200,7 +1241,9 @@ so run these locally before merging.
 - Buttons and pickers are `ui::button`, `primary_button`, `danger_button`,
   `icon_button` (one symbol, named by its tooltip), `remove_button`,
   `toggle`, `chip` (a value that a click removes), `segmented` (a few
-  choices, all in view), `select` (a dropdown), and `tab`. They share one
+  choices, all in view), `select` (a dropdown), `tab`, and `more` (a square
+  button with a menu, a widget of its own, since a dropdown's menu is only
+  as wide as the dropdown). They share one
   height (`ui::CONTROL`); change a size or padding there, not per page.
 - Controls that show and write a setting go through `settings/bind.rs`:
   `Settings::switch`, `select`, `segmented`, `input`, `area`, `code`,
