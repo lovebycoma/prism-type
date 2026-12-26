@@ -49,7 +49,15 @@ today; unchecked items are planned or open.
 - [x] Also past bridged English (`main dp merge 하자`), and the undo of such a word brings the held words back
 - [x] Presets with `{{instruction}}` (the Instruction preset) ask for an instruction typed through the input method; ↑ recalls earlier ones (the runtime folder, gone at logout; `learn_instructions` on the Learning page, removable on Learned data); an instruction alone writes new text on an empty line
 - [x] Actions: presets and snippets on one GUI page (how it starts, what it takes, what it runs, what happens); presets may run commands ("Only run it" included), snippets may start presets, recipes (webhook, Home Assistant, argos-translate, sdcv, qalc, notes), and `secrets.env` for tokens
-- [ ] Actions: move the file to one `[[actions]]` list once the page has settled (convert older files)
+- [x] Automations instead of presets and snippets: one `automations` list per profile, each with triggers (typed text with its own opener, a shortcut, a key that still reaches the program, the input panel, a program) that may have conditions (`program`, `field`, `mode`), and blocks that pass variables on (set, date, time, random, ask, a model, a command, only if, give the answer); older files are converted when read
+- [x] Automations: the palette is an automation (the block "List the automations" behind a shortcut) instead of a setting, typed triggers of one word can run as soon as they are typed, and the Automation page is a tree of screens (list, one automation with entries left and properties right, one screen each when narrow) with drag and drop
+- [ ] Typed triggers: an opener whose key types a jamo on the Korean layout (`!`, `;`, `'`, `/` on 세벌식 390, similar on 최종, 순아래, 옛글, 안마태) never opens a trigger in Latin mode; warn on the Automation page, or open it while keeping Korean typed with those keys (`;/f` = 봐)
+- [ ] Typed triggers at once: a Korean name fires as soon as its syllables match (`!가` on the way to `!각`), and a Space typed out of habit after one ends the chance to undo
+- [ ] Automation page: try drag and drop in a real window (a release outside the page), and the long list of blocks beside the properties when it scrolls
+- [ ] Automations: a block that changes the profile or the input method, so that rules and key rules can become automations too (profiles as modes)
+- [ ] Automations: typed triggers that start with a letter or a digit, and a `mode` condition on typed triggers
+- [ ] Automations: try in real programs, not only the private test instance: a key trigger on Enter with an `ask` block, a program trigger where a program has no text field, an answer typed at the cursor over a selection in programs that report no surrounding text (it may replace the selection), and the result window (`popup = "window"`) with an automation that types at the cursor
+- [ ] Automations: branches (an `only_if` only ends the run), loops, and a block that starts another automation
 - [x] BackSpace into English after held words keeps them waiting (`flatpak dp local translate`, delete, type again, `깔아놨는데` → 에)
 - [x] Snippet sentences end by what the field shows after the prefix, and moves within the line keep them going (`!calc sqrt(2)*pi?` in VS Code, with its closed brackets)
 - [x] A corrected typo still converts (BackSpace drops the keys of a committed syllable or a kana)
@@ -352,6 +360,10 @@ A feature of its own in the profile, off by default, Korean only (Japanese has n
 - [x] English, Korean, and Japanese READMEs
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
+- [x] The settings window and the result window rebuilt on iced (tiny-skia, no GPU needed): one design system in `ui.rs` (palette, type scale, cards, rows, lists, buttons), light and dark from the system, Pretendard when installed, a sidebar that becomes two pickers in a narrow window, and settings a profile changed marked on their rows
+- [ ] GUI on iced: it opens its libraries at run time (libwayland-client, libxkbcommon; on X11 libX11, libX11-xcb, libxcb, libXcursor, libXi, libxkbcommon-x11) and no longer needs OpenGL. Arch and Nix list them; Debian and Fedora find none of them through the linker, so check their `Depends`/`Requires`, and build each package in a clean container before a release
+- [ ] GUI on iced: not built on FreeBSD or OpenBSD yet, nor with Rust 1.88 (`cargo metadata` shows no dependency that asks for more, with `uuid` held at 1.18.1 in `Cargo.lock`); run the CI VMs before a release
+- [ ] GUI on iced: try the windows by hand with a Korean and a Japanese input method (preedit in the fields, shortcut recording while an input method is on); the headless screenshots can't show it
 - [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)
 - [x] Recently used programs and fields on the Rules page (kept in the runtime folder until logout), with a rule from one click
 - [x] Sidebar and pages styled after shadcn/ui: one page title, sections of title and card, rows with lines between them, one type scale

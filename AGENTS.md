@@ -7,11 +7,14 @@ Guidance for coding agents working on Prism Type.
 Prism Type combines two tools for Linux desktops. Each one turns on and off
 on its own (`assistant.enabled`, `conversion.enabled`).
 
-1. **AI writing assistant.** Everything is a **preset**: a prompt
-   template, a result type (diff, replace, answer), a hotkey, and a model
-   by name. Grammar, fluency, rewrite, translate, and explain are only
-   default presets, not code paths. Models are a global list (`[[models]]`,
-   `Model`), managed like presets: each is a local GGUF file the user
+1. **Automations** (the writing assistant among them). Everything is an
+   **automation**: triggers that start it (typed text, a shortcut, a key,
+   the input panel, a program) and blocks it then runs in order (ask a
+   model, run a command, the date, random text, a condition, give the
+   answer), which pass values on in variables. Grammar, fluency, rewrite,
+   translate, and explain are only default automations, not code paths.
+   Models are a global list (`[[models]]`,
+   `Model`), managed like automations: each is a local GGUF file the user
    downloads by link, or a CLI tool the user is signed in to (Vibe, Claude
    Code, Codex, Antigravity CLI, opencode) run in its headless mode. There are no
    cloud API clients and no default models.
@@ -74,7 +77,11 @@ language. Keep languages pluggable.
   `install.sh` also runs from a pipe (`curl … | sh`): it then fetches the
   source with git into `~/.cache/prism-type/src` (`paths::cache_dir`).
 - **Light and fast.** Rust everywhere except the thin C++ fcitx5 shim. Avoid
-  heavy dependencies (no async runtime, no web views). The GUI uses egui/glow.
+  heavy dependencies (no async runtime, no web views). The GUI uses iced
+  (drawn in software by tiny-skia, so it needs no GPU and builds on the
+  BSDs; Lucide icons as SVG files in `crates/prism-gui/assets/icons`,
+  ISC; the `-filled` ones, for the sidebar's open page, are drawn here
+  from Lucide's shapes), which only the GUI binary links; the daemon, the CLI, and the addon stay free of it.
   A key is handled in microseconds on fcitx5's main thread, which serves
   every app: never read or write a file there. The addon's files go through
   `saver::Saver` (prism-fcitx), a thread that writes them, and
@@ -89,11 +96,11 @@ language. Keep languages pluggable.
 ```
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
 crates/prism-config  Config schema (TOML), XDG paths, per-app rules
-crates/prism-diff    Word diff of a preset result and line layout for the panel
+crates/prism-diff    Word diff of an automation's result and line layout for the panel
 crates/prism-ai      Prompts, the local llama.cpp client, CLI tools, model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
-crates/prism-gui     `prism-type-gui` binary: popup and settings (egui)
+crates/prism-gui     `prism-type-gui` binary: popup and settings (iced)
 crates/prism-fcitx   C ABI static library linked into the addon (header in include/)
 fcitx5/              C++ addon shim, CMake, integration test
 data/dict            Frequency word lists (CC BY-SA 4.0) and context tables (CC BY), see data/LICENSE
@@ -315,7 +322,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`afterCommit`) until a report shows the commit before the cursor, the
   next key, or 100 ms; a key release doesn't end that wait. The test's
   `lateCommits` field models this order.
-- Without a selection, presets work on the current line. The addon checks the
+- Without a selection, automations work on the current line (an answer typed at the cursor, `Output::Insert`, replaces nothing). The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
   text for ASCII), then commits. Some clients (Zen) report no selection
   (anchor = cursor) while one exists; deleting the line with keys there would
@@ -709,8 +716,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   romaji after it (`loanword_start`: めでぃあは, せきゅりてぃを).
 - Snippet mode ends when no snippet name starts with the keys so far
   (`Session::leave_snippet`), so `!rand32` converts like `rand32`.
+- Typed triggers live in `Settings::snippets`, one table per character
+  that opens them (`prism_core::Snippets`; never a letter, a digit, or a
+  space), names without that character; the session remembers the opener
+  of the word (`Session::opener`) and looks only in its table. There is
+  no prefix setting.
 - Snippet names of more words (`prism_core::sentence`,
-  `Session::sentence_key`) use the same prefix: when Space ends a
+  `Session::sentence_key`) open the same way: when Space ends a
   `;name` word that a longer name may continue
   (`Session::sentence_from_word`), the snippet goes on as a sentence, and
   it ends at Enter, or at Space once the words match a name in full and no longer
@@ -735,7 +747,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   `prism_session_sentence_move`); after one only the field can end it,
   except Right over a bracket or quote the program closed after one typed
   in it (VS Code: `!calc sqrt(2|)`), which keeps the keys true.
-- Command snippets (`snippets.commands`) don't run in prism-core: the
+- Commands of typed triggers (`Snippets::commands`) don't run in prism-core: the
   session hands a `snippet::Run` over (`take_run`), the action carries its
   id, and the addon starts it (`prism_command_start`) only after the
   deletion is applied, so output can't land before it. Values reach
@@ -748,151 +760,18 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`prism_config::commands_refused`, read at reload into
   `Settings::commands_blocked` and checked again before each run). Output
   and errors come back through the AI reply queue (`prism_ai_poll`).
-  Commands of snippets and presets run through `prism_config::exec::run`,
+  Every command of an automation runs through `prism_config::exec::run`,
   which checks `commands_refused` again and puts `secrets.env`
   (`paths::secrets_file`, refused while others can read it) in their
   environment, so tokens stay out of `config.toml`.
-- A snippet may start a preset instead (`SnippetCommand::preset`): the
-  `snippet::Run` carries the preset and the typed values, the addon takes
-  them with `prism_command_preset` and starts the preset as its hotkey
-  would, the value of `{instruction:text}` as its instruction and the rest
-  for the preset's placeholders of the same names (`TaskRequest::values`).
-  Blocked commands don't stop it; a command preset checks for itself.
-- A preset may run a command instead of a model (`Preset::command`,
-  `runs_command`): `task::run` runs it with the text on stdin and `{text}`,
-  `{instruction}`, and the values as positional arguments
-  (`command_script`), no model needed. `Output::None` ("Only run it") shows
-  nothing; the panel closes with a note. A command preset needs no text, so
-  it runs inline on an empty line (`prism_engine_preset_needs_text`).
-  The addon passes the instruction and values to `prism-type run` and the
-  popup as one JSON line on stdin (`--input-line`), never as arguments.
-- Three or more different jamo that are no phrase (`mashed_jamo`: ㅁㄴㅇㄹ)
-  are held: common English after them shows they were letters, and with no
-  Korean before them any English word does (ㅁㄴㅇㄹ hello → asdf hello).
-  So are three or more jamo whose keys type only marks in Latin mode
-  (`jamo_marks`: ㅌㅌㅌㅋ for `--->` on 390 with Dvorak), but not one jamo
-  repeated (ㅋㅋㅋ).
-- One letter before punctuation is a label: a capital typed in Hangul
-  mode is English (Q. A: Q)), a jamo stays (ㄱ. ㄴ.), and so does ㅉ.
-  Capitals with a dot each are an abbreviation (P.S.). A converted token of
-  up to three characters is not `strict`, since reports lag that much.
-- Jamo chat has no word list; `Detector::jamo_chat` decides by English
-  frequency. Three or more consonants with a capital first and small
-  letters after it are any listed English word (Esc, Esc나, not ㄸㄴㅊ):
-  chat rarely starts with Shift for one doubled consonant. A word of three
-  keys or more with Shift on a key it doesn't change, anywhere in it and
-  not explained by a late release (`stray_capital`), whose Hangul is no
-  plausible Korean, is letters though no list has it (`hangul_to_latin`:
-  Fkeys as 라됸, FKeys, fKeys; Dkssud stays 안녕, 있어 typed as dlTDj stays). Such keys that are a listed English word are letters even when the Hangul is a listed word too (`Detector::shifted_english`: Alt, not 밋), unless they are one typo from Korean. One jamo repeated (ㅋㅋㅋ, ㅇㅇ, ㅠㅠ) is chat; so are consonants
-  (maybe ending in a repeated vowel: ㅇㅋㅠㅠ) whose English reading is no
-  common word: two consonants typed in Hangul mode unless the English is
-  within the top 100 (as, we convert; ㄱㄷ, ㅇㄷ, ㅁㅊ stay, though re, de,
-  and ac are words: such chat is sent alone, where nothing else can tell,
-  and own-mode text comes first; the cost is dr and tv typed in Hangul
-  mode), more unless it ranks under 20000 (test, css convert). Letters
-  typed in Latin mode become two jamo only when the English ranks past
-  6000 (rt, af; not dr, tv), after Korean, or anywhere in a text with Korean
-  words whose English words are all borrowed ones (`Session::doc_english`,
-  `Detector::chat_from_latin`: release ㄱㄱ, 이거 push ㄱㄱ). Mid-word, two
-  chat jamo wait one key for a third consonant (`chat_then_consonant`:
-  ㅁㅊㄷ on the way to ㅁㅊ다, not ace) and stay before a Korean word or
-  particle (`chat_then_korean`: ㅇㄷ야, not dedi). A vowel standing alone before consonants is English (naver), and
-  a capital on a key Shift doesn't change in Hangul is English
-  (`latin_capital`: AF, S26U; ㄲㄲ needs Shift). Turning Latin-mode letters
-  into jamo also needs un-English letters past two (`jamo_chat_from_latin`).
-  Ambiguous pairs typed in Hangul mode are held, so the next word decides
-  (fr the win). A word stretched with one repeated jamo (아녀ㅕㅕㅕ, 리로이ㅣㅣㅣ)
-  stays Korean (`stretched_korean`).
-- A token the code protection kept whole (digits, a hyphen, punctuation
-  ending it) is judged part by part at the space (`Detector::token_parts`):
-  parts split at digits, hyphens, and a capital after a small letter
-  (ssS26U → ss|S|26|U); single letters and English case stay English, jamo
-  chat goes with Korean parts, the rarest English that is a listed Korean
-  word counts as Korean inside a token (ss26dla → ㄴㄴ26임), and typing goes on
-  in Korean when any part is Korean. Code punctuation (/ _ : @ # =) or a dot
-  inside keeps the token as typed. Digits typed in Hangul mode land after the
-  syllable the engine flushes (`Session::screen_after`).
-- Typing right after a letter in a fresh session (a click into 단만) takes
-  that letter's language from the first key (`Session::seed_context`),
-  except after a manual input method switch (`Session::manual`) and in
-  Hangul mode after English while the keys may still be a particle
-  (`joined_wait`, Magisk|ㄴ on the way to 는). In Latin mode, keys after
-  English on screen that make a complete particle switch to Hangul
-  (`Detector::joined_particle`, Magisk|sms → Magisk는) unless the letters
-  together are English (ta|sk).
-- With `conversion.first_word_only` (off by default) only the first word
-  since focus came in converts (`Session::words_since_focus`, reset by
-  `focus_in`, not by a click). A held first word is decided by the second,
-  which converts only together with it and never mid-word; after that
-  nothing converts, and the switch key just switches.
-- Key rules (`[[key_rules]]`, `KeyRule`, global like `rules`, on the Rules
-  page) change a field's profile at a key: program and field patterns like
-  a rule's, `keys` (fcitx5 key names), a `profile` (a name, `off`, or empty
-  for the one the rules give), and an `input_method` selected with it. The
-  first rule with the key whose profile is not the one in use applies
-  (`PrismEngine::rule_key`); a key whose profile is already in use does
-  nothing, not even to the input method, so one key in two rules switches
-  back and forth (Enter in a game). The profile stays by program and field
-  kind (`key_profiles`) until another key changes it, across focus changes
-  and reloads that leave rules and profiles alone. The key still reaches
-  the program, and the session is reset, so a key that turns Prism Type on
-  is not part of a word. A new config, and a file without `key_rules`,
-  starts with vim in a terminal (`KeyRule::vim`: Esc and Ctrl+[ → off and
-  English, i a o I A O s S c C R → the usual profile). fcitx5 can't see
-  which program runs in a terminal or its mode, only keys, so the state
-  can be wrong until the next key of a rule; the page says so, and the
-  READMEs and the page tell how to give one program in a terminal a name
-  of its own (`foot --app-id=nvim nvim`, `kitty --class yazi yazi`). The addon
-  only matches keys (`prism_engine_rule_keys`, `prism_engine_rule_key`).
-  Older files' `conversion.escape_to_english` and `input.english_after`
-  are read and become key rules. A profile's `input` section holds what
-  follows the input method itself: with `input.show_mode`, the addon shows
-  the mode (A, 한, あ) at the cursor when focus comes in and at the first
-  key after 10 s without one (`showModeLater`), so the mode never has to
-  be guessed.
-- Letters and commands inside prose (vimtutor: `x 를 누르면`, `Use :wq to`):
-  one capital on a key Shift doesn't change is a letter at its end, with
-  typing still in Hangul (`judge_word` for one key: U, G; ㄲ stays), and
-  decides held words when it is common English (so I); one or two jamo
-  left standing before a particle typed alone were letters
-  (`Session::letters_before_particle`: ㅌ 를 → x 를, ㅇㅈ 라고 → dw 라고; only
-  particles that are no words of their own); letters that became jamo
-  chat in Latin mode with no Korean around are held, so English after them
-  brings them back (yy yanks, wq to save). Punctuation that leads a word
-  keeps the previous word's language (`Use :wq`), and so does a word in no
-  list left as typed (`goes_on`: thhe mooon), so an English sentence stays
-  one across typos and names.
-- Capitals typed in Hangul mode that became letters at a dot (AGENTS.) are
-  a file name or an address: the part joined to the dot is not code to
-  leave alone, and converts when the result starts with letters
-  (`Session::after_latin_dot`: AGENTS.md에; TODO.안녕 stays). The same goes
-  for a word that switched to English mid-word before the dot
-  (llama.cpp를), and the part after such a dot never switches mid-word.
-- A token whose only conversion was its word switching to English
-  mid-word is on screen as if typed in English from its start, so
-  `finish_token` judges its parts all the same (`switched`: fcitx5rk typed
-  in Hangul mode → fcitx5가; before, the digit made it code and the switch
-  kept the token from being judged). Typing began in Hangul mode there, so
-  keys after the digits that type a whole particle are the particle even
-  when they spell an English word (fcitx5sms → fcitx5는); in Latin mode
-  the same holds only after a Korean word or in a text that is mostly
-  Korean (`korean_text`), since sms may be meant. A token's
-  action leaves on screen the start that doesn't change (only rk of
-  fcitx5rk is deleted), so it is rarely `strict` and also works where the
-  field reports no text. What the token holds before the switched word
-  stays as it is on screen (`Session::token_latin_from`: 불러오기(fcitx5가),
-  and what follows the digits may be any word (fcitx5용.).
-- A pause ends an acronym typed in Hangul mode (`Session::acronym_typed`:
-  UI, KTX): the letters replace the jamo and typing stays in Hangul, so
-  there is no mode to switch to mid-word. One capital waits (U of URL).
-- One word behind punctuation ("ㅃㅃㅃ, (안녕) is judged like the word alone
-  (`token_parts` returns `None`), not by its case: jamo chat stays and an
-  ambiguous word is held for the next one.
-- A capital typed in Hangul mode on a key Shift doesn't change, right in
-  front of English letters on screen that make an English word with it, is
-  a letter at once (`joins_following`: Z|en).
-- Kana is never chosen for letters typed with Shift: a romaji engine keeps
-  them as Latin text, and a Space after them stays in its preedit.
+- A typed trigger whose automation is more than text or one command
+  starts it by name (`snippet::Command::preset`, see How automations
+  work): the `snippet::Run` carries the name and the typed values, and the
+  addon takes them with `prism_command_preset` and starts it as its
+  shortcut would. Blocked commands don't stop it; a command block checks
+  for itself. The addon passes the instruction and values to
+  `prism-type run` and the popup as one JSON line on stdin
+  (`--input-line`), never as arguments.
 
 ### Word suggestions
 
@@ -908,19 +787,88 @@ packaging/           PKGBUILD, Nix package, desktop entry
   it is suggested. Nothing is learned while the session holds
   words (`prism_session_holding`): they may still flip (agent dp → agent 에).
 
+### How automations work
+
+- A profile's `automations` (`prism_config::automation`) replace presets
+  and snippets. An `Automation` has a name (runs name it), `enabled`,
+  `triggers` (any one starts it), and `steps`, the blocks. A file with
+  `presets` or snippet names and no `automations` is an older one:
+  `Config::parse` turns them into automations (`automation::from_older`;
+  a snippet's name gets the prefix it was typed after, and a snippet that
+  started a preset becomes one more trigger of it), and the old keys are
+  read only.
+- Triggers (`On`): `snippet` (the whole typed text, `;sig` or
+  `;due {days:number}`; its `{name}` parts become variables), `hotkey`
+  (the program never sees it), `key` (keys that still reach the program:
+  the run starts in the background and the key goes its usual way,
+  session included), `panel` (listed in the palette and the result
+  window), and `program` (focus comes into a matching program from
+  another one; not again within a second, and the answer goes only to
+  that program's focused field). `assistant.enabled` gates all but typed
+  triggers, which `snippets.enabled` gates.
+- A trigger's conditions (`Trigger::when`, all must hold,
+  `Condition::holds`) read `program`, `field` (the field's kinds), and
+  `mode` (`en`, `ko`, `ja`), in `prism-fcitx/src/triggers.rs` (`Place`).
+  On one key the first automation in the list whose conditions hold wins.
+  Typed triggers know only `program` and `field`: profiles that have such
+  conditions get their tables per program and field
+  (`Profile::typed_snippets`, cached; a `mode` condition there never
+  holds), and of two triggers with the same text the first wins.
+- Blocks (`Step`): `set`, `date`, `time`, `random`, `ask` (asked in the
+  panel before the run; `task::run` only checks the answer is there),
+  `ai` (a prompt to a model; without `{text}` the text is appended),
+  `command` (`sh -c`, the text on stdin, every variable a positional
+  argument, never code; without `into` it is not waited for), `only_if`
+  (ends the run when it doesn't hold), `palette` (opens the list of the
+  automations with a `panel` trigger; the addon does it, and a run by
+  name gives nothing: the default Palette automation,
+  `automation::palette_automation`, is this block behind
+  `PALETTE_HOTKEY`, and an older file's `assistant.palette_hotkey`
+  becomes its shortcut), and `reply` (ends the run and
+  gives its text as `Output` says: `Insert` types it at the cursor at
+  once, the others show it first). Variables are `{name}`
+  (`automation::fill`; older prompts' `{{name}}` too), and a name without
+  a value stays as written, so JSON in a prompt is safe. A run starts
+  with `text`, `program`, `field`, `mode`, `your_language`, `date`,
+  `time`, and what was typed with its trigger (`TaskRequest::values`),
+  and a value is never read again as a template (`Vars::fill`).
+- `prism_ai::task::run` runs the blocks in the daemon. Its `RunResult`
+  says how the answer is given (`show`): `Output::None` when no reply ran,
+  which must never change the user's text. A typed trigger skips all that
+  when it can (`Automation::typed`): blocks that only build text become
+  the text prism-core types itself, and one command (typed or not) runs
+  as before without the panel; anything else runs by name.
+- A typed trigger with `at_once` (one word, no `{…}` parts:
+  `Automation::at_once`) puts its name in `Snippets::instant`, and
+  `Session::expand_at_once` expands it at the key that completes it, read
+  in Latin or Hangul as at Space. That key is swallowed, no space is
+  added, and the mode stays. Only committed text is deleted, since the
+  addon drops the Hangul engine's preedit. A longer name that starts the
+  same can't be typed any more. The switch key brings the typed text
+  back, and letters after that go on from it.
+- A snippet that hands over a command resets the session
+  (`Session::hand_over`): its output lands later, so no held word before
+  it may still flip.
+- The palette's automation stands alone: its shortcut, key, or typed
+  trigger opens the list, it is never listed itself, and program triggers
+  skip it (`Automation::opens_palette`).
+- Not built yet: a block that changes the profile or the input method
+  (rules and key rules still do that), and typed triggers that start with
+  a letter or a digit.
+
 ### How AI works
 
-- By default (`assistant.popup = "panel"`), preset hotkeys show the palette,
+- By default (`assistant.popup = "panel"`), shortcuts show the palette,
   progress, and result in the input method's candidate window, so they appear
-  at the cursor on any compositor. The addon runs `prism-type run PRESET
+  at the cursor on any compositor. The addon runs `prism-type run NAME
   --events` (JSON lines) and draws the lines that `prism-fcitx` lays out.
 - While the panel is open, Enter never goes on to the application: the
   text the preset works on may be selected there, and Enter would replace
   it. It applies a result, asks for it as soon as it is done while the
   preset runs (`InlineRun::takeWhenDone`; the panel's hint says which), and
   closes the panel after an error. The debug log says what the panel did (`ai: ...`).
-- A preset whose prompt holds `{{instruction}}` (`Preset::asks_instruction`;
-  the default Instruction preset) asks for one first, in the panel
+- An automation with an `ask` block (`Automation::ask`; the default
+  Instruction one) asks first, in the panel, with the block's hint
   (`InlineRun::Stage::Instruction`). Keys go on to the input method, so
   Hangul and mozc (kanji included) work as usual; the addon takes what it
   commits (an accepted `CommitStringEvent` never reaches the client) and
@@ -948,11 +896,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - With `popup = "window"`, or Tab in the panel, the addon opens
   `prism-type-gui popup --preset NAME [--result TEXT]` with the text on stdin;
   it prints `{"action":"apply","text":...}` or `{"action":"cancel"}`. Its
-  app id is `prism-type-popup`.
+  app id is `prism-type-popup`. An automation that types its answer at the
+  cursor uses the panel anyway (`prism_engine_popup_in_panel`).
 - Hotkey strings are normalized like fcitx5 key events (`Control+g` →
   `Control+G`) before matching.
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
-  `conversion`, `assistant`, `snippets`, and its own `presets`). Only the master switch, UI
+  `conversion`, `assistant`, `snippets`, and its own `automations`). Only the master switch, UI
   language, default `profile`, `idle_exit_minutes`, `models`, `providers`
   (the llama.cpp server), `[[rules]]`, and `[[key_rules]]` are global. Rules (regular expressions over
   the program name and the field kind, `FIELD_KINDS`, from fcitx5's capability
@@ -973,15 +922,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   one, written in full. The GUI calls `Config::track_overrides` after each frame.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
-- A preset's `route` (and `assistant.default_route`) names a model; empty
+- An `ai` block's `model` (and `assistant.default_route`) names a model; empty
   means the default, and an empty default means the first model.
   `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
   Older configs' `[providers.*]` sections and `provider[:model]` routes move
   into `models` when parsed (`move_providers_to_models`); `providers.local`
   stays for the llama.cpp server settings. Cloud API models of older configs
-  read as `ModelKind::Removed` and are dropped, and presets using them fall
+  read as `ModelKind::Removed` and are dropped, and blocks using them fall
   back to the default model. Renaming or removing a model in settings updates
-  the presets that use it.
+  the blocks that use it.
 - A `command` model runs a signed-in CLI tool (`command::complete`,
   default `vibe -p {prompt}`) without a shell, in the runtime folder, with
   structured output off; it is how personal subscriptions work without API
@@ -992,10 +941,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Local replies use structured output (`ChatRequest::structured`): a JSON
   schema llama.cpp turns into a grammar. `task::partial_result` streams the
   decoded `result`.
-- `prism_ai::task::build_prompt` fills the template (`{{text}}`, `{{instruction}}`,
-  `{{your_language}}`, `{{original}}` for "Explain changes";
-  `{{language}}` and `{{target_language}}` only for older presets, not
-  shown in the GUI). Don't add task-specific code; add placeholders or preset fields.
+- A prompt is filled with the run's variables (`{text}`, `{instruction}`,
+  `{your_language}`, `{original}` for "Explain changes"; `{language}` and
+  `{target_language}` only for older prompts, not shown in the GUI). Don't
+  add task-specific code; add variables or blocks.
 - The popup, settings window, and CLI talk to the daemon (`prism-type daemon`)
   over `$XDG_RUNTIME_DIR/prism-type/daemon.sock`. The daemon runs `llama-server`
   for local models (localhost only, killed with the daemon).
@@ -1011,14 +960,18 @@ make test                                   # unit tests + fcitx5 integration te
 
 The integration test (`fcitx5/test/integration.cpp`) runs a **private** fcitx5
 instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
-romaji engine registered as `mozc`. `prismtype-inline` also runs a mock
+romaji engine registered as `mozc`. `prismtype-inline` and `prismtype-automations` (triggers, conditions, and blocks in the new syntax; the other tests keep configs with presets and snippets, so they test the move too) also run a mock
 CLI tool (`fcitx5/test/mock_tool.py`, needs python3) and a private daemon
 socket. Never restart or reconfigure the user's running fcitx5 to test.
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
-then `PRISM_GUI_SCREENSHOT=out.ppm target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=ai` to pick a page, `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
-layout, `PRISM_GUI_SCROLL=1200` to scroll down, and a scratch `XDG_CONFIG_HOME`).
+then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
+`PRISM_GUI_TAB=automation` to pick a page, `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
+layout, `PRISM_GUI_SCROLL=1200` to scroll down, `PRISM_GUI_FONT=Family` another font, `PRISM_GUI_THEME=dark` the dark appearance,
+`PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
+with `popup --preset NAME --result TEXT` and the text on stdin it draws the result window).
+The image is drawn without a display, at twice the size, by running the real program in `iced_test`'s emulator, so a click does what it does in the window: point `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` at scratch folders too before clicking a button that removes files. Fonts in
+`~/.local/share/fonts` are found through `XDG_DATA_HOME`, so leave that alone or link the folder into a scratch one.
 
 The eval also types mixed sentences straight through one session without
 watching the mode (`SENTENCES`; `--sentence "..." [hangul]` with
@@ -1123,14 +1076,21 @@ so run these locally before merging.
 - GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
   the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
 - Settings: a profile's page turns features on and off; each feature that is
-  on gets a page under it (Actions, Auto-conversion, Word suggestions),
-  and pages of features that are off are hidden. Presets and snippets are
-  one feature in the GUI, Actions (`settings/actions.rs`; its switch sets
-  `assistant.enabled` and `snippets.enabled` together): one list told by
-  how an action starts, what it takes, what it runs, and what happens with
-  the result, with recipes (ordinary presets and snippets) and the secrets
-  file. Don't build features around a name such as "AI" or "snippet"; give
-  presets and snippets the fields they lack. A profile also has an
+  on gets a page under it (Automation, Auto-conversion, Word suggestions),
+  and pages of features that are off are hidden. The Automation page
+  (`settings/automation.rs`; its switch sets `assistant.enabled` and
+  `snippets.enabled` together) is a tree of screens (`automation::View`,
+  `ui::subpage` with `ui::crumbs`; Esc and the back button go one level
+  up): the list of automations, then one automation with its triggers
+  and blocks as entries on the left (`ui::entry`) and the properties of
+  the chosen one on the right (`ui::panel`); when the page is too narrow
+  for both, the properties are a screen of their own. Add, AI, Secrets,
+  and the date, time, and random text formats are screens too. Triggers,
+  blocks, and automations are reordered by dragging their grip
+  (`Settings::draggable`, `ui::drop_place`; the release comes from a
+  subscription in a window and from the root `mouse_area` in the
+  emulator). Don't build features around a name
+  such as "AI" or "snippet"; add a trigger or a block. A profile also has an
   Input method page (what follows the input method itself: the mode shown at
   the cursor) and a Learning page. What every profile
   shares has pages of its own: Models, Rules, Learned data. Every feature
@@ -1139,7 +1099,7 @@ so run these locally before merging.
   sits with the settings it belongs to (the keyboard layouts after the
   language pairs, the llama.cpp server after the model files). A setting
   that only counts while a switch is on sits right under that switch as
-  `theme::row_when`: dimmed and locked while the switch is off, never
+  `ui::Row::when_on`: dimmed and locked while the switch is off, never
   hidden (the pause length under "Convert when you pause").
 - Learning is handled the same way everywhere. Each kind has a switch in
   the profile (`conversion.learn_typed_words`, `conversion.learn_reverts`,
@@ -1147,7 +1107,7 @@ so run these locally before merging.
   (`Settings::learning_page`, one card per feature that is on), never on a
   feature page. Its entries are seen and removed only on the Learned data
   page (`Settings::data_page`): one card per file with what it is, which
-  profiles learn it, the file's path, a `theme::list`, and Forget all.
+  profiles learn it, the file's path, a `ui::list`, and Forget all.
   Words added by hand (`words`, `never_convert`: global, not a profile's)
   are there too (`Settings::words_card`), and it is the only place a word is
   added by hand: the typed words card only lists what was learned. A new kind of
@@ -1164,16 +1124,32 @@ so run these locally before merging.
   learned word typed again (`Session::take_used`, `Used`), and the addon
   marks them (`mark_used`, one save a day per entry). Words added by hand
   are never forgotten. A new kind of learned data keeps days the same way.
-- Lists use `theme::list` and `theme::list_row` (or `theme::list_row_with`
-  for other controls at the row's end, `theme::remove_button`), and paths
-  `theme::path`.
-- Buttons and pickers are the theme's components, never `ui.button`,
-  `small_button`, or `egui::ComboBox` at a call: `theme::button`,
-  `button_enabled`, `icon_button` (one symbol: ↑ ↓ ×), `chip` (a value
-  that a click removes), and `combo` (cuts a long choice short). They share
-  one height (`theme::CONTROL`); change a size or padding there, not per
-  page. A button with its own look (selected, filled) may still be built
-  from `egui::Button`. The list side of a split view takes
-  `theme::split_side`, so names use the whole card when the view is stacked.
-- The GUI uses `theme::card`, `theme::row`, and `theme::toggle`, and must work
-  from about 360 px wide: rows stack and split views use `theme::split_layout`.
+- The GUI is iced: `view` only reads the state and draws, and every
+  change is a message (`settings/bind.rs`: `Msg::Do` carries a closure
+  over `Settings`), so nothing is read from a file while drawing
+  (`Settings::after` does that after a message). `ui.rs` is the design
+  system and the only
+  place a color, a size, or a component's look is set: the palette (light
+  and dark, `ui::theme`, and `ui::set_look` at the start of each frame), the type
+  scale, and `page`, `section` (a card with a title), `row` (a setting:
+  text on the left, its control on the right, stacked when they don't
+  fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. Pages
+  never style a control themselves.
+- Buttons and pickers are `ui::button`, `primary_button`, `danger_button`,
+  `icon_button` (one symbol, named by its tooltip), `remove_button`,
+  `toggle`, `chip` (a value that a click removes), `segmented` (a few
+  choices, all in view), `select` (a dropdown), and `tab`. They share one
+  height (`ui::CONTROL`); change a size or padding there, not per page.
+- Controls that show and write a setting go through `settings/bind.rs`:
+  `Settings::switch`, `select`, `segmented`, `input`, `area`, `code`,
+  `number`, and `shortcut` take a key and a closure over the config, and
+  every change goes through `Settings::update`, which tracks what a profile
+  sets itself. A one-line field keeps only the text being typed
+  (`Typing`, by key), and a field of several lines its editor (`Areas`,
+  by key, made while drawing and dropped at the next change elsewhere),
+  so keys must be unique and stay with what they edit.
+- Text is set in Pretendard JP or Pretendard when installed (`ui::FONTS`,
+  the static families first), else in the system's face.
+- The GUI must work from about 360 px wide: rows stack, the sidebar
+  becomes a bar of two pickers under `ui::NARROW`, and split views stack
+  by the page's width (`ui::Layout`).
