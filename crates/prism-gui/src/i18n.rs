@@ -700,6 +700,10 @@ const KO: &[(&str, &str)] = &[
         r#"For every automation; a block has its own prompt and can pick its own model."#,
         r#"모든 자동화에 적용됩니다. 블록마다 프롬프트가 따로 있고 모델도 따로 고를 수 있습니다."#,
     ),
+    (
+        r#"This automation picks the profile itself, so it runs whatever the profile is."#,
+        r#"이 자동화는 프로필을 직접 정하므로 어느 프로필에서든 실행됩니다."#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),

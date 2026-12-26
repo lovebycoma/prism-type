@@ -1421,16 +1421,13 @@ impl Settings {
         if !has_effect(automation) {
             blocks.push(ui::callout(ui::Tone::Info, t(NO_EFFECT)));
         }
-        let scope = if automation.only_sets_place() {
-            None
-        } else {
-            let names = match automation.profiles.as_slice() {
-                [] => t("Every profile").to_string(),
-                names => names.join(", "),
-            };
-            let list = List::Scope;
-            Some(entry(Item { list, index: 0 }, t("Profiles"), names).into())
+        // One that picks the profile itself runs whatever the profile is.
+        let names = match automation.profiles.as_slice() {
+            names if !names.is_empty() && !automation.only_sets_place() => names.join(", "),
+            _ => t("Every profile").to_string(),
         };
+        let list = List::Scope;
+        let scope: El<'a> = entry(Item { list, index: 0 }, t("Profiles"), names).into();
         let tests = automation.conditions.iter().enumerate().map(|(index, c)| {
             let list = List::Conditions;
             let name = TESTED.iter().find(|(name, _)| *name == c.value.trim());
@@ -1454,7 +1451,7 @@ impl Settings {
             ui::side_list(
                 t("Conditions"),
                 t("All must hold, whichever trigger starts it."),
-                scope.into_iter().chain(tests).collect(),
+                std::iter::once(scope).chain(tests).collect(),
                 add_condition,
             ),
             ui::side_list(
@@ -1965,7 +1962,8 @@ impl Settings {
     /// The profiles an automation runs in.
     fn scope_panel<'a>(&'a self, automation: &'a Automation) -> El<'a> {
         let a = self.selected_automation;
-        let every = automation.profiles.is_empty();
+        let picks = automation.only_sets_place();
+        let every = picks || automation.profiles.is_empty();
         let first = self.config.profile.clone();
         let line = |name: String, control: El<'a>| -> El<'a> {
             row![ui::label(name).width(Length::Fill), control]
@@ -1980,8 +1978,15 @@ impl Settings {
             })
         });
         let mut panel = ui::panel(t("Profiles"))
-            .push(ui::note(t("The profiles this automation runs in.")))
-            .push(line(t("Every profile").to_string(), all));
+            .push(ui::note(t(if picks {
+                "This automation picks the profile itself, so it runs whatever the profile is."
+            } else {
+                "The profiles this automation runs in."
+            })))
+            .push(ui::when_on(
+                !picks,
+                line(t("Every profile").to_string(), all),
+            ));
         for name in self.profile_names() {
             let of = name.clone();
             let on = self.switch(automation.runs_in(&name), move |s, on| {
