@@ -224,7 +224,7 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | --- | --- |
 | Set a variable | 文章を保存します。ほかの変数を入れてもかまいません。 |
 | Date、Time | 日付や時刻を `yyyy-MM-dd`、`HH:mm` のような形式で保存します。 |
-| Random text | パスワードのような、毎回新しく作るランダムな文字列を保存します。オプションは `16 lower digits`、`20 digits=3 clear`(`clear` は紛らわしい文字を除く)のように書き、Automation のページで選んで作れます。 |
+| Random text | パスワードのような、毎回新しく作るランダムな文字列を保存します。オプションは `16 lower digits`、`20 digits=3 clear`(`clear` は紛らわしい文字を除く)のように書き、Automation のページでは長さと文字の種類をコントロールで選びます。このオプションはファイルに書かれる形にすぎません。 |
 | Ask for text | 残りを実行する前に、カーソルのそばに開く行で尋ねます。 |
 | Ask a model | ローカルモデルか CLI ツールにプロンプトを送ります([AI](#ai))。ブロックごとに別のモデルを使えます。 |
 | Run a command | `notify-send` や `curl` のようなコマンドを実行し、出力を保存します。`{text}` は標準入力にも入ります。保存先の変数を空にすると実行だけします([コマンド](#入力トリガー))。 |

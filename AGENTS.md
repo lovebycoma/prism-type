@@ -1080,12 +1080,16 @@ so run these locally before merging.
   and pages of features that are off are hidden. The Automation page
   (`settings/automation.rs`; its switch sets `assistant.enabled` and
   `snippets.enabled` together) is a tree of screens (`automation::View`,
-  `ui::subpage` with `ui::crumbs`; Esc and the back button go one level
-  up): the list of automations, then one automation with its triggers
+  `ui::subpage` with `ui::crumbs`, the path to the screen set where a
+  page's title is and in its type; Esc and a level of the path go back): the list of automations, then one automation with its triggers
   and blocks as entries on the left (`ui::entry`) and the properties of
   the chosen one on the right (`ui::panel`); when the page is too narrow
-  for both, the properties are a screen of their own. Add, AI, Secrets,
-  and the date, time, and random text formats are screens too. Triggers,
+  for both, the properties are a screen of their own. Add, AI, and
+  Secrets are screens too. A date, time, or random text block picks its
+  format or options with controls, and so does a `{date:…}`, `{time:…}`,
+  or `{random:…}` written in a block's text (`made_in`, `Spot`,
+  `Settings::format_controls`, `random_controls`, in a `ui::group`
+  under the text): nobody should have to write `16 lower digits`. Triggers,
   blocks, and automations are reordered by dragging their grip
   (`Settings::draggable`, `ui::drop_place`; the release comes from a
   subscription in a window and from the root `mouse_area` in the
@@ -1135,6 +1139,14 @@ so run these locally before merging.
   text on the left, its control on the right, stacked when they don't
   fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. Pages
   never style a control themselves.
+- The software renderer draws the whole scene once for every part that
+  changed since the last frame, with a clip mask over the rest
+  (`iced_tiny_skia::Renderer::draw`), so a new page took 130 to 480 ms on
+  a 4K screen. `Settings::style` gives the window a background a shade
+  apart after each click, key, and scroll (`Settings::screens`,
+  `Msg::Scrolled`), which makes the damage the whole window: one pass,
+  about 10 ms. Keep it when touching the window's style, and never read a
+  file in `view`.
 - Buttons and pickers are `ui::button`, `primary_button`, `danger_button`,
   `icon_button` (one symbol, named by its tooltip), `remove_button`,
   `toggle`, `chip` (a value that a click removes), `segmented` (a few

@@ -224,7 +224,7 @@ An automation does something for you when you start it: types a signature, asks 
 | --- | --- |
 | Set a variable | Saves text, which may hold other variables. |
 | Date, Time | Saves the date or time in a format such as `yyyy-MM-dd` or `HH:mm`. |
-| Random text | Saves new random text, such as a password, by options such as `16 lower digits` or `20 digits=3 clear` (`clear` leaves out look-alike characters). The page puts the options together for you. |
+| Random text | Saves new random text, such as a password, by options such as `16 lower digits` or `20 digits=3 clear` (`clear` leaves out look-alike characters). On the page you pick the length and the kinds of characters with controls; the options are only how the file writes them. |
 | Ask for text | Asks you in a line next to the cursor before the rest runs. |
 | Ask a model | Sends a prompt to a local model or a CLI tool ([AI](#ai)). Each block can use its own model. |
 | Run a command | Runs a command such as `notify-send` or `curl`, with `{text}` on its input, and saves its output, or just runs it when no variable is named ([Commands](#typed-triggers)). |
