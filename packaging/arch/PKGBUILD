@@ -9,9 +9,12 @@ pkgdesc="AI writing presets and offline English/Korean/Japanese auto-conversion 
 arch=('x86_64' 'aarch64')
 url="https://github.com/lovebycoma/prism-type"
 license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-IPAdic')
-depends=('fcitx5' 'gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon' 'wayland' 'fontconfig')
+depends=('fcitx5' 'gcc-libs' 'glibc' 'libxkbcommon' 'wayland' 'fontconfig')
 makedepends=('cargo' 'cmake' 'git')
-optdepends=('fcitx5-hangul: Korean auto-conversion'
+optdepends=('libxkbcommon-x11: the settings window on X11'
+            'libxcursor: the settings window on X11'
+            'libxi: the settings window on X11'
+            'fcitx5-hangul: Korean auto-conversion'
             'fcitx5-mozc: Japanese auto-conversion'
             'llama.cpp: run local Gemma 4 models (AUR; also llama.cpp-vulkan, -cuda, -hip)'
             'noto-fonts-cjk: Korean and Japanese glyphs in the settings window')

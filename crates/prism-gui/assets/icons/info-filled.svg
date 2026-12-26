@@ -1,0 +1,22 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect width="24" height="24" fill="white" stroke="none" />
+      <path d="M12 16v-4" stroke="black" stroke-width="2" fill="none" />
+      <path d="M12 8h.01" stroke="black" stroke-width="2" fill="none" />
+    </mask>
+  </defs>
+  <g fill="currentColor" mask="url(#cut)">
+    <circle cx="12" cy="12" r="10" />
+  </g>
+</svg>

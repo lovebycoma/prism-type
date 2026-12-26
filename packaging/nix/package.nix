@@ -6,7 +6,6 @@
   makeWrapper,
   fcitx5,
   fontconfig,
-  libGL,
   libxkbcommon,
   wayland,
   xorg,
@@ -40,7 +39,7 @@ rustPlatform.buildRustPackage {
     sed "s|@BINDIR@|$out/bin|" packaging/prism-type.desktop.in > prism-type.desktop
     install -Dm644 prism-type.desktop $out/share/applications/prism-type.desktop
     wrapProgram $out/bin/prism-type-gui \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libGL libxkbcommon wayland xorg.libX11 xorg.libXcursor xorg.libXi xorg.libXrandr ]} \
+      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libxkbcommon wayland xorg.libX11 xorg.libxcb xorg.libXcursor xorg.libXi ]} \
       --prefix PATH : ${lib.makeBinPath [ fontconfig ]}
   '';
 

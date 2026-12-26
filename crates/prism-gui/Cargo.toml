@@ -17,8 +17,11 @@ prism-ai.workspace = true
 prism-ipc.workspace = true
 prism-diff.workspace = true
 serde_json.workspace = true
-eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "linux-theme-detection", "advanced", "svg", "smol"] }
+iced_test = { version = "0.14", optional = true }
+png = { version = "0.18", optional = true }
+elsa = "1.11.2"
 
 [features]
-# Development aid: PRISM_GUI_SCREENSHOT=out.ppm saves the window after startup and exits.
-screenshot = []
+# Development aid: PRISM_GUI_SCREENSHOT=out.png renders the window without a display and exits.
+screenshot = ["dep:iced_test", "dep:png"]

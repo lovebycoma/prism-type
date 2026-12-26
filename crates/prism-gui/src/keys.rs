@@ -1,46 +1,38 @@
-//! Shortcut fields: click, then press the keys to bind them. Bindings use
-//! fcitx5 key syntax, such as `Control+Alt+g`.
+//! Shortcuts in fcitx5 key syntax, such as `Control+Alt+g`, from the keys
+//! a shortcut field records.
 
-use eframe::egui::{self, Event, Key, Modifiers, RichText};
-
-use crate::i18n::t;
-
-/// fcitx5's name for a key, or `None` for keys that can't be bound.
-fn key_name(key: Key) -> Option<String> {
+/// fcitx5's name for a key as GPUI names it, or `None` for keys that can't
+/// be bound.
+fn key_name(key: &str) -> Option<String> {
     let name = match key {
-        Key::Space => "space",
-        Key::Enter => "Return",
-        Key::Tab => "Tab",
-        Key::ArrowUp => "Up",
-        Key::ArrowDown => "Down",
-        Key::ArrowLeft => "Left",
-        Key::ArrowRight => "Right",
-        Key::Home => "Home",
-        Key::End => "End",
-        Key::PageUp => "Page_Up",
-        Key::PageDown => "Page_Down",
-        Key::Insert => "Insert",
-        Key::Delete => "Delete",
-        Key::Minus => "minus",
-        Key::Equals => "equal",
-        Key::Comma => "comma",
-        Key::Period => "period",
-        Key::Slash => "slash",
-        Key::Backslash => "backslash",
-        Key::Semicolon => "semicolon",
-        Key::Quote => "apostrophe",
-        Key::OpenBracket => "bracketleft",
-        Key::CloseBracket => "bracketright",
-        Key::Backtick => "grave",
-        Key::Escape | Key::Backspace => return None,
+        "space" => "space",
+        "enter" => "Return",
+        "tab" => "Tab",
+        "escape" => "Escape",
+        "up" => "Up",
+        "down" => "Down",
+        "left" => "Left",
+        "right" => "Right",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "Page_Up",
+        "pagedown" => "Page_Down",
+        "insert" => "Insert",
+        "delete" => "Delete",
+        "backspace" => return None,
         other => {
-            let name = other.name();
-            return if name.len() == 1 {
-                Some(name.to_ascii_lowercase())
-            } else if name.starts_with('F') && name[1..].chars().all(|c| c.is_ascii_digit()) {
-                Some(name.to_string())
-            } else {
-                None
+            let mut chars = other.chars();
+            return match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphanumeric() => {
+                    Some(c.to_ascii_lowercase().to_string())
+                }
+                (Some(_), None) => punctuation_binding(other),
+                (Some('f'), Some(d))
+                    if d.is_ascii_digit() && other[1..].chars().all(|c| c.is_ascii_digit()) =>
+                {
+                    Some(format!("F{}", &other[1..]))
+                }
+                _ => None,
             };
         }
     };
@@ -83,32 +75,12 @@ const PUNCTUATION: [(&str, &str); 32] = [
     ("~", "asciitilde"),
 ];
 
-/// The binding for text a key typed when it is one punctuation character
-/// (`:`, `@`): egui has no key for most characters typed with Shift, and
-/// the character is the same on any layout. fcitx5 matches it with or
-/// without Shift.
+/// The binding for one punctuation character (`:`, `@`).
 pub fn punctuation_binding(text: &str) -> Option<String> {
     PUNCTUATION
         .iter()
         .find(|&&(p, _)| p == text)
         .map(|&(_, name)| name.to_string())
-}
-
-/// Builds an fcitx5 binding from a key press.
-pub fn binding(key: Key, modifiers: Modifiers) -> Option<String> {
-    let name = key_name(key)?;
-    let mut out = String::new();
-    if modifiers.ctrl || modifiers.command {
-        out.push_str("Control+");
-    }
-    if modifiers.alt {
-        out.push_str("Alt+");
-    }
-    if modifiers.shift {
-        out.push_str("Shift+");
-    }
-    out.push_str(&name);
-    Some(out)
 }
 
 /// A binding as people read it: `Control+bracketleft` is Ctrl+[.
@@ -132,121 +104,95 @@ pub fn label(binding: &str) -> String {
         .join("+")
 }
 
-/// A shortcut field. Returns true when the binding changed.
-pub fn field(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    value: &mut String,
-) -> bool {
-    field_named(ui, id, value, t("Not set"), false)
+/// A key press as a shortcut field sees it.
+#[derive(Clone, Copy, Default)]
+pub struct Press<'a> {
+    /// GPUI's name of the key: `a`, `enter`, `f5`, `;`.
+    pub key: &'a str,
+    /// The character the key typed, if any.
+    pub typed: Option<&'a str>,
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
 }
 
-/// A shortcut field that shows `empty` while it holds no binding.
-/// Esc ends recording, or is recorded like any key with `escape`.
-pub fn field_named(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    value: &mut String,
-    empty: &str,
-    escape: bool,
-) -> bool {
-    let id = ui.make_persistent_id(id);
-    let capturing = ui.data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        if !value.is_empty()
-            && crate::theme::icon_button(ui, "✕")
-                .on_hover_text(t("Remove"))
-                .clicked()
-        {
-            value.clear();
-            changed = true;
+/// Builds an fcitx5 binding from a key press. Punctuation typed without
+/// Ctrl or Alt is named by its character (Shift+; is `:`), which is the
+/// same on any layout; fcitx5 matches it with or without Shift.
+pub fn binding(press: Press) -> Option<String> {
+    if !(press.control || press.alt)
+        && let Some(name) = press.typed.and_then(punctuation_binding)
+    {
+        return Some(name);
+    }
+    let name = key_name(press.key)?;
+    let mut out = String::new();
+    if press.control {
+        out.push_str("Control+");
+    }
+    if press.alt {
+        out.push_str("Alt+");
+    }
+    if press.shift {
+        out.push_str("Shift+");
+    }
+    out.push_str(&name);
+    Some(out)
+}
+
+/// A recorded key as key rules name it: Shift with a letter is the capital.
+pub fn plain_key(recorded: &str) -> String {
+    match recorded.strip_prefix("Shift+") {
+        Some(letter) if letter.len() == 1 && letter.as_bytes()[0].is_ascii_lowercase() => {
+            letter.to_ascii_uppercase()
         }
-        let text = if capturing {
-            RichText::new(t("Press keys…")).italics()
-        } else if value.is_empty() {
-            RichText::new(empty).weak()
-        } else {
-            RichText::new(value.as_str()).monospace()
-        };
-        let button = egui::Button::new(text)
-            .min_size(egui::vec2(170.0, 0.0))
-            .selected(capturing);
-        let response = ui.add(button);
-        if response.clicked() {
-            ui.data_mut(|d| d.insert_temp(id, !capturing));
-        }
-        if capturing {
-            let (pressed, typed) = ui.input(|i| {
-                let pressed = i.events.iter().find_map(|e| match e {
-                    Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => Some((*key, *modifiers)),
-                    _ => None,
-                });
-                let typed = i.events.iter().find_map(|e| match e {
-                    Event::Text(text) => punctuation_binding(text),
-                    _ => None,
-                });
-                (pressed, typed)
-            });
-            // Punctuation typed without Ctrl or Alt is named by its
-            // character (Shift+; is `:`).
-            if let Some(b) = typed
-                && pressed.is_none_or(|(_, m)| !(m.ctrl || m.command || m.alt))
-            {
-                *value = b;
-                changed = true;
-                ui.data_mut(|d| d.insert_temp(id, false));
-                return;
-            }
-            match pressed {
-                Some((Key::Escape, _)) if !escape => {
-                    ui.data_mut(|d| d.insert_temp(id, false));
-                }
-                Some((Key::Backspace, m)) if m.is_none() => {
-                    value.clear();
-                    changed = true;
-                    ui.data_mut(|d| d.insert_temp(id, false));
-                }
-                Some((key, modifiers)) => {
-                    if let Some(b) = binding(key, modifiers) {
-                        *value = b;
-                        changed = true;
-                        ui.data_mut(|d| d.insert_temp(id, false));
-                    }
-                }
-                None => {}
-            }
-            if response.clicked_elsewhere() {
-                ui.data_mut(|d| d.insert_temp(id, false));
-            }
-        }
-    });
-    changed
+        _ => recorded.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn press(key: &str) -> Press<'_> {
+        Press {
+            key,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn builds_fcitx_bindings() {
-        let ctrl_alt = Modifiers {
-            ctrl: true,
+        let ctrl_alt = |key| Press {
+            control: true,
             alt: true,
-            ..Default::default()
+            ..press(key)
         };
-        assert_eq!(binding(Key::G, ctrl_alt).as_deref(), Some("Control+Alt+g"));
+        assert_eq!(binding(ctrl_alt("g")).as_deref(), Some("Control+Alt+g"));
         assert_eq!(
-            binding(Key::Space, ctrl_alt).as_deref(),
+            binding(ctrl_alt("space")).as_deref(),
             Some("Control+Alt+space")
         );
-        assert_eq!(binding(Key::F5, Modifiers::NONE).as_deref(), Some("F5"));
-        assert_eq!(binding(Key::Escape, ctrl_alt), None);
+        assert_eq!(binding(press("f5")).as_deref(), Some("F5"));
+        assert_eq!(binding(press("escape")).as_deref(), Some("Escape"));
+        assert_eq!(binding(ctrl_alt("backspace")), None);
+        assert_eq!(
+            binding(Press {
+                control: true,
+                ..press("[")
+            })
+            .as_deref(),
+            Some("Control+bracketleft")
+        );
+        assert_eq!(
+            binding(Press {
+                shift: true,
+                typed: Some("G"),
+                ..press("g")
+            })
+            .as_deref(),
+            Some("Shift+g")
+        );
     }
 
     #[test]
@@ -257,5 +203,13 @@ mod tests {
         assert_eq!(punctuation_binding("::"), None);
         assert_eq!(label("colon"), ":");
         assert_eq!(label("Control+question"), "Ctrl+?");
+        let colon = Press {
+            shift: true,
+            typed: Some(":"),
+            ..press(";")
+        };
+        assert_eq!(binding(colon).as_deref(), Some("colon"));
+        assert_eq!(plain_key("Shift+g"), "G");
+        assert_eq!(plain_key("Shift+F5"), "Shift+F5");
     }
 }

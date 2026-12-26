@@ -39,23 +39,11 @@ pub fn tf(template: &str, arg: &str) -> String {
 }
 
 const KO: &[(&str, &str)] = &[
-    (
-        r#"A shortcut or a typed name runs AI, a command, or inserts text"#,
-        r#"단축키나 입력한 이름으로 AI나 명령을 실행하거나 글을 넣습니다"#,
-    ),
     (r#"AI"#, r#"AI"#),
-    (r#"AI model"#, r#"AI 모델"#),
-    (r#"Actions"#, r#"동작"#),
-    (r#"Add an action"#, r#"동작 추가"#),
     (r#"Added"#, r#"추가됨"#),
     (
         r#"Adds the selected text or the current line to ~/notes.md."#,
         r#"선택한 글이나 지금 줄을 ~/notes.md에 덧붙입니다."#,
-    ),
-    (r#"All"#, r#"전체"#),
-    (
-        r#"An action can pick its own model"#,
-        r#"동작마다 모델을 따로 고를 수 있습니다"#,
     ),
     (r#"Ask AI anywhere"#, r#"어디서나 AI에게 묻기"#),
     (r#"Calculate"#, r#"계산"#),
@@ -65,124 +53,32 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Default model"#, r#"기본 모델"#),
     (r#"Home Assistant script"#, r#"Home Assistant 스크립트"#),
-    (r#"How it starts"#, r#"시작 방법"#),
-    (
-        r#"It is always in the palette too."#,
-        r#"팔레트에도 항상 나옵니다."#,
-    ),
-    (
-        r#"Lists the actions that start with a shortcut"#,
-        r#"단축키로 시작하는 동작을 보여 줍니다"#,
-    ),
     (r#"Look up a word"#, r#"단어 찾기"#),
-    (r#"NAME"#, r#"이름"#),
-    (r#"Name, such as Summarize"#, r#"이름 (예: 요약)"#),
     (r#"Needs the secrets {}"#, r#"필요한 비밀 값: {}"#),
-    (r#"No actions"#, r#"동작 없음"#),
-    (r#"Nothing here yet."#, r#"아직 없습니다."#),
-    (r#"Nothing: the name alone."#, r#"없음: 이름만 입력합니다."#),
     (r#"Only run it"#, r#"실행만"#),
-    (r#"Palette"#, r#"팔레트"#),
-    (
-        r#"Pause auto-conversion in typed names"#,
-        r#"입력한 이름 안에서 자동 변환 멈춤"#,
-    ),
     (
         r#"Posts the selected text or the current line to the address in WEBHOOK_URL (Slack, Discord, ntfy, n8n)."#,
         r#"선택한 글이나 지금 줄을 WEBHOOK_URL 주소로 보냅니다 (Slack, Discord, ntfy, n8n)."#,
     ),
-    (r#"Preset"#, r#"프리셋"#),
     (r#"Recipes"#, r#"레시피"#),
-    (r#"Restore the default presets"#, r#"기본 프리셋 되돌리기"#),
-    (
-        r#"Runs with /bin/sh as you, or as root when asked. What you type for a placeholder reaches the command as an argument, never as shell code, and a value that starts with - is refused, since the command could read it as an option. Secrets are its environment variables."#,
-        r#"/bin/sh로 내 권한으로, 요청하면 root로 실행합니다. 자리표시자에 입력한 값은 셸 코드가 아니라 인자로만 전달되며, 명령이 옵션으로 읽을 수 있으므로 -로 시작하는 값은 거부합니다. 비밀 값은 환경 변수로 받습니다."#,
-    ),
-    (
-        r#"Runs with /bin/sh. The text arrives on its input; {text}, {instruction}, {date}, and {random} reach it as arguments, never as shell code. Secrets are its environment variables, such as $WEBHOOK_URL."#,
-        r#"/bin/sh로 실행합니다. 글은 표준 입력으로 받고, {text}, {instruction}, {date}, {random}은 셸 코드가 아니라 인자로만 전달됩니다. 비밀 값은 $WEBHOOK_URL 같은 환경 변수로 받습니다."#,
-    ),
     (r#"Save to notes"#, r#"메모에 저장"#),
     (r#"Secrets"#, r#"비밀 값"#),
-    (r#"Secrets saved"#, r#"비밀 값을 저장했습니다"#),
     (r#"Send to a webhook"#, r#"웹훅으로 보내기"#),
-    (r#"Shortcut or palette"#, r#"단축키나 팔레트"#),
     (
         r#"Shows the dictionary entry of the selected word next to the cursor, with sdcv and a StarDict dictionary."#,
         r#"선택한 단어의 사전 항목을 커서 옆에 보여 줍니다. sdcv와 StarDict 사전이 필요합니다."#,
     ),
-    (
-        r#"Starting points made of the same presets and typed names as yours; change them as you like. Tools they run must be installed."#,
-        r#"내 동작과 같은 프리셋과 입력 이름으로 만든 출발점입니다. 원하는 대로 고쳐 쓰세요. 실행하는 도구는 설치되어 있어야 합니다."#,
-    ),
-    (
-        r#"Starts the preset as its shortcut would. What is typed for {instruction:text} is its instruction, and other placeholders fill the preset's of the same names."#,
-        r#"단축키처럼 프리셋을 시작합니다. {instruction:text}에 입력한 내용이 지시문이 되고, 다른 자리표시자는 프리셋의 같은 이름 자리표시자를 채웁니다."#,
-    ),
-    (r#"Stop after"#, r#"최대 실행 시간"#),
-    (r#"Text"#, r#"글"#),
-    (
-        r#"The selected text or the current line, and an instruction you type when it starts. On an empty line, the instruction alone."#,
-        r#"선택한 글이나 지금 줄, 그리고 시작할 때 입력하는 지시문. 빈 줄에서는 지시문만."#,
-    ),
-    (
-        r#"The selected text or the current line, on the command's input and as {text}. It may take none."#,
-        r#"선택한 글이나 지금 줄을 명령의 표준 입력과 {text}로 받습니다. 없어도 됩니다."#,
-    ),
-    (
-        r#"The selected text, or the current line."#,
-        r#"선택한 글, 또는 지금 줄."#,
-    ),
-    (
-        r#"The text is typed in place of the name."#,
-        r#"이름 자리에 글이 입력됩니다."#,
-    ),
-    (r#"This name is taken."#, r#"이미 있는 이름입니다."#),
     (r#"Translate offline"#, r#"오프라인 번역"#),
     (
         r#"Translates Korean into English on this computer with argos-translate and its ko→en package; change -f and -t for other languages."#,
         r#"argos-translate와 ko→en 패키지로 이 컴퓨터에서 한국어를 영어로 번역합니다. 다른 언어는 -f와 -t를 바꾸세요."#,
     ),
-    (
-        r#"Type {p}ai, what you want, and ! to have the Instruction preset write it at the cursor."#,
-        r#"{p}ai, 원하는 것, !를 입력하면 Instruction 프리셋이 커서 위치에 써 줍니다."#,
-    ),
-    (
-        r#"Type {p}calc and a sum or a conversion ending in ? to type its result, such as {p}calc 12*7.5? or {p}calc 1 GiB to MB?. Needs qalc (libqalculate)."#,
-        r#"{p}calc 뒤에 ?로 끝나는 계산식이나 단위 변환을 입력하면 결과가 입력됩니다 (예: {p}calc 12*7.5?, {p}calc 1 GiB to MB?). qalc(libqalculate)가 필요합니다."#,
-    ),
-    (
-        r#"Type {p}ha and a script's name to run it, such as {p}ha lights_off. Needs HA_URL and a long-lived HA_TOKEN."#,
-        r#"{p}ha와 스크립트 이름을 입력하면 실행합니다 (예: {p}ha lights_off). HA_URL과 장기 HA_TOKEN이 필요합니다."#,
-    ),
     (r#"Typed"#, r#"입력"#),
-    (
-        r#"Typed as {}, then Space or Enter."#,
-        r#"{}를 입력하고 Space나 Enter."#,
-    ),
-    (r#"Typed name"#, r#"입력한 이름"#),
-    (r#"Typed names"#, r#"입력 이름"#),
-    (r#"Typed names start with"#, r#"입력 이름 앞 글자"#),
     (
         r#"Values such as tokens and webhook addresses, kept apart from the settings in a file only you can read. Commands get them as environment variables ($NAME). Every profile shares them."#,
         r#"토큰이나 웹훅 주소 같은 값으로, 설정과 따로 나만 읽을 수 있는 파일에 둡니다. 명령은 환경 변수($NAME)로 받습니다. 모든 프로필이 함께 씁니다."#,
     ),
-    (r#"What happens with the result"#, r#"결과 처리"#),
-    (
-        r#"What is typed for {} in the name."#,
-        r#"이름의 {} 자리에 입력한 값."#,
-    ),
-    (r#"What it runs"#, r#"실행하는 것"#),
-    (r#"What it takes"#, r#"받는 것"#),
-    (r#"What the preset says."#, r#"프리셋 설정을 따릅니다."#),
-    (
-        r#"Words after a name's first word stay as typed until it ends"#,
-        r#"이름의 첫 단어 뒤로는 끝날 때까지 입력한 그대로 둡니다"#,
-    ),
-    (r#"Your actions"#, r#"내 동작"#),
-    (r#"name, such as fix"#, r#"이름 (예: fix)"#),
     (r#"value"#, r#"값"#),
-    (r#"✓ Done"#, r#"✓ 완료"#),
     (r#"Troubleshooting"#, r#"문제 해결"#),
     (r#"Debug log"#, r#"디버그 기록"#),
     (
@@ -215,15 +111,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Default profile"#, r#"기본 프로필"#),
     (r#"Features"#, r#"기능"#),
     (r#"Delete profile"#, r#"프로필 삭제"#),
-    (
-        r#"Lists this profile's presets"#,
-        r#"이 프로필의 프리셋을 보여 줍니다"#,
-    ),
-    (
-        r#"A preset can pick its own model"#,
-        r#"프리셋마다 다른 모델을 고를 수도 있습니다"#,
-    ),
-    (r#"Shared by all profiles"#, r#"모든 프로필 공통"#),
     (r#"Background service"#, r#"백그라운드 서비스"#),
     (r#"English"#, r#"영어"#),
     (r#"Korean"#, r#"한국어"#),
@@ -242,24 +129,18 @@ const KO: &[(&str, &str)] = &[
         r#""off"는 예약된 이름입니다. 다른 프로필 이름을 고르세요."#,
     ),
     (r#"Saved"#, r#"저장했습니다"#),
+    (
+        r#"Could not open the browser: {}"#,
+        r#"브라우저를 열 수 없습니다: {}"#,
+    ),
     (r#"Not saved: {}"#, r#"저장하지 못했습니다: {}"#),
     (r#"General"#, r#"일반"#),
-    (
-        r#"Prism Type fixes text typed in the wrong input mode and runs writing presets."#,
-        r#"Prism Type은 잘못된 입력 모드로 친 글을 고치고, 글쓰기 프리셋을 실행합니다."#,
-    ),
     (r#"Enable Prism Type"#, r#"Prism Type 사용"#),
     (
         r#"Turns everything off inside fcitx5. Also in fcitx5's addon settings."#,
         r#"fcitx5 안에서 모든 기능을 끕니다. fcitx5 애드온 설정에서도 바꿀 수 있습니다."#,
     ),
     (r#"Profile"#, r#"프로필"#),
-    (r#"Features in this profile"#, r#"이 프로필의 기능"#),
-    (r#"AI assistant"#, r#"AI 도우미"#),
-    (
-        r#"Presets on selected text, with hotkeys"#,
-        r#"선택한 글에 단축키로 프리셋 실행"#,
-    ),
     (r#"Auto-conversion"#, r#"자동 변환"#),
     (
         r#"Fix words typed in the wrong input mode"#,
@@ -267,11 +148,9 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Languages"#, r#"언어"#),
     (
-        r#"Auto-conversion works between the input methods in your fcitx5 group. Languages without one are never loaded."#,
-        r#"자동 변환은 fcitx5 입력기 그룹에 있는 입력기 사이에서 동작합니다. 입력기가 없는 언어는 불러오지 않습니다."#,
+        r#"Auto-conversion works between the input methods in your fcitx5 group. One shown in gray is not in the group, so its language is off and never loaded."#,
+        r#"fcitx5 그룹에 있는 입력기 사이에서 자동 변환합니다. 회색으로 보이는 입력기는 그룹에 없어서 그 언어는 꺼져 있고 불러오지도 않습니다."#,
     ),
-    (r#"in use"#, r#"사용 중"#),
-    (r#"off: add {}"#, r#"꺼짐: {}을(를) 추가하세요"#),
     (r#"Appearance"#, r#"화면"#),
     (r#"Language of this window"#, r#"이 창의 언어"#),
     (
@@ -279,11 +158,6 @@ const KO: &[(&str, &str)] = &[
         r#"창을 다시 열면 적용됩니다"#,
     ),
     (r#"Automatic"#, r#"자동"#),
-    (r#"Profiles"#, r#"프로필"#),
-    (
-        r#"A profile decides what Prism Type does. Pick one for everything, and others for single apps."#,
-        r#"프로필은 Prism Type이 무엇을 할지 정합니다. 전체에 쓸 프로필 하나와, 앱마다 쓸 프로필을 고를 수 있습니다."#,
-    ),
     (r#"Add"#, r#"추가"#),
     (r#"Local"#, r#"로컬"#),
     (r#"(sentence start)"#, r#"(문장 시작)"#),
@@ -370,7 +244,6 @@ const KO: &[(&str, &str)] = &[
         r#"A pause in typing counts like Space or a period"#,
         r#"입력을 잠시 멈추면 스페이스나 마침표를 친 것처럼 변환합니다"#,
     ),
-    (r#"Pause (ms)"#, r#"기다리는 시간(ms)"#),
     (r#"Download any GGUF model"#, r#"원하는 GGUF 모델 내려받기"#),
     (
         r#"A direct https:// link to a .gguf file."#,
@@ -387,7 +260,6 @@ const KO: &[(&str, &str)] = &[
         r#"What this profile does. Apps can each use a different profile."#,
         r#"이 프로필에서 쓸 기능입니다. 앱마다 다른 프로필을 쓸 수 있습니다."#,
     ),
-    (r#"In the {} profile"#, r#"{} 프로필"#),
     (r#"CLI tool"#, r#"CLI 도구"#),
     (
         r#"Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input."#,
@@ -400,16 +272,11 @@ const KO: &[(&str, &str)] = &[
         r#"After a space and a pause, the words you often type next"#,
         r#"띄어쓰기 후 잠시 멈추면, 다음에 자주 쓰는 단어를 보여 줍니다"#,
     ),
-    (r#"Wait before suggesting (ms)"#, r#"추천 전 대기 시간(ms)"#),
     (r#"Suggestions"#, r#"추천 개수"#),
     (r#"Insert the first suggestion"#, r#"첫 추천 넣기"#),
     (
         r#"Alt+1 to Alt+9 pick any suggestion"#,
         r#"Alt+1~Alt+9로 원하는 추천을 고릅니다"#,
-    ),
-    (
-        r#"Learned from your typing; they stay on this computer"#,
-        r#"입력에서 배우며, 이 컴퓨터에만 저장됩니다"#,
     ),
     (
         r#"Pairs conversion switches between, in both directions. A pair needs both input methods in your fcitx5 group."#,
@@ -420,7 +287,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Korean ↔ Japanese"#, r#"한국어 ↔ 일본어"#),
     (r#"Profile {}"#, r#"프로필 {}"#),
     (r#"Remove"#, r#"삭제"#),
-    (r#"★ is used everywhere"#, r#"★ 표시는 전체에 쓰는 프로필"#),
     (r#"Name"#, r#"이름"#),
     (r#"On"#, r#"켜기"#),
     (r#"Convert while typing"#, r#"치는 중에 변환"#),
@@ -447,88 +313,13 @@ const KO: &[(&str, &str)] = &[
         r#"변환할 때마다 커서 옆에 잠깐 표시"#,
     ),
     (
-        r#"Short names that expand to saved text"#,
-        r#"짧은 이름을 저장한 글로 펼치기"#,
-    ),
-    (
-        r#"Pause auto-conversion in snippets"#,
-        r#"스니펫에서 자동 변환 멈추기"#,
-    ),
-    (
-        r#"Words after a snippet's first word stay as typed until it ends"#,
-        r#"스니펫의 첫 단어 뒤에 치는 단어는 스니펫이 끝날 때까지 친 그대로 둡니다"#,
-    ),
-    (
-        r#"name, such as sig or today date {format}"#,
-        r#"이름, 예: sig 또는 today date {format}"#,
-    ),
-    (r#"Runs a command"#, r#"명령 실행"#),
-    (r#"Command, such as date +%F"#, r#"명령, 예: date +%F"#),
-    (r#"Only run it, type nothing"#, r#"실행만 하고 쓰지 않기"#),
-    (
-        r#"Run as administrator (asks with polkit)"#,
-        r#"관리자 권한으로 실행 (polkit으로 확인)"#,
-    ),
-    (
-        r#"Runs with /bin/sh as you, or as root when asked. What you type for a placeholder reaches the command as an argument, never as shell code, and a value that starts with - is refused, since the command could read it as an option. Without "Only run it", the output is typed where the snippet was."#,
-        r#"/bin/sh로 내 계정에서 실행하고, 관리자 권한을 켜면 root로 실행합니다. placeholder에 친 값은 셸 코드가 아니라 인자로만 명령에 전달되고, 명령이 옵션으로 읽을 수 있으므로 -로 시작하는 값은 거부합니다. "실행만 하고 쓰지 않기"가 꺼져 있으면 출력이 스니펫 자리에 입력됩니다."#,
-    ),
-    (r#"Placeholders"#, r#"Placeholder"#),
-    (
-        r#"A word in braces in a name takes the word typed there, and the same braces in the text or command put it in. {name:number} takes only a number, {name:word} only letters and digits, and {name:text} a whole sentence, which needs a word after it that ends the sentence."#,
-        r#"이름에서 중괄호로 감싼 단어는 그 자리에 친 단어를 받고, 글이나 명령의 같은 중괄호에 그 값이 들어갑니다. {name:number}는 숫자만, {name:word}는 글자와 숫자만, {name:text}는 문장 전체를 받으며, {name:text} 뒤에는 문장을 끝내는 단어가 있어야 합니다."#,
-    ),
-    (r#"You type"#, r#"입력"#),
-    (r#"Stop typing its output after"#, r#"출력을 기다리는 시간"#),
-    (
-        r#"0 waits as long as it takes"#,
-        r#"0이면 끝날 때까지 기다림"#,
-    ),
-    (
         "{} is no placeholder: use {name}, {name:number}, {name:word}, or {name:text}",
         "{}는 placeholder가 아닙니다: {name}, {name:number}, {name:word}, {name:text} 중 하나를 쓰세요",
     ),
-    (
-        r#"This never expands: a {name:text} placeholder needs a word after it, such as AI {prompt:text} !"#,
-        r#"펼쳐지지 않습니다: {name:text} placeholder 뒤에는 단어가 있어야 합니다. 예: AI {prompt:text} !"#,
-    ),
-    (
-        r#"This takes one word before the end. For a whole sentence, use {name:text}, such as claude {prompt:text};"#,
-        r#"끝 글자 앞에 단어 하나만 받습니다. 문장 전체를 받으려면 {name:text}를 쓰세요. 예: claude {prompt:text};"#,
-    ),
-    (r#"Prefix"#, r#"접두사"#),
-    (
-        r#"Before a name, such as {}sig or {}today date yyyymmdd, then Space or Enter"#,
-        r#"이름 앞에 칩니다. 예: {}sig, {}today date yyyymmdd 다음 스페이스나 엔터"#,
-    ),
-    (r#"Your snippets"#, r#"내 스니펫"#),
-    (r#"No snippets yet."#, r#"아직 스니펫이 없습니다."#),
-    (r#"Add a snippet"#, r#"스니펫 추가"#),
-    (r#"name, such as sig"#, r#"이름 (예: sig, 서명)"#),
-    (r#"Text to insert"#, r#"넣을 글"#),
-    (
-        r#"A snippet with this name exists."#,
-        r#"같은 이름의 스니펫이 있습니다."#,
-    ),
     (r#"Date and time"#, r#"날짜와 시간"#),
-    (
-        r#"Put these in a snippet's text:"#,
-        r#"스니펫 글에 넣으면 바뀝니다:"#,
-    ),
     (
         r#"yyyy year · M or MM month · d or dd day · H or HH hour · h or hh 12-hour hour · m or mm minutes after an hour, otherwise the month · s or ss seconds · AM/PM · 오전/오후 · ddd or dddd weekday · aaa or aaaa 요일. Text in 'single quotes' stays as written."#,
         r#"yyyy 연도 · M, MM 월 · d, dd 일 · H, HH 시(24시간) · h, hh 시(12시간) · m, mm 시 뒤에서는 분, 그 밖에는 월 · s, ss 초 · AM/PM · 오전/오후 · ddd, dddd 영어 요일 · aaa, aaaa 요일. '작은따옴표' 안의 글은 그대로 나옵니다."#,
-    ),
-    (r#"Offer every preset"#, r#"모든 프리셋 사용"#),
-    (r#"Presets"#, r#"프리셋"#),
-    (
-        r#"A preset fills its prompt with your text and sends it to a model."#,
-        r#"프리셋은 프롬프트에 글을 채워 모델에 보냅니다."#,
-    ),
-    (r#"Palette shortcut"#, r#"팔레트 단축키"#),
-    (
-        r#"Lists the presets the app's profile offers"#,
-        r#"앱의 프로필에서 쓸 수 있는 프리셋을 보여 줍니다"#,
     ),
     (r#"Show results"#, r#"결과 표시"#),
     (
@@ -537,32 +328,14 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"In a window"#, r#"창으로"#),
     (r#"Next to the cursor"#, r#"커서 옆에"#),
-    (r#"Now {}"#, r#"현재 {}"#),
-    (r#"Your presets"#, r#"내 프리셋"#),
-    (r#"Preset {}"#, r#"프리셋 {}"#),
     (r#"Duplicate"#, r#"복제"#),
     (r#"{} copy"#, r#"{} 사본"#),
-    (r#"Restore defaults"#, r#"기본값으로 되돌리기"#),
-    (r#"No presets"#, r#"프리셋이 없습니다"#),
-    (r#"Result"#, r#"결과"#),
     (r#"Shortcut"#, r#"단축키"#),
     (r#"Model"#, r#"모델"#),
     (r#"Prompt"#, r#"프롬프트"#),
-    (
-        r#"Placeholders: {{text}}, {{instruction}} (asked for when the preset runs), {{your_language}} (your system's language, for answers such as Explain)"#,
-        r#"자리표시자: {{text}}, {{instruction}} (프리셋을 실행할 때 물어봄), {{your_language}} (시스템 언어, Explain 같은 답변용)"#,
-    ),
     (r#"Remember instructions I type"#, r#"입력한 지시문 기억"#),
-    (
-        r#"↑ brings back instructions typed for presets such as Instruction. Kept until you log out."#,
-        r#"Instruction 같은 프리셋에 입력한 지시문을 ↑로 다시 불러옵니다. 로그아웃하면 사라집니다."#,
-    ),
     (r#"Instructions"#, r#"지시문"#),
     (r#"{} instructions"#, r#"지시문 {}개"#),
-    (
-        r#"What you told presets such as Instruction to do, for ↑. Gone when you log out."#,
-        r#"Instruction 같은 프리셋에 입력한 지시문으로, ↑로 불러옵니다. 로그아웃하면 사라집니다."#,
-    ),
     (
         r#"What to do with the text, e.g. fix the spelling"#,
         r#"글에 할 일, 예: 맞춤법 고쳐 줘"#,
@@ -574,10 +347,6 @@ const KO: &[(&str, &str)] = &[
     ),
     (r#"Common prompt"#, r#"공통 프롬프트"#),
     (r#"Restore default"#, r#"기본값으로"#),
-    (
-        r#"Sent with every preset, before the preset's own prompt."#,
-        r#"모든 프리셋에 프리셋 프롬프트보다 먼저 함께 보냅니다."#,
-    ),
     (r#"Models"#, r#"모델"#),
     (r#"Model files"#, r#"모델 파일"#),
     (r#"Type"#, r#"종류"#),
@@ -585,21 +354,12 @@ const KO: &[(&str, &str)] = &[
     (r#"model"#, r#"모델"#),
     (r#"No models yet"#, r#"아직 모델 없음"#),
     (
-        r#"No models yet. Add one for presets to use."#,
-        r#"아직 모델이 없습니다. 프리셋이 쓸 모델을 추가하세요."#,
-    ),
-    (
         r#"Download or copy .gguf files in Model files below."#,
         r#".gguf 파일은 아래 모델 파일에서 내려받거나 복사해 넣으면 됩니다."#,
     ),
     (r#"No model files yet."#, r#"아직 모델 파일이 없습니다."#),
     (r#"First model ({})"#, r#"첫 번째 모델 ({})"#),
     (r#"{} (missing)"#, r#"{} (없음)"#),
-    (r#"Default model for presets"#, r#"프리셋 기본 모델"#),
-    (
-        r#".gguf files in {} show up here, downloaded or copied in."#,
-        r#"{}에 있는 .gguf 파일이 여기 나옵니다. 내려받거나 직접 넣어도 됩니다."#,
-    ),
     (r#"llama.cpp server"#, r#"llama.cpp 서버"#),
     (r#"Server program"#, r#"서버 프로그램"#),
     (r#"Context size"#, r#"컨텍스트 크기"#),
@@ -623,35 +383,20 @@ const KO: &[(&str, &str)] = &[
     (r#"0 keeps it running"#, r#"0이면 계속 실행"#),
     (r#"Retry"#, r#"다시 시도"#),
     (r#"Cancel"#, r#"취소"#),
-    (r#"Downloaded"#, r#"받음"#),
     (r#"Really delete"#, r#"정말 삭제"#),
     (r#"Keep"#, r#"유지"#),
     (r#"Delete"#, r#"삭제"#),
-    (r#"{} so far"#, r#"{} 받음"#),
-    (r#"Resume"#, r#"이어 받기"#),
     (r#"Download"#, r#"내려받기"#),
-    (r#"Using a custom file: {}"#, r#"직접 지정한 파일 사용: {}"#),
-    (
-        r#"Paused. Resume later."#,
-        r#"멈췄습니다. 나중에 이어 받을 수 있습니다."#,
-    ),
-    (
-        r#"Words typed in the wrong input mode are fixed as you type. Profiles decide where it runs and how."#,
-        r#"잘못된 입력 모드로 친 단어를 치는 동안 고칩니다. 어디서 어떻게 동작할지는 프로필이 정합니다."#,
-    ),
     (r#"Pause/resume shortcut"#, r#"일시 정지·재개 단축키"#),
     (
         r#"Undos before a word is left alone"#,
         r#"이만큼 되돌리면 그 단어는 변환하지 않기"#,
     ),
-    (r#"Keyboard layouts"#, r#"자판"#),
     (r#"Korean layout"#, r#"한글 자판"#),
     (
         r#"Follows the keyboard set in fcitx5-hangul, and English follows the keyboard of the fcitx5 group. Japanese uses romaji on the English layout."#,
         r#"fcitx5-hangul에서 고른 자판을 따르고, 영문은 fcitx5 그룹의 키보드를 따릅니다. 일본어는 영문 자판의 로마자 입력을 씁니다."#,
     ),
-    (r#"Snippets"#, r#"스니펫"#),
-    (r#"Rename"#, r#"이름 바꾸기"#),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
         r#"두 언어로 모두 읽히는 단어는 여기 추가한 언어를 우선합니다. 다만 앞뒤 단어가 분명히 다른 언어라면 그쪽을 따릅니다."#,
@@ -697,26 +442,15 @@ const KO: &[(&str, &str)] = &[
     (r#"Revert"#, r#"되돌리기"#),
     (r#"Error"#, r#"오류"#),
     (r#"Working…"#, r#"작업 중…"#),
-    (r#"✓ No changes needed"#, r#"✓ 고칠 것이 없습니다"#),
     (
         r#"Click a change to accept or reject it."#,
         r#"바뀐 부분을 눌러 받아들이거나 거절하세요."#,
     ),
-    (r#"Click to keep the original"#, r#"눌러서 원래대로"#),
-    (r#"Click to accept"#, r#"눌러서 받아들이기"#),
     (r#"Apply"#, r#"적용"#),
     (r#"Copy"#, r#"복사"#),
     (r#"Explain changes"#, r#"변경 설명"#),
     (r#"Close"#, r#"닫기"#),
-    (
-        r#"Type or paste text, then pick a preset"#,
-        r#"글을 입력하거나 붙여 넣고 프리셋을 고르세요"#,
-    ),
     (r#"Run"#, r#"실행"#),
-    (
-        r#"Pick a preset above (Alt+1…9)."#,
-        r#"위에서 프리셋을 고르세요 (Alt+1…9)."#,
-    ),
     (r#"Original"#, r#"원문"#),
     (r#"Press keys…"#, r#"키를 누르세요…"#),
     (r#"Not set"#, r#"지정 안 함"#),
@@ -726,7 +460,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Answer only"#, r#"답변만"#),
     (r#"a keyboard layout"#, r#"키보드 자판"#),
     (r#"fcitx5-hangul"#, r#"fcitx5-hangul"#),
-    (r#"preset"#, r#"프리셋"#),
     (r#"profile"#, r#"프로필"#),
     (r#"Rules"#, r#"규칙"#),
     (
@@ -740,10 +473,6 @@ const KO: &[(&str, &str)] = &[
     (
         r#"Rules decide where each profile is used."#,
         r#"각 프로필을 어디에 쓸지는 규칙에서 정합니다."#,
-    ),
-    (
-        r#"Follows {}. Settings marked ● are changed here; click a mark to follow again."#,
-        r#"{} 프로필을 따릅니다. ● 표시는 여기서 바꾼 설정이며, 표시를 누르면 다시 따릅니다."#,
     ),
     (r#"Changed here"#, r#"여기서 바꿈"#),
     (
@@ -783,10 +512,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Add rule"#, r#"규칙 추가"#),
     (r#"No change"#, r#"그대로"#),
     (r#"Random text"#, r#"무작위 문자열"#),
-    (
-        r#"New at every use, such as a password. Pick the options, then put the variable in a snippet's text."#,
-        r#"쓸 때마다 새로 만들어집니다(예: 비밀번호). 옵션을 고른 뒤 변수를 스니펫 글에 넣으세요."#,
-    ),
     (r#"Length"#, r#"길이"#),
     (r#"Characters"#, r#"문자"#),
     (r#"Symbols"#, r#"특수문자"#),
@@ -799,20 +524,14 @@ const KO: &[(&str, &str)] = &[
         r#"Leave out look-alike characters"#,
         r#"모호한 문자 사용 안 함"#,
     ),
-    (r#"Add to the new snippet"#, r#"새 스니펫에 넣기"#),
     (r#"0 is automatic"#, r#"0이면 자동"#),
     (r#"0 keeps the model loaded"#, r#"0이면 계속 올려 둡니다"#),
-    (
-        r#"A word you add is known at once."#,
-        r#"직접 추가한 단어는 바로 아는 단어가 됩니다."#,
-    ),
     (
         r#"A word you undo several times is left alone from then on."#,
         r#"여러 번 되돌린 단어는 그 뒤로 바꾸지 않습니다."#,
     ),
     (r#"All profiles"#, r#"모든 프로필"#),
     (r#"Conversions you undid"#, r#"되돌린 변환"#),
-    (r#"Detection"#, r#"판단"#),
     (
         r#"How long a pause counts as the end of a word"#,
         r#"이만큼 멈추면 단어가 끝난 것으로 봅니다"#,
@@ -849,10 +568,6 @@ const KO: &[(&str, &str)] = &[
         r#"Recording is on; turn it off in About when done."#,
         r#"지금 기록 중입니다. 다 쓰면 정보 페이지에서 끄세요."#,
     ),
-    (
-        r#"The models presets run on. Every profile shares them."#,
-        r#"프리셋을 실행하는 모델입니다. 모든 프로필이 함께 씁니다."#,
-    ),
     (r#"Threads"#, r#"스레드"#),
     (r#"Undo"#, r#"되돌리기"#),
     (
@@ -883,14 +598,348 @@ const KO: &[(&str, &str)] = &[
     (r#"known"#, r#"아는 단어"#),
     (r#"learning"#, r#"배우는 중"#),
     (r#"left alone"#, r#"바꾸지 않음"#),
-    (
-        r#"{{original}} is the text before the change."#,
-        r#"{{original}}은 바뀌기 전의 글입니다."#,
-    ),
     (r#"{} KB"#, r#"{} KB"#),
     (r#"{} pairs"#, r#"{}쌍"#),
     (r#"{} words"#, r#"단어 {}개"#),
+    (
+        r#".gguf files in this folder show up here, downloaded or copied in."#,
+        r#"이 폴더의 .gguf 파일이 여기에 나옵니다. 내려받은 것도, 복사해 넣은 것도 됩니다."#,
+    ),
+    (
+        r#"A new profile with this one's settings"#,
+        r#"이 프로필의 설정으로 새 프로필을 만듭니다"#,
+    ),
+    (
+        r#"Each feature that is on gets a page of its own in the menu."#,
+        r#"켠 기능마다 메뉴에 페이지가 생깁니다."#,
+    ),
+    (r#"Examples"#, r#"예"#),
+    (
+        r#"Follow the default profile again"#,
+        r#"다시 기본 프로필 따르기"#,
+    ),
+    (
+        r#"Follows {}. Settings marked "Changed here" are this profile's own; click a mark to follow again."#,
+        r#"{} 프로필을 따릅니다. "여기서 바꿈" 표시는 이 프로필만의 설정이며, 표시를 누르면 다시 따릅니다."#,
+    ),
+    (
+        r#"How long after a space the suggestions appear"#,
+        r#"스페이스 뒤 추천이 나올 때까지의 시간"#,
+    ),
+    (
+        r#"How many words are offered at once"#,
+        r#"한 번에 보여 주는 단어 수"#,
+    ),
+    (r#"In the {} profile."#, r#"{} 프로필의 설정입니다."#),
+    (
+        r#"Keys that change the profile and input method of the field you are typing in."#,
+        r#"입력 중인 입력란의 프로필과 입력기를 바꾸는 키입니다."#,
+    ),
+    (r#"Kinds of fields"#, r#"입력란 종류"#),
+    (r#"Move down"#, r#"아래로"#),
+    (r#"Move up"#, r#"위로"#),
+    (r#"No rules yet."#, r#"아직 규칙이 없습니다."#),
+    (r#"Pause length"#, r#"멈춤 길이"#),
+    (r#"Program and field patterns"#, r#"프로그램과 입력란 패턴"#),
+    (r#"Programs in a terminal"#, r#"터미널 안의 프로그램"#),
+    (r#"Rule {}"#, r#"규칙 {}"#),
+    (
+        r#"Rules that pick it go back to the default profile"#,
+        r#"이 프로필을 고르던 규칙은 기본 프로필로 돌아갑니다"#,
+    ),
+    (r#"This profile"#, r#"이 프로필"#),
+    (
+        r#"Turns auto-conversion off and on again while you type"#,
+        r#"입력하는 동안 자동 변환을 껐다 켭니다"#,
+    ),
+    (r#"Wait before suggesting"#, r#"추천 전 대기 시간"#),
+    (r#"What a key does"#, r#"키가 하는 일"#),
+    (r#"When it gets out of step"#, r#"상태가 어긋났을 때"#),
+    (r#"default"#, r#"기본"#),
+    (r#"Done"#, r#"완료"#),
+    (r#"No changes needed"#, r#"고칠 곳이 없습니다"#),
+    (r#"Overview"#, r#"개요"#),
     (r#"Start over"#, r#"처음으로"#),
+    (r#"Automation"#, r#"자동화"#),
+    (r#"Automations"#, r#"자동화"#),
+    (r#"automation"#, r#"자동화"#),
+    (r#"New automation"#, r#"새 자동화"#),
+    (r#"Back"#, r#"뒤로"#),
+    (r#"Empty automation"#, r#"빈 자동화"#),
+    (
+        r#"Pick what starts it and what it does yourself."#,
+        r#"무엇으로 시작해 무엇을 할지 직접 정합니다."#,
+    ),
+    (r#"Shared by automations"#, r#"자동화가 함께 쓰는 설정"#),
+    (
+        r#"The default model, the common prompt, and how models answer"#,
+        r#"기본 모델, 공통 프롬프트, 모델이 답하는 방식"#,
+    ),
+    (
+        r#"Tokens and addresses that commands read"#,
+        r#"명령이 읽는 토큰과 주소"#,
+    ),
+    (
+        r#"Date, time, and random text"#,
+        r#"날짜, 시간, 무작위 문자열"#,
+    ),
+    (
+        r#"Formats and options for the blocks that make them"#,
+        r#"날짜, 시간, 무작위 문자열 블록에 쓰는 형식과 옵션"#,
+    ),
+    (
+        r#"Add a trigger that starts it, and blocks for what it does."#,
+        r#"시작할 트리거와 할 일을 정하는 블록을 추가하세요."#,
+    ),
+    (
+        r#"Pick a trigger or a block to see its settings."#,
+        r#"트리거나 블록을 고르면 설정이 여기에 나옵니다."#,
+    ),
+    (r#"Key"#, r#"키"#),
+    (r#"Started by"#, r#"시작 방법"#),
+    (r#"Only when {}"#, r#"조건: {}"#),
+    (r#"and"#, r#"그리고"#),
+    (r#"List the automations"#, r#"자동화 목록 열기"#),
+    (
+        r#"Opens the list of automations with an Input panel trigger next to the cursor, to pick one. It stands alone: other blocks of the same automation don't run."#,
+        r#"입력창 트리거가 있는 자동화의 목록을 커서 옆에 열어 하나를 고르게 합니다. 이 블록은 혼자 씁니다. 같은 자동화의 다른 블록은 실행되지 않습니다."#,
+    ),
+    (
+        r#"The other blocks of this automation don't run."#,
+        r#"이 자동화의 다른 블록은 실행되지 않습니다."#,
+    ),
+    (r#"Run as soon as it is typed"#, r#"다 치면 바로 실행"#),
+    (r#"at once"#, r#"바로"#),
+    (
+        r#"Without Space or Enter."#,
+        r#"스페이스나 Enter 없이 실행합니다."#,
+    ),
+    (
+        r#"Only for one word without {name} parts: longer text needs its end."#,
+        r#"{name} 자리가 없는 한 단어에만 쓸 수 있습니다. 더 긴 글은 끝을 알려야 합니다."#,
+    ),
+    (r#"No automations yet."#, r#"아직 자동화가 없습니다."#),
+    (r#"Nothing starts it"#, r#"시작하는 것 없음"#),
+    (
+        r#"Typed text, a shortcut, or a program starts blocks that ask AI, run commands, or type text"#,
+        r#"입력한 글, 단축키, 프로그램으로 시작해 AI에 묻거나 명령을 실행하거나 글을 입력하는 블록을 실행합니다"#,
+    ),
+    (
+        r#"Pause auto-conversion in typed triggers"#,
+        r#"입력 트리거 안에서 자동 변환 멈춤"#,
+    ),
+    (
+        r#"Words after a trigger's first word stay as typed until it ends"#,
+        r#"트리거의 첫 단어 뒤로는 끝날 때까지 입력한 그대로 둡니다"#,
+    ),
+    (r#"When"#, r#"언제"#),
+    (
+        r#"Any one of these starts it."#,
+        r#"이 중 하나라도 맞으면 시작합니다."#,
+    ),
+    (r#"Add trigger"#, r#"트리거 추가"#),
+    (r#"Do"#, r#"실행"#),
+    (
+        r#"Blocks run from top to bottom and pass values on in variables."#,
+        r#"블록은 위에서 아래로 실행되고, 값은 변수로 다음 블록에 넘어갑니다."#,
+    ),
+    (r#"Add block"#, r#"블록 추가"#),
+    (r#"Typed text"#, r#"입력한 글"#),
+    (
+        r#"Key (still reaches the program)"#,
+        r#"키 (프로그램에도 전달)"#,
+    ),
+    (r#"Input panel"#, r#"입력창"#),
+    (
+        r#"Start it with a mark such as ; or !, not a letter, digit, or space."#,
+        r#"글자, 숫자, 공백이 아니라 ;나 ! 같은 기호로 시작하세요."#,
+    ),
+    (
+        r#"Put a name after the mark, such as ;sig"#,
+        r#"기호 뒤에 이름을 넣으세요 (예: ;sig)"#,
+    ),
+    (
+        r#"This never starts: {name:text} needs text after it, such as ;ai {prompt:text} !"#,
+        r#"시작되지 않습니다: {name:text} 뒤에 끝을 알리는 글이 있어야 합니다. 예: ;ai {prompt:text} !"#,
+    ),
+    (
+        r#"This takes one word before the end. For a whole sentence, use {name:text}, such as ;ai {prompt:text};"#,
+        r#"끝 글자 앞에 단어 하나만 받습니다. 문장 전체를 받으려면 {name:text}를 쓰세요. 예: ;ai {prompt:text};"#,
+    ),
+    (
+        r#"Another trigger has the same text."#,
+        r#"같은 글을 쓰는 트리거가 이미 있습니다."#,
+    ),
+    (
+        r#"Type it in any field, then Space or Enter. Its first character opens it, so it is no letter or digit. {name} takes one word, {name:number} a number, {name:word} letters and digits, and {name:text} a sentence, which needs text after it to end it. Each becomes a variable."#,
+        r#"아무 입력란에서나 입력하고 스페이스나 Enter를 누릅니다. 첫 글자가 트리거를 여는 글자라서 글자나 숫자는 쓸 수 없습니다. {name}은 단어 하나, {name:number}는 숫자, {name:word}는 글자와 숫자, {name:text}는 문장을 받으며, {name:text} 뒤에는 문장을 끝내는 글이 있어야 합니다. 받은 값은 각각 변수가 됩니다."#,
+    ),
+    (
+        r#"The program never sees these keys."#,
+        r#"이 키는 프로그램에 전달되지 않습니다."#,
+    ),
+    (
+        r#"The keys still reach the program. Esc is added like any key; click elsewhere to stop adding."#,
+        r#"키는 프로그램에도 그대로 전달됩니다. Esc도 다른 키처럼 추가되며, 그만두려면 다른 곳을 누르세요."#,
+    ),
+    (
+        r#"Listed in the input panel and in the result window."#,
+        r#"입력창과 결과 창의 목록에 나옵니다."#,
+    ),
+    (
+        r#"Starts when you come into the program from another one. Empty is any program."#,
+        r#"다른 프로그램에서 이 프로그램으로 넘어올 때 시작합니다. 비워 두면 모든 프로그램입니다."#,
+    ),
+    (r#"Only when"#, r#"조건"#),
+    (r#"Add condition"#, r#"조건 추가"#),
+    (r#"All must hold."#, r#"모두 맞아야 합니다."#),
+    (r#"Input mode"#, r#"입력 모드"#),
+    (
+        r#"Typed text can only test the program and the field."#,
+        r#"입력한 글은 프로그램과 입력란만 조건으로 쓸 수 있습니다."#,
+    ),
+    (r#"is"#, r#"같음"#),
+    (r#"is not"#, r#"같지 않음"#),
+    (r#"contains"#, r#"포함"#),
+    (r#"matches"#, r#"패턴과 일치"#),
+    (r#"is empty"#, r#"비어 있음"#),
+    (r#"is not empty"#, r#"비어 있지 않음"#),
+    (r#"Set a variable"#, r#"변수 정하기"#),
+    (r#"Date"#, r#"날짜"#),
+    (r#"Time"#, r#"시간"#),
+    (r#"Ask for text"#, r#"글 물어보기"#),
+    (r#"Ask a model"#, r#"모델에 묻기"#),
+    (r#"Run a command"#, r#"명령 실행"#),
+    (r#"Only if"#, r#"조건 확인"#),
+    (r#"Give the answer"#, r#"답변 주기"#),
+    (r#"Variable"#, r#"변수"#),
+    (r#"Value"#, r#"값"#),
+    (r#"name"#, r#"이름"#),
+    (
+        r#"Only letters, digits, - and _."#,
+        r#"글자, 숫자, -, _만 쓸 수 있습니다."#,
+    ),
+    (r#"Format"#, r#"형식"#),
+    (r#"Save as"#, r#"저장할 변수"#),
+    (r#"Options"#, r#"옵션"#),
+    (
+        r#"Unknown options. Put them together under Automation, Date, time, and random text."#,
+        r#"알 수 없는 옵션입니다. 자동화의 날짜, 시간, 무작위 문자열에서 만들어 넣으세요."#,
+    ),
+    (r#"Hint"#, r#"안내 문구"#),
+    (
+        r#"Asked in the input panel before the rest runs. A typed trigger's {instruction:text} answers it already."#,
+        r#"나머지를 실행하기 전에 입력창에서 물어봅니다. 입력 트리거의 {instruction:text}에 값을 넣었다면 묻지 않습니다."#,
+    ),
+    (
+        r#"Without {text} in it, the selected text or the current line is added at the end."#,
+        r#"{text}가 없으면 선택한 글이나 지금 줄을 끝에 붙입니다."#,
+    ),
+    (
+        r#"Runs with /bin/sh, with the text on its input. Variables reach it as arguments, never as code, and secrets as $NAME. notify-send, curl, and the like work."#,
+        r#"/bin/sh로 실행하고 글은 표준 입력으로 받습니다. 변수는 코드가 아니라 인자로만 전달되고, 비밀 값은 $NAME으로 받습니다. notify-send, curl 같은 명령을 쓸 수 있습니다."#,
+    ),
+    (r#"Save output as"#, r#"출력을 저장할 변수"#),
+    (
+        r#"Empty runs it without waiting for its output."#,
+        r#"비워 두면 출력을 기다리지 않고 실행만 합니다."#,
+    ),
+    (
+        r#"Stop after (0 is no limit)"#,
+        r#"최대 실행 시간 (0이면 제한 없음)"#,
+    ),
+    (r#"s"#, r#"초"#),
+    (
+        r#"Run as root (asks with polkit)"#,
+        r#"root로 실행 (polkit으로 확인)"#,
+    ),
+    (r#"Test"#, r#"비교"#),
+    (
+        r#"The automation ends here when it doesn't hold."#,
+        r#"맞지 않으면 자동화가 여기서 끝납니다."#,
+    ),
+    (r#"Answer"#, r#"답변"#),
+    (r#"How it is given"#, r#"주는 방법"#),
+    (r#"Type it at the cursor"#, r#"커서 위치에 입력"#),
+    (
+        r#"This ends the automation."#,
+        r#"여기서 자동화가 끝납니다."#,
+    ),
+    (r#"Variables (click to copy)"#, r#"변수 (누르면 복사)"#),
+    (
+        r#"Ready automations made of the same blocks as yours; change them as you like. Tools they run must be installed."#,
+        r#"내 자동화와 같은 블록으로 만든 완성품입니다. 원하는 대로 고쳐 쓰세요. 실행하는 도구는 설치되어 있어야 합니다."#,
+    ),
+    (
+        r#"Type ;ai, what you want, and ! to ask a model, about the text on the line or for new text, such as ;ai write a short thank-you note !"#,
+        r#";ai, 원하는 것, !를 입력하면 줄에 있는 글이나 새로 쓸 글을 모델에 맡깁니다. 예: ;ai 짧은 감사 인사 써 줘 !"#,
+    ),
+    (
+        r#"Type ;calc and a sum or a conversion ending in ? to type its result, such as ;calc 12*7.5? or ;calc 1 GiB to MB?. Needs qalc (libqalculate)."#,
+        r#";calc 뒤에 ?로 끝나는 계산식이나 단위 변환을 입력하면 결과가 입력됩니다 (예: ;calc 12*7.5?, ;calc 1 GiB to MB?). qalc(libqalculate)가 필요합니다."#,
+    ),
+    (
+        r#"Type ;ha and a script's name to run it, such as ;ha lights_off. Needs HA_URL and a long-lived HA_TOKEN."#,
+        r#";ha와 스크립트 이름을 입력하면 실행합니다 (예: ;ha lights_off). HA_URL과 장기 HA_TOKEN이 필요합니다."#,
+    ),
+    (r#"Notify"#, r#"알림 보내기"#),
+    (
+        r#"Type ;notify, a message, and ! to show it as a desktop notification."#,
+        r#";notify, 내용, !를 입력하면 데스크톱 알림으로 보여 줍니다."#,
+    ),
+    (r#"Date stamp"#, r#"오늘 날짜"#),
+    (
+        r#"Type ;today to type today's date."#,
+        r#";today를 입력하면 오늘 날짜가 입력됩니다."#,
+    ),
+    (
+        r#"A block can pick its own model"#,
+        r#"블록마다 모델을 따로 고를 수 있습니다"#,
+    ),
+    (
+        r#"Sent with every block that asks a model, before the block's own prompt."#,
+        r#"모델에 묻는 모든 블록에서 블록의 프롬프트보다 먼저 함께 보냅니다."#,
+    ),
+    (
+        r#"{original} is the text before the change, and {text} the text after it."#,
+        r#"{original}은 바뀌기 전의 글, {text}는 바뀐 뒤의 글입니다."#,
+    ),
+    (
+        r#"Formats for a date or time block:"#,
+        r#"날짜와 시간 블록에 쓰는 형식:"#,
+    ),
+    (
+        r#"New at every use, such as a password. Pick what it is made of, then copy the options into a random text block."#,
+        r#"쓸 때마다 새로 만들어집니다(예: 비밀번호). 구성을 고른 뒤 옵션을 복사해 무작위 문자열 블록에 넣으세요."#,
+    ),
+    (
+        r#"No models yet. Add one for automations to ask."#,
+        r#"아직 모델이 없습니다. 자동화가 쓸 모델을 추가하세요."#,
+    ),
+    (
+        r#"The models automations ask. Every profile shares them."#,
+        r#"자동화가 쓰는 모델입니다. 모든 프로필이 함께 씁니다."#,
+    ),
+    (
+        r#"Prism Type fixes text typed in the wrong input mode and runs automations."#,
+        r#"Prism Type은 잘못된 입력 모드로 친 글을 고치고 자동화를 실행합니다."#,
+    ),
+    (
+        r#"Type or paste text, then pick an automation"#,
+        r#"글을 입력하거나 붙여 넣고 자동화를 고르세요"#,
+    ),
+    (
+        r#"Pick an automation above (Alt+1…9)."#,
+        r#"위에서 자동화를 고르세요 (Alt+1…9)."#,
+    ),
+    (
+        r#"What you told automations such as Instruction to do, for ↑. Gone when you log out."#,
+        r#"Instruction 같은 자동화에 입력한 지시문으로, ↑로 불러옵니다. 로그아웃하면 사라집니다."#,
+    ),
+    (
+        r#"↑ brings back instructions typed for automations such as Instruction. Kept until you log out."#,
+        r#"Instruction 같은 자동화에 입력한 지시문을 ↑로 다시 불러옵니다. 로그아웃하면 사라집니다."#,
+    ),
 ];
 
 #[cfg(test)]

@@ -1,0 +1,839 @@
+//! The settings window. Everything Prism Type does lives in a profile: the
+//! sidebar picks one and lists its pages, then what every profile shares.
+
+mod about;
+mod automation;
+mod bind;
+mod conversion;
+mod data;
+mod general;
+mod models;
+mod profile;
+mod rules;
+
+use std::sync::{Arc, Mutex};
+
+use iced::widget::{self, column, container, mouse_area, space};
+use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task};
+use prism_config::recent::Recent;
+use prism_config::{Config, PROFILE_OFF, Profile, paths};
+use prism_core::{Lang, Learned, TypedWords};
+
+pub use bind::Msg;
+
+/// What a page draws.
+type El<'a> = Element<'a, Msg>;
+use bind::{msg, msg_if};
+
+use crate::i18n::{t, tf};
+use crate::ui;
+
+/// A part of a profile. The overview is the profile's own page.
+#[derive(PartialEq, Clone, Copy)]
+enum Part {
+    Overview,
+    Automation,
+    Conversion,
+    Prediction,
+    Input,
+    Learning,
+}
+
+/// A profile's pages. The feature pages show while their feature is on.
+const PARTS: [(Part, &str); 6] = [
+    (Part::Overview, "Overview"),
+    (Part::Automation, "Automation"),
+    (Part::Conversion, "Auto-conversion"),
+    (Part::Prediction, "Word suggestions"),
+    (Part::Input, "Input method"),
+    (Part::Learning, "Learning"),
+];
+
+impl Part {
+    fn shown(self, profile: &Profile) -> bool {
+        match self {
+            Part::Overview | Part::Input => true,
+            Part::Automation => profile.assistant.enabled || profile.snippets.enabled,
+            Part::Conversion => profile.conversion.enabled,
+            Part::Prediction => profile.prediction.enabled,
+            // Only features that learn something.
+            Part::Learning => {
+                profile.conversion.enabled
+                    || profile.prediction.enabled
+                    || profile.assistant.enabled
+            }
+        }
+    }
+
+    fn icon(self) -> ui::Icon {
+        match self {
+            Part::Overview => ui::Icon::Overview,
+            Part::Automation => ui::Icon::Zap,
+            Part::Conversion => ui::Icon::Languages,
+            Part::Prediction => ui::Icon::Lightbulb,
+            Part::Input => ui::Icon::Keyboard,
+            Part::Learning => ui::Icon::GraduationCap,
+        }
+    }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Page {
+    General,
+    Profile(Part),
+    /// Shared by every profile: the models, the rules, and what was learned.
+    Models,
+    Rules,
+    Data,
+    About,
+}
+
+const SHARED: [(Page, &str); 3] = [
+    (Page::Models, "Models"),
+    (Page::Rules, "Rules"),
+    (Page::Data, "Learned data"),
+];
+
+impl Page {
+    fn icon(self) -> ui::Icon {
+        match self {
+            Page::General => ui::Icon::Settings,
+            Page::Profile(part) => part.icon(),
+            Page::Models => ui::Icon::Boxes,
+            Page::Rules => ui::Icon::Route,
+            Page::Data => ui::Icon::Database,
+            Page::About => ui::Icon::Info,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Download {
+    done: u64,
+    total: u64,
+    error: Option<String>,
+    finished: bool,
+    cancel: bool,
+}
+
+type Pair = (String, String, u32, String);
+
+/// The page's scrolling area, by name.
+const PAGE: &str = "page";
+
+pub struct Settings {
+    page: Page,
+    profile: usize,
+    config: Config,
+    saved: Config,
+    status: String,
+    learned: Learned,
+    typed: TypedWords,
+    input_methods: Vec<String>,
+    /// The keyboard fcitx5-hangul is set to, by its name.
+    hangul_layout: String,
+    /// The screen the Automation page shows, and the automation open in it.
+    automation_view: automation::View,
+    selected_automation: usize,
+    /// The entry being dragged to another place in its list.
+    dragged: Option<automation::Drag>,
+    /// The secrets file's entries, read when the Automation page shows, and
+    /// a name being added.
+    secrets: Option<Vec<(String, String)>>,
+    new_secret: String,
+    /// A secret's value changed and isn't in the file yet.
+    secrets_edited: bool,
+    /// Why commands, or the secrets, can't be used, if they can't.
+    commands_off: Option<String>,
+    secrets_off: Option<String>,
+    selected_model: usize,
+    /// The .gguf files in the models folder with their sizes, read while
+    /// the Models page shows.
+    model_files: Vec<(std::path::PathBuf, u64)>,
+    downloads: Vec<(String, Arc<Mutex<Download>>)>,
+    confirm_delete: Option<String>,
+    /// The random text being put together on the Automation page.
+    random: prism_core::snippet::Random,
+    new_word: (String, Lang),
+    /// Esc is recorded as a key of a key rule instead of ending recording.
+    record_esc: bool,
+    purge_confirm: bool,
+    /// Learned word pairs as (previous, next, count, the rest of the
+    /// line: the day last seen), read when shown.
+    pairs: Option<Vec<Pair>>,
+    /// The addon's list of recent programs and fields, and when it was read.
+    recent: Option<(std::time::Instant, Recent)>,
+    /// The addon's instructions typed for automations, and when they were read.
+    instructions: Option<(std::time::Instant, Vec<String>)>,
+    /// A model link being typed, and why the last one didn't work.
+    model_link: String,
+    link_error: Option<String>,
+
+    /// The appearance, and whether PRISM_GUI_THEME fixed it.
+    dark: bool,
+    fixed_look: bool,
+    /// The field typed in, the multi-line fields on screen, and the
+    /// shortcut being recorded.
+    typing: Option<bind::Typing>,
+    areas: bind::Areas,
+    recording: Option<bind::Recording>,
+    /// The message being applied replaced the whole config, so nothing in
+    /// it is a profile's own change.
+    replaced: bool,
+    /// What the window does after the message being applied.
+    tasks: Vec<Task<Msg>>,
+}
+
+fn initial_page() -> Page {
+    let wanted = std::env::var("PRISM_GUI_TAB")
+        .unwrap_or_default()
+        .to_lowercase();
+    match wanted.as_str() {
+        "features" | "profile" | "profiles" => Page::Profile(Part::Overview),
+        "automation" | "ai" | "presets" | "actions" | "snippets" => Page::Profile(Part::Automation),
+        "models" => Page::Models,
+        "learning" => Page::Profile(Part::Learning),
+        "input" => Page::Profile(Part::Input),
+        "data" | "learned" | "privacy" => Page::Data,
+        "conversion" | "auto" => Page::Profile(Part::Conversion),
+        "suggestions" | "prediction" => Page::Profile(Part::Prediction),
+        "rules" | "apps" => Page::Rules,
+        "about" => Page::About,
+        _ => Page::General,
+    }
+}
+
+fn lang_label(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Latin => t("English"),
+        Lang::Hangul => t("Korean"),
+        Lang::Kana => t("Japanese"),
+    }
+}
+
+fn clean_lines(list: &mut Vec<String>) {
+    list.retain(|l| !l.trim().is_empty());
+    for l in list.iter_mut() {
+        *l = l.trim().to_string();
+    }
+}
+
+/// A program's name for lists; some Wayland apps report none.
+fn recent_name(f: &prism_config::recent::RecentField) -> String {
+    if f.program.is_empty() {
+        t("(no name)").to_string()
+    } else {
+        f.program.clone()
+    }
+}
+
+/// The names a block can pick.
+fn model_names(config: &Config) -> Vec<String> {
+    config.models.iter().map(|m| m.name.clone()).collect()
+}
+
+/// A line one pixel thick down the side of a bar.
+fn upright<'a>() -> Element<'a, Msg> {
+    ui::bar(space().width(1).height(Length::Fill), ui::palette().line).into()
+}
+
+impl Settings {
+    pub fn new() -> (Self, Task<Msg>) {
+        let (config, status) = match Config::load() {
+            Ok(c) => (c, String::new()),
+            Err(e) => (
+                Config::default(),
+                tf("Config error, showing defaults: {}", &e),
+            ),
+        };
+        let learned =
+            Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
+        let typed = TypedWords::parse(
+            &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
+        );
+        let forced = ui::forced_dark();
+        let mut settings = Settings {
+            page: initial_page(),
+            // PRISM_GUI_PROFILE opens another profile, for screenshots.
+            profile: std::env::var("PRISM_GUI_PROFILE")
+                .ok()
+                .and_then(|name| config.profiles.iter().position(|p| p.name == name))
+                .unwrap_or_else(|| config.base_index()),
+            saved: config.clone(),
+            config,
+            status,
+            learned,
+            typed,
+            input_methods: prism_config::fcitx_input_methods(),
+            hangul_layout: prism_config::fcitx_hangul_layout().label().to_string(),
+            automation_view: Default::default(),
+            selected_automation: 0,
+            dragged: None,
+            secrets: None,
+            new_secret: String::new(),
+            secrets_edited: false,
+            commands_off: None,
+            secrets_off: None,
+            selected_model: 0,
+            model_files: Vec::new(),
+            random: Default::default(),
+            new_word: (String::new(), Lang::Hangul),
+            record_esc: false,
+            downloads: Vec::new(),
+            confirm_delete: None,
+            purge_confirm: false,
+            pairs: None,
+            recent: None,
+            instructions: None,
+            model_link: String::new(),
+            link_error: None,
+            dark: forced.unwrap_or(false),
+            fixed_look: forced.is_some(),
+            typing: None,
+            areas: bind::Areas::new(),
+            recording: None,
+            replaced: false,
+            tasks: Vec::new(),
+        };
+        settings.after();
+        (settings, iced::system::theme().map(Msg::Appearance))
+    }
+
+    pub fn theme(&self) -> iced::Theme {
+        ui::theme(self.dark)
+    }
+
+    /// Keys for shortcuts and Ctrl+S, the system's appearance, and, while
+    /// the page shows something that changes on its own, the clock.
+    pub fn subscription(&self) -> Subscription<Msg> {
+        let keys = iced::event::listen_with(|event, status, _| match event {
+            // Esc in a field only leaves the field.
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) if status == iced::event::Status::Captured => None,
+            iced::Event::Keyboard(event @ iced::keyboard::Event::KeyPressed { .. }) => {
+                Some(Msg::Key(event))
+            }
+            _ => None,
+        });
+        // A drag ends wherever the button is let go, or the pointer leaves.
+        let drop = if self.dragged.is_some() {
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(
+                    iced::mouse::Event::ButtonReleased(_) | iced::mouse::Event::CursorLeft,
+                ) => Some(msg(Settings::drop_dragged)),
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
+        let look = iced::system::theme_changes().map(Msg::Appearance);
+        let clock = if self.watching() {
+            iced::time::every(std::time::Duration::from_millis(400)).map(|_| Msg::Tick)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([keys, drop, look, clock])
+    }
+
+    /// Whether the page shows something that changes on its own.
+    fn watching(&self) -> bool {
+        let downloading = self.downloads.iter().any(|(_, download)| {
+            download
+                .lock()
+                .is_ok_and(|d| !d.finished && d.error.is_none())
+        });
+        downloading
+            || matches!(
+                self.page,
+                Page::Models | Page::Rules | Page::Data | Page::About
+            )
+    }
+
+    /// Runs after every message: keeps the page and the profile on screen
+    /// ones that exist, and reads what the page shows from files. Drawing
+    /// can't do either: it only reads the settings.
+    fn after(&mut self) {
+        if self.profile >= self.config.profiles.len() {
+            if self.config.profiles.is_empty() {
+                self.config.profiles.push(Profile::default());
+            }
+            self.profile = self.config.profiles.len() - 1;
+        }
+        // A page whose feature was turned off goes away.
+        if let Page::Profile(part) = self.page
+            && !part.shown(&self.config.profiles[self.profile])
+        {
+            self.page = Page::Profile(Part::Overview);
+        }
+        if self.page != Page::Profile(Part::Automation) {
+            self.automation_view = Default::default();
+        }
+        match self.page {
+            Page::Profile(Part::Automation) => self.automation_refresh(),
+            Page::Models => self.models_refresh(),
+            Page::Rules => self.read_recent(),
+            Page::Data => {
+                self.read_recent();
+                self.read_instructions();
+                self.data_refresh();
+            }
+            _ => {}
+        }
+    }
+
+    /// The config as it would be saved, or why it can't be.
+    fn synced(&self) -> Result<Config, String> {
+        let mut c = self.config.clone();
+        clean_lines(&mut c.never_convert);
+        for p in &mut c.profiles {
+            clean_lines(&mut p.assistant.dictionary);
+        }
+        let unique = |names: Vec<String>, what: &str| -> Result<(), String> {
+            let mut seen = std::collections::HashSet::new();
+            for name in names {
+                let key = name.trim().to_lowercase();
+                if key.is_empty() {
+                    return Err(tf("Every {} needs a name.", t(what)));
+                }
+                if !seen.insert(key) {
+                    return Err(tf("Two are named \"{}\".", name.trim()));
+                }
+            }
+            Ok(())
+        };
+        unique(
+            c.profiles.iter().map(|p| p.name.clone()).collect(),
+            "profile",
+        )?;
+        for p in &c.profiles {
+            unique(
+                p.automations.iter().map(|x| x.name.clone()).collect(),
+                "automation",
+            )?;
+        }
+        unique(model_names(&c), "model")?;
+        if c.profiles
+            .iter()
+            .any(|p| p.name.trim().eq_ignore_ascii_case(PROFILE_OFF))
+        {
+            return Err(t("\"off\" is reserved; pick another profile name.").into());
+        }
+        Ok(c)
+    }
+
+    fn dirty(&self) -> bool {
+        self.secrets_edited
+            || match self.synced() {
+                Ok(c) => c != self.saved,
+                Err(_) => true,
+            }
+    }
+
+    fn save(&mut self) {
+        match self.synced().and_then(|c| c.save().map(|_| c)) {
+            Ok(c) => {
+                self.config = c.clone();
+                self.saved = c;
+                self.status = match self.save_secrets() {
+                    Ok(()) => t("Saved").into(),
+                    Err(e) => e,
+                };
+            }
+            Err(e) => self.status = tf("Not saved: {}", &e),
+        }
+    }
+
+    /// Goes back to the saved settings, on the page that is open.
+    fn revert(&mut self) {
+        let (config, status) = match Config::load() {
+            Ok(c) => (c, String::new()),
+            Err(e) => (
+                Config::default(),
+                tf("Config error, showing defaults: {}", &e),
+            ),
+        };
+        let open = self.open_automation_name();
+        self.saved = config.clone();
+        self.config = config;
+        self.status = status;
+        self.secrets = None;
+        self.secrets_edited = false;
+        self.pairs = None;
+        self.reopen_automation(open);
+    }
+
+    fn active_langs(&self) -> [(Lang, bool, &'static str); 3] {
+        let has = |test: &dyn Fn(&str) -> bool| self.input_methods.iter().any(|n| test(n));
+        [
+            (
+                Lang::Latin,
+                has(&|n| n.starts_with("keyboard-")),
+                "a keyboard layout",
+            ),
+            (Lang::Hangul, has(&|n| n == "hangul"), "fcitx5-hangul"),
+            (Lang::Kana, has(&|n| n == "mozc"), "fcitx5-mozc"),
+        ]
+    }
+
+    /// The languages the fcitx5 group has.
+    fn langs(&self) -> Vec<Lang> {
+        self.active_langs()
+            .into_iter()
+            .filter(|(_, on, _)| *on)
+            .map(|(lang, _, _)| lang)
+            .collect()
+    }
+
+    fn profile_names(&self) -> Vec<String> {
+        self.config
+            .profiles
+            .iter()
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// Adds a profile: a copy of `from`, or one that follows the default
+    /// profile in everything.
+    fn add_profile(&mut self, from: Option<usize>) {
+        let mut n = self.config.profiles.len() + 1;
+        let name = loop {
+            let candidate = tf("Profile {}", &n.to_string());
+            if !self.config.profiles.iter().any(|p| p.name == candidate) {
+                break candidate;
+            }
+            n += 1;
+        };
+        let profile = match from.and_then(|i| self.config.profiles.get(i)) {
+            // A copy of the default profile follows it; any other copy keeps
+            // what its original set itself.
+            Some(p) if from != Some(self.config.base_index()) => Profile { name, ..p.clone() },
+            _ => self.config.new_profile(&name),
+        };
+        self.config.profiles.push(profile);
+        self.profile = self.config.profiles.len() - 1;
+        self.page = Page::Profile(Part::Overview);
+    }
+
+    fn open(&mut self, page: Page) {
+        self.page = page;
+        self.automation_view = Default::default();
+        self.scroll_up();
+    }
+
+    fn scroll_up(&mut self) {
+        self.run(widget::operation::scroll_to(
+            PAGE,
+            widget::scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
+        ));
+    }
+
+    /// Scrolls the page down, for screenshots of the lower part of a page.
+    #[cfg(feature = "screenshot")]
+    pub fn scroll_to(offset: f32) -> Msg {
+        msg(move |s| {
+            s.run(widget::operation::scroll_to(
+                PAGE,
+                widget::scrollable::AbsoluteOffset { x: 0.0, y: offset },
+            ))
+        })
+    }
+
+    /// A row for a profile setting (`section.key`), marked when the profile
+    /// on screen sets it itself instead of following the default profile.
+    fn row<'a>(&self, key: &str, label: &str) -> ui::Row<'a, Msg> {
+        ui::row(label).mark(self.follow(key))
+    }
+
+    /// The message that makes the profile on screen follow the default
+    /// profile in `key` again, if it sets it itself.
+    fn follow(&self, key: &str) -> Option<Msg> {
+        let reset = key.to_string();
+        msg_if(self.sets(key), move |s| {
+            s.config.reset_override(s.profile, &reset)
+        })
+    }
+
+    /// Whether the profile on screen sets `key` itself (`section.` for any
+    /// key of a section).
+    fn sets(&self, key: &str) -> bool {
+        if self.profile == self.config.base_index() || !matches!(self.page, Page::Profile(_)) {
+            return false;
+        }
+        let own = &self.config.profiles[self.profile].overrides;
+        own.contains(key) || (key.ends_with('.') && own.iter().any(|k| k.starts_with(key)))
+    }
+
+    /// The mark of a setting that has no row of its own, such as a list.
+    fn own_mark<'a>(&self, key: &str) -> Option<Element<'a, Msg>> {
+        self.follow(key).map(|follow| {
+            ui::button(t("Follow the default profile again"))
+                .on_press(follow)
+                .into()
+        })
+    }
+
+    /// The pages of the profile on screen.
+    fn parts(&self) -> Vec<(Part, &'static str)> {
+        let profile = &self.config.profiles[self.profile];
+        PARTS
+            .into_iter()
+            .filter(|(part, _)| part.shown(profile))
+            .collect()
+    }
+
+    fn profile_select<'a>(&self) -> ui::Select<'a, Option<usize>, Msg> {
+        let default = self.config.profile.clone();
+        let mut choices: Vec<(Option<usize>, String)> = self
+            .config
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let name = if p.name.eq_ignore_ascii_case(&default) {
+                    format!("{} · {}", p.name, t("default"))
+                } else {
+                    p.name.clone()
+                };
+                (Some(i), name)
+            })
+            .collect();
+        choices.push((None, format!("+ {}", t("Add profile"))));
+        let shown = self.config.profiles[self.profile].name.clone();
+        self.select(
+            shown,
+            Some(Some(self.profile)),
+            choices,
+            |s, picked| match picked {
+                Some(i) => {
+                    s.profile = i;
+                    s.show(Default::default());
+                    if !matches!(s.page, Page::Profile(_)) {
+                        s.open(Page::Profile(Part::Overview));
+                    }
+                }
+                None => s.add_profile(None),
+            },
+        )
+    }
+
+    fn nav<'a>(&self, page: Page, text: &'static str) -> Element<'a, Msg> {
+        ui::nav_item(page.icon(), t(text), self.page == page)
+            .on_press(msg(move |s| s.open(page)))
+            .into()
+    }
+
+    fn sidebar(&self) -> Element<'_, Msg> {
+        let p = ui::palette();
+        let mut nav = column![
+            container(
+                widget::text("Prism Type")
+                    .size(16)
+                    .font(ui::semibold())
+                    .color(p.ink)
+            )
+            .padding(Padding::from([0, 10]).bottom(14)),
+            self.nav(Page::General, "General"),
+            ui::nav_heading(t("Profile")),
+            container(self.profile_select().width(Length::Fill))
+                .padding(Padding::from([0, 2]).bottom(6))
+                .width(Length::Fill),
+        ]
+        .spacing(2)
+        .padding([18, 12]);
+        for (part, text) in self.parts() {
+            nav = nav.push(self.nav(Page::Profile(part), text));
+        }
+        nav = nav.push(ui::nav_heading(t("All profiles")));
+        for (page, text) in SHARED {
+            nav = nav.push(self.nav(page, text));
+        }
+        nav = nav
+            .push(space().height(18))
+            .push(self.nav(Page::About, "About"));
+        ui::bar(ui::scroll(nav), p.sidebar)
+            .width(ui::SIDEBAR)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// On narrow windows: the page and the profile as two menus on top.
+    fn top_bar(&self) -> Element<'_, Msg> {
+        let mut pages: Vec<(Page, String)> = vec![(Page::General, t("General").into())];
+        for (part, text) in self.parts() {
+            pages.push((Page::Profile(part), t(text).into()));
+        }
+        for (page, text) in SHARED {
+            pages.push((page, t(text).into()));
+        }
+        pages.push((Page::About, t("About").into()));
+        let page = self.select("", Some(self.page), pages, |s, page| s.open(page));
+        ui::bar(
+            ui::line(vec![page.into(), self.profile_select().into()]),
+            ui::palette().sidebar,
+        )
+        .padding([10, 16])
+        .width(Length::Fill)
+        .into()
+    }
+
+    /// Unsaved changes and what happened last, with the buttons that save
+    /// or drop the changes.
+    fn save_bar(&self, dirty: bool) -> Element<'_, Msg> {
+        let p = ui::palette();
+        let problem = self.synced().err();
+        let mut state = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+        if dirty {
+            state = state
+                .push(ui::dot(p.accent))
+                .push(ui::label(t("Unsaved changes")));
+        }
+        state = state.push(match problem {
+            Some(problem) => ui::error(problem),
+            None => ui::note(self.status.as_str()),
+        });
+        ui::bar(
+            widget::Row::new()
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .push(state)
+                .push(ui::button(t("Revert")).on_press_maybe(msg_if(dirty, |s| s.revert())))
+                .push(
+                    ui::primary_button(format!("{}  Ctrl+S", t("Save")))
+                        .on_press_maybe(msg_if(dirty, |s| s.save())),
+                ),
+            p.card,
+        )
+        .padding([10, 20])
+        .width(Length::Fill)
+        .into()
+    }
+
+    /// The addon writes the file as instructions run; read at most once a
+    /// second while shown.
+    fn read_instructions(&mut self) {
+        let now = std::time::Instant::now();
+        if !matches!(&self.instructions, Some((read, _)) if now.duration_since(*read).as_secs() < 1)
+        {
+            let list = prism_config::instructions::parse(
+                &std::fs::read_to_string(paths::instructions_file()).unwrap_or_default(),
+            );
+            self.instructions = Some((now, list));
+        }
+    }
+
+    fn instructions(&self) -> &[String] {
+        self.instructions.as_ref().map_or(&[], |(_, list)| list)
+    }
+
+    /// The addon's list, read again at most once a second.
+    fn read_recent(&mut self) {
+        let now = std::time::Instant::now();
+        if !matches!(&self.recent, Some((read, _)) if now.duration_since(*read).as_secs() < 1) {
+            let recent = Recent::parse(
+                &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
+            );
+            self.recent = Some((now, recent));
+        }
+    }
+
+    fn recent(&self) -> Recent {
+        self.recent
+            .as_ref()
+            .map(|(_, recent)| recent.clone())
+            .unwrap_or_default()
+    }
+
+    /// The header of a profile's page: the page's name, and whose it is.
+    fn profile_page<'a>(&self, part: Part) -> ui::Page<'a, Msg> {
+        let name = self.config.profiles[self.profile].name.clone();
+        let base = self.config.base_index();
+        let follows = (self.profile != base).then(|| {
+            tf(
+                "Follows {}. Settings marked \"Changed here\" are this profile's own; click a mark to follow again.",
+                &self.config.profiles[base].name,
+            )
+        });
+        match part {
+            Part::Overview => ui::page(name).subtitle(follows.unwrap_or_else(|| {
+                t("What this profile does. Apps can each use a different profile.").to_string()
+            })),
+            other => {
+                let label = PARTS
+                    .iter()
+                    .find(|(p, _)| *p == other)
+                    .map_or("", |(_, l)| l);
+                let whose = tf("In the {} profile.", &name);
+                ui::page(t(label)).subtitle(match follows {
+                    Some(follows) => format!("{whose} {follows}"),
+                    None => whose,
+                })
+            }
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Msg> {
+        widget::responsive(move |size| self.window(size)).into()
+    }
+
+    fn window(&self, size: Size) -> Element<'_, Msg> {
+        let narrow = size.width < ui::NARROW;
+        let side = if narrow { 16.0 } else { 36.0 };
+        let room = if narrow {
+            size.width - 2.0 * side
+        } else {
+            size.width - ui::SIDEBAR - 1.0 - 2.0 * side
+        };
+        ui::set_look(ui::Look {
+            dark: self.dark,
+            room: room.min(ui::PAGE_WIDTH),
+        });
+        let p = ui::palette();
+        let dirty = self.dirty();
+        let page = match self.page {
+            Page::General => self.general_page(),
+            Page::Profile(Part::Overview) => self.overview_page(),
+            Page::Profile(Part::Automation) => self.automation_page(),
+            Page::Profile(Part::Conversion) => self.conversion_page(),
+            Page::Profile(Part::Prediction) => self.prediction_page(),
+            Page::Profile(Part::Input) => self.input_page(),
+            Page::Profile(Part::Learning) => self.learning_page(),
+            Page::Models => self.models_page(),
+            Page::Rules => self.rules_page(),
+            Page::Data => self.data_page(),
+            Page::About => self.about_page(),
+        };
+        let column = container(container(page).max_width(ui::PAGE_WIDTH))
+            .center_x(Length::Fill)
+            .padding(Padding::from([0.0, side]).top(32).bottom(48));
+        let mut content = column![ui::scroll(column).id(PAGE).height(Length::Fill)];
+        if dirty || !self.status.is_empty() {
+            content = content.push(ui::divider()).push(self.save_bar(dirty));
+        }
+        let all: Element<'_, Msg> = if narrow {
+            column![self.top_bar(), ui::divider(), content].into()
+        } else {
+            widget::Row::new()
+                .push(self.sidebar())
+                .push(upright())
+                .push(content)
+                .into()
+        };
+        // A click on nothing leaves the field that was typed in.
+        let window = mouse_area(
+            ui::bar(all, p.page)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .on_press(Msg::Settle);
+        if self.dragged.is_some() {
+            window.on_release(msg(Settings::drop_dragged)).into()
+        } else {
+            window.into()
+        }
+    }
+}
