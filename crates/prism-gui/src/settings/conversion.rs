@@ -85,18 +85,7 @@ impl Settings {
                         "",
                         |c| c.korean_japanese,
                         |c, on| c.korean_japanese = on,
-                    ))
-                    .push(
-                        ui::row(t("Korean layout").to_string())
-                            .description(
-                                t("Follows the keyboard set in fcitx5-hangul, and English follows the keyboard of the fcitx5 group. Japanese uses romaji on the English layout.")
-                                    .to_string(),
-                            )
-                            .control(ui::badge(
-                                prism_config::fcitx_hangul_layout().label().to_string(),
-                                false,
-                            )),
-                    ),
+                    )),
             )
             .push(
                 ui::section()

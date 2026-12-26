@@ -25,11 +25,9 @@ pub const TITLE: f32 = 22.0;
 pub const HEADING: f32 = 13.0;
 pub const BODY: f32 = 14.0;
 pub const SMALL: f32 = 12.5;
-const CRUMB: f32 = 15.0;
 
 /// Spacing: between sections, and inside a card.
 pub const SECTION_GAP: f32 = 28.0;
-const CRUMBS_GAP: f32 = 20.0;
 pub const PAD_X: f32 = 16.0;
 pub const PAD_Y: f32 = 12.0;
 
@@ -453,22 +451,23 @@ impl<'a, M: 'a> Page<'a, M> {
 impl<'a, M: 'a> From<Page<'a, M>> for Element<'a, M> {
     fn from(page: Page<'a, M>) -> Self {
         let p = palette();
-        let mut all = Column::new().spacing(SECTION_GAP).width(Length::Fill);
-        if page.crumbs.is_none() {
-            let mut head =
-                column![label_text(page.title, TITLE, p.ink).font(semibold())].spacing(6);
-            if let Some(subtitle) = page.subtitle {
-                head = head.push(label_text(subtitle, BODY, p.muted).line_height(1.5));
-            }
-            all = all.push(head);
+        // A screen's path stands where a page's title does, in its type.
+        let title = match page.crumbs {
+            Some(crumbs) => crumbs,
+            None => label_text(page.title, TITLE, p.ink).font(semibold()).into(),
+        };
+        let mut head = column![title].spacing(6);
+        if let Some(subtitle) = page.subtitle {
+            head = head.push(label_text(subtitle, BODY, p.muted).line_height(1.5));
         }
+        let mut all = Column::new()
+            .spacing(SECTION_GAP)
+            .width(Length::Fill)
+            .push(head);
         for child in page.children {
             all = all.push(child);
         }
-        match page.crumbs {
-            Some(crumbs) => column![crumbs, all].spacing(CRUMBS_GAP).into(),
-            None => all.into(),
-        }
+        all.into()
     }
 }
 
@@ -1507,6 +1506,32 @@ pub fn field<'a, M: 'a>(
     .into()
 }
 
+/// Fields that belong to one thing inside a form, under its name and set
+/// apart by a line around them.
+pub fn group<'a, M: 'a>(
+    name: impl text::IntoFragment<'a>,
+    children: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
+    let p = palette();
+    let mut inside = Column::new().spacing(12).width(Length::Fill);
+    inside = inside.push(label_text(name, BODY, p.ink).font(medium()));
+    for child in children {
+        inside = inside.push(child);
+    }
+    container(inside)
+        .padding(PAD_Y)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            border: Border {
+                color: p.line,
+                width: 1.0,
+                radius: RADIUS.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// Controls in a line that wraps.
 pub fn line<'a, M: 'a>(children: Vec<Element<'a, M>>) -> Element<'a, M> {
     widget::Row::with_children(children)
@@ -2096,32 +2121,35 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Keys<'_, M> {
     }
 }
 
-/// The way to a screen: each level above it goes back there, and the
-/// arrow in front goes back to the last of them.
+/// The way to a screen, set like a page's title: each level above it
+/// goes back there.
 pub fn crumbs<'a, M: Clone + 'a>(
     levels: Vec<(String, M)>,
     here: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
     let p = palette();
-    let back = levels.last().map(|(_, press)| press.clone());
-    let mut path = widget::Row::new().spacing(2).align_y(Alignment::Center);
+    let mut path = widget::Row::new().spacing(8).align_y(Alignment::Center);
     for (name, press) in levels {
-        let level = widget::button(text(name).size(CRUMB).font(medium()))
-            .padding([4, 6])
+        let level = widget::button(text(name).size(TITLE).font(semibold()))
+            .padding(0)
             .on_press(press)
-            .style(item_style(p.selected, false));
-        path = path.push(
-            widget::row![level, icon(Icon::ChevronRight, 14.0, p.faint)].align_y(Alignment::Center),
-        );
+            .style(|_, status| {
+                let p = palette();
+                widget::button::Style {
+                    text_color: match status {
+                        widget::button::Status::Hovered | widget::button::Status::Pressed => p.ink,
+                        _ => p.muted,
+                    },
+                    ..Default::default()
+                }
+            });
+        path = path
+            .push(level)
+            .push(icon(Icon::ChevronRight, 18.0, p.faint));
     }
-    path = path.push(container(label_text(here, CRUMB, p.ink).font(semibold())).padding([4, 6]));
-    widget::row![
-        icon_button(Icon::ArrowLeft, t("Back"), back),
-        container(path.wrap()).width(Length::Fill)
-    ]
-    .spacing(2)
-    .align_y(Alignment::Start)
-    .into()
+    path.push(label_text(here, TITLE, p.ink).font(semibold()))
+        .wrap()
+        .into()
 }
 
 /// An entry that a click opens or selects: its name, what it holds, and
@@ -2422,8 +2450,20 @@ pub fn variable<'a, M: Clone + 'a>(
     .into()
 }
 
-/// What something is set to, in gray when it is off.
-pub fn state<'a, M: 'a>(content: impl text::IntoFragment<'a>, on: bool) -> Element<'a, M> {
+/// What something is set to, in gray when it is off, with a mark that
+/// says more about it (an input method and its keyboard).
+pub fn state<'a, M: 'a>(
+    content: impl text::IntoFragment<'a>,
+    mark: Option<String>,
+    on: bool,
+) -> Element<'a, M> {
     let p = palette();
-    label_text(content, BODY, if on { p.ink } else { p.faint }).into()
+    let name = label_text(content, BODY, if on { p.ink } else { p.faint });
+    match mark {
+        Some(mark) => widget::row![name, badge(mark, false)]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        None => name.into(),
+    }
 }

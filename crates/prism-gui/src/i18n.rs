@@ -316,7 +316,6 @@ const KO: &[(&str, &str)] = &[
         "{} is no placeholder: use {name}, {name:number}, {name:word}, or {name:text}",
         "{}는 placeholder가 아닙니다: {name}, {name:number}, {name:word}, {name:text} 중 하나를 쓰세요",
     ),
-    (r#"Date and time"#, r#"날짜와 시간"#),
     (
         r#"yyyy year · M or MM month · d or dd day · H or HH hour · h or hh 12-hour hour · m or mm minutes after an hour, otherwise the month · s or ss seconds · AM/PM · 오전/오후 · ddd or dddd weekday · aaa or aaaa 요일. Text in 'single quotes' stays as written."#,
         r#"yyyy 연도 · M, MM 월 · d, dd 일 · H, HH 시(24시간) · h, hh 시(12시간) · m, mm 시 뒤에서는 분, 그 밖에는 월 · s, ss 초 · AM/PM · 오전/오후 · ddd, dddd 영어 요일 · aaa, aaaa 요일. '작은따옴표' 안의 글은 그대로 나옵니다."#,
@@ -391,11 +390,6 @@ const KO: &[(&str, &str)] = &[
     (
         r#"Undos before a word is left alone"#,
         r#"이만큼 되돌리면 그 단어는 변환하지 않기"#,
-    ),
-    (r#"Korean layout"#, r#"한글 자판"#),
-    (
-        r#"Follows the keyboard set in fcitx5-hangul, and English follows the keyboard of the fcitx5 group. Japanese uses romaji on the English layout."#,
-        r#"fcitx5-hangul에서 고른 자판을 따르고, 영문은 fcitx5 그룹의 키보드를 따릅니다. 일본어는 영문 자판의 로마자 입력을 씁니다."#,
     ),
     (
         r#"Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise."#,
@@ -680,14 +674,6 @@ const KO: &[(&str, &str)] = &[
         r#"명령이 읽는 토큰과 주소"#,
     ),
     (
-        r#"Date, time, and random text"#,
-        r#"날짜, 시간, 무작위 문자열"#,
-    ),
-    (
-        r#"Formats and options for the blocks that make them"#,
-        r#"날짜, 시간, 무작위 문자열 블록에 쓰는 형식과 옵션"#,
-    ),
-    (
         r#"Add a trigger that starts it, and blocks for what it does."#,
         r#"시작할 트리거와 할 일을 정하는 블록을 추가하세요."#,
     ),
@@ -699,6 +685,18 @@ const KO: &[(&str, &str)] = &[
     (r#"Started by"#, r#"시작 방법"#),
     (r#"Only when {}"#, r#"조건: {}"#),
     (r#"and"#, r#"그리고"#),
+    (r#"My own"#, r#"직접 쓰기"#),
+    (r#"Looks like"#, r#"모양"#),
+    (r#"Pick the options again"#, r#"옵션 다시 고르기"#),
+    (
+        r#"These options can't be read."#,
+        r#"이 옵션은 읽을 수 없습니다."#,
+    ),
+    (
+        r#"A number, or a variable such as {n}."#,
+        r#"숫자를 쓰거나 {n} 같은 변수를 씁니다."#,
+    ),
+    (r#"Add to the answer"#, r#"답변에 넣기"#),
     (r#"List the automations"#, r#"자동화 목록 열기"#),
     (
         r#"Opens the list of automations with an Input panel trigger next to the cursor, to pick one. It stands alone: other blocks of the same automation don't run."#,
@@ -822,10 +820,6 @@ const KO: &[(&str, &str)] = &[
     (r#"Format"#, r#"형식"#),
     (r#"Save as"#, r#"저장할 변수"#),
     (r#"Options"#, r#"옵션"#),
-    (
-        r#"Unknown options. Put them together under Automation, Date, time, and random text."#,
-        r#"알 수 없는 옵션입니다. 자동화의 날짜, 시간, 무작위 문자열에서 만들어 넣으세요."#,
-    ),
     (r#"Hint"#, r#"안내 문구"#),
     (
         r#"Asked in the input panel before the rest runs. A typed trigger's {instruction:text} answers it already."#,
@@ -903,14 +897,6 @@ const KO: &[(&str, &str)] = &[
     (
         r#"{original} is the text before the change, and {text} the text after it."#,
         r#"{original}은 바뀌기 전의 글, {text}는 바뀐 뒤의 글입니다."#,
-    ),
-    (
-        r#"Formats for a date or time block:"#,
-        r#"날짜와 시간 블록에 쓰는 형식:"#,
-    ),
-    (
-        r#"New at every use, such as a password. Pick what it is made of, then copy the options into a random text block."#,
-        r#"쓸 때마다 새로 만들어집니다(예: 비밀번호). 구성을 고른 뒤 옵션을 복사해 무작위 문자열 블록에 넣으세요."#,
     ),
     (
         r#"No models yet. Add one for automations to ask."#,

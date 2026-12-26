@@ -8,9 +8,9 @@ use crate::i18n::t;
 use crate::ui;
 
 impl Settings {
-    /// The input method a language is typed with and its keyboard, or
-    /// the one it would need.
-    fn input_method(&self, lang: Lang) -> String {
+    /// The input method a language is typed with, or the one it would
+    /// need, and its keyboard.
+    fn input_method(&self, lang: Lang) -> (String, Option<String>) {
         match lang {
             Lang::Latin => {
                 let keyboard = self
@@ -18,18 +18,19 @@ impl Settings {
                     .iter()
                     .find(|n| n.starts_with("keyboard-"));
                 let Some(name) = keyboard else {
-                    return t("a keyboard layout").to_string();
+                    return (t("a keyboard layout").to_string(), None);
                 };
-                match prism_core::LatinLayout::from_input_method(name) {
-                    Some(layout) => format!("{name} · {}", layout.label()),
-                    None => name.clone(),
-                }
+                let layout = prism_core::LatinLayout::from_input_method(name);
+                (name.clone(), layout.map(|l| l.label().to_string()))
             }
-            Lang::Hangul if self.langs().contains(&Lang::Hangul) => {
-                format!("fcitx5-hangul · {}", self.hangul_layout)
+            Lang::Hangul => {
+                let on = self.langs().contains(&Lang::Hangul);
+                (
+                    "fcitx5-hangul".into(),
+                    on.then(|| self.hangul_layout.clone()),
+                )
             }
-            Lang::Hangul => "fcitx5-hangul".into(),
-            Lang::Kana => "fcitx5-mozc".into(),
+            Lang::Kana => ("fcitx5-mozc".into(), None),
         }
     }
 
@@ -40,8 +41,9 @@ impl Settings {
                 "Auto-conversion works between the input methods in your fcitx5 group. One shown in gray is not in the group, so its language is off and never loaded.",
             ).to_string());
         for (lang, on, _) in self.active_langs() {
-            languages = languages
-                .push(ui::row(lang_label(lang)).control(ui::state(self.input_method(lang), on)));
+            let (name, keyboard) = self.input_method(lang);
+            languages =
+                languages.push(ui::row(lang_label(lang)).control(ui::state(name, keyboard, on)));
         }
         let choices: Vec<(String, String)> = vec![
             ("auto".into(), t("Automatic").into()),

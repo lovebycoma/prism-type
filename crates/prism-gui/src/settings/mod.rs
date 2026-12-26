@@ -155,7 +155,6 @@ pub struct Settings {
     downloads: Vec<(String, Arc<Mutex<Download>>)>,
     confirm_delete: Option<String>,
     /// The random text being put together on the Automation page.
-    random: prism_core::snippet::Random,
     new_word: (String, Lang),
     /// Esc is recorded as a key of a key rule instead of ending recording.
     record_esc: bool,
@@ -279,7 +278,6 @@ impl Settings {
             secrets_off: None,
             selected_model: 0,
             model_files: Vec::new(),
-            random: Default::default(),
             new_word: (String::new(), Lang::Hangul),
             record_esc: false,
             downloads: Vec::new(),
