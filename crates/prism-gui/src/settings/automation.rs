@@ -502,6 +502,8 @@ fn block_problem(step: &Step, blocks: usize) -> Option<&'static str> {
     }
 }
 
+const NO_MODEL: &str = "No model yet: add one on the Models page.";
+
 /// Names older prompts read that no block makes.
 const GIVEN: [&str; 4] = ["instruction", "original", "language", "target_language"];
 
@@ -1089,7 +1091,7 @@ impl Settings {
             let name = t(block_label(step.kind()));
             let entry = entry(Item { list, index }, name, block_summary(step))
                 .number(index + 1)
-                .problem(flow_problem(automation, index));
+                .problem(flow_problem(automation, index).or_else(|| self.model_problem(step)));
             self.draggable(Item { list, index }, entry)
         });
         let add_block = self.select(
@@ -1218,6 +1220,22 @@ impl Settings {
         })
     }
 
+    /// A model block can't answer without a model.
+    fn model_problem(&self, step: &Step) -> Option<String> {
+        let Step::Ai { model, .. } = step else {
+            return None;
+        };
+        let names = model_names(&self.config);
+        let model = model.trim();
+        if names.is_empty() {
+            Some(t(NO_MODEL).into())
+        } else if !model.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(model)) {
+            Some(tf("The model {} is gone: choose another.", model))
+        } else {
+            None
+        }
+    }
+
     fn automation_problem(&self, a: usize, automation: &Automation) -> Option<String> {
         let mut triggers = automation.triggers.iter().enumerate();
         let in_trigger = triggers.find_map(|(item, trigger)| {
@@ -1229,6 +1247,7 @@ impl Settings {
         });
         in_trigger
             .or_else(|| (0..automation.steps.len()).find_map(|i| flow_problem(automation, i)))
+            .or_else(|| automation.steps.iter().find_map(|s| self.model_problem(s)))
             .or_else(|| automation.triggers.is_empty().then(|| t(NO_TRIGGER).into()))
             .or_else(|| (!has_effect(automation)).then(|| t(NO_EFFECT).into()))
     }
@@ -1615,14 +1634,22 @@ impl Settings {
                         })
                     })
                     .width(Length::Fill);
-                panel.push(close(vec![
+                let panel = panel.push(close(vec![
                     ui::field(t("Prompt"), prompt),
                     ui::note(t(
                         "Without {text} in it, the selected text or the current line is added at the end.",
                     ))
                     .into(),
                 ]))
-                .push(pair(ui::field(t("Model"), model), save_as(into)))
+                .push(pair(ui::field(t("Model"), model), save_as(into)));
+                match self.model_problem(step) {
+                    Some(why) => {
+                        let models =
+                            ui::button(t("Models")).on_press(msg(|s| s.open(super::Page::Models)));
+                        panel.push(ui::error(why)).push(models)
+                    }
+                    None => panel,
+                }
             }
             Step::Command {
                 command,

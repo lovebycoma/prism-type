@@ -478,6 +478,14 @@ const KO: &[(&str, &str)] = &[
         r#"Programs use this shortcut themselves, and would no longer get it."#,
         r#"프로그램이 직접 쓰는 단축키라서, 프로그램에서 더는 동작하지 않게 됩니다."#,
     ),
+    (
+        r#"No model yet: add one on the Models page."#,
+        r#"아직 모델이 없습니다. 모델 페이지에서 추가하세요."#,
+    ),
+    (
+        r#"The model {} is gone: choose another."#,
+        r#"{} 모델이 없어졌습니다. 다른 모델을 고르세요."#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),
