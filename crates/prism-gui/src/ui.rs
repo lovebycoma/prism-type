@@ -774,13 +774,6 @@ pub fn badge<'a, M: 'a>(content: impl text::IntoFragment<'a>, accent: bool) -> E
         .into()
 }
 
-/// A small filled circle: a state at a glance.
-pub fn dot<'a, M: 'a>(color: Color) -> Element<'a, M> {
-    container(space().width(8).height(8))
-        .style(move |_| filled(color, 4.0))
-        .into()
-}
-
 /// Text standing in for content that isn't there yet.
 pub fn empty<'a, M: 'a>(content: impl text::IntoFragment<'a>) -> Element<'a, M> {
     container(label_text(content, BODY, palette().faint))
@@ -1593,11 +1586,11 @@ pub fn progress<'a, M: 'a>(done: f32) -> Element<'a, M> {
 pub fn floating<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
     let p = palette();
     container(content)
-        .padding(Padding::from([8.0, 10.0]).left(16))
+        .padding(Padding::from([10.0, 10.0]).left(16))
         .style(move |_| container::Style {
             background: Some(Background::Color(p.card)),
             border: Border {
-                radius: (CONTROL / 2.0 + 8.0).into(),
+                radius: CARD_RADIUS.into(),
                 width: 1.0,
                 color: p.line,
             },
@@ -1609,6 +1602,18 @@ pub fn floating<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M>
             ..container::Style::default()
         })
         .into()
+}
+
+/// A button that opens a short menu of what else can be done.
+pub fn more<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
+    choices: Vec<(T, String)>,
+    pick: impl Fn(T) -> M + 'a,
+) -> Select<'a, T, M> {
+    select("···", None, choices, pick)
+        .handle(pick_list::Handle::None)
+        .text_size(15)
+        .padding([CONTROL_PAD - 1.0, 11.0])
+        .width(CONTROL + 6.0)
 }
 
 /// A filled area along an edge of the window.

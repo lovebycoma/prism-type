@@ -7,8 +7,8 @@
 use iced::widget::{Column, Row, column, row};
 use iced::{Alignment, Length};
 use prism_config::automation::{Condition, On, Step, Test, Trigger};
-use prism_config::{Assistant, Automation, Output, Popup, exec, paths};
-use prism_core::snippet;
+use prism_config::{Assistant, Automation, Output, PROFILE_OFF, Popup, exec, paths};
+use prism_core::{Lang, snippet};
 
 use super::bind::{msg, msg_if, text, whole};
 use super::{El, Msg, Part, Settings, model_names};
@@ -43,6 +43,8 @@ fn block_label(kind: &str) -> &'static str {
         "command" => "Run a command",
         "only_if" => "Only if",
         "palette" => "List the automations",
+        "profile" => "Use a profile",
+        "mode" => "Select an input method",
         _ => "Give the answer",
     }
 }
@@ -51,7 +53,7 @@ fn kinds(list: &[&'static str], label: fn(&str) -> &'static str) -> Vec<(&'stati
     list.iter().map(|k| (*k, t(label(k)).to_string())).collect()
 }
 
-fn tests() -> Vec<(Test, String)> {
+fn tests_list() -> Vec<(Test, String)> {
     Test::ALL.map(|test| (test, t(test.label()).into())).into()
 }
 
@@ -70,6 +72,46 @@ const TESTED: [(&str, &str); 3] = [
     ("mode", "Input mode"),
 ];
 
+/// What a kind of trigger is for.
+fn trigger_about(kind: &str) -> &'static str {
+    match kind {
+        "snippet" => "Text you type in any field, such as ;sig",
+        "hotkey" => "A key combination that only Prism Type gets",
+        "key" => "A key that also does its usual job in the program",
+        "panel" => "Picked from the list next to the cursor",
+        _ => "Coming into a program from another one",
+    }
+}
+
+/// The kinds of blocks, by what they are for.
+const BLOCK_GROUPS: [(&str, &[&str]); 5] = [
+    ("Give a result", &["reply", "palette"]),
+    ("Ask and run", &["ai", "command", "ask"]),
+    ("Make a value", &["set", "date", "time", "random"]),
+    ("Decide", &["only_if"]),
+    ("Profile and input method", &["profile", "mode"]),
+];
+
+fn block_about(kind: &str) -> &'static str {
+    match kind {
+        "set" => "Keeps a text under a name for the blocks after it",
+        "date" => "Today's date, in a format you choose",
+        "time" => "The time now, in a format you choose",
+        "random" => "Random letters and digits, such as a password",
+        "ask" => "Asks you for a line of text before the rest runs",
+        "ai" => "Sends a prompt to a model on this computer and keeps its answer",
+        "command" => "Runs a shell command and keeps what it prints",
+        "only_if" => "Goes on only when a variable is as you say",
+        "palette" => "Opens the list of automations next to the cursor",
+        "profile" => "Changes the profile where you are, or turns Prism Type off there",
+        "mode" => "Switches to English, Korean, or Japanese input",
+        _ => "Types the answer at the cursor, replaces the text, or shows it first",
+    }
+}
+
+/// The list is searched from this many automations on.
+const SEARCHED_FROM: usize = 12;
+
 /// A field of a block: where its text is in the block.
 type Slot = fn(&mut Step) -> Option<&mut String>;
 
@@ -83,7 +125,11 @@ fn writes_to(step: &mut Step) -> Option<&mut String> {
         | Step::Ask { into, .. }
         | Step::Ai { into, .. }
         | Step::Command { into, .. } => Some(into),
-        Step::OnlyIf(_) | Step::Reply { .. } | Step::Palette => None,
+        Step::OnlyIf(_)
+        | Step::Reply { .. }
+        | Step::Palette
+        | Step::Profile { .. }
+        | Step::Mode { .. } => None,
     }
 }
 
@@ -98,6 +144,8 @@ fn content(step: &mut Step) -> Option<&mut String> {
         Step::Command { command, .. } => command,
         Step::OnlyIf(condition) => &mut condition.to,
         Step::Reply { text, .. } => text,
+        Step::Profile { name } => name,
+        Step::Mode { lang } => lang,
         Step::Palette => return None,
     })
 }
@@ -117,7 +165,8 @@ pub(super) enum View {
     Add,
     /// The open automation, and the trigger or block selected in it.
     Editor(Option<Item>),
-    Ai,
+    /// What to add to the open automation: a trigger or a block.
+    Pick(List),
     Secrets,
 }
 
@@ -126,7 +175,17 @@ pub(super) enum View {
 pub(super) enum List {
     Automations,
     Triggers,
+    Conditions,
+    /// The one entry that says which profiles it runs in.
+    Scope,
     Blocks,
+}
+
+/// Whose conditions: a trigger's own, or the automation's.
+#[derive(Clone, Copy)]
+enum Tests {
+    Trigger(Place),
+    Automation(usize),
 }
 
 /// An entry of one of the lists.
@@ -181,6 +240,57 @@ struct Recipe {
     secrets: &'static [&'static str],
     on: fn() -> On,
     steps: fn() -> Vec<Step>,
+    /// The automations of a recipe that is more than one, or that has
+    /// conditions.
+    many: Option<fn() -> Vec<Automation>>,
+}
+
+/// The program name a new game's automations hold until the user puts
+/// theirs.
+const GAME: &str = "game-name";
+
+fn none() -> Vec<Step> {
+    Vec::new()
+}
+
+fn named(rules: Vec<prism_config::KeyRule>, names: [&str; 2]) -> Vec<Automation> {
+    let named = rules.iter().zip(names).map(|(rule, name)| Automation {
+        name: t(name).into(),
+        ..Automation::from(rule)
+    });
+    named.collect()
+}
+
+/// Asks a tool the user is signed in to, about the text and what they
+/// typed in the panel.
+fn cli_tool() -> Vec<Step> {
+    let mut command = Step::new("command");
+    if let Step::Command {
+        command: c,
+        into,
+        timeout,
+        ..
+    } = &mut command
+    {
+        *c = "claude -p {prompt} < /dev/null".into();
+        *into = "result".into();
+        *timeout = 300;
+    }
+    vec![
+        Step::Ask {
+            hint: "What should it do?".into(),
+            into: "instruction".into(),
+        },
+        Step::Set {
+            name: "prompt".into(),
+            value: "{instruction}\n\n<text>\n{text}\n</text>\n\nReply with only the result, nothing else.".into(),
+        },
+        command,
+        Step::Reply {
+            text: "{result}".into(),
+            show: Output::Replace,
+        },
+    ]
 }
 
 fn typed(text: &str) -> On {
@@ -214,8 +324,57 @@ fn runs(command: &str, show: Output) -> Vec<Step> {
 
 const RECIPES: &[Recipe] = &[
     Recipe {
+        title: "Off in a program",
+        about: "Turns Prism Type off while you are in one program, such as a game. Put the program's name in the trigger.",
+        many: None,
+        secrets: &[],
+        on: || On::Program {
+            program: GAME.into(),
+        },
+        steps: || {
+            vec![Step::Profile {
+                name: PROFILE_OFF.into(),
+            }]
+        },
+    },
+    Recipe {
+        title: "Vim in a terminal",
+        about: "Esc turns Prism Type off and selects English for Vim's commands; i, a, and o turn it back on.",
+        many: Some(|| {
+            named(
+                prism_config::KeyRule::vim().into(),
+                ["Vim commands", "Vim insert mode"],
+            )
+        }),
+        secrets: &[],
+        on: || On::Panel,
+        steps: none,
+    },
+    Recipe {
+        title: "A game's chat",
+        about: "Enter turns Prism Type off and selects English in a game; Enter again, or T, brings the usual profile back. Put the game's program name in both automations.",
+        many: Some(|| {
+            named(
+                prism_config::KeyRule::game_chat(GAME, "").into(),
+                ["Game", "Game chat"],
+            )
+        }),
+        secrets: &[],
+        on: || On::Panel,
+        steps: none,
+    },
+    Recipe {
+        title: "Ask a CLI tool",
+        about: "Asks a tool you are signed in to, such as Claude Code, about the selected text or the current line. For another tool, change the command: codex exec {prompt}, vibe -p {prompt}, agy -p {prompt}, opencode run {prompt}.",
+        many: None,
+        secrets: &[],
+        on: || On::Panel,
+        steps: cli_tool,
+    },
+    Recipe {
         title: "Ask AI anywhere",
         about: "Type ;ai, what you want, and ! to ask a model, about the text on the line or for new text, such as ;ai write a short thank-you note !",
+        many: None,
         secrets: &[],
         on: || typed(";ai {instruction:text} !"),
         steps: || {
@@ -229,6 +388,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Send to a webhook",
         about: "Posts the selected text or the current line to the address in WEBHOOK_URL (Slack, Discord, ntfy, n8n).",
+        many: None,
         secrets: &["WEBHOOK_URL"],
         on: || On::Panel,
         steps: || {
@@ -241,6 +401,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Home Assistant script",
         about: "Type ;ha and a script's name to run it, such as ;ha lights_off. Needs HA_URL and a long-lived HA_TOKEN.",
+        many: None,
         secrets: &["HA_URL", "HA_TOKEN"],
         on: || typed(";ha {script:word}"),
         steps: || {
@@ -253,6 +414,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Translate offline",
         about: "Translates Korean into English on this computer with argos-translate and its ko→en package; change -f and -t for other languages.",
+        many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs("argos-translate -f ko -t en", Output::Replace),
@@ -260,6 +422,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Look up a word",
         about: "Shows the dictionary entry of the selected word next to the cursor, with sdcv and a StarDict dictionary.",
+        many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs("sdcv -n --utf8-output {text}", Output::Answer),
@@ -267,6 +430,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Calculate",
         about: "Type ;calc and a sum or a conversion ending in ? to type its result, such as ;calc 12*7.5? or ;calc 1 GiB to MB?. Needs qalc (libqalculate).",
+        many: None,
         secrets: &[],
         on: || typed(";calc {sum:text}?"),
         steps: || runs("qalc -t '{sum}'", Output::Insert),
@@ -274,6 +438,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Save to notes",
         about: "Adds the selected text or the current line to ~/notes.md.",
+        many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs(r#"{ cat; echo; } >> "$HOME/notes.md""#, Output::None),
@@ -281,6 +446,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Notify",
         about: "Type ;notify, a message, and ! to show it as a desktop notification.",
+        many: None,
         secrets: &[],
         on: || typed(";notify {message:text} !"),
         steps: || runs(r#"notify-send "Prism Type" {message}"#, Output::None),
@@ -288,6 +454,7 @@ const RECIPES: &[Recipe] = &[
     Recipe {
         title: "Date stamp",
         about: "Type ;today to type today's date.",
+        many: None,
         secrets: &[],
         on: || typed(";today"),
         steps: || {
@@ -306,12 +473,15 @@ const RECIPES: &[Recipe] = &[
 ];
 
 impl Recipe {
-    fn automation(&self) -> Automation {
-        Automation {
-            name: t(self.title).into(),
-            triggers: vec![(self.on)().into()],
-            steps: (self.steps)(),
-            ..Automation::default()
+    fn automations(&self) -> Vec<Automation> {
+        match self.many {
+            Some(many) => many(),
+            None => vec![Automation {
+                name: t(self.title).into(),
+                triggers: vec![(self.on)().into()],
+                steps: (self.steps)(),
+                ..Automation::default()
+            }],
         }
     }
 }
@@ -437,6 +607,14 @@ fn block_summary(step: &Step) -> String {
         Step::Command { command, .. } => first_words(command),
         Step::OnlyIf(condition) => condition_summary(condition),
         Step::Reply { text, .. } => first_words(text),
+        Step::Profile { name } => match name.trim() {
+            "" => t("The usual one").into(),
+            name if name.eq_ignore_ascii_case(PROFILE_OFF) => t("Off").into(),
+            name => name.into(),
+        },
+        Step::Mode { lang } => prism_config::lang_from_code(lang)
+            .map(|lang| super::lang_label(lang).to_string())
+            .unwrap_or_default(),
         Step::Palette => String::new(),
     };
     match step.writes() {
@@ -457,11 +635,28 @@ fn summary(automation: &Automation) -> String {
         .map(trigger_summary)
         .filter(|text| !text.is_empty())
         .collect();
-    if triggers.is_empty() {
-        t("Nothing starts it").into()
+    let mut all = if triggers.is_empty() {
+        t("Nothing starts it").to_string()
     } else {
         triggers.join(" · ")
+    };
+    let tests: Vec<String> = automation
+        .conditions
+        .iter()
+        .map(condition_summary)
+        .collect();
+    if !tests.is_empty() {
+        let tests = tests.join(&format!(" {} ", t("and")));
+        all.push_str(&format!(" · {}", tf("Only when {}", &tests)));
     }
+    if automation.only_sets_place() {
+        let does: Vec<String> = automation.steps.iter().map(block_summary).collect();
+        all.push_str(&format!(" → {}", does.join(", ")));
+    } else if !automation.profiles.is_empty() {
+        let names = automation.profiles.join(", ");
+        all.push_str(&format!(" · {}", tf("only in {}", &names)));
+    }
+    all
 }
 
 const BAD_NAME: &str = "Only letters, digits, - and _.";
@@ -541,6 +736,11 @@ fn unknown_names(automation: &Automation, index: usize) -> Vec<String> {
 /// What is wrong with block `index` where it stands in its automation.
 fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
     let steps = &automation.steps;
+    if steps[index].sets_place()
+        && let Some(why) = automation.rule_problem()
+    {
+        return Some(t(why.label()).into());
+    }
     if let Some(why) = block_problem(&steps[index], steps.len()) {
         return Some(t(why).into());
     }
@@ -560,7 +760,8 @@ fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
 /// the list of automations.
 fn has_effect(automation: &Automation) -> bool {
     automation.runs_command()
-        || (automation.steps.iter()).any(|step| matches!(step, Step::Reply { .. } | Step::Palette))
+        || (automation.steps.iter())
+            .any(|step| matches!(step, Step::Reply { .. } | Step::Palette) || step.sets_place())
 }
 
 const NO_TRIGGER: &str = "Nothing starts it yet: add a trigger.";
@@ -613,13 +814,15 @@ impl Settings {
     /// Keeps the open automation one that exists, and reads the files the
     /// page shows.
     pub(super) fn automation_refresh(&mut self) {
-        let all = &profile!(self).automations;
+        let all = &self.config.automations;
         if let View::Editor(selected) = self.automation_view {
             self.automation_view = match all.get(self.selected_automation) {
                 Some(automation) => View::Editor(selected.filter(|item| {
                     item.index
                         < match item.list {
                             List::Triggers => automation.triggers.len(),
+                            List::Conditions => automation.conditions.len(),
+                            List::Scope => 1,
                             _ => automation.steps.len(),
                         }
                 })),
@@ -645,7 +848,7 @@ impl Settings {
     fn open_automation(&mut self, a: usize) {
         self.selected_automation = a;
         // Next to the lists, the first block's settings show at once.
-        let first = (profile!(self).automations.get(a))
+        let first = (self.config.automations.get(a))
             .filter(|_| !ui::stacked())
             .and_then(|automation| {
                 let list = match (automation.steps.len(), automation.triggers.len()) {
@@ -667,6 +870,7 @@ impl Settings {
         match self.automation_view {
             View::List => {}
             View::Editor(Some(_)) if ui::stacked() => self.show(View::Editor(None)),
+            View::Pick(_) => self.show(View::Editor(None)),
             _ => self.show(View::List),
         }
     }
@@ -675,15 +879,14 @@ impl Settings {
     /// that are read anew.
     pub(super) fn open_automation_name(&self) -> Option<String> {
         matches!(self.automation_view, View::Editor(_))
-            .then(|| profile!(self).automations.get(self.selected_automation))
+            .then(|| self.config.automations.get(self.selected_automation))
             .flatten()
             .map(|automation| automation.name.clone())
     }
 
     pub(super) fn reopen_automation(&mut self, name: Option<String>) {
         let Some(name) = name else { return };
-        let all = self.config.profiles.get(self.profile);
-        let found = all.and_then(|p| p.automations.iter().position(|a| a.name == name));
+        let found = self.config.automations.iter().position(|a| a.name == name);
         match found {
             Some(a) => self.selected_automation = a,
             None => self.automation_view = View::List,
@@ -691,29 +894,90 @@ impl Settings {
     }
 
     pub(super) fn automation_page(&self) -> El<'_> {
-        let top = || (t("Automation").to_string(), msg(|s| s.show(View::List)));
+        let top = || (t("Automations").to_string(), msg(|s| s.show(View::List)));
         let screen = |name: &'static str| ui::subpage(ui::crumbs(vec![top()], t(name)));
         match self.automation_view {
-            View::List => self
-                .profile_page(Part::Automation)
-                .push(self.automation_main())
+            View::List => ui::page(t("Automations"))
+                .subtitle(t(
+                    "When something happens and the conditions hold, the blocks run. Every profile shares the list.",
+                ))
+                .push_maybe(self.automations_off())
                 .push(self.automations())
                 .push(shared_screens()),
             View::Add => screen("Add")
                 .push(ui::section().push(empty_automation()))
                 .push(self.recipes()),
-            View::Editor(selected) => {
-                match profile!(self).automations.get(self.selected_automation) {
-                    Some(automation) => self.editor_screen(top(), automation, selected),
-                    None => screen("Automation"),
+            View::Editor(selected) => match self.config.automations.get(self.selected_automation) {
+                Some(automation) => self.editor_screen(top(), automation, selected),
+                None => screen("Automation"),
+            },
+            View::Pick(list) => {
+                let open = self.config.automations.get(self.selected_automation);
+                let name = open.map_or("", |automation| automation.name.trim());
+                let name = if name.is_empty() { t("New automation") } else { name };
+                let back = (name.to_string(), msg(|s| s.show(View::Editor(None))));
+                let triggers = list == List::Triggers;
+                let title = if triggers { "Add trigger" } else { "Add block" };
+                let page = ui::subpage(ui::crumbs(vec![top(), back], t(title)));
+                if triggers {
+                    let section = On::KINDS.iter().fold(ui::section(), |section, kind| {
+                        section.push(
+                            ui::entry(
+                                t(trigger_label(kind)),
+                                t(trigger_about(kind)),
+                                msg(move |s| s.add_trigger(kind)),
+                            )
+                            .opens(),
+                        )
+                    });
+                    page.push(section)
+                } else {
+                    BLOCK_GROUPS.iter().fold(page, |page, (group, kinds)| {
+                        let section = ui::section().title(t(group));
+                        page.push(kinds.iter().fold(section, |section, kind| {
+                            section.push(
+                                ui::entry(
+                                    t(block_label(kind)),
+                                    t(block_about(kind)),
+                                    msg(move |s| s.add_step(kind)),
+                                )
+                                .opens(),
+                            )
+                        }))
+                    })
                 }
             }
-            View::Ai => screen("AI")
-                .push(self.ai_section())
-                .push(self.generation_section()),
             View::Secrets => screen("Secrets").push(self.secrets_section()),
         }
         .into()
+    }
+
+    /// A profile's settings for the automations that run in it.
+    pub(super) fn automation_settings_page(&self) -> El<'_> {
+        self.profile_page(Part::Automation)
+            .push(self.automation_main())
+            .push(self.ai_section())
+            .push(self.generation_section())
+            .into()
+    }
+
+    /// Says so when no profile runs automations.
+    fn automations_off(&self) -> Option<ui::Section<'_, Msg>> {
+        let on = |p: &prism_config::Profile| p.assistant.enabled || p.snippets.enabled;
+        if self.config.profiles.iter().any(on) {
+            return None;
+        }
+        let open = ui::button(t("Choose features"))
+            .on_press(msg(|s| s.open(super::Page::Profile(Part::Overview))));
+        Some(
+            ui::section().push(
+                ui::row(t("Automations are off in every profile"))
+                    .description(t(
+                        "Only those that change the profile or the input method work until a profile turns them on.",
+                    ))
+                    .control(open),
+            ),
+        )
     }
 
     fn automation_main(&self) -> ui::Section<'_, Msg> {
@@ -750,30 +1014,61 @@ impl Settings {
     }
 
     fn automations(&self) -> ui::Section<'_, Msg> {
-        let add = ui::button(t("Add")).on_press(msg(|s| s.show(View::Add)));
-        let mut trailing: Vec<El<'_>> = self.own_mark("automations").into_iter().collect();
-        trailing.push(add.into());
+        let add = ui::primary_button(t("New automation")).on_press(msg(|s| s.show(View::Add)));
         let mut section = ui::section()
-            .title(t("Automations"))
-            .trailing(ui::line(trailing));
-        let all = &profile!(self).automations;
+            .title(tf(
+                "{} automations",
+                &self.config.automations.len().to_string(),
+            ))
+            .trailing(add);
+        let all = &self.config.automations;
         if all.is_empty() {
             return section.push(ui::empty(t("No automations yet.")));
         }
+        let sought = self.sought.get("automations").map_or("", String::as_str);
+        if all.len() > SEARCHED_FROM {
+            let field = self.input(
+                "sought.automations",
+                sought,
+                text().hint(t("Search")),
+                |s, text| {
+                    s.sought.insert("automations", text);
+                },
+            );
+            section = section.push(ui::block().push(field.width(Length::Fill)));
+        }
+        let wanted = sought.trim().to_lowercase();
+        let mut found = false;
         for (index, automation) in all.iter().enumerate() {
+            let about = summary(automation);
+            if !wanted.is_empty()
+                && !automation.name.to_lowercase().contains(&wanted)
+                && !about.to_lowercase().contains(&wanted)
+            {
+                continue;
+            }
+            found = true;
             let on = self.switch(automation.enabled, move |s, on| {
                 s.with_automation(index, |x| x.enabled = on)
             });
             let entry = ui::entry(
                 automation.name.clone(),
-                summary(automation),
+                about,
                 msg(move |s| s.open_automation(index)),
             )
             .opens()
             .problem(self.automation_problem(index, automation))
             .trailing(on);
             let list = List::Automations;
-            section = section.push(self.draggable(Item { list, index }, entry));
+            // A filtered list shows no places to drop on.
+            section = section.push(if wanted.is_empty() {
+                self.draggable(Item { list, index }, entry)
+            } else {
+                entry.into()
+            });
+        }
+        if !found {
+            section = section.push(ui::empty(t("Nothing found.")));
         }
         section
     }
@@ -805,21 +1100,35 @@ impl Settings {
 
     /// Adds an automation under a name no other has, and opens it.
     fn add_automation(&mut self, mut automation: Automation) {
-        let p = &mut profile!(self);
-        automation.name = prism_config::unique_name(
-            &automation.name,
-            p.automations.iter().map(|a| a.name.as_str()),
-        );
-        p.automations.push(automation);
-        // The page's one switch sets both; an older file may have one off.
-        p.assistant.enabled = true;
-        p.snippets.enabled = true;
-        let last = p.automations.len() - 1;
+        let all = &mut self.config.automations;
+        automation.name =
+            prism_config::unique_name(&automation.name, all.iter().map(|a| a.name.as_str()));
+        all.push(automation);
+        let last = all.len() - 1;
         self.open_automation(last);
     }
 
+    fn with_tests(&mut self, tests: Tests, change: impl FnOnce(&mut Vec<Condition>)) {
+        match tests {
+            Tests::Trigger(at) => self.with_trigger(at, |trigger| change(&mut trigger.when)),
+            Tests::Automation(a) => self.with_automation(a, |x| change(&mut x.conditions)),
+        }
+    }
+
+    fn add_condition(&mut self) {
+        let mut index = 0;
+        self.with_automation(self.selected_automation, |automation| {
+            index = automation.conditions.len();
+            automation.conditions.push(Condition {
+                value: "program".into(),
+                ..Condition::default()
+            });
+        });
+        self.select_item(List::Conditions, index);
+    }
+
     fn with_automation(&mut self, a: usize, change: impl FnOnce(&mut Automation)) {
-        if let Some(automation) = profile!(self).automations.get_mut(a) {
+        if let Some(automation) = self.config.automations.get_mut(a) {
             change(automation);
         }
     }
@@ -843,13 +1152,14 @@ impl Settings {
     /// Moves an entry of a list; what is selected stays selected.
     fn reorder(&mut self, item: Item, to: usize) {
         let from = item.index;
-        let all = &mut profile!(self).automations;
+        let all = &mut self.config.automations;
         let moved = if item.list == List::Automations {
             shift(all, from, to)
         } else {
             all.get_mut(self.selected_automation)
                 .is_some_and(|open| match item.list {
                     List::Triggers => shift(&mut open.triggers, from, to),
+                    List::Conditions => shift(&mut open.conditions, from, to),
                     _ => shift(&mut open.steps, from, to),
                 })
         };
@@ -882,6 +1192,7 @@ impl Settings {
         self.with_automation(self.selected_automation, |automation| {
             left = match item.list {
                 List::Triggers => take(&mut automation.triggers, item.index),
+                List::Conditions => take(&mut automation.conditions, item.index),
                 _ => take(&mut automation.steps, item.index),
             };
         });
@@ -898,7 +1209,7 @@ impl Settings {
 
     fn duplicate_automation(&mut self) {
         let a = self.selected_automation;
-        let all = &mut profile!(self).automations;
+        let all = &mut self.config.automations;
         let Some(mut copy) = all.get(a).cloned() else {
             return;
         };
@@ -918,7 +1229,7 @@ impl Settings {
 
     fn remove_automation(&mut self) {
         let a = self.selected_automation;
-        let all = &mut profile!(self).automations;
+        let all = &mut self.config.automations;
         if a < all.len() {
             all.remove(a);
             self.show(View::List);
@@ -928,7 +1239,7 @@ impl Settings {
     /// Gives an automation left without a name, or with another's, a name
     /// of its own.
     fn settle_name(&mut self, a: usize) {
-        let all = &mut profile!(self).automations;
+        let all = &mut self.config.automations;
         let Some(name) = all.get(a).map(|x| x.name.trim().to_string()) else {
             return;
         };
@@ -1031,19 +1342,23 @@ impl Settings {
             }),
             t("On"),
         );
-        let duplicate = ui::button(t("Duplicate")).on_press(msg(Self::duplicate_automation));
-        let remove = ui::button(t("Remove")).on_press(msg(Self::remove_automation));
-        let name = row![name.width(Length::Fill), on]
+        let more = ui::more(
+            vec![
+                (false, t("Duplicate").to_string()),
+                (true, t("Remove").to_string()),
+            ],
+            |remove| {
+                if remove {
+                    msg(Self::remove_automation)
+                } else {
+                    msg(Self::duplicate_automation)
+                }
+            },
+        );
+        let line = row![name.width(Length::Fill), on, more]
             .spacing(12)
             .align_y(Alignment::Center);
-        let buttons = row![duplicate, remove].spacing(8);
-        let block = ui::block();
-        if ui::stacked() {
-            block.push(ui::field(t("Name"), name)).push(buttons).into()
-        } else {
-            let line = row![name, buttons].spacing(16).align_y(Alignment::Center);
-            block.push(ui::field(t("Name"), line)).into()
-        }
+        ui::block().push(ui::field(t("Name"), line)).into()
     }
 
     /// The triggers and the blocks of an automation, in short.
@@ -1076,12 +1391,8 @@ impl Settings {
                     .problem(self.trigger_problem(at, trigger));
                 self.draggable(Item { list, index }, entry)
             });
-        let add_trigger = self.select(
-            t("Add trigger"),
-            None,
-            kinds(&On::KINDS, trigger_label),
-            |s, kind| s.add_trigger(kind),
-        );
+        let add_trigger =
+            ui::button(t("Add trigger")).on_press(msg(|s| s.show(View::Pick(List::Triggers))));
         let mut triggers: Vec<El<'a>> = triggers.collect();
         if triggers.is_empty() {
             triggers.push(ui::callout(ui::Tone::Info, t(NO_TRIGGER)));
@@ -1094,33 +1405,53 @@ impl Settings {
                 .problem(flow_problem(automation, index).or_else(|| self.model_problem(step)));
             self.draggable(Item { list, index }, entry)
         });
-        let add_block = self.select(
-            t("Add block"),
-            None,
-            kinds(&Step::KINDS, block_label),
-            |s, kind| s.add_step(kind),
-        );
+        let add_block =
+            ui::button(t("Add block")).on_press(msg(|s| s.show(View::Pick(List::Blocks))));
         let mut blocks: Vec<El<'a>> = blocks.collect();
         if !has_effect(automation) {
-            let add = ui::button(t("Add the answer")).on_press(msg(|s| s.add_step("reply")));
-            blocks.push(
-                column![ui::callout(ui::Tone::Info, t(NO_EFFECT)), add]
-                    .spacing(8)
-                    .into(),
-            );
+            blocks.push(ui::callout(ui::Tone::Info, t(NO_EFFECT)));
         }
+        let scope = if automation.only_sets_place() {
+            None
+        } else {
+            let names = match automation.profiles.as_slice() {
+                [] => t("Every profile").to_string(),
+                names => names.join(", "),
+            };
+            let list = List::Scope;
+            Some(entry(Item { list, index: 0 }, t("Profiles"), names).into())
+        };
+        let tests = automation.conditions.iter().enumerate().map(|(index, c)| {
+            let list = List::Conditions;
+            let name = TESTED.iter().find(|(name, _)| *name == c.value.trim());
+            let name = name.map_or(c.value.trim(), |(_, label)| t(label));
+            let mut about = t(c.test.label()).to_string();
+            if c.test.compares() {
+                about = format!("{about} {}", c.to.trim());
+            }
+            let entry = entry(Item { list, index }, name, about)
+                .problem(bad_pattern(c).map(|_| t(BAD_PATTERN).to_string()));
+            self.draggable(Item { list, index }, entry)
+        });
+        let add_condition = ui::button(t("Add condition")).on_press(msg(Self::add_condition));
         column![
             ui::side_list(
                 t("When"),
                 t("Any one of these starts it."),
                 triggers,
-                add_trigger.width(Length::Fill),
+                add_trigger,
+            ),
+            ui::side_list(
+                t("Conditions"),
+                t("All must hold, whichever trigger starts it."),
+                scope.into_iter().chain(tests).collect(),
+                add_condition,
             ),
             ui::side_list(
                 t("Do"),
                 t("Blocks run from top to bottom and pass values on in variables."),
                 blocks,
-                add_block.width(Length::Fill),
+                add_block,
             ),
         ]
         .spacing(20)
@@ -1134,6 +1465,17 @@ impl Settings {
         };
         match item.list {
             List::Automations => None,
+            List::Scope => Some(self.scope_panel(automation)),
+            List::Conditions => {
+                let condition = automation.conditions.get(item.index)?;
+                let panel = self.item_panel(item, automation.conditions.len(), t("Condition"));
+                let tests = Tests::Automation(at.automation);
+                Some(
+                    panel
+                        .push(self.condition(tests, item.index, condition, &TESTED, false))
+                        .into(),
+                )
+            }
             List::Triggers => {
                 let trigger = automation.triggers.get(item.index)?;
                 Some(self.trigger_panel(at, trigger, automation.triggers.len()))
@@ -1192,8 +1534,17 @@ impl Settings {
             return Some(t("No shortcut yet.").into());
         }
         let p = &profile!(self);
-        let all = p.automations.iter().enumerate();
-        let other = all.filter(|(_, other)| other.enabled).find_map(|(a, other)| {
+        let own = self.config.automations.get(at.automation);
+        let meets = |other: &Automation| {
+            own.is_none_or(|own| {
+                own.profiles.is_empty()
+                    || other.profiles.is_empty()
+                    || own.profiles.iter().any(|name| other.runs_in(name))
+            })
+        };
+        let all = self.config.automations.iter().enumerate();
+        let mut all = all.filter(|(_, other)| other.enabled && meets(other));
+        let other = all.find_map(|(a, other)| {
             let mut triggers = other.triggers.iter().enumerate();
             triggers
                 .any(|(item, trigger)| {
@@ -1398,17 +1749,44 @@ impl Settings {
                     },
                 ),
                 ui::note(t(
-                    "Starts when you come into the program from another one. Empty is any program.",
+                    "Starts when you come into the program from another one. Empty is any program. A pattern such as firefox|chromium names several.",
                 ))
                 .into(),
+                self.program_picks(move |s, name| {
+                    s.with_trigger(at, |trigger| {
+                        if let On::Program { program } = &mut trigger.on {
+                            *program = escape(&name);
+                        }
+                    })
+                }),
             ])),
         };
         panel.push(self.conditions(at, trigger)).into()
     }
 
+    /// The programs typed in last, to click, or how to get them.
+    fn program_picks<'a>(
+        &self,
+        set: impl Fn(&mut Settings, String) + Send + Sync + Clone + 'static,
+    ) -> El<'a> {
+        let picks: Vec<El<'a>> = self
+            .programs_used()
+            .map(|name| {
+                let set = set.clone();
+                let of = name.clone();
+                ui::variable(name, msg(move |s| set(s, of.clone())))
+            })
+            .collect();
+        if picks.is_empty() {
+            self.recent_offer()
+        } else {
+            ui::field(t("Recently used"), ui::line(picks))
+        }
+    }
+
     /// Whether another trigger that is on is typed the same.
     fn typed_elsewhere(&self, at: Place, wanted: &str) -> bool {
-        let all = profile!(self).automations.iter().enumerate();
+        let all = self.config.automations.iter().enumerate();
         all.filter(|(_, automation)| automation.enabled)
             .flat_map(|(a, automation)| {
                 let triggers = automation.triggers.iter().enumerate();
@@ -1423,22 +1801,26 @@ impl Settings {
     /// The tests that must hold for a trigger to start anything.
     fn conditions<'a>(&'a self, at: Place, trigger: &'a Trigger) -> El<'a> {
         let known = tested_at(&trigger.on);
+        let tests = Tests::Trigger(at);
         let add = ui::button(t("Add condition")).on_press(msg(move |s| {
-            s.with_trigger(at, |trigger| {
-                trigger.when.push(Condition {
+            s.with_tests(tests, |all| {
+                all.push(Condition {
                     value: "program".into(),
                     ..Condition::default()
                 })
             })
         }));
         if trigger.when.is_empty() {
-            return add.into();
+            return close(vec![
+                add.into(),
+                ui::note(t("Only for this trigger. Conditions for all of them are in the list on the left.")).into(),
+            ]);
         }
         let rows = trigger
             .when
             .iter()
             .enumerate()
-            .map(|(c, condition)| self.condition(at, c, condition, known));
+            .map(|(c, condition)| self.condition(tests, c, condition, known, true));
         let mut all = Column::with_children(rows).spacing(12);
         if trigger.when.len() > 1 {
             all = all.push(ui::note(t("All must hold.")));
@@ -1448,14 +1830,15 @@ impl Settings {
 
     fn condition<'a>(
         &'a self,
-        at: Place,
+        tests: Tests,
         c: usize,
         condition: &'a Condition,
         known: &[(&'static str, &'static str)],
+        removable: bool,
     ) -> El<'a> {
         let change = move |s: &mut Settings, change: &dyn Fn(&mut Condition)| {
-            s.with_trigger(at, |trigger| {
-                if let Some(condition) = trigger.when.get_mut(c) {
+            s.with_tests(tests, |all| {
+                if let Some(condition) = all.get_mut(c) {
                     change(condition);
                 }
             })
@@ -1475,48 +1858,221 @@ impl Settings {
         let test = self.select(
             t(condition.test.label()),
             Some(condition.test),
-            tests(),
+            tests_list(),
             move |s, test| change(s, &|condition| condition.test = test),
         );
-        let remove = ui::remove_button(msg(move |s| {
-            s.with_trigger(at, |trigger| {
-                if c < trigger.when.len() {
-                    trigger.when.remove(c);
-                }
-            })
-        }));
-        let mut all: Vec<El<'a>> = vec![
-            row![
-                variable.width(Length::Fill),
-                test.width(Length::Fill),
-                remove
-            ]
+        let mut line = row![variable.width(Length::Fill), test.width(Length::Fill)]
             .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
-        ];
+            .align_y(Alignment::Center);
+        if removable {
+            line = line.push(ui::remove_button(msg(move |s| {
+                s.with_tests(tests, |all| {
+                    if c < all.len() {
+                        all.remove(c);
+                    }
+                })
+            })));
+        }
+        let mut all: Vec<El<'a>> = vec![line.into()];
         if condition.test.compares() {
             let hint = match value {
                 "field" => prism_config::FIELD_KINDS.join(", "),
                 "mode" => "en, ko, ja".into(),
                 _ => "firefox".into(),
             };
-            let key = format!(
-                "auto-{}-{}-trigger-{}-when-{c}",
-                self.profile, at.automation, at.item
-            );
+            let key = match tests {
+                Tests::Trigger(at) => {
+                    format!("auto-{}-trigger-{}-when-{c}", at.automation, at.item)
+                }
+                Tests::Automation(a) => format!("auto-{a}-when-{c}"),
+            };
             all.push(
                 self.input(&key, &condition.to, text().hint(hint), move |s, to| {
                     change(s, &|condition| condition.to = to.clone())
                 })
                 .into(),
             );
+            // What it can be, to click instead of typing a name from memory.
+            let known: Vec<(String, String)> = match value {
+                "field" => (prism_config::FIELD_KINDS.iter())
+                    .map(|kind| (kind.to_string(), kind.to_string()))
+                    .collect(),
+                "mode" => [Lang::Latin, Lang::Hangul, Lang::Kana]
+                    .into_iter()
+                    .filter(|lang| self.langs().contains(lang))
+                    .map(|lang| {
+                        let code = prism_config::lang_code(lang).to_string();
+                        (code, super::lang_label(lang).to_string())
+                    })
+                    .collect(),
+                _ => self
+                    .programs_used()
+                    .map(|name| (name.clone(), name))
+                    .collect(),
+            };
+            let pattern = condition.test == Test::Matches;
+            let picks = known.into_iter().map(|(written, shown)| {
+                let written = if pattern { escape(&written) } else { written };
+                ui::variable(
+                    shown,
+                    msg(move |s| change(s, &|condition| condition.to = written.clone())),
+                )
+            });
+            let picks: Vec<El<'a>> = picks.collect();
+            if !picks.is_empty() {
+                all.push(ui::line(picks));
+            } else if value == "program" {
+                all.push(self.recent_offer());
+            }
         }
         if !known.iter().any(|(name, _)| *name == value) {
             all.push(ui::error(t(BAD_TEST)).into());
         }
         all.extend(bad_pattern(condition));
         close(all)
+    }
+
+    /// The programs typed in last, newest first, each once.
+    fn programs_used(&self) -> impl Iterator<Item = String> {
+        let mut seen: Vec<String> = Vec::new();
+        if self.config.recent_fields {
+            for field in self.recent().fields {
+                if !field.program.is_empty() && !seen.contains(&field.program) {
+                    seen.push(field.program);
+                }
+            }
+        }
+        seen.into_iter()
+    }
+
+    /// How to get program names to pick from, while there are none.
+    fn recent_offer<'a>(&self) -> El<'a> {
+        if self.config.recent_fields {
+            return ui::note(t(
+                "Type something in the program and come back: its name will be here to pick.",
+            ))
+            .into();
+        }
+        let on = ui::button(t("Remember where I typed last"))
+            .on_press(msg(|s| s.config.recent_fields = true));
+        close(vec![
+            ui::note(t(
+                "Prism Type can keep the names of the last 8 programs you typed in, to pick from here. Names only, never text, and gone when you log out.",
+            ))
+            .into(),
+            on.into(),
+        ])
+    }
+
+    /// The profiles an automation runs in.
+    fn scope_panel<'a>(&'a self, automation: &'a Automation) -> El<'a> {
+        let a = self.selected_automation;
+        let every = automation.profiles.is_empty();
+        let first = self.config.profile.clone();
+        let line = |name: String, control: El<'a>| -> El<'a> {
+            row![ui::label(name).width(Length::Fill), control]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into()
+        };
+        let all = self.switch(every, move |s, on| {
+            let first = first.clone();
+            s.with_automation(a, |x| {
+                x.profiles = if on { Vec::new() } else { vec![first] };
+            })
+        });
+        let mut panel = ui::panel(t("Profiles"))
+            .push(ui::note(t("The profiles this automation runs in.")))
+            .push(line(t("Every profile").to_string(), all));
+        for name in self.profile_names() {
+            let of = name.clone();
+            let on = self.switch(automation.runs_in(&name), move |s, on| {
+                let of = of.clone();
+                s.with_automation(a, |x| {
+                    x.profiles.retain(|n| !n.trim().eq_ignore_ascii_case(&of));
+                    if on {
+                        x.profiles.push(of);
+                    }
+                })
+            });
+            panel = panel.push(ui::when_on(!every, line(name, on)));
+        }
+        panel.into()
+    }
+
+    /// A pattern over program names or field kinds.
+    pub(super) fn pattern_field<'a>(
+        &self,
+        key: &str,
+        name: &'static str,
+        value: &str,
+        hint: &str,
+        set: impl Fn(&mut Settings, String) + Send + Sync + 'static,
+    ) -> El<'a> {
+        let field = ui::field(name, self.input(key, value, text().hint(hint), set));
+        match prism_config::rule_pattern_error(value) {
+            Some(why) => Column::new()
+                .spacing(6)
+                .push(field)
+                .push(ui::tip(ui::error(t(BAD_PATTERN)), why))
+                .into(),
+            None => field,
+        }
+    }
+
+    /// Picks a profile. `unset` names the empty choice, when there is one,
+    /// and `off` adds the one that turns Prism Type off.
+    fn profile_picker<'a>(
+        &self,
+        value: &str,
+        unset: Option<&str>,
+        off: bool,
+        set: impl Fn(&mut Settings, String) + Send + Sync + 'static,
+    ) -> ui::Select<'a, String, Msg> {
+        let names = self.profile_names();
+        let value = value.trim();
+        let known = names.iter().find(|n| n.eq_ignore_ascii_case(value));
+        let (shown, current) = if value.eq_ignore_ascii_case(PROFILE_OFF) {
+            (t("Off").to_string(), PROFILE_OFF.to_string())
+        } else if value.is_empty() {
+            (unset.unwrap_or(t("No change")).to_string(), String::new())
+        } else if let Some(name) = known {
+            (name.clone(), name.clone())
+        } else {
+            (tf("{} (missing)", value), value.to_string())
+        };
+        let mut choices: Vec<(String, String)> = Vec::new();
+        if let Some(unset) = unset {
+            choices.push((String::new(), unset.to_string()));
+        }
+        if off {
+            choices.push((PROFILE_OFF.to_string(), t("Off").to_string()));
+        }
+        choices.extend(names.into_iter().map(|n| (n.clone(), n)));
+        self.select(shown, Some(current), choices, set)
+    }
+
+    /// Picks the language whose input method is selected, among the
+    /// group's.
+    fn lang_picker<'a>(
+        &self,
+        value: &str,
+        set: impl Fn(&mut Settings, String) + Send + Sync + 'static,
+    ) -> ui::Select<'a, Lang, Msg> {
+        let langs = self.langs();
+        let current = prism_config::lang_from_code(value);
+        // A language no longer in the group stays listed while picked.
+        let choices = Lang::ALL
+            .into_iter()
+            .filter(|lang| langs.contains(lang) || current == Some(*lang))
+            .map(|lang| (lang, super::lang_label(lang).to_string()))
+            .collect();
+        self.select(
+            current.map_or(t("Not set"), super::lang_label),
+            current,
+            choices,
+            move |s, lang| set(s, prism_config::lang_code(lang).to_string()),
+        )
     }
 
     /// A one-line field of a block.
@@ -1707,7 +2263,7 @@ impl Settings {
                     .select(
                         t(condition.test.label()),
                         Some(condition.test),
-                        tests(),
+                        tests_list(),
                         move |s, test| {
                             s.with_step(at, |step| {
                                 if let Step::OnlyIf(condition) = step {
@@ -1753,6 +2309,33 @@ impl Settings {
                     .push(self.made_buttons(at))
                     .push(ui::field(t("How it is given"), show))
                     .push(ui::note(t("This ends the automation.")))
+            }
+            Step::Profile { name } => {
+                let picker =
+                    self.profile_picker(name, Some(t("The usual one")), true, move |s, picked| {
+                        s.with_step(at, |step| {
+                            if let Step::Profile { name } = step {
+                                *name = picked;
+                            }
+                        })
+                    });
+                let panel = panel
+                    .push(ui::field(t("Profile"), picker.width(Length::Fill)))
+                    .push(ui::note(t(
+                        "Off turns Prism Type off there. The usual one is the profile the place has without this automation.",
+                    )));
+                place_note(panel, automation)
+            }
+            Step::Mode { lang } => {
+                let picker = self.lang_picker(lang, move |s, picked| {
+                    s.with_step(at, |step| {
+                        if let Step::Mode { lang } = step {
+                            *lang = picked;
+                        }
+                    })
+                });
+                let panel = panel.push(ui::field(t("Input method"), picker.width(Length::Fill)));
+                place_note(panel, automation)
             }
             Step::Palette => {
                 let panel = panel.push(ui::note(t(
@@ -1820,12 +2403,20 @@ impl Settings {
     }
 
     fn has_recipe(&self, recipe: &Recipe) -> bool {
-        let p = &profile!(self);
-        p.automation(recipe.title).is_some() || p.automation(t(recipe.title)).is_some()
+        let made = recipe.automations();
+        let mut all = self.config.automations.iter();
+        all.any(|a| made.iter().any(|made| a.name == made.name) || a.name == recipe.title)
     }
 
     fn add_recipe(&mut self, recipe: &Recipe) {
-        self.add_automation(recipe.automation());
+        let made = recipe.automations();
+        let several = made.len() > 1;
+        for automation in made {
+            self.add_automation(automation);
+        }
+        if several {
+            self.show(View::List);
+        }
         // Names the recipe reads wait for their values under Secrets.
         let secrets = self.secrets.get_or_insert_with(read_secrets);
         for name in recipe.secrets {
@@ -2345,23 +2936,38 @@ fn bad_pattern<'a>(condition: &Condition) -> Option<El<'a>> {
     pattern_problem(condition).map(|why| ui::tip(ui::error(t(BAD_PATTERN)), why))
 }
 
+/// A name as a pattern that matches only it.
+fn escape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if r"\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What makes a profile or input method block work, or why it doesn't.
+fn place_note<'a>(panel: ui::Panel<'a, Msg>, automation: &Automation) -> ui::Panel<'a, Msg> {
+    match automation.rule_problem() {
+        Some(why) => panel.push(ui::error(t(why.label()))),
+        None => panel.push(ui::note(t(
+            "With a program trigger it applies when you come into the program. With a key trigger it applies from that key on, until another key changes it.",
+        ))),
+    }
+}
+
 /// The screens with what automations share.
 fn shared_screens<'a>() -> ui::Section<'a, Msg> {
     let open = |name: &'static str, about: &'static str, view: View| {
         ui::entry(t(name), t(about), msg(move |s| s.show(view))).opens()
     };
-    ui::section()
-        .title(t("Shared by automations"))
-        .push(open(
-            "AI",
-            "The default model, the common prompt, and how models answer",
-            View::Ai,
-        ))
-        .push(open(
-            "Secrets",
-            "Tokens and addresses that commands read",
-            View::Secrets,
-        ))
+    ui::section().title(t("Shared by automations")).push(open(
+        "Secrets",
+        "Tokens and addresses that commands read",
+        View::Secrets,
+    ))
 }
 
 fn empty_automation<'a>() -> ui::Row<'a, Msg> {
@@ -2384,6 +2990,8 @@ fn item_title(item: Item, automation: &Automation) -> String {
             .steps
             .get(i)
             .map(|step| format!("{} {}", i + 1, t(block_label(step.kind())))),
+        List::Conditions => Some(t("Condition").into()),
+        List::Scope => Some(t("Profiles").into()),
         _ => automation
             .triggers
             .get(i)
@@ -2496,7 +3104,7 @@ mod tests {
     #[test]
     fn recipes_are_whole_automations() {
         let mut config = Config::default();
-        let all: Vec<Automation> = RECIPES.iter().map(Recipe::automation).collect();
+        let all: Vec<Automation> = RECIPES.iter().flat_map(Recipe::automations).collect();
         for (i, automation) in all.iter().enumerate() {
             assert!(!automation.steps.is_empty(), "{}", automation.name);
             assert!(
@@ -2508,9 +3116,9 @@ mod tests {
                 assert_eq!(typed_problem(text), None, "{text}");
             }
         }
-        config.profiles[0].automations = all.clone();
+        config.automations = all.clone();
         let back = Config::parse(&config.to_toml().unwrap()).unwrap();
-        assert_eq!(back.profiles[0].automations, all);
+        assert_eq!(back.automations, all);
     }
 
     #[test]

@@ -9,7 +9,6 @@ mod data;
 mod general;
 mod models;
 mod profile;
-mod rules;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,7 +42,7 @@ enum Part {
 /// A profile's pages. The feature pages show while their feature is on.
 const PARTS: [(Part, &str); 6] = [
     (Part::Overview, "Overview"),
-    (Part::Automation, "Automation"),
+    (Part::Automation, "Automation settings"),
     (Part::Conversion, "Auto-conversion"),
     (Part::Prediction, "Word suggestions"),
     (Part::Input, "Input method"),
@@ -69,7 +68,7 @@ impl Part {
     fn icon(self) -> ui::Icon {
         match self {
             Part::Overview => ui::Icon::Overview,
-            Part::Automation => ui::Icon::Zap,
+            Part::Automation => ui::Icon::Route,
             Part::Conversion => ui::Icon::Languages,
             Part::Prediction => ui::Icon::Lightbulb,
             Part::Input => ui::Icon::Keyboard,
@@ -82,16 +81,17 @@ impl Part {
 enum Page {
     General,
     Profile(Part),
-    /// Shared by every profile: the models, the rules, and what was learned.
+    /// Shared by every profile: the automations, the models, and what was
+    /// learned.
+    Automations,
     Models,
-    Rules,
     Data,
     About,
 }
 
 const SHARED: [(Page, &str); 3] = [
+    (Page::Automations, "Automations"),
     (Page::Models, "Models"),
-    (Page::Rules, "Rules"),
     (Page::Data, "Learned data"),
 ];
 
@@ -101,7 +101,7 @@ impl Page {
             Page::General => ui::Icon::Settings,
             Page::Profile(part) => part.icon(),
             Page::Models => ui::Icon::Boxes,
-            Page::Rules => ui::Icon::Route,
+            Page::Automations => ui::Icon::Zap,
             Page::Data => ui::Icon::Database,
             Page::About => ui::Icon::Info,
         }
@@ -199,7 +199,6 @@ pub struct Settings {
     /// The random text being put together on the Automation page.
     new_word: (String, Lang),
     /// Esc is recorded as a key of a key rule instead of ending recording.
-    record_esc: bool,
     purge_confirm: bool,
     /// Learned word pairs as (previous, next, count, the rest of the
     /// line: the day last seen), read when shown.
@@ -235,14 +234,14 @@ fn initial_page() -> Page {
         .to_lowercase();
     match wanted.as_str() {
         "features" | "profile" | "profiles" => Page::Profile(Part::Overview),
-        "automation" | "ai" | "presets" | "actions" | "snippets" => Page::Profile(Part::Automation),
+        "automation" | "presets" | "actions" | "snippets" | "rules" | "apps" => Page::Automations,
+        "ai" | "assistant" => Page::Profile(Part::Automation),
         "models" => Page::Models,
         "learning" => Page::Profile(Part::Learning),
         "input" => Page::Profile(Part::Input),
         "data" | "learned" | "privacy" => Page::Data,
         "conversion" | "auto" => Page::Profile(Part::Conversion),
         "suggestions" | "prediction" => Page::Profile(Part::Prediction),
-        "rules" | "apps" => Page::Rules,
         "about" => Page::About,
         _ => Page::General,
     }
@@ -331,7 +330,6 @@ impl Settings {
             selected_model: 0,
             model_files: Vec::new(),
             new_word: (String::new(), Lang::Hangul),
-            record_esc: false,
             downloads: Vec::new(),
             confirm_delete: None,
             purge_confirm: false,
@@ -414,10 +412,7 @@ impl Settings {
             || self.trial.as_ref().is_some_and(|trial| trial.running())
             || self.save_at.is_some()
             || self.note.is_some()
-            || matches!(
-                self.page,
-                Page::Models | Page::Rules | Page::Data | Page::About
-            )
+            || matches!(self.page, Page::Models | Page::Data | Page::About)
     }
 
     /// Runs after every message: keeps the page and the profile on screen
@@ -439,13 +434,17 @@ impl Settings {
         {
             self.page = Page::Profile(Part::Overview);
         }
-        if self.page != Page::Profile(Part::Automation) {
+        // What the profiles and the engine read of the automations.
+        self.config.distribute();
+        if self.page != Page::Automations {
             self.automation_view = Default::default();
         }
         match self.page {
-            Page::Profile(Part::Automation) => self.automation_refresh(),
+            Page::Automations => {
+                self.automation_refresh();
+                self.read_recent();
+            }
             Page::Models => self.models_refresh(),
-            Page::Rules => self.read_recent(),
             Page::Data => {
                 self.read_recent();
                 self.read_instructions();
@@ -479,12 +478,10 @@ impl Settings {
             c.profiles.iter().map(|p| p.name.clone()).collect(),
             "profile",
         )?;
-        for p in &c.profiles {
-            unique(
-                p.automations.iter().map(|x| x.name.clone()).collect(),
-                "automation",
-            )?;
-        }
+        unique(
+            c.automations.iter().map(|x| x.name.clone()).collect(),
+            "automation",
+        )?;
         unique(model_names(&c), "model")?;
         if c.profiles
             .iter()
@@ -506,8 +503,7 @@ impl Settings {
     /// Whether the screen's changes wait for Save or for the screen to be
     /// left: an automation's command typed halfway must never run.
     pub(super) fn drafting(&self) -> bool {
-        self.page == Page::Profile(Part::Automation)
-            && !matches!(self.automation_view, automation::View::List)
+        self.page == Page::Automations && !matches!(self.automation_view, automation::View::List)
     }
 
     fn save(&mut self) {
@@ -898,7 +894,6 @@ impl Settings {
     /// What floats over the page's end: why the settings can't be saved,
     /// a draft's buttons, or what just happened.
     fn notice(&self, dirty: bool) -> Option<Element<'_, Msg>> {
-        let p = ui::palette();
         fn row<'a>(state: Element<'a, Msg>) -> widget::Row<'a, Msg> {
             widget::Row::new()
                 .spacing(12)
@@ -907,22 +902,18 @@ impl Settings {
         }
         let revert = || ui::button(t("Revert")).on_press(msg(|s| s.revert()));
         if let Some(problem) = self.synced().err() {
-            let state = row(ui::dot(p.danger)).push(ui::error(problem));
+            let state = row(ui::error(problem).into());
             return Some(ui::floating(state.push(revert())));
         }
         if dirty && self.drafting() {
-            let state = row(ui::dot(p.accent))
-                .push(ui::label(t("Not saved yet")))
-                .push(ui::note("Ctrl+S"));
+            let save = ui::primary_button(t("Save")).on_press(msg(|s| s.save()));
+            let state = row(ui::label(t("Not saved yet")).into());
             return Some(ui::floating(
-                state
-                    .push(revert())
-                    .push(ui::primary_button(t("Save")).on_press(msg(|s| s.save()))),
+                state.push(revert()).push(ui::tip(save, "Ctrl+S")),
             ));
         }
         let (text, _, back) = self.note.as_ref()?;
-        let mut state = row(ui::icon(ui::Icon::Check, 16.0, p.success).into());
-        state = state.push(ui::label(text.as_str()));
+        let mut state = row(ui::label(text.as_str()).into());
         let undo = match back {
             Back::Save if !self.undo.is_empty() && !self.drafting() => {
                 Some(msg(|s| s.step_back(false)))
@@ -1013,7 +1004,7 @@ impl Settings {
         };
         // Lists beside what they hold use the room a wide window has.
         let width = match self.page {
-            Page::Profile(Part::Automation) | Page::Models | Page::Rules => ui::WIDE_PAGE,
+            Page::Automations | Page::Models => ui::WIDE_PAGE,
             _ => ui::PAGE_WIDTH,
         };
         ui::set_look(ui::Look {
@@ -1025,13 +1016,13 @@ impl Settings {
         let page = match self.page {
             Page::General => self.general_page(),
             Page::Profile(Part::Overview) => self.overview_page(),
-            Page::Profile(Part::Automation) => self.automation_page(),
+            Page::Profile(Part::Automation) => self.automation_settings_page(),
+            Page::Automations => self.automation_page(),
             Page::Profile(Part::Conversion) => self.conversion_page(),
             Page::Profile(Part::Prediction) => self.prediction_page(),
             Page::Profile(Part::Input) => self.input_page(),
             Page::Profile(Part::Learning) => self.learning_page(),
             Page::Models => self.models_page(),
-            Page::Rules => self.rules_page(),
             Page::Data => self.data_page(),
             Page::About => self.about_page(),
         };

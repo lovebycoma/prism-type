@@ -9,17 +9,13 @@ use super::bind::text;
 
 impl Settings {
     /// Renames the profile on screen; the default profile's name and the
-    /// rules that pick it follow.
+    /// automations that name it follow.
     fn rename_profile(&mut self, new: String) {
         let old = std::mem::replace(&mut self.config.profiles[self.profile].name, new.clone());
         if self.config.profile.eq_ignore_ascii_case(&old) {
             self.config.profile = new.clone();
         }
-        for r in &mut self.config.rules {
-            if r.profile.eq_ignore_ascii_case(&old) {
-                r.profile = new.clone();
-            }
-        }
+        self.config.profile_renamed(&old, &new);
     }
 
     fn remove_profile(&mut self) {
@@ -29,15 +25,7 @@ impl Settings {
             let first = self.config.profiles[0].name.clone();
             self.config.set_default_profile(&first);
         }
-        // Rules that only picked this profile go; others keep the rest.
-        for r in &mut self.config.rules {
-            if r.profile.eq_ignore_ascii_case(&old) {
-                r.profile.clear();
-            }
-        }
-        self.config
-            .rules
-            .retain(|r| !(r.profile.is_empty() && r.input_method.is_empty()));
+        self.config.profile_removed(&old);
         self.page = Page::Profile(Part::Overview);
     }
 

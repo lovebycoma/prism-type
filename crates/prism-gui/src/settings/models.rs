@@ -8,9 +8,9 @@ use iced::widget::{self, column, container};
 use iced::{Alignment, Length};
 use prism_ai::{catalog, download};
 use prism_config::automation::Step;
-use prism_config::{Config, Model, ModelKind, paths};
+use prism_config::{Config, Model, paths};
 
-use super::bind::{msg, msg_if, text, whole};
+use super::bind::{msg, text, whole};
 use super::{Download, El, Settings};
 use crate::i18n::{t, tf};
 use crate::ui;
@@ -30,27 +30,20 @@ fn retarget(config: &mut Config, old: &str, new: &str) {
     if old.is_empty() {
         return;
     }
-    for p in &mut config.profiles {
-        let steps = p.automations.iter_mut().flat_map(|a| &mut a.steps);
-        let routes = std::iter::once(&mut p.assistant.default_route).chain(steps.filter_map(
-            |step| match step {
-                Step::Ai { model, .. } => Some(model),
-                _ => None,
-            },
-        ));
-        for route in routes {
-            if route.trim().eq_ignore_ascii_case(old) {
-                *route = new.to_string();
-            }
+    let defaults = config
+        .profiles
+        .iter_mut()
+        .map(|p| &mut p.assistant.default_route);
+    let steps = config.automations.iter_mut().flat_map(|a| &mut a.steps);
+    let routes = defaults.chain(steps.filter_map(|step| match step {
+        Step::Ai { model, .. } => Some(model),
+        _ => None,
+    }));
+    for route in routes {
+        if route.trim().eq_ignore_ascii_case(old) {
+            *route = new.to_string();
         }
     }
-}
-
-fn kind_choices() -> Vec<(ModelKind, String)> {
-    ModelKind::ALL
-        .into_iter()
-        .map(|kind| (kind, t(kind.label()).into()))
-        .collect()
 }
 
 impl Settings {
@@ -77,7 +70,7 @@ impl Settings {
     }
 
     fn models_card(&self) -> El<'_> {
-        let add = self.select(t("Add"), None, kind_choices(), Self::add_model);
+        let add = ui::button(t("Add")).on_press(msg(Self::add_model));
         let section = ui::section().title(t("Models")).trailing(add);
         match self.config.models.get(self.selected_model) {
             Some(m) => section.push(ui::split(self.model_list(), self.model_detail(m))),
@@ -90,7 +83,7 @@ impl Settings {
 
     fn model_list(&self) -> El<'_> {
         let items = self.config.models.iter().enumerate().map(|(i, m)| {
-            ui::side_item(m.name.as_str(), t(m.kind.label()), i == self.selected_model)
+            ui::side_item(m.name.as_str(), "", i == self.selected_model)
                 .on_press(msg(move |s| s.selected_model = i))
                 .into()
         });
@@ -100,45 +93,40 @@ impl Settings {
             .into()
     }
 
-    /// What is done to the selected model as a whole.
+    /// Asks the selected model something, to see that it answers.
     fn model_actions(&self) -> El<'_> {
-        let i = self.selected_model;
-        let last = i + 1 >= self.config.models.len();
-        let name = self.config.models[i].name.clone();
-        let whole = ui::line(vec![
-            ui::button(t("Try it"))
-                .on_press(msg(move |s| {
-                    let request = prism_ai::TaskRequest {
-                        prompt: Some(TRIAL_PROMPT.into()),
-                        text: "Hello!".into(),
-                        route: Some(name.clone()),
-                        ..Default::default()
-                    };
-                    s.try_out(format!("model:{name}"), request);
-                }))
-                .into(),
-            ui::button(t("Duplicate"))
-                .on_press(msg(Self::duplicate_model))
-                .into(),
-            ui::button(t("Remove"))
-                .on_press(msg(Self::remove_model))
-                .into(),
-        ]);
-        widget::Row::new()
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .push(container(whole).width(Length::Fill))
-            .push(ui::icon_button(
-                ui::Icon::ArrowUp,
-                t("Move up"),
-                msg_if(i > 0, |s| s.move_model(false)),
-            ))
-            .push(ui::icon_button(
-                ui::Icon::ArrowDown,
-                t("Move down"),
-                msg_if(!last, |s| s.move_model(true)),
-            ))
+        let name = self.config.models[self.selected_model].name.clone();
+        ui::button(t("Try it"))
+            .on_press(msg(move |s| {
+                let request = prism_ai::TaskRequest {
+                    prompt: Some(TRIAL_PROMPT.into()),
+                    text: "Hello!".into(),
+                    route: Some(name.clone()),
+                    ..Default::default()
+                };
+                s.try_out(format!("model:{name}"), request);
+            }))
             .into()
+    }
+
+    /// What else is done to the selected model as a whole.
+    fn model_more(&self) -> El<'_> {
+        let i = self.selected_model;
+        let mut choices = vec![(0, t("Duplicate").to_string())];
+        if i > 0 {
+            choices.push((1, t("Move up").to_string()));
+        }
+        if i + 1 < self.config.models.len() {
+            choices.push((2, t("Move down").to_string()));
+        }
+        choices.push((3, t("Remove").to_string()));
+        ui::more(choices, |what| match what {
+            0 => msg(Self::duplicate_model),
+            1 => msg(|s| s.move_model(false)),
+            2 => msg(|s| s.move_model(true)),
+            _ => msg(Self::remove_model),
+        })
+        .into()
     }
 
     fn model_detail(&self, m: &Model) -> El<'_> {
@@ -149,50 +137,22 @@ impl Settings {
             text(),
             move |s, name| s.rename_model(i, name),
         );
-        let kind = self.segmented(&m.kind, &kind_choices(), move |s, kind| {
-            if let Some(m) = s.config.models.get_mut(i) {
-                m.set_kind(kind);
-            }
-        });
-        let form = column![ui::field(t("Name"), name), ui::field(t("Type"), kind)]
+        let file = ui::field(
+            t("File"),
+            column![
+                self.local_file_picker(i, &m.model),
+                ui::note(t("Download or copy .gguf files in Model files below."))
+            ]
+            .spacing(6),
+        );
+        let name = widget::Row::new()
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .push(name.width(Length::Fill))
+            .push(self.model_more());
+        let form = column![ui::field(t("Name"), name), file]
             .spacing(16)
             .width(Length::Fill);
-        let form = match m.kind {
-            ModelKind::Local => form.push(ui::field(
-                t("File"),
-                column![
-                    self.local_file_picker(i, &m.model),
-                    ui::note(t("Download or copy .gguf files in Model files below."))
-                ]
-                .spacing(6),
-            )),
-            ModelKind::Command => {
-                let command = self
-                    .input(
-                        &format!("model-{i}-command"),
-                        &m.command,
-                        text().hint(prism_config::DEFAULT_COMMAND),
-                        move |s, command| {
-                            if let Some(m) = s.config.models.get_mut(i) {
-                                m.command = command;
-                            }
-                        },
-                    )
-                    .font(ui::mono_font())
-                    .size(13);
-                form.push(ui::field(
-                    t("Command"),
-                    column![
-                        command,
-                        ui::note(t(
-                            "Use an AI tool you're signed in to, such as Vibe or Claude Code with your subscription, without an API key. {prompt} is replaced by the prompt; without it, the prompt goes to the tool's input.",
-                        ))
-                    ]
-                    .spacing(6),
-                ))
-            }
-            ModelKind::Removed => form,
-        };
         let form = form.push(self.model_actions());
         match self.trial_of(&format!("model:{}", m.name)) {
             Some(trial) => form.push(trial),
@@ -224,11 +184,17 @@ impl Settings {
         .into()
     }
 
-    fn add_model(&mut self, kind: ModelKind) {
+    /// Adds a model for the first file no model uses yet.
+    fn add_model(&mut self) {
         let models = &mut self.config.models;
-        let name =
-            prism_config::unique_name(t(kind.label()), models.iter().map(|m| m.name.as_str()));
-        models.push(Model::new(kind, &name));
+        let files = self
+            .model_files
+            .iter()
+            .filter_map(|(path, _)| Some(path.file_name()?.to_string_lossy().to_string()));
+        let mut free = files.filter(|file| !models.iter().any(|m| m.model == *file));
+        let mut model = Model::new(&free.next().unwrap_or_default());
+        model.name = prism_config::unique_name(&model.name, models.iter().map(|m| m.name.as_str()));
+        models.push(model);
         self.selected_model = models.len() - 1;
     }
 

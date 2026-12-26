@@ -486,6 +486,206 @@ const KO: &[(&str, &str)] = &[
         r#"The model {} is gone: choose another."#,
         r#"{} 모델이 없어졌습니다. 다른 모델을 고르세요."#,
     ),
+    (r#"Automation settings"#, r#"자동화 설정"#),
+    (
+        r#"When something happens and the conditions hold, the blocks run. Every profile shares the list."#,
+        r#"무언가 일어났을 때 조건이 맞으면 블록을 실행합니다. 모든 프로필이 이 목록을 함께 씁니다."#,
+    ),
+    (r#"{} automations"#, r#"자동화 {}개"#),
+    (r#"Nothing found."#, r#"찾은 것이 없습니다."#),
+    (
+        r#"Automations are off in every profile"#,
+        r#"모든 프로필에서 자동화가 꺼져 있습니다"#,
+    ),
+    (
+        r#"Only those that change the profile or the input method work until a profile turns them on."#,
+        r#"프로필에서 켜기 전에는 프로필이나 입력기를 바꾸는 자동화만 동작합니다."#,
+    ),
+    (r#"Use a profile"#, r#"프로필 쓰기"#),
+    (r#"Select an input method"#, r#"입력기 고르기"#),
+    (r#"Conditions"#, r#"조건"#),
+    (r#"Condition"#, r#"조건"#),
+    (
+        r#"All must hold, whichever trigger starts it."#,
+        r#"어느 트리거로 시작하든 모두 맞아야 합니다."#,
+    ),
+    (
+        r#"Only for this trigger. Conditions for all of them are in the list on the left."#,
+        r#"이 트리거에만 적용됩니다. 모든 트리거에 적용할 조건은 목록의 조건에 추가하세요."#,
+    ),
+    (r#"Profiles"#, r#"프로필"#),
+    (r#"Every profile"#, r#"모든 프로필"#),
+    (
+        r#"The profiles this automation runs in."#,
+        r#"이 자동화가 실행되는 프로필입니다."#,
+    ),
+    (r#"only in {}"#, r#"{}에서만"#),
+    (
+        r#"Off turns Prism Type off there. The usual one is the profile the place has without this automation."#,
+        r#"끄기는 그곳에서 Prism Type을 끕니다. 원래 프로필은 이 자동화가 없을 때 그곳에서 쓰는 프로필입니다."#,
+    ),
+    (
+        r#"With a program trigger it applies when you come into the program. With a key trigger it applies from that key on, until another key changes it."#,
+        r#"프로그램 트리거에서는 그 프로그램으로 들어올 때 적용됩니다. 키 트리거에서는 그 키를 누른 뒤부터 다른 키가 바꿀 때까지 적용됩니다."#,
+    ),
+    (
+        r#"Starts when you come into the program from another one. Empty is any program. A pattern such as firefox|chromium names several."#,
+        r#"다른 프로그램에서 이 프로그램으로 들어올 때 시작합니다. 비워 두면 모든 프로그램입니다. firefox|chromium 같은 패턴으로 여러 개를 적을 수 있습니다."#,
+    ),
+    (
+        r#"Type something in the program and come back: its name will be here to pick."#,
+        r#"그 프로그램에서 무언가 입력한 뒤 돌아오면 여기서 이름을 고를 수 있습니다."#,
+    ),
+    (
+        r#"Remember where I typed last"#,
+        r#"최근 입력한 곳 기억하기"#,
+    ),
+    (
+        r#"Prism Type can keep the names of the last 8 programs you typed in, to pick from here. Names only, never text, and gone when you log out."#,
+        r#"최근에 입력한 프로그램 8개의 이름을 기억해 두고 여기서 고를 수 있습니다. 이름만 기억하고 글은 기억하지 않으며, 로그아웃하면 사라집니다."#,
+    ),
+    (
+        r#"Where you typed last, to pick a program from when you write an automation. Names only, never text, and gone when you log out."#,
+        r#"최근에 입력한 곳입니다. 자동화를 만들 때 프로그램을 고르는 데 씁니다. 이름만 기억하고 글은 기억하지 않으며, 로그아웃하면 사라집니다."#,
+    ),
+    (r#"Not recorded."#, r#"기록하지 않습니다."#),
+    (
+        r#"The last 8 programs and fields, as fcitx5 reports them. Turning this off clears the list."#,
+        r#"fcitx5가 알려 주는 최근 프로그램과 입력란 8개입니다. 끄면 목록이 지워집니다."#,
+    ),
+    (r#"Off in a program"#, r#"프로그램에서 끄기"#),
+    (
+        r#"Turns Prism Type off while you are in one program, such as a game. Put the program's name in the trigger."#,
+        r#"게임처럼 특정 프로그램 안에서는 Prism Type을 끕니다. 트리거에 프로그램 이름을 넣으세요."#,
+    ),
+    (r#"Vim in a terminal"#, r#"터미널의 Vim"#),
+    (
+        r#"Esc turns Prism Type off and selects English for Vim's commands; i, a, and o turn it back on."#,
+        r#"Esc를 누르면 Vim 명령을 위해 Prism Type을 끄고 영어로 바꾸고, i, a, o를 누르면 다시 켭니다."#,
+    ),
+    (r#"Vim commands"#, r#"Vim 명령 모드"#),
+    (r#"Vim insert mode"#, r#"Vim 입력 모드"#),
+    (r#"A game's chat"#, r#"게임 채팅"#),
+    (
+        r#"Enter turns Prism Type off and selects English in a game; Enter again, or T, brings the usual profile back. Put the game's program name in both automations."#,
+        r#"게임에서 Enter를 누르면 Prism Type을 끄고 영어로 바꾸며, 다시 Enter나 T를 누르면 원래 프로필로 돌아옵니다. 두 자동화에 게임의 프로그램 이름을 넣으세요."#,
+    ),
+    (r#"Game"#, r#"게임"#),
+    (r#"Game chat"#, r#"게임 채팅 열기"#),
+    (r#"Ask a CLI tool"#, r#"CLI 도구에 묻기"#),
+    (
+        r#"Asks a tool you are signed in to, such as Claude Code, about the selected text or the current line. For another tool, change the command: codex exec {prompt}, vibe -p {prompt}, agy -p {prompt}, opencode run {prompt}."#,
+        r#"Claude Code처럼 로그인해 둔 도구에 선택한 글이나 지금 줄을 맡깁니다. 다른 도구는 명령을 바꾸세요: codex exec {prompt}, vibe -p {prompt}, agy -p {prompt}, opencode run {prompt}."#,
+    ),
+    (
+        r#"Changing the profile or the input method doesn't work together with other actions yet."#,
+        r#"프로필이나 입력기를 바꾸는 블록은 아직 다른 블록과 함께 쓸 수 없습니다."#,
+    ),
+    (
+        r#"Add a trigger: a program or a key."#,
+        r#"트리거를 추가하세요: 프로그램이나 키."#,
+    ),
+    (
+        r#"Only a program or a key can change the profile or the input method."#,
+        r#"프로필이나 입력기는 프로그램 트리거나 키 트리거로만 바꿀 수 있습니다."#,
+    ),
+    (
+        r#"Press the keys of the trigger."#,
+        r#"트리거의 키를 눌러 넣으세요."#,
+    ),
+    (
+        r#"Name a program, or add a condition on the field."#,
+        r#"프로그램 이름을 넣거나 입력란 조건을 추가하세요."#,
+    ),
+    (
+        r#"Only a program or a field that "is" or "matches" something can be a condition here."#,
+        r#"여기서는 프로그램이나 입력란이 무엇과 "같음" 또는 "패턴과 일치"인 조건만 쓸 수 있습니다."#,
+    ),
+    (
+        r#"A condition has nothing to compare with."#,
+        r#"조건에 비교할 값이 없습니다."#,
+    ),
+    (
+        r#"Name the program once, in the trigger or in one condition."#,
+        r#"프로그램은 트리거나 조건 하나에 한 번만 적으세요."#,
+    ),
+    (
+        r#"Only one condition can be on the field."#,
+        r#"입력란 조건은 하나만 쓸 수 있습니다."#,
+    ),
+    (
+        r#"Text you type in any field, such as ;sig"#,
+        r#";sig처럼 어느 입력란에서나 입력하는 글"#,
+    ),
+    (
+        r#"A key combination that only Prism Type gets"#,
+        r#"Prism Type만 받는 키 조합"#,
+    ),
+    (
+        r#"A key that also does its usual job in the program"#,
+        r#"프로그램에서도 원래 하던 일을 그대로 하는 키"#,
+    ),
+    (
+        r#"Picked from the list next to the cursor"#,
+        r#"커서 옆 목록에서 고르기"#,
+    ),
+    (
+        r#"Coming into a program from another one"#,
+        r#"다른 프로그램에서 이 프로그램으로 들어올 때"#,
+    ),
+    (r#"Give a result"#, r#"결과 주기"#),
+    (r#"Ask and run"#, r#"묻기와 실행"#),
+    (r#"Make a value"#, r#"값 만들기"#),
+    (r#"Decide"#, r#"판단"#),
+    (r#"Profile and input method"#, r#"프로필과 입력기"#),
+    (
+        r#"Keeps a text under a name for the blocks after it"#,
+        r#"글에 이름을 붙여 다음 블록에서 쓸 수 있게 합니다"#,
+    ),
+    (
+        r#"Today's date, in a format you choose"#,
+        r#"오늘 날짜를 원하는 형식으로"#,
+    ),
+    (
+        r#"The time now, in a format you choose"#,
+        r#"지금 시각을 원하는 형식으로"#,
+    ),
+    (
+        r#"Random letters and digits, such as a password"#,
+        r#"비밀번호 같은 무작위 글자와 숫자"#,
+    ),
+    (
+        r#"Asks you for a line of text before the rest runs"#,
+        r#"나머지를 실행하기 전에 글 한 줄을 물어봅니다"#,
+    ),
+    (
+        r#"Sends a prompt to a model on this computer and keeps its answer"#,
+        r#"이 컴퓨터의 모델에 프롬프트를 보내고 답을 받아 둡니다"#,
+    ),
+    (
+        r#"Runs a shell command and keeps what it prints"#,
+        r#"셸 명령을 실행하고 출력을 받아 둡니다"#,
+    ),
+    (
+        r#"Goes on only when a variable is as you say"#,
+        r#"변수가 정한 대로일 때만 계속합니다"#,
+    ),
+    (
+        r#"Opens the list of automations next to the cursor"#,
+        r#"커서 옆에 자동화 목록을 엽니다"#,
+    ),
+    (
+        r#"Changes the profile where you are, or turns Prism Type off there"#,
+        r#"지금 있는 곳의 프로필을 바꾸거나 Prism Type을 끕니다"#,
+    ),
+    (
+        r#"Switches to English, Korean, or Japanese input"#,
+        r#"영어, 한국어, 일본어 입력으로 바꿉니다"#,
+    ),
+    (
+        r#"Types the answer at the cursor, replaces the text, or shows it first"#,
+        r#"답을 커서 자리에 입력하거나, 글을 바꾸거나, 먼저 보여 줍니다"#,
+    ),
     (r#"Copied"#, r#"복사했습니다"#),
     (r#"Not saved yet"#, r#"아직 저장하지 않았습니다"#),
     (r#"Undone"#, r#"되돌렸습니다"#),

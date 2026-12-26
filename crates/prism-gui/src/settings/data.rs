@@ -524,9 +524,9 @@ impl Settings {
             id: "recent",
             title: "Programs you used",
             about: if self.config.recent_fields {
-                t("Where you typed last, shown with the rules so one can be written for it. Names only, never text, and gone when you log out. Turned off in Rules.")
+                t("Where you typed last, to pick a program from when you write an automation. Names only, never text, and gone when you log out.")
             } else {
-                t("Not recorded; it is turned on in Rules.")
+                t("Not recorded.")
             }
             .to_string(),
             count: tf("{} programs and fields", &fields.len().to_string()),
@@ -597,7 +597,21 @@ impl Settings {
             self.recent_programs(),
             self.logged(),
         ] {
-            page = page.push(self.learnt_section(kind));
+            let recent = kind.id == "recent";
+            let mut section = self.learnt_section(kind);
+            if recent {
+                let on = self.switch(self.config.recent_fields, |s, on| {
+                    s.config.recent_fields = on
+                });
+                section = section.push(
+                    ui::row(t("Remember where you typed last"))
+                        .description(t(
+                            "The last 8 programs and fields, as fcitx5 reports them. Turning this off clears the list.",
+                        ))
+                        .control(on),
+                );
+            }
+            page = page.push(section);
         }
         page.into()
     }
