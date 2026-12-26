@@ -5,7 +5,7 @@
 
 [English](README.md) | **한국어** | [日本語](README.ja.md)
 
-![Prism Type](docs/cover.webp)
+![Prism Type](docs/cover.avif)
 
 # Prism Type
 
@@ -75,6 +75,8 @@
 | 일본어 | `mozc` (로마자 입력) | `fcitx5-mozc` |
 
 입력기가 하나뿐이면 자동 변환은 꺼지고, 두 개라면 그 두 언어끼리만 변환합니다.
+
+![일반 페이지: fcitx5 그룹의 입력기](docs/screens/ko/general.avif)
 
 **설치:** 릴리스마다 미리 빌드한 패키지(x86_64)가 올라갑니다. 쓰는 배포판의 줄을 복사해 실행하면 됩니다.
 
@@ -149,6 +151,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 평소처럼 치면 됩니다. 잘못된 모드로 친 단어는 단어가 끝날 때(스페이스, 마침표, Enter) 바뀌고, 한 언어로만 읽힐 수 있게 되면 그보다 먼저 바뀝니다.
 
+![자동 변환 페이지](docs/screens/ko/conversion.avif)
+
 **되돌리기**
 
 - 변환 직후에 한/영 키를 누르면 되돌아갑니다. 다음 단어를 치는 중에 눌러도 됩니다. 치는 도중에 바뀐 단어는 그 단어를 다 칠 때까지 언제든 되돌릴 수 있습니다.
@@ -206,6 +210,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 자동화는 정해 둔 일을 대신 해 줍니다. 서명을 넣거나, AI 모델에 묻거나, 명령을 실행합니다. 안드로이드의 Tasker나 아이폰의 단축어처럼 블록을 쌓아 만듭니다. 설정 → 자동화에 모든 프로필의 자동화가 한 목록으로 있습니다. 자동화마다 이름과 켜고 끄는 스위치, 그리고 세 가지 목록이 있습니다. **언제**는 시작하게 하는 트리거, **조건**, **실행**은 위에서 아래로 실행되는 블록입니다. "트리거 추가"와 "블록 추가"를 누르면 종류마다 어디에 쓰는지 보여 주고, 트리거나 모델처럼 아직 빠진 것이 있으면 목록에서 알려 줍니다.
 
+![자동화 목록](docs/screens/ko/automations.avif)
+
 **트리거.** 이 중 하나라도 맞으면 시작합니다.
 
 | 트리거 | 시작하는 때 |
@@ -216,9 +222,15 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | 입력창 | 커서 옆에 뜨는 자동화 목록(Palette 자동화, `Ctrl+Alt+Space`)에서 고를 때 |
 | 프로그램 | 다른 프로그램에서 그 프로그램으로 넘어올 때 |
 
+![자동화의 입력 트리거](docs/screens/ko/trigger.avif)
+
 **조건.** 조건은 자동화의 모든 트리거에 적용되고, 트리거 하나에만 따로 붙일 수도 있습니다. 붙인 조건이 모두 맞아야 시작합니다. 자동화를 실행할 프로필도 여기서 고릅니다(고르지 않으면 모든 프로필). 조건은 `program`(프로그램 이름), `field`(입력란의 용도: `email`, `number`, `url`, `terminal`, `name`, 그 밖은 `text`), `mode`(입력 모드: `en`, `ko`, `ja`. 입력한 글에는 쓸 수 없습니다)를 봅니다. 비교는 같음, 같지 않음, 포함, 패턴과 일치(정규식), 비어 있음, 비어 있지 않음 중에서 고릅니다. 단축키가 같은 자동화가 둘이면 목록에서 조건이 맞는 첫 번째가 실행됩니다.
 
+![자동화의 조건](docs/screens/ko/condition.avif)
+
 **블록.** 블록이 만든 값은 변수에 저장되고, 그다음 블록에서 `{이름}`으로 꺼내 씁니다.
+
+![고를 수 있는 블록](docs/screens/ko/blocks.avif)
 
 | 블록 | 하는 일 |
 | --- | --- |
@@ -235,6 +247,10 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | 답변 주기 | 글을 내놓고 자동화를 끝냅니다. 커서 위치에 바로 입력하거나, 변경을 보여 주고 적용하게 하거나, 바꿀 글로 보여 주거나, 답만 보여 줍니다. |
 
 `{text}`(선택한 글이나 지금 줄), `{program}`, `{field}`, `{mode}`, `{your_language}`, `{date}`, `{time}`은 어느 자동화에서나 바로 쓸 수 있습니다.
+
+![모델에 묻기 블록](docs/screens/ko/ask.avif)
+
+![답변 주기 블록](docs/screens/ko/reply.avif)
 
 **예시.**
 

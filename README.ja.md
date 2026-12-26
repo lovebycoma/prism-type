@@ -5,7 +5,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | **日本語**
 
-![Prism Type](docs/cover.webp)
+![Prism Type](docs/cover.avif)
 
 # Prism Type
 
@@ -75,6 +75,8 @@
 | 日本語 | `mozc` (ローマ字入力) | `fcitx5-mozc` |
 
 入力メソッドがひとつだけなら自動変換はオフのままで、2 つならその 2 つの言語のあいだだけで変換します。
+
+![General ページ: fcitx5 グループの入力メソッド](docs/screens/en/general.avif)
 
 **インストール:** リリースごとにビルド済みのパッケージ(x86_64)が付きます。お使いのディストリビューションの行をコピーして実行してください。
 
@@ -149,6 +151,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 いつもどおりに打つだけです。間違ったモードで打った単語は、単語の終わり(スペース、句点、Enter)で直ります。ひとつの言語としか読めなくなった時点で、それより早く直ることもあります。
 
+![Auto-conversion ページ](docs/screens/en/conversion.avif)
+
 **取り消す**
 
 - 変換の直後に切り替えキーを押すと元に戻ります。次の単語を打っている途中で押しても戻ります。打っている途中で変わった単語は、その単語を打ち終えるまでいつでも戻せます。
@@ -206,6 +210,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 オートメーションは、決めておいたことを代わりにしてくれます。署名を入れる、AI モデルに聞く、コマンドを実行する、といったことです。Android の Tasker や iPhone のショートカットのように、ブロックを並べて作ります。Settings → Automations に、すべてのプロファイルのオートメーションがひとつの一覧で並びます。それぞれに名前、オン・オフのスイッチ、そして 3 つのリストがあります。**When** は始めるきっかけになるトリガー、**Conditions** は条件、**Do** は上から順に実行されるブロックです。"Add trigger" と "Add block" を押すと種類ごとに何に使うかが表示され、トリガーやモデルのようにまだ足りないものがあれば一覧に出ます。
 
+![オートメーションの一覧](docs/screens/en/automations.avif)
+
 **トリガー。** どれかひとつが当てはまると始まります。
 
 | トリガー | 始まるとき |
@@ -216,9 +222,15 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | Input panel | カーソルのそばに開くオートメーションの一覧(Palette オートメーション、`Ctrl+Alt+Space`)から選んだとき |
 | Program | 別のプログラムからそのプログラムに移ってきたとき |
 
+![オートメーションの入力トリガー](docs/screens/en/trigger.avif)
+
 **条件。** 条件はオートメーションのすべてのトリガーに効き、トリガーひとつだけに付けることもできます。付けた条件がすべて当てはまるときだけ始まります。オートメーションを実行するプロファイルもここで選びます(選ばなければすべてのプロファイル)。条件で見るのは `program`(プログラムの名前)、`field`(入力欄の用途: `email`、`number`、`url`、`terminal`、`name`、それ以外は `text`)、`mode`(入力モード: `en`、`ko`、`ja`。Typed text では使えません)です。比べ方は is(同じ)、is not(違う)、contains(含む)、matches(正規表現に合う)、is empty(空)、is not empty(空でない)から選びます。同じショートカットのオートメーションが複数あれば、一覧の上から見て最初に条件が合ったものが実行されます。
 
+![オートメーションの条件](docs/screens/en/condition.avif)
+
 **ブロック。** ブロックが作った値は変数に保存され、あとのブロックで `{名前}` として使えます。
+
+![選べるブロック](docs/screens/en/blocks.avif)
 
 | ブロック | すること |
 | --- | --- |
@@ -235,6 +247,10 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 | Give the answer | 文章を渡してオートメーションを終えます。カーソルの位置にすぐ入力する、変更として見せて適用してもらう、置き換える文章として見せる、答えだけ見せる、から選びます。 |
 
 `{text}`(選択した文章かいまの行)、`{program}`、`{field}`、`{mode}`、`{your_language}`、`{date}`、`{time}` は、どのオートメーションでも最初から使えます。
+
+![Ask a model ブロック](docs/screens/en/ask.avif)
+
+![Give the answer ブロック](docs/screens/en/reply.avif)
 
 **例。**
 

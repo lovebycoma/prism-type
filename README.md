@@ -5,7 +5,7 @@
 
 **English** | [한국어](README.ko.md) | [日本語](README.ja.md)
 
-![Prism Type](docs/cover.webp)
+![Prism Type](docs/cover.avif)
 
 # Prism Type
 
@@ -75,6 +75,8 @@ If something converts strangely, please [send a debug log](#send-a-debug-log). L
 | Japanese | `mozc` (romaji input) | `fcitx5-mozc` |
 
 With only one input method, auto-conversion stays off. With two, it converts between those two.
+
+![The General page: the input methods of your fcitx5 group](docs/screens/en/general.avif)
 
 **Install:** Each release comes with packages built for it (x86_64). Copy the lines for your distribution:
 
@@ -149,6 +151,8 @@ ftp -o - https://raw.githubusercontent.com/lovebycoma/prism-type/main/install.sh
 
 Type as usual. A word typed in the wrong mode is fixed at its end (Space, a period, Enter), or earlier, as soon as only one language is possible.
 
+![The Auto-conversion page](docs/screens/en/conversion.avif)
+
 **Taking it back**
 
 - The switch key (한/영) right after a conversion undoes it. So does pressing it while you type the next word. A word that changed while you were typing it can be undone until you finish it.
@@ -206,6 +210,8 @@ Not sure what a program is called? Turn on "Remember where you typed last" in Se
 
 An automation does something for you when you start it: types a signature, asks an AI model, runs a command. You put it together from blocks, as in Tasker on Android or Shortcuts on the iPhone. Settings → Automations lists them all, for every profile. Each has a name, a switch, and three lists: **When**, the triggers that start it; **Conditions**; and **Do**, the blocks that run from top to bottom. "Add trigger" and "Add block" show every kind with what it is for, and the list says what an automation still lacks, such as a trigger or a model.
 
+![The list of automations](docs/screens/en/automations.avif)
+
 **Triggers.** Any one of them starts the automation.
 
 | Trigger | When it starts |
@@ -216,9 +222,15 @@ An automation does something for you when you start it: types a signature, asks 
 | Input panel | You pick it from the list of automations that opens next to the cursor (the Palette automation, `Ctrl+Alt+Space`). |
 | Program | You come into that program from another one. |
 
+![A typed trigger of an automation](docs/screens/en/trigger.avif)
+
 **Conditions.** They hold for every trigger of the automation, and a trigger can have more of its own; all of them must hold. Here you also pick the profiles the automation runs in (every profile unless you choose). Conditions test `program` (the program's name), `field` (the kind of field: `email`, `number`, `url`, `terminal`, `name`, or `text` for the rest), and `mode` (the input mode: `en`, `ko`, or `ja`; not for typed text). The tests are is, is not, contains, matches (a regular expression), is empty, and is not empty. When two automations share a shortcut, the first in the list whose conditions hold runs.
 
+![A condition of an automation](docs/screens/en/condition.avif)
+
 **Blocks.** Each block can save what it makes in a variable, and the blocks after it use that as `{name}`.
+
+![The blocks to choose from](docs/screens/en/blocks.avif)
 
 | Block | What it does |
 | --- | --- |
@@ -235,6 +247,10 @@ An automation does something for you when you start it: types a signature, asks 
 | Give the answer | Ends the automation with its text: typed at the cursor at once, shown as changes to accept, shown as replacement text, or shown as an answer only. |
 
 Every automation starts with `{text}` (the selected text or the current line), `{program}`, `{field}`, `{mode}`, `{your_language}`, `{date}`, and `{time}`.
+
+![An Ask a model block](docs/screens/en/ask.avif)
+
+![A Give the answer block](docs/screens/en/reply.avif)
 
 **Examples.**
 
