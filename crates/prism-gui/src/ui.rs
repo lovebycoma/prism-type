@@ -1278,6 +1278,30 @@ pub const LIST_TEXT: f32 = 13.0;
 pub const LIST_HEIGHT: f32 = 262.0;
 pub const LIST_ROW: f32 = 34.0;
 
+/// A picker in a list's row: smaller than the row, and without a frame
+/// until the pointer is over it, so the rows keep their air.
+pub fn in_list<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
+    select: Select<'a, T, M>,
+) -> Select<'a, T, M> {
+    let p = palette();
+    select
+        .text_size(SMALL)
+        .padding([4.0, 8.0])
+        .style(move |_, status| {
+            let active = !matches!(status, pick_list::Status::Active);
+            pick_list::Style {
+                text_color: p.ink,
+                placeholder_color: p.ink,
+                handle_color: p.muted,
+                background: Background::Color(if active { p.hover } else { Color::TRANSPARENT }),
+                border: Border {
+                    radius: 6.0.into(),
+                    ..Border::default()
+                },
+            }
+        })
+}
+
 /// What sets a list apart from the settings around it: a box of its own
 /// in the card, a shade apart, with rows closer together than settings.
 fn list_box<'a, M: 'a>(caption: String, rows: impl Into<Element<'a, M>>) -> Element<'a, M> {

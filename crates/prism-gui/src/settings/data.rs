@@ -139,7 +139,7 @@ impl Settings {
                 let lang = lang_from_code(lang).unwrap_or(Lang::Latin);
                 let (picked, removed) = (word.clone(), word.clone());
                 ui::list_row(word)
-                    .trailing(self.select(
+                    .trailing(ui::in_list(self.select(
                         lang_label(lang),
                         Some(lang),
                         lang_choices(),
@@ -148,7 +148,7 @@ impl Settings {
                                 .words
                                 .insert(picked.clone(), lang_code(lang).to_string());
                         },
-                    ))
+                    )))
                     .trailing(ui::remove_button(msg(move |s| {
                         s.config.words.remove(&removed);
                     })))
