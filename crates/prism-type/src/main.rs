@@ -8,21 +8,22 @@ use prism_config::{Config, paths};
 use prism_core::{KoreanLayout, LatinLayout, Layouts, hangul};
 
 const USAGE: &str = "\
-Prism Type: AI writing presets and offline English/Korean/Japanese auto-conversion.
+Prism Type: automations for writing and offline English/Korean/Japanese auto-conversion.
 
 Usage: prism-type <command> [options]
 
 Writing (reads stdin when TEXT is omitted):
-  presets [--profile NAME]       List a profile's presets (the global one by default)
-  run PRESET [TEXT]              Run a preset, e.g. `prism-type run grammar`
-  PRESET [TEXT]                  The same, when no command has that name
-  run -p PROMPT [TEXT]           Run a one-off prompt; {{text}} marks the text
-      Options: --profile NAME uses that profile's presets and settings
+  automations [--profile NAME]   List a profile's automations (the global one by default)
+  run NAME [TEXT]                Run an automation, e.g. `prism-type run grammar`
+  NAME [TEXT]                    The same, when no command has that name
+  run -p PROMPT [TEXT]           Run a one-off prompt; {text} marks the text
+      Options: --profile NAME uses that profile's automations and settings
                -r MODEL uses another model (its name in Settings,
                   or PROVIDER[:MODEL] such as local:gemma.gguf)
                -o ORIGINAL explains the changes from ORIGINAL to TEXT
-               -i INSTRUCTION fills {{instruction}}, for presets
+               -i INSTRUCTION answers an automation that asks,
                   such as Instruction: `run instruction -i \"fix typos\"`
+               -v NAME=VALUE sets a variable it starts with
 
 Conversion:
   convert [--latin ID] [--korean ID] TEXT
@@ -85,6 +86,13 @@ fn writing(preset: Option<&str>, args: &[String]) {
             "-r" | "--route" => req.route = Some(value()),
             "-o" | "--original" => req.original = Some(value()),
             "-i" | "--instruction" => req.instruction = Some(value()),
+            "-v" | "--value" => {
+                let pair = value();
+                let Some((name, v)) = pair.split_once('=') else {
+                    fail(format!("{arg} needs NAME=VALUE"));
+                };
+                req.values.push((name.trim().to_string(), v.to_string()));
+            }
             // The addon passes the instruction and a snippet's values as the
             // first line of stdin, a JSON object, where other users can't
             // read them as arguments.
@@ -94,15 +102,15 @@ fn writing(preset: Option<&str>, args: &[String]) {
     }
     if req.preset.is_empty() && req.prompt.is_none() {
         let Some((name, others)) = rest.split_first() else {
-            fail("run needs a preset name or -p PROMPT. See `prism-type presets`.");
+            fail("run needs an automation's name or -p PROMPT. See `prism-type automations`.");
         };
         req.preset = name.clone();
         rest = others.to_vec();
     }
     let profile = Config::load_or_default().profile_named(req.profile.as_deref());
-    if req.prompt.is_none() && profile.preset(&req.preset).is_none() {
+    if req.prompt.is_none() && profile.automation(&req.preset).is_none() {
         fail(format!(
-            "no preset named \"{}\". See `prism-type presets`.",
+            "no automation named \"{}\". See `prism-type automations`.",
             req.preset
         ));
     }
@@ -114,7 +122,9 @@ fn writing(preset: Option<&str>, args: &[String]) {
         if let Some(instruction) = input["instruction"].as_str().filter(|i| !i.is_empty()) {
             req.instruction = Some(instruction.to_string());
         }
-        req.values = serde_json::from_value(input["values"].clone()).unwrap_or_default();
+        let values: Vec<(String, String)> =
+            serde_json::from_value(input["values"].clone()).unwrap_or_default();
+        req.values.extend(values);
         req.text = text.to_string();
     }
     if events {
@@ -160,6 +170,19 @@ fn run_with_events(req: TaskRequest) {
             emit(serde_json::json!({ "error": e }));
             std::process::exit(1);
         }
+    }
+}
+
+/// How a trigger starts its automation, for the list.
+fn started_by(trigger: &prism_config::automation::Trigger) -> String {
+    use prism_config::automation::On;
+    match &trigger.on {
+        On::Snippet { text, .. } => text.trim().to_string(),
+        On::Hotkey { keys } => keys.trim().to_string(),
+        On::Key { keys } => format!("key {}", keys.join(" ")),
+        On::Panel => "panel".into(),
+        On::Program { program } if program.trim().is_empty() => "any program".into(),
+        On::Program { program } => format!("program {}", program.trim()),
     }
 }
 
@@ -345,7 +368,7 @@ fn main() {
     let yes = rest.iter().any(|a| a == "--yes" || a == "-y");
     match command {
         "run" => writing(None, rest),
-        "presets" => {
+        "automations" | "presets" => {
             let config = Config::load_or_default();
             let name = rest
                 .iter()
@@ -353,20 +376,18 @@ fn main() {
                 .and_then(|i| rest.get(i + 1));
             let profile = config.profile_named(name.map(String::as_str));
             println!("Profile: {}\n", profile.name);
-            for p in &profile.presets {
-                let route = match profile.route_for(Some(p)) {
-                    r if r.is_empty() => config
-                        .models
-                        .first()
-                        .map_or("-".to_string(), |m| m.name.clone()),
-                    r => r,
-                };
+            for a in &profile.automations {
+                let starts: Vec<String> = a.triggers.iter().map(started_by).collect();
                 println!(
-                    "{:16} {:14} {:22} {}",
-                    p.name,
-                    p.output.label(),
-                    if p.hotkey.is_empty() { "-" } else { &p.hotkey },
-                    route
+                    "{:16} {:22} {}{}",
+                    a.name,
+                    a.output().label(),
+                    if starts.is_empty() {
+                        "-".to_string()
+                    } else {
+                        starts.join(", ")
+                    },
+                    if a.enabled { "" } else { "  (off)" }
                 );
             }
         }
@@ -424,7 +445,7 @@ fn main() {
         other
             if Config::load_or_default()
                 .global_profile()
-                .preset(other)
+                .automation(other)
                 .is_some() =>
         {
             writing(Some(other), rest)

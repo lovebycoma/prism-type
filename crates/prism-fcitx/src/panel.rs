@@ -1,5 +1,5 @@
-//! Presets shown in the input method's candidate window. A run goes through
-//! `prism-type run PRESET --events`, so the addon needs no network code, and
+//! Automations run from the input method's candidate window. A run goes through
+//! `prism-type run NAME --events`, so the addon needs no network code, and
 //! its result is laid out as short styled lines.
 
 use std::collections::{HashMap, VecDeque};
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use prism_config::Output;
+use prism_config::automation::Automation;
 use prism_diff::{Style, lines, runs};
 
 use crate::{PrismEngine, guard, paths, sibling_binary, str_arg};
@@ -34,8 +35,8 @@ pub struct Update {
 #[derive(Default)]
 pub struct Runs {
     pub updates: Mutex<VecDeque<Update>>,
-    /// Child process ids of running presets.
-    pub children: Mutex<HashMap<u64, u32>>,
+    /// Child process ids of running automations, `None` until started.
+    pub children: Mutex<HashMap<u64, Option<u32>>>,
 }
 
 /// What the addon draws for the last update it polled.
@@ -82,15 +83,17 @@ fn layout(update: &Update) -> Vec<Vec<(u32, CString)>> {
 }
 
 impl PrismEngine {
-    fn current_profile(&self) -> Option<&prism_config::Profile> {
+    pub(crate) fn current_profile(&self) -> Option<&prism_config::Profile> {
         self.config.profiles.get(self.current)
     }
 
-    fn output_of(&self, preset: &str) -> Output {
-        self.current_profile()
-            .and_then(|p| p.preset(preset))
-            .map(|p| p.output)
-            .unwrap_or_default()
+    fn automation(&self, name: &str) -> Option<&Automation> {
+        self.current_profile()?.automation(name)
+    }
+
+    fn output_of(&self, name: &str) -> Output {
+        self.automation(name)
+            .map_or_else(Output::default, Automation::output)
     }
 
     fn learns_instructions(&self) -> bool {
@@ -113,24 +116,25 @@ pub fn with_input(command: &mut Command, instruction: &str, values: &str, text: 
     format!("{line}\n{text}")
 }
 
-/// Whether the preset asks for an instruction before it runs.
+/// The hint of the block that asks for text before the automation runs, or
+/// NULL when none asks. Valid until the next call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_preset_asks(
     engine: *mut PrismEngine,
     preset: *const c_char,
-) -> bool {
+) -> *const c_char {
     // SAFETY: valid pointers from the addon.
-    let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
-    guard(false, || {
-        e.current_profile()
-            .and_then(|p| p.preset(preset))
-            .is_some_and(|p| p.asks_instruction())
+    let (e, preset) = unsafe { (&mut *engine, str_arg(preset)) };
+    guard(std::ptr::null(), || {
+        let Some((_, hint)) = e.automation(preset).and_then(Automation::ask) else {
+            return std::ptr::null();
+        };
+        e.ask_hint = CString::new(hint.trim()).unwrap_or_default();
+        e.ask_hint.as_ptr()
     })
 }
 
-/// Whether the preset needs text to work on: a model's does unless it
-/// asks for an instruction, which alone may ask for new text; a command
-/// may need none.
+/// Whether the automation can only run on some text.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_preset_needs_text(
     engine: *mut PrismEngine,
@@ -139,9 +143,7 @@ pub unsafe extern "C" fn prism_engine_preset_needs_text(
     // SAFETY: valid pointers from the addon.
     let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
     guard(true, || {
-        e.current_profile()
-            .and_then(|p| p.preset(preset))
-            .is_none_or(|p| !p.asks_instruction() && !p.runs_command())
+        e.automation(preset).is_none_or(Automation::needs_text)
     })
 }
 
@@ -187,33 +189,31 @@ pub unsafe extern "C" fn prism_engine_instruction(
     })
 }
 
+/// Whether `preset` ("" for the palette) runs in the candidate window. One
+/// that types its answer at the cursor always does: it has nothing to show.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_popup_in_panel(engine: *mut PrismEngine) -> bool {
-    // SAFETY: valid engine pointer.
-    let e = unsafe { &*engine };
-    e.current_profile()
-        .is_some_and(|p| p.assistant.popup == prism_config::Popup::Panel)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_preset_count(engine: *mut PrismEngine) -> u32 {
-    // SAFETY: valid engine pointer.
-    let e = unsafe { &*engine };
-    e.preset_names.get(e.current).map_or(0, |n| n.len() as u32)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_preset_name(
+pub unsafe extern "C" fn prism_engine_popup_in_panel(
     engine: *mut PrismEngine,
-    index: u32,
-) -> *const c_char {
-    // SAFETY: valid engine pointer.
-    let e = unsafe { &*engine };
-    e.preset_names
-        .get(e.current)
-        .and_then(|names| names.get(index as usize))
-        .map(|n| n.as_ptr())
-        .unwrap_or(c"".as_ptr())
+    preset: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
+    guard(false, || {
+        e.current_profile()
+            .is_some_and(|p| p.assistant.popup == prism_config::Popup::Panel)
+            || e.automation(preset)
+                .is_some_and(|a| a.output() == Output::Insert)
+    })
+}
+
+fn output_code(output: Output) -> u32 {
+    match output {
+        Output::Diff => 0,
+        Output::Replace => 1,
+        Output::Answer => 2,
+        Output::None => 3,
+        Output::Insert => 4,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -223,14 +223,19 @@ pub unsafe extern "C" fn prism_engine_preset_output(
 ) -> u32 {
     // SAFETY: valid pointers from the addon.
     let (e, preset) = unsafe { (&*engine, str_arg(preset)) };
-    match e.output_of(preset) {
-        Output::Diff => 0,
-        Output::Replace => 1,
-        Output::Answer => 2,
-        Output::None => 3,
-    }
+    guard(output_code(Output::default()), || {
+        output_code(e.output_of(preset))
+    })
 }
 
+/// How a finished run gives its answer: as the run says, or as its
+/// automation was going to.
+fn given(done: &serde_json::Value, expected: Output) -> Output {
+    serde_json::from_value(done["show"].clone()).unwrap_or(expected)
+}
+
+/// Runs an automation on a thread, which also starts the program, so a key
+/// that starts one isn't held up.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_inline_start(
     engine: *mut PrismEngine,
@@ -256,30 +261,42 @@ pub unsafe extern "C" fn prism_inline_start(
             .current_profile()
             .map(|p| p.name.clone())
             .unwrap_or_default();
-        let mut command = Command::new(sibling_binary("prism-type"));
-        command.args(["run", preset, "--profile", &profile, "--events"]);
-        let input = with_input(&mut command, instruction, values, text);
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(mut child) = child else { return 0 };
         let queue = Arc::clone(&e.ai);
-        queue.runs.children.lock().unwrap().insert(id, child.id());
-        let original = text.to_string();
+        queue.runs.children.lock().unwrap().insert(id, None);
         let output = e.output_of(preset);
+        let [preset, original, instruction, values] =
+            [preset, text, instruction, values].map(str::to_string);
         std::thread::spawn(move || {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(input.as_bytes());
-            }
-            let update = |kind, text: String| Update {
+            let update = |kind, text: String, output| Update {
                 id,
                 kind,
                 text,
                 original: original.clone(),
                 output,
             };
+            let mut command = Command::new(sibling_binary("prism-type"));
+            command.args(["run", &preset, "--profile", &profile, "--events"]);
+            let input = with_input(&mut command, &instruction, &values, &original);
+            let child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else {
+                queue.runs.children.lock().unwrap().remove(&id);
+                queue.push_update(update(ERROR, "cannot start prism-type".into(), output));
+                return;
+            };
+            match queue.runs.children.lock().unwrap().get_mut(&id) {
+                Some(pid) => *pid = Some(child.id()),
+                // Cancelled before it started.
+                None => {
+                    let _ = child.kill();
+                }
+            }
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(input.as_bytes());
+            }
             let mut streamed = String::new();
             let mut shown = Instant::now() - PROGRESS_EVERY;
             let mut finished = false;
@@ -292,13 +309,14 @@ pub unsafe extern "C" fn prism_inline_start(
                         streamed.push_str(delta);
                         if shown.elapsed() >= PROGRESS_EVERY {
                             shown = Instant::now();
-                            queue.push_update(update(PROGRESS, streamed.clone()));
+                            queue.push_update(update(PROGRESS, streamed.clone(), output));
                         }
                     } else if let Some(text) = event["done"]["text"].as_str() {
-                        queue.push_update(update(DONE, text.to_string()));
+                        let given = given(&event["done"], output);
+                        queue.push_update(update(DONE, text.to_string(), given));
                         finished = true;
                     } else if let Some(message) = event["error"].as_str() {
-                        queue.push_update(update(ERROR, message.to_string()));
+                        queue.push_update(update(ERROR, message.to_string(), output));
                         finished = true;
                     }
                 }
@@ -306,7 +324,11 @@ pub unsafe extern "C" fn prism_inline_start(
             let _ = child.wait();
             let cancelled = queue.runs.children.lock().unwrap().remove(&id).is_none();
             if !finished && !cancelled {
-                queue.push_update(update(ERROR, "prism-type stopped unexpectedly".into()));
+                queue.push_update(update(
+                    ERROR,
+                    "prism-type stopped unexpectedly".into(),
+                    output,
+                ));
             }
         });
         id
@@ -318,7 +340,7 @@ pub unsafe extern "C" fn prism_inline_cancel(engine: *mut PrismEngine, id: u64) 
     // SAFETY: valid engine pointer.
     let e = unsafe { &*engine };
     guard((), || {
-        if let Some(pid) = e.ai.runs.children.lock().unwrap().remove(&id) {
+        if let Some(Some(pid)) = e.ai.runs.children.lock().unwrap().remove(&id) {
             // SAFETY: signalling a child process we spawned.
             unsafe { libc::kill(pid as i32, libc::SIGTERM) };
         }
@@ -326,12 +348,14 @@ pub unsafe extern "C" fn prism_inline_cancel(engine: *mut PrismEngine, id: u64) 
 }
 
 /// Pops one update: `kind` is 1 (progress, `text` so far), 2 (done, the
-/// result), or 3 (error, a message). Its display lines replace the last ones.
+/// result), or 3 (error, a message), and `output` how the answer is given.
+/// Its display lines replace the last ones.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_inline_poll(
     engine: *mut PrismEngine,
     id: *mut u64,
     kind: *mut u32,
+    output: *mut u32,
     text: *mut *const c_char,
 ) -> bool {
     // SAFETY: valid engine pointer.
@@ -347,6 +371,7 @@ pub unsafe extern "C" fn prism_inline_poll(
     unsafe {
         id.write(update.id);
         kind.write(update.kind);
+        output.write(output_code(update.output));
         text.write(e.display.text.as_ptr());
     }
     true
@@ -392,4 +417,33 @@ pub unsafe extern "C" fn prism_inline_run(
         unsafe { style.write(*s) };
     }
     text.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_run_says_how_its_answer_is_given() {
+        let done = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let expected = Output::Replace;
+        assert_eq!(given(&done(r#"{"text":"a"}"#), expected), expected);
+        assert_eq!(given(&done(r#"{"show":"none"}"#), expected), Output::None);
+        assert_eq!(
+            given(&done(r#"{"show":"insert"}"#), expected),
+            Output::Insert
+        );
+        assert_eq!(given(&done(r#"{"show":null}"#), expected), expected);
+    }
+
+    #[test]
+    fn values_go_in_the_first_line_of_input() {
+        let mut command = Command::new("true");
+        let input = with_input(&mut command, "", r#"[["program","foot"]]"#, "text");
+        assert_eq!(
+            input,
+            "{\"instruction\":\"\",\"values\":[[\"program\",\"foot\"]]}\ntext"
+        );
+        assert!(command.get_args().any(|a| a == "--input-line"));
+    }
 }

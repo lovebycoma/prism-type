@@ -5,6 +5,7 @@
 
 mod panel;
 mod saver;
+mod triggers;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
@@ -15,6 +16,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use prism_config::automation::{Automation, Condition, INSTRUCTION, On};
 use prism_config::recent::Recent;
 use prism_config::{Config, paths};
 use prism_core::lexicon::Lexicon;
@@ -50,7 +52,6 @@ pub struct PrismEngine {
     learned: Learned,
     typed: TypedWords,
     paused: bool,
-    /// (action, keys): `toggle_conversion`, `palette`, or `preset:NAME`.
     hotkeys: Vec<Hotkey>,
     ai: Arc<AiQueue>,
     next_id: u64,
@@ -58,12 +59,18 @@ pub struct PrismEngine {
     commands: std::collections::HashMap<u64, prism_core::snippet::Run>,
     /// Why command snippets may not run (`prism_config::commands_refused`).
     commands_refused: Option<String>,
-    /// What `prism_command_preset` returned: the preset, the instruction,
-    /// and the other values.
+    /// What `prism_command_preset` returned: the automation, the
+    /// instruction, and the other values.
     handed: [CString; 3],
     reply_text: CString,
-    /// Preset names per profile, for the palette.
-    preset_names: Vec<Vec<CString>>,
+    /// The automations `prism_engine_palette` last listed.
+    palette: Vec<CString>,
+    field_snippets: triggers::FieldSnippets,
+    programs: triggers::Programs,
+    program_trigger: CString,
+    start_values: CString,
+    /// The hint of the block that asks (`prism_engine_preset_asks`).
+    ask_hint: CString,
     display: panel::Display,
     rules: prism_config::RuleMatcher,
     key_rules: prism_config::KeyRuleMatcher,
@@ -91,7 +98,7 @@ pub struct PrismEngine {
     recent: Recent,
     suggestions: Vec<CString>,
     accept_key: CString,
-    /// Instructions typed for presets, the last first
+    /// Instructions typed for automations, the last first
     /// (`paths::instructions_file`, in the runtime folder).
     instructions: Vec<String>,
     instruction_text: CString,
@@ -104,11 +111,15 @@ struct Target {
     input_method: Option<(Lang, usize)>,
 }
 
-/// A hotkey of one profile: `toggle_conversion`, `palette`, or `preset:NAME`.
+/// A hotkey of one profile: `toggle_conversion`, `palette`, or
+/// `preset:NAME`, which starts the automation of that name.
 struct Hotkey {
     profile: usize,
     action: CString,
     keys: CString,
+    /// The key goes on to the program too.
+    passes: bool,
+    when: Vec<Condition>,
 }
 
 pub struct PrismSession {
@@ -138,6 +149,8 @@ pub struct PrismAction {
 struct Reply {
     id: u64,
     apply: bool,
+    /// The text goes in at the cursor and replaces nothing.
+    insert: bool,
     text: String,
 }
 
@@ -267,7 +280,12 @@ impl PrismEngine {
             commands_refused: None,
             handed: Default::default(),
             reply_text: CString::default(),
-            preset_names: Vec::new(),
+            palette: Vec::new(),
+            field_snippets: Default::default(),
+            programs: Default::default(),
+            program_trigger: CString::default(),
+            start_values: CString::default(),
+            ask_hint: CString::default(),
             display: panel::Display::default(),
             rules: prism_config::RuleMatcher::new(&[]),
             key_rules: prism_config::KeyRuleMatcher::new(&[]),
@@ -346,31 +364,39 @@ impl PrismEngine {
         let cstr = |s: &str| CString::new(s).unwrap_or_default();
         let mut hotkeys = Vec::new();
         for (i, p) in c.profiles.iter().enumerate().filter(|_| c.enabled) {
-            let mut add = |action: String, keys: &str| {
+            let mut add = |action: String, keys: &str, passes: bool, when: &[Condition]| {
                 if !keys.trim().is_empty() {
                     hotkeys.push(Hotkey {
                         profile: i,
                         action: cstr(&action),
                         keys: cstr(keys),
+                        passes,
+                        when: when.to_vec(),
                     });
                 }
             };
             if p.conversion.enabled {
-                add("toggle_conversion".into(), &p.conversion.toggle_hotkey);
+                let keys = &p.conversion.toggle_hotkey;
+                add("toggle_conversion".into(), keys, false, &[]);
             }
             if p.assistant.enabled {
-                add("palette".into(), &p.assistant.palette_hotkey);
-                for preset in &p.presets {
-                    add(format!("preset:{}", preset.name), &preset.hotkey);
+                for a in p.automations.iter().filter(|a| a.enabled) {
+                    for t in a.hotkeys() {
+                        let action = if a.opens_palette() {
+                            "palette".to_string()
+                        } else {
+                            format!("preset:{}", a.name)
+                        };
+                        match &t.on {
+                            On::Hotkey { keys } => add(action, keys, false, &t.when),
+                            On::Key { keys } => add(action, &keys.join(" "), true, &t.when),
+                            _ => {}
+                        }
+                    }
                 }
             }
         }
         self.hotkeys = hotkeys;
-        self.preset_names = c
-            .profiles
-            .iter()
-            .map(|p| p.presets.iter().map(|x| cstr(&x.name)).collect())
-            .collect();
         self.rebuild_settings();
     }
 
@@ -437,6 +463,7 @@ impl PrismEngine {
             self.profiles.push(Settings::default());
         }
         self.current = self.current.min(self.profiles.len() - 1);
+        self.field_snippets = triggers::FieldSnippets::new(&self.config.profiles);
     }
 
     fn learns_typed(&self) -> bool {
@@ -814,14 +841,9 @@ pub unsafe extern "C" fn prism_engine_active(
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
     guard(false, || {
         e.take_latin();
-        match e.profile_index(program, caps) {
-            Some(i) if i < e.profiles.len() => {
-                e.current = i;
-                // Snippets work without conversion.
-                e.profiles[i].enabled || e.profiles[i].snippet_prefix.is_some()
-            }
-            _ => false,
-        }
+        // Snippets work without conversion.
+        e.select(program, caps)
+            .is_some_and(|i| e.profiles[i].enabled || !e.profiles[i].snippets.is_empty())
     })
 }
 
@@ -921,6 +943,19 @@ impl PrismEngine {
         self.target(program, caps).profile
     }
 
+    /// Makes the field's profile the one in use, with the snippets whose
+    /// conditions hold there. `None` where Prism Type is off.
+    fn select(&mut self, program: &str, caps: u64) -> Option<usize> {
+        let i = self.profile_index(program, caps)?;
+        let settings = self.profiles.get_mut(i)?;
+        self.current = i;
+        if let Some(profile) = self.config.profiles.get(i) {
+            self.field_snippets
+                .show(i, profile, settings, program, caps);
+        }
+        Some(i)
+    }
+
     /// The language to start in when focus arrives at this field from
     /// another program or from fields under another rule.
     fn start_lang(&mut self, program: &str, caps: u64) -> Option<Lang> {
@@ -932,35 +967,6 @@ impl PrismEngine {
         self.last_start = Some(key);
         start.map(|(lang, _)| lang).filter(|_| self.config.enabled)
     }
-}
-
-/// Whether `program`'s profile offers a writing preset.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_preset_allowed(
-    engine: *mut PrismEngine,
-    program: *const c_char,
-    caps: u64,
-    preset: *const c_char,
-) -> bool {
-    // SAFETY: valid pointers from the addon.
-    let (e, program, preset) = unsafe { (&mut *engine, str_arg(program), str_arg(preset)) };
-    guard(false, || {
-        profile_of(e, program, caps)
-            .is_some_and(|p| p.assistant.enabled && p.preset(preset).is_some())
-    })
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_engine_assistant_active(
-    engine: *mut PrismEngine,
-    program: *const c_char,
-    caps: u64,
-) -> bool {
-    // SAFETY: valid pointers from the addon.
-    let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
-    guard(false, || {
-        profile_of(e, program, caps).is_some_and(|p| p.assistant.enabled)
-    })
 }
 
 impl PrismEngine {
@@ -1278,13 +1284,7 @@ pub unsafe extern "C" fn prism_engine_select(
 ) -> i32 {
     // SAFETY: valid pointers from the addon.
     let (e, program) = unsafe { (&mut *engine, str_arg(program)) };
-    guard(-1, || match e.profile_index(program, caps) {
-        Some(i) if i < e.profiles.len() => {
-            e.current = i;
-            i as i32
-        }
-        _ => -1,
-    })
+    guard(-1, || e.select(program, caps).map_or(-1, |i| i as i32))
 }
 
 #[unsafe(no_mangle)]
@@ -1311,6 +1311,14 @@ pub unsafe extern "C" fn prism_engine_hotkey_keys(
         .get(index as usize)
         .map(|h| h.keys.as_ptr())
         .unwrap_or(c"".as_ptr())
+}
+
+/// Whether the key of hotkey `index` goes on to the program too.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_hotkey_passes(engine: *mut PrismEngine, index: u32) -> bool {
+    // SAFETY: valid engine pointer.
+    let e = unsafe { &*engine };
+    e.hotkeys.get(index as usize).is_some_and(|h| h.passes)
 }
 
 #[unsafe(no_mangle)]
@@ -1684,6 +1692,7 @@ pub unsafe extern "C" fn prism_ai_start(
             queue.push(Reply {
                 id,
                 apply: applied.is_some(),
+                insert: reply.as_ref().is_some_and(|v| v["show"] == "insert"),
                 text: applied.unwrap_or_default().to_string(),
             });
         });
@@ -1696,6 +1705,7 @@ pub unsafe extern "C" fn prism_ai_poll(
     engine: *mut PrismEngine,
     id: *mut u64,
     apply: *mut bool,
+    insert: *mut bool,
     text: *mut *const c_char,
 ) -> bool {
     // SAFETY: valid pointers from the addon.
@@ -1713,6 +1723,7 @@ pub unsafe extern "C" fn prism_ai_poll(
     unsafe {
         id.write(reply.id);
         apply.write(reply.apply);
+        insert.write(reply.insert);
         text.write(e.reply_text.as_ptr());
     }
     true
@@ -2018,10 +2029,10 @@ pub unsafe extern "C" fn prism_session_field_text(
     guard((), || s.session.field_text(before, preedit));
 }
 
-/// The preset a snippet handed over as `run` of an action, to start like
-/// its hotkey, with the instruction and the other values typed for it
-/// (a JSON array of pairs) in `instruction` and `values`. NULL when the
-/// snippet runs a command instead (`prism_command_start`).
+/// The automation a snippet handed over as `run` of an action, to start like
+/// its hotkey does, with the instruction and the other values typed for it
+/// (a JSON array of pairs) in `instruction` and `values`. "" is the palette.
+/// NULL when the snippet runs a command instead (`prism_command_start`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_command_preset(
     engine: *mut PrismEngine,
@@ -2037,10 +2048,20 @@ pub unsafe extern "C" fn prism_command_preset(
         };
         let mut run = e.commands.remove(&id).unwrap_or_default();
         e.commands.clear();
+        let automation = e.current_profile().and_then(|p| p.automation(&preset));
+        let preset = match automation {
+            Some(a) if a.opens_palette() => String::new(),
+            _ => preset,
+        };
+        // What was typed for the variable the automation asks for.
+        let asked = automation
+            .and_then(Automation::ask)
+            .map_or(INSTRUCTION, |(into, _)| into)
+            .to_string();
         let typed = run
             .values
             .iter()
-            .position(|(name, _)| name == "instruction")
+            .position(|(name, _)| *name == asked)
             .map(|i| run.values.remove(i).1)
             .unwrap_or_default();
         let cstring = |s: String| CString::new(s.replace('\0', "")).unwrap_or_default();
@@ -2083,7 +2104,12 @@ pub unsafe extern "C" fn prism_command_start(engine: *mut PrismEngine, id: u64) 
         }
         std::thread::spawn(move || {
             let (apply, text) = run_command(&run);
-            queue.push(Reply { id, apply, text });
+            queue.push(Reply {
+                id,
+                apply,
+                insert: false,
+                text,
+            });
         });
         true
     })

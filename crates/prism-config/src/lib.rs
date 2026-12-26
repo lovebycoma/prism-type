@@ -1,16 +1,19 @@
 //! Configuration shared by the fcitx5 addon, daemon, CLI, and GUI.
 
+pub mod automation;
 pub mod exec;
 pub mod instructions;
 pub mod paths;
 pub mod recent;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use prism_core::{KoreanLayout, Langs, LatinLayout, Layouts};
 use serde::{Deserialize, Serialize};
+
+pub use automation::Automation;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -75,15 +78,18 @@ pub struct Profile {
     pub name: String,
     pub conversion: Conversion,
     pub assistant: Assistant,
-    /// Writing presets: a prompt template, how to show the result, and a hotkey.
+    /// What starts something and the blocks it then runs.
+    pub automations: Vec<Automation>,
+    /// Where presets lived before automations; read only.
+    #[serde(skip_serializing)]
     pub presets: Vec<Preset>,
-    /// Short names that expand to text, with or without auto-conversion.
+    /// Whether typed triggers work, and how they go with auto-conversion.
     pub snippets: Snippets,
     /// Next-word suggestions after a space and a pause.
     pub prediction: Prediction,
     /// What follows the input method itself, with any feature on or off.
     pub input: Input,
-    /// Settings this profile sets itself, as `section.key` or `presets`; the
+    /// Settings this profile sets itself, as `section.key` or `automations`; the
     /// rest follow the default profile. The file holds only these, so this
     /// is read from the keys it has. Unused in the default profile.
     #[serde(skip)]
@@ -96,7 +102,8 @@ impl Default for Profile {
             name: "Default".into(),
             conversion: Conversion::default(),
             assistant: Assistant::default(),
-            presets: default_presets(),
+            automations: default_automations(),
+            presets: Vec::new(),
             snippets: Snippets::default(),
             prediction: Prediction::default(),
             input: Input::default(),
@@ -106,19 +113,81 @@ impl Default for Profile {
 }
 
 impl Profile {
-    pub fn preset(&self, name: &str) -> Option<&Preset> {
-        self.presets
+    pub fn automation(&self, name: &str) -> Option<&Automation> {
+        self.automations
             .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+            .find(|a| a.name.trim().eq_ignore_ascii_case(name.trim()))
     }
 
-    /// The route a preset uses.
-    pub fn route_for(&self, preset: Option<&Preset>) -> String {
-        preset
-            .map(|p| p.route.trim())
+    /// The model a block uses: its own, or the profile's default.
+    pub fn route_for(&self, model: &str) -> String {
+        Some(model.trim())
             .filter(|r| !r.is_empty())
             .unwrap_or(self.assistant.default_route.trim())
             .to_string()
+    }
+
+    /// What typed triggers do in the engine, by the character that opens
+    /// them. `allowed` says whether a trigger's conditions hold.
+    pub fn typed_snippets(
+        &self,
+        allowed: &dyn Fn(&automation::Trigger) -> bool,
+    ) -> HashMap<char, prism_core::Snippets> {
+        use automation::Typed;
+        let mut all: HashMap<char, prism_core::Snippets> = HashMap::new();
+        if !self.snippets.enabled {
+            return all;
+        }
+        for a in self.automations.iter().filter(|a| a.enabled) {
+            for (text, trigger) in a.snippets() {
+                let mut chars = text.chars();
+                let Some(opener) = chars.next() else { continue };
+                let name = chars.as_str().trim();
+                if opener.is_alphanumeric()
+                    || opener.is_whitespace()
+                    || name.is_empty()
+                    || !allowed(trigger)
+                {
+                    continue;
+                }
+                let table = all.entry(opener).or_default();
+                // The first automation in the list wins, as for keys.
+                if table.text.contains_key(name) || table.commands.contains_key(name) {
+                    continue;
+                }
+                let command = |command: String, run_only, root, timeout, preset: &str| {
+                    prism_core::snippet::Command {
+                        command,
+                        run_only,
+                        root,
+                        timeout,
+                        preset: preset.trim().to_string(),
+                    }
+                };
+                if Automation::at_once(trigger) {
+                    table.instant.insert(name.to_string());
+                }
+                match a.typed() {
+                    Typed::Text(text) => {
+                        table.text.insert(name.to_string(), text);
+                    }
+                    Typed::Command {
+                        command: c,
+                        run_only,
+                        root,
+                        timeout,
+                    } => {
+                        let c = command(c, run_only, root, timeout, "");
+                        table.commands.insert(name.to_string(), c);
+                    }
+                    Typed::Run => {
+                        let c = command(String::new(), false, false, 0, &a.name);
+                        table.commands.insert(name.to_string(), c);
+                    }
+                }
+            }
+        }
+        all
     }
 }
 
@@ -230,7 +299,9 @@ pub struct Matched<'a> {
 #[serde(default)]
 pub struct Assistant {
     pub enabled: bool,
-    /// Opens the popup with every preset, in fcitx5 key syntax.
+    /// The shortcut that listed every preset, before an automation did;
+    /// read only.
+    #[serde(skip_serializing)]
     pub palette_hotkey: String,
     /// Where presets show their results.
     pub popup: Popup,
@@ -320,14 +391,18 @@ pub struct Conversion {
 #[serde(default)]
 pub struct Snippets {
     pub enabled: bool,
-    /// Typed before a name, such as `;` in `;sig`.
+    /// What was typed before a name when all snippets shared it; read only.
+    #[serde(skip_serializing)]
     pub prefix: String,
     /// Names and their text. Text can hold `{date}`, `{time}`, `{random}`, and
     /// `{date:yyyy-mm-dd}` (see `prism_core::snippet`). A name with spaces or
     /// placeholders (`today date {format}`) goes on past the first word,
-    /// and its placeholders fill the same names in the text.
+    /// and its placeholders fill the same names in the text. Read only:
+    /// automations hold them now.
+    #[serde(skip_serializing)]
     pub items: BTreeMap<String, String>,
-    /// Names and the commands they run.
+    /// Names and the commands they ran; read only.
+    #[serde(skip_serializing)]
     pub commands: BTreeMap<String, SnippetCommand>,
     /// No auto-conversion in the words after a snippet's first one.
     pub pause_conversion: bool,
@@ -382,7 +457,7 @@ pub fn commands_refused(path: &std::path::Path) -> Option<String> {
         return None;
     };
     Some(format!(
-        "Prism: command snippets are off: others can change {what} (chmod go-w, and own it yourself)"
+        "Prism: commands are off: others can change {what} (chmod go-w, and own it yourself)"
     ))
 }
 
@@ -612,14 +687,18 @@ pub enum Output {
     Answer,
     /// Nothing to show: a command that only does something (a webhook).
     None,
+    /// Typed at the cursor at once, with nothing to accept.
+    Insert,
 }
 
 impl Output {
-    /// What an AI preset may do with its reply.
-    pub const ALL: [Output; 3] = [Output::Diff, Output::Replace, Output::Answer];
-    /// What a command preset may do with its output.
-    pub const FOR_COMMANDS: [Output; 4] =
-        [Output::Diff, Output::Replace, Output::Answer, Output::None];
+    /// The ways a reply block gives its answer.
+    pub const SHOWN: [Output; 4] = [
+        Output::Insert,
+        Output::Diff,
+        Output::Replace,
+        Output::Answer,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -627,19 +706,20 @@ impl Output {
             Output::Replace => "Replace text",
             Output::Answer => "Answer only",
             Output::None => "Only run it",
+            Output::Insert => "Type it at the cursor",
         }
     }
 }
 
-fn is_false(b: &bool) -> bool {
+pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
 
-fn default_timeout() -> u32 {
+pub(crate) fn default_timeout() -> u32 {
     30
 }
 
-fn is_default_timeout(t: &u32) -> bool {
+pub(crate) fn is_default_timeout(t: &u32) -> bool {
     *t == default_timeout()
 }
 
@@ -795,7 +875,7 @@ impl KeyRuleMatcher {
     }
 }
 
-fn rule_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
+pub(crate) fn rule_pattern(pattern: &str) -> Result<regex_lite::Regex, regex_lite::Error> {
     regex_lite::Regex::new(&format!("(?i)^(?:{pattern})$"))
 }
 
@@ -808,7 +888,7 @@ impl Default for Assistant {
     fn default() -> Self {
         Assistant {
             enabled: false,
-            palette_hotkey: "Control+Alt+space".into(),
+            palette_hotkey: String::new(),
             popup: Popup::Panel,
             default_route: String::new(),
             language: "auto".into(),
@@ -962,7 +1042,15 @@ impl Preset {
     }
 }
 
-/// The presets a new config starts with.
+/// The shortcut that lists the automations in a new config.
+const PALETTE_HOTKEY: &str = "Control+Alt+space";
+
+/// The automations a new config starts with.
+pub fn default_automations() -> Vec<Automation> {
+    automation::from_older(&default_presets(), &Snippets::default(), PALETTE_HOTKEY)
+}
+
+/// The presets older configs started with.
 pub fn default_presets() -> Vec<Preset> {
     vec![
         preset(
@@ -1076,10 +1164,12 @@ fn fields_profile(name: &str) -> Profile {
 
 /// Sections of a profile whose keys other profiles inherit one by one.
 const SECTIONS: [&str; 5] = ["conversion", "assistant", "snippets", "prediction", "input"];
-/// The preset list is inherited as a whole.
+/// The automations are inherited as a whole list, like the presets of
+/// older files.
+const AUTOMATIONS: &str = "automations";
 const PRESETS: &str = "presets";
 
-/// A profile's settings as `section.key` (and `presets`) with their values.
+/// A profile's settings as `section.key` (and `automations`) with their values.
 fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
     let mut out = BTreeMap::new();
     let Ok(toml::Value::Table(table)) = toml::Value::try_from(p) else {
@@ -1092,7 +1182,7 @@ fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
                     out.insert(format!("{name}.{key}"), v);
                 }
             }
-            v if name == PRESETS => {
+            v if name == AUTOMATIONS => {
                 out.insert(name, v);
             }
             _ => {}
@@ -1101,7 +1191,7 @@ fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
     out
 }
 
-/// Sets `section.key` (and `presets`) values in a profile.
+/// Sets `section.key` (and `automations`) values in a profile.
 fn set_profile_values(p: &mut Profile, values: Vec<(String, toml::Value)>) {
     if values.is_empty() {
         return;
@@ -1180,16 +1270,18 @@ fn inherit(doc: &mut toml::Table, legacy: bool) -> Vec<BTreeSet<String>> {
                 }
             }
         }
-        match (table.get(PRESETS), base.get(PRESETS)) {
-            (Some(mine), theirs) => {
-                if !legacy || theirs != Some(mine) {
-                    own.insert(PRESETS.into());
+        for list in [AUTOMATIONS, PRESETS] {
+            match (table.get(list), base.get(list)) {
+                (Some(mine), theirs) => {
+                    if !legacy || theirs != Some(mine) {
+                        own.insert(list.into());
+                    }
                 }
+                (None, Some(theirs)) => {
+                    table.insert(list.into(), theirs.clone());
+                }
+                (None, None) => {}
             }
-            (None, Some(theirs)) => {
-                table.insert(PRESETS.into(), theirs.clone());
-            }
-            (None, None) => {}
         }
         all.push(own);
     }
@@ -1434,7 +1526,7 @@ impl Config {
     }
 
     /// Makes a profile follow the default profile again in `key`
-    /// (`section.key` or `presets`), or in everything under a `section.`.
+    /// (`section.key` or `automations`), or in everything under a `section.`.
     pub fn reset_override(&mut self, profile: usize, key: &str) {
         let base = self.base_index();
         if profile == base || profile >= self.profiles.len() {
@@ -1460,13 +1552,51 @@ impl Config {
         let legacy = !doc.contains_key("rules");
         let own_profiles = doc.contains_key("profiles");
         let no_rules = legacy && own_profiles && !doc.contains_key("apps");
+        // Files from before automations hold presets and snippets.
+        let tables = |doc: &toml::Table| -> Vec<toml::Table> {
+            let profiles = doc.get("profiles").and_then(|v| v.as_array());
+            let tables = profiles.into_iter().flatten();
+            tables.filter_map(|p| p.as_table().cloned()).collect()
+        };
+        let older = own_profiles && !tables(&doc).iter().any(|p| p.contains_key(AUTOMATIONS));
         let overrides = inherit(&mut doc, legacy);
+        let has_presets: Vec<bool> = tables(&doc)
+            .iter()
+            .map(|p| p.contains_key(PRESETS))
+            .collect();
+        // The palette's shortcut was a setting, with a default.
+        let palettes: Vec<String> = tables(&doc)
+            .iter()
+            .map(|p| {
+                let set = p.get("assistant").and_then(|a| a.get("palette_hotkey"));
+                set.and_then(|v| v.as_str())
+                    .unwrap_or(PALETTE_HOTKEY)
+                    .to_string()
+            })
+            .collect();
         let mut config: Config = doc.try_into()?;
+        if older {
+            for (p, has) in config.profiles.iter_mut().zip(&has_presets) {
+                if !has {
+                    p.presets = default_presets();
+                }
+            }
+        }
         if no_rules {
             config.rules.clear();
         }
         let known = profile_values(&Profile::default());
         for (p, mut own) in config.profiles.iter_mut().zip(overrides) {
+            let moved = [
+                "presets",
+                "snippets.items",
+                "snippets.commands",
+                "snippets.prefix",
+                "assistant.palette_hotkey",
+            ];
+            if older && moved.iter().any(|k| own.contains(*k)) {
+                own.insert(AUTOMATIONS.into());
+            }
             own.retain(|k| known.contains_key(k));
             p.overrides = own;
         }
@@ -1574,6 +1704,22 @@ impl Config {
             }
         }
         config.move_providers_to_models();
+        for (i, p) in config.profiles.iter_mut().enumerate() {
+            p.assistant.palette_hotkey.clear();
+            let presets = std::mem::take(&mut p.presets);
+            let snippets = Snippets {
+                items: std::mem::take(&mut p.snippets.items),
+                commands: std::mem::take(&mut p.snippets.commands),
+                prefix: std::mem::replace(&mut p.snippets.prefix, Snippets::default().prefix),
+                ..Snippets::default()
+            };
+            if older {
+                // The profile made for fields above follows the default one.
+                let set = palettes.get(i).or(palettes.get(base));
+                let palette = set.map_or(PALETTE_HOTKEY, String::as_str);
+                p.automations = automation::from_older(&presets, &snippets, palette);
+            }
+        }
         Ok(config)
     }
 
@@ -1723,8 +1869,8 @@ impl Config {
                         }
                     }
                 }
-                if !own.contains(PRESETS) {
-                    table.remove(PRESETS);
+                if !own.contains(AUTOMATIONS) {
+                    table.remove(AUTOMATIONS);
                 }
             }
         }
@@ -1782,33 +1928,7 @@ impl Config {
             words: Default::default(),
             // The addon fills these from the typed words file.
             user_words: Default::default(),
-            snippet_prefix: if profile.snippets.enabled {
-                profile.snippets.prefix.chars().next()
-            } else {
-                None
-            },
-            snippets: profile
-                .snippets
-                .items
-                .iter()
-                .map(|(name, text)| (name.trim().to_string(), text.clone()))
-                .collect(),
-            snippet_commands: profile
-                .snippets
-                .commands
-                .iter()
-                .filter(|(_, c)| !c.command.trim().is_empty() || !c.preset.trim().is_empty())
-                .map(|(name, c)| {
-                    let command = prism_core::snippet::Command {
-                        command: c.command.clone(),
-                        run_only: c.run_only,
-                        root: c.root,
-                        timeout: c.timeout,
-                        preset: c.preset.trim().to_string(),
-                    };
-                    (name.trim().to_string(), command)
-                })
-                .collect(),
+            snippets: profile.typed_snippets(&|trigger| trigger.when.is_empty()),
             // The addon fills this from the config file's owner.
             commands_blocked: None,
             sentence_pauses_conversion: profile.snippets.pause_conversion,
@@ -1989,18 +2109,22 @@ mod tests {
              output = \"none\"\ntimeout = 5\n";
         let config = Config::parse(text).unwrap();
         let p = &config.profiles[0];
-        let ping = &p.presets[0];
-        assert!(ping.runs_command() && ping.prompt.is_empty());
-        assert_eq!((ping.output, ping.timeout), (Output::None, 5));
-        assert_eq!(p.snippets.commands["ping"].preset, "Ping");
-        let back = Config::parse(&config.to_toml().unwrap()).unwrap();
-        assert_eq!(back, config);
-        // Model presets write no command fields.
-        let model = toml::to_string(&default_presets()[0]).unwrap();
+        let ping = p.automation("Ping").unwrap();
+        assert!(ping.runs_command() && ping.output() == Output::None);
+        assert!(matches!(
+            ping.steps.as_slice(),
+            [automation::Step::Command { timeout: 5, .. }]
+        ));
+        // The snippet that started the preset is one more trigger of it.
+        let typed: Vec<&str> = ping.snippets().map(|(text, _)| text).collect();
+        assert_eq!(typed, [";ping"]);
+        assert!(p.presets.is_empty() && p.snippets.commands.is_empty());
+        let saved = config.to_toml().unwrap();
         assert!(
-            !model.contains("command") && !model.contains("timeout"),
-            "{model}"
+            !saved.contains("presets") && !saved.contains("prefix"),
+            "{saved}"
         );
+        assert_eq!(Config::parse(&saved).unwrap(), config);
     }
 
     #[test]
@@ -2012,7 +2136,8 @@ mod tests {
         let mut config = Config::parse(text).unwrap();
         let other = &config.profiles[0];
         assert!(other.conversion.enabled && !other.conversion.midword);
-        assert_eq!(other.presets.len(), 1);
+        let names: Vec<&str> = other.automations.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Palette", "Only"]);
         assert_eq!(
             other.overrides.iter().collect::<Vec<_>>(),
             ["conversion.enabled"]
@@ -2023,12 +2148,12 @@ mod tests {
         // another profile becomes its own.
         let before = config.clone();
         config.profiles[1].conversion.pause_ms = 900;
-        config.profiles[1].presets.clear();
+        config.profiles[1].automations.clear();
         config.profiles[0].conversion.midword = true;
         config.track_overrides(&before);
         let other = &config.profiles[0];
         assert_eq!(other.conversion.pause_ms, 900);
-        assert!(other.presets.is_empty());
+        assert!(other.automations.is_empty());
         assert!(other.overrides.contains("conversion.midword"));
         let before = config.clone();
         config.profiles[1].conversion.midword = true;
@@ -2111,11 +2236,9 @@ mod tests {
         )
         .unwrap();
         let p = &config.profiles[0];
-        assert_eq!(p.snippets.prefix, "/");
-        assert_eq!(
-            p.snippets.items.get("sig").map(String::as_str),
-            Some("Best")
-        );
+        let sig = p.automation("sig").unwrap();
+        assert_eq!(sig.snippets().next().map(|(text, _)| text), Some("/sig"));
+        assert_eq!(sig.typed(), automation::Typed::Text("Best".into()));
         let text = config.to_toml().unwrap();
         assert!(!text.contains("conversion.snippets"), "{text}");
     }
@@ -2148,17 +2271,21 @@ mod tests {
             hotkey: "Control+Alt+n".into(),
             ..Preset::default()
         };
-        let mut config = Config::default();
-        config.profiles[0].presets = vec![old];
-        let text = toml::to_string_pretty(&config).unwrap();
+        let text = format!(
+            "[[profiles]]\nname = \"Default\"\n[[profiles.presets]]\n{}",
+            toml::to_string(&old).unwrap()
+        );
         let back = Config::parse(&text).unwrap();
         let names: Vec<&str> = back.profiles[0]
-            .presets
+            .automations
             .iter()
-            .map(|p| p.name.as_str())
+            .map(|a| a.name.as_str())
             .collect();
-        assert_eq!(names, ["To English", "To Korean"]);
-        assert_eq!(back.profiles[0].presets[0].hotkey, "Control+Alt+n");
+        assert_eq!(names, ["Palette", "To English", "To Korean"]);
+        let keys = automation::On::Hotkey {
+            keys: "Control+Alt+n".into(),
+        };
+        assert_eq!(back.profiles[0].automations[1].triggers[0].on, keys);
     }
 
     #[test]
@@ -2169,12 +2296,24 @@ mod tests {
         .unwrap();
         let p = config.global_profile();
         assert_eq!(
-            split_route(&p.route_for(p.preset("grammar"))),
+            split_route(&p.route_for("")),
             ("openai".into(), Some("some-model".into()))
         );
         assert!(!p.conversion.enabled && !p.assistant.enabled && !p.snippets.enabled);
         assert!(!p.prediction.enabled);
-        assert_eq!(p.presets.len(), default_presets().len());
+        // The palette is an automation too.
+        assert_eq!(p.automations.len(), default_presets().len() + 1);
+    }
+
+    /// The model of an automation's AI block.
+    fn model_of(a: &Automation) -> &str {
+        a.steps
+            .iter()
+            .find_map(|step| match step {
+                automation::Step::Ai { model, .. } => Some(model.as_str()),
+                _ => None,
+            })
+            .unwrap_or("-")
     }
 
     #[test]
@@ -2230,8 +2369,8 @@ route = "openai"
         let p = &config.profiles[0];
         assert_eq!(p.assistant.default_route, "gemma-4-E4B-it-Q4_0");
         // Cloud API routes fall back to the default model.
-        let routes: Vec<&str> = p.presets.iter().map(|x| x.route.as_str()).collect();
-        assert_eq!(routes, ["", "claude", ""]);
+        let routes: Vec<&str> = p.automations.iter().map(model_of).collect();
+        assert_eq!(routes[1..], ["", "claude", ""]);
         // The old sections are not written back, and a second read keeps the models.
         let saved = config.to_toml().unwrap();
         assert!(!saved.contains("[providers.openai]"), "{saved}");
@@ -2293,20 +2432,23 @@ route = "Fast"
         let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, ["Vibe"]);
         assert_eq!(config.profiles[0].assistant.default_route, "");
-        assert_eq!(config.profiles[0].presets[0].route, "");
+        let a = config.profiles[0].automation("A").unwrap();
+        assert_eq!(model_of(a), "");
         assert!(!config.to_toml().unwrap().contains("sk-1"));
     }
 
     #[test]
     fn presets_parse_with_optional_fields() {
-        let config: Config = toml::from_str(
+        let config = Config::parse(
             "[[profiles]]\nname = \"A\"\n[[profiles.presets]]\nname = \"Pirate\"\nprompt = \"Talk like a pirate: {{text}}\"\n",
         )
         .unwrap();
         let p = &config.profiles[0];
-        assert_eq!(p.presets.len(), 1);
-        assert_eq!(p.presets[0].output, Output::Replace);
-        assert!(p.presets[0].hotkey.is_empty());
+        assert_eq!(p.automations.len(), 2);
+        let pirate = p.automation("Pirate").unwrap();
+        assert_eq!(pirate.output(), Output::Replace);
+        assert_eq!(pirate.hotkeys().count(), 0);
+        assert!(pirate.panel().is_some());
     }
 
     #[test]
@@ -2370,14 +2512,185 @@ route = "Fast"
             name: "Code".into(),
             ..Profile::default()
         };
-        code.presets.truncate(2);
+        code.automations.truncate(2);
         code.conversion.midword = !code.conversion.midword;
-        code.overrides = ["presets", "conversion.midword"].map(String::from).into();
+        code.overrides = ["automations", "conversion.midword"]
+            .map(String::from)
+            .into();
         config.profiles.push(code);
         let text = config.to_toml().unwrap();
         let back = Config::parse(&text).unwrap();
         assert_eq!(config, back);
-        assert_eq!(config.profile_named(Some("code")).presets.len(), 2);
+        assert_eq!(config.profile_named(Some("code")).automations.len(), 2);
+    }
+
+    #[test]
+    fn automations_round_trip_and_reach_the_engine() {
+        let text = r#"
+[[profiles]]
+name = "Default"
+[profiles.snippets]
+enabled = true
+
+[[profiles.automations]]
+name = "Signature"
+[[profiles.automations.triggers]]
+on = "snippet"
+text = ";sig"
+[[profiles.automations.triggers]]
+on = "snippet"
+text = "!sig"
+[[profiles.automations.triggers.when]]
+value = "program"
+test = "is"
+to = "foot"
+[[profiles.automations.steps]]
+do = "set"
+name = "who"
+value = "Kim"
+[[profiles.automations.steps]]
+do = "reply"
+text = "Best, {who} {date}"
+show = "insert"
+
+[[profiles.automations]]
+name = "Ask"
+[[profiles.automations.triggers]]
+on = "snippet"
+text = ";ai {instruction:text} !"
+[[profiles.automations.triggers]]
+on = "hotkey"
+keys = "Control+Alt+i"
+[[profiles.automations.steps]]
+do = "ask"
+[[profiles.automations.steps]]
+do = "ai"
+prompt = "{instruction}"
+[[profiles.automations.steps]]
+do = "reply"
+show = "diff"
+
+[[profiles]]
+name = "Other"
+"#;
+        let config = Config::parse(text).unwrap();
+        assert_eq!(Config::parse(&config.to_toml().unwrap()).unwrap(), config);
+        // The other profile follows the default one's list.
+        assert_eq!(
+            config.profiles[1].automations,
+            config.profiles[0].automations
+        );
+        assert!(config.profiles[1].overrides.is_empty());
+
+        let p = &config.profiles[0];
+        let settings = Config::core_settings(Layouts::default(), Langs::default(), p);
+        // A trigger with conditions waits for the field it is typed in.
+        assert_eq!(settings.snippets.len(), 1);
+        let typed = &settings.snippets[&';'];
+        assert_eq!(typed.text["sig"], "Best, Kim {date}");
+        assert_eq!(typed.commands["ai {instruction:text} !"].preset, "Ask");
+        let anywhere = p.typed_snippets(&|_| true);
+        assert_eq!(anywhere[&'!'].text["sig"], "Best, Kim {date}");
+
+        let mut off = p.clone();
+        off.snippets.enabled = false;
+        assert!(off.typed_snippets(&|_| true).is_empty());
+    }
+
+    #[test]
+    fn the_palette_shortcut_becomes_an_automation() {
+        // The shortcuts of a profile's automations that open the palette.
+        let palettes = |p: &Profile| -> Vec<String> {
+            let opens = p.automations.iter().filter(|a| a.opens_palette());
+            opens
+                .flat_map(|a| &a.triggers)
+                .filter_map(|t| match &t.on {
+                    automation::On::Hotkey { keys } => Some(keys.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let parse = |text: &str| {
+            let config = Config::parse(text).unwrap();
+            let saved = config.to_toml().unwrap();
+            assert!(!saved.contains("palette_hotkey"), "{saved}");
+            assert_eq!(Config::parse(&saved).unwrap(), config);
+            config
+        };
+        let profile = "[[profiles]]\nname = \"Default\"\n[profiles.assistant]\nenabled = true\n";
+        let custom = parse(&format!("{profile}palette_hotkey = \"Control+Alt+p\"\n"));
+        assert_eq!(palettes(&custom.profiles[0]), ["Control+Alt+p"]);
+        assert_eq!(custom.profiles[0].automations[0].name, "Palette");
+        assert_eq!(palettes(&parse(profile).profiles[0]), [PALETTE_HOTKEY]);
+        let none = parse(&format!("{profile}palette_hotkey = \"\"\n"));
+        assert!(palettes(&none.profiles[0]).is_empty());
+        assert!(!none.profiles[0].automations.is_empty());
+        // A file with automations says itself whether it has one.
+        let new = parse(&format!(
+            "rules = []\n{profile}[[profiles.automations]]\nname = \"Only\"\n"
+        ));
+        assert_eq!(new.profiles[0].automations.len(), 1);
+        let empty = parse(
+            "rules = []\n[[profiles]]\nname = \"Default\"\nautomations = []\n\
+             [profiles.assistant]\nenabled = true\n",
+        );
+        assert!(empty.profiles[0].automations.is_empty());
+        assert_eq!(palettes(&Profile::default()), [PALETTE_HOTKEY]);
+
+        // Another profile that set its own keeps it, and only that one stops
+        // following the default profile.
+        let two = parse(&format!(
+            "rules = []\n{profile}[[profiles]]\nname = \"Follows\"\n\
+             [[profiles]]\nname = \"Own\"\n[profiles.assistant]\n\
+             palette_hotkey = \"Control+Alt+o\"\n"
+        ));
+        assert_eq!(palettes(&two.profiles[1]), [PALETTE_HOTKEY]);
+        assert!(two.profiles[1].overrides.is_empty());
+        assert_eq!(palettes(&two.profiles[2]), ["Control+Alt+o"]);
+        assert_eq!(
+            two.profiles[2].overrides.iter().collect::<Vec<_>>(),
+            ["automations"]
+        );
+
+        // A preset may already have the name.
+        let named = parse(&format!(
+            "{profile}[[profiles.presets]]\nname = \"Palette\"\nprompt = \"x\"\n"
+        ));
+        let names: Vec<&str> = (named.profiles[0].automations.iter())
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["Palette 2", "Palette"]);
+    }
+
+    #[test]
+    fn at_once_reaches_the_engine_for_one_plain_word_only() {
+        let config = Config::parse(
+            r#"
+[[profiles]]
+name = "Default"
+[profiles.snippets]
+enabled = true
+[[profiles.automations]]
+name = "Back"
+triggers = [
+  { on = "snippet", text = "!bk", at_once = true },
+  { on = "snippet", text = "!slow" },
+  { on = "snippet", text = "!two words", at_once = true },
+  { on = "snippet", text = "!due {n}", at_once = true },
+]
+steps = [{ do = "reply", text = "backend", show = "insert" }]
+[[profiles.automations]]
+name = "Later"
+triggers = [{ on = "snippet", text = "!slow", at_once = true }]
+steps = [{ do = "reply", text = "no", show = "insert" }]
+"#,
+        )
+        .unwrap();
+        assert_eq!(Config::parse(&config.to_toml().unwrap()).unwrap(), config);
+        let typed = config.profiles[0].typed_snippets(&|_| true);
+        let bang = &typed[&'!'];
+        assert_eq!(bang.text.len(), 4);
+        assert_eq!(bang.instant.iter().collect::<Vec<_>>(), ["bk"]);
     }
 
     #[test]

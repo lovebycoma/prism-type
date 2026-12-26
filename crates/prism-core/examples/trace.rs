@@ -39,11 +39,13 @@ fn main() {
                 .ok()
                 .and_then(|id| latin_by_name(&id)),
         },
-        // TRACE_SNIPPETS=off traces with snippets off, as a new config has them.
-        snippet_prefix: match std::env::var("TRACE_SNIPPETS").as_deref() {
-            Ok("off") => None,
-            _ => Settings::default().snippet_prefix,
-        },
+        // TRACE_SNIPPETS=";!" makes those characters open snippets, though
+        // none has a name.
+        snippets: std::env::var("TRACE_SNIPPETS")
+            .unwrap_or_default()
+            .chars()
+            .map(|opener| (opener, Default::default()))
+            .collect(),
         ..Settings::default()
     };
     let learned = Learned::default();

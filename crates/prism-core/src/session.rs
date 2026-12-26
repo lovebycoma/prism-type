@@ -10,6 +10,25 @@ use crate::romaji;
 use crate::sentence::Sentence;
 use crate::snippet::{self, LocalTime};
 
+/// The snippets one character opens: names as typed after it, with the
+/// text they type or the command they run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Snippets {
+    /// Names, typed in either mode, and their text with variables.
+    pub text: HashMap<String, String>,
+    /// Names and the commands they run.
+    pub commands: HashMap<String, snippet::Command>,
+    /// Names of one word, from either map, that expand as soon as they are
+    /// typed in full instead of at Space or Enter.
+    pub instant: HashSet<String>,
+}
+
+impl Snippets {
+    fn names(&self) -> impl Iterator<Item = &String> + Clone {
+        self.text.keys().chain(self.commands.keys())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub enabled: bool,
@@ -35,13 +54,10 @@ pub struct Settings {
     pub words: HashMap<String, Lang>,
     /// Words learned from typing (see `TypedWords`), counted as dictionary words.
     pub user_words: HashMap<String, Lang>,
-    /// Starts a snippet name; `None` turns snippets off. Snippets work even
-    /// when conversion is off.
-    pub snippet_prefix: Option<char>,
-    /// Snippet names, typed in either mode, and their text with variables.
-    pub snippets: HashMap<String, String>,
-    /// Snippet names and the commands they run.
-    pub snippet_commands: HashMap<String, snippet::Command>,
+    /// Snippets by the character that opens them (`;` in `;sig`). A letter,
+    /// digit, or space can't open one: such keys are ignored. Snippets work
+    /// even when conversion is off.
+    pub snippets: HashMap<char, Snippets>,
     /// Why command snippets may not run (a config file others could have
     /// written), shown instead of running one.
     pub commands_blocked: Option<String>,
@@ -69,9 +85,7 @@ impl Default for Settings {
             never_convert: HashSet::new(),
             words: HashMap::new(),
             user_words: HashMap::new(),
-            snippet_prefix: Some(';'),
             snippets: HashMap::new(),
-            snippet_commands: HashMap::new(),
             commands_blocked: None,
             sentence_pauses_conversion: true,
             clock: LocalTime::utc_now,
@@ -841,6 +855,8 @@ pub struct Session {
     locked: bool,
     attached: bool,
     snippet: bool,
+    /// The character that opened the snippet, while `snippet`.
+    opener: Option<char>,
     /// Mode the word started in, when it was converted mid-word.
     midword_from: Option<Lang>,
     /// Held words that flipped with the word converted mid-word, which its
@@ -1016,6 +1032,26 @@ fn sentence_words(
         return None;
     }
     Some((words, format!("{}{rest}", s.opener)))
+}
+
+/// The snippets of the character that opened the sentence.
+fn sentence_snippets<'a>(s: &Sentence, settings: &'a Settings) -> Option<&'a Snippets> {
+    settings.snippets.get(&s.opener.chars().next()?)
+}
+
+/// The entry whose name the keys type, in Latin or in Hangul mode.
+fn named<'a, T>(names: &'a HashMap<String, T>, keys: &str, l: &Layouts) -> Option<&'a T> {
+    names
+        .get(&l.latin.text(keys))
+        .or_else(|| names.get(&l.korean.compose(keys).text))
+}
+
+/// A one-word snippet's command to run, or why commands may not run.
+fn checked_run(command: &snippet::Command, settings: &Settings) -> Result<snippet::Run, String> {
+    match &settings.commands_blocked {
+        Some(why) if command.is_shell() => Err(why.clone()),
+        _ => Ok(command_run(command, &[], &(settings.clock)())),
+    }
 }
 
 fn command_run(
@@ -1327,6 +1363,7 @@ impl Session {
         self.dirty = false;
         self.locked = false;
         self.snippet = false;
+        self.opener = None;
         self.midword_from = None;
         self.midword_flipped = None;
         self.stem = 0;
@@ -1929,7 +1966,7 @@ impl Session {
         self.pending_hint = None;
         self.hint = None;
         self.settle_screen();
-        if !self.converting(settings) && settings.snippet_prefix.is_none() {
+        if !self.converting(settings) && settings.snippets.is_empty() {
             self.reset();
             return Action::none();
         }
@@ -1950,20 +1987,7 @@ impl Session {
             && let Some(run) = self.snippet_command(settings)
             && let Ok(run) = run.inspect_err(|why| self.notice = Some(why.clone()))
         {
-            let action = Action {
-                kind: ActionKind::Commit,
-                lang,
-                text: String::new(),
-                delete: Some(self.on_screen()),
-                pass_key: false,
-                on_screen_after: None,
-                expect: format!("{}{}", self.screen, self.screen_after),
-                strict: false,
-                prefix: String::new(),
-            };
-            self.run = Some(run);
-            self.end_word();
-            return action;
+            return self.hand_over(run, lang);
         }
         if matches!(physical, ' ' | '\n' | '\t') {
             if let Some(action) = self.finish_token(physical, lang, settings) {
@@ -1991,6 +2015,12 @@ impl Session {
             } else {
                 KeyClass::Other(symbol)
             };
+        }
+        if self.snippet
+            && matches!(class, KeyClass::Word | KeyClass::Digit)
+            && let Some(action) = self.expand_at_once(physical, lang, settings)
+        {
+            return action;
         }
         let ch = match class {
             KeyClass::Word => return self.letter(physical, lang, settings, learned),
@@ -2042,13 +2072,16 @@ impl Session {
         if self.keys.is_empty()
             && !self.code
             && lang != Lang::Kana
-            && settings.snippet_prefix == Some(ch)
+            && !ch.is_alphanumeric()
+            && !ch.is_whitespace()
+            && settings.snippets.contains_key(&ch)
         {
             self.last = None;
             self.undone = None;
             self.late = None;
             self.start_lang = Some(lang);
             self.snippet = true;
+            self.opener = Some(ch);
             self.screen = ch.to_string();
             return Action::none();
         }
@@ -3416,7 +3449,7 @@ impl Session {
         let original_text = if self.snippet {
             format!(
                 "{}{}",
-                settings.snippet_prefix.unwrap_or_default(),
+                self.opener.unwrap_or_default(),
                 settings.layouts.text(&self.keys, lang)
             )
         } else {
@@ -3709,8 +3742,11 @@ impl Session {
         (clean && !detector(settings).is_word(&self.keys, lang)).then_some((word, lang))
     }
 
-    /// The expansion of the snippet name typed so far, with its variables
-    /// filled. Names match as typed in Latin or Hangul mode.
+    /// The snippets of the character that opened the word.
+    fn opened<'a>(&self, settings: &'a Settings) -> Option<&'a Snippets> {
+        settings.snippets.get(&self.opener?)
+    }
+
     /// Ends snippet mode when no snippet name starts with the keys so far
     /// and `key`: the word is an ordinary one after punctuation (!rand32),
     /// judged like any other.
@@ -3722,18 +3758,18 @@ impl Session {
         let mut keys = self.keys.clone();
         keys.push(key);
         let latin = l.latin.text(&keys);
-        let alive = settings
-            .snippets
-            .keys()
-            .chain(settings.snippet_commands.keys())
-            .any(|name| name.starts_with(&latin) || l.korean.decompose(name).starts_with(&keys));
+        let alive = self.opened(settings).is_some_and(|s| {
+            s.names()
+                .any(|n| n.starts_with(&latin) || l.korean.decompose(n).starts_with(&keys))
+        });
         if alive {
             return;
         }
         self.snippet = false;
-        if settings
-            .snippet_prefix
-            .is_some_and(|p| self.screen.starts_with(p))
+        if self
+            .opener
+            .take()
+            .is_some_and(|c| self.screen.starts_with(c))
         {
             self.screen.remove(0);
         }
@@ -3785,18 +3821,18 @@ impl Session {
     /// Opens, follows, and ends sentence snippets. `Some` when the key is
     /// theirs alone.
     fn sentence_key(&mut self, physical: char, lang: Lang, settings: &Settings) -> Option<Action> {
-        if settings.snippet_prefix.is_none() || lang == Lang::Kana {
-            self.sentence = None;
+        let mut s = self.sentence.take()?;
+        if lang == Lang::Kana {
             return None;
         }
-        let mut s = self.sentence.take()?;
+        let snippets = sentence_snippets(&s, settings)?;
         if physical == '\n' {
-            return self.expand_sentence(&s, lang, settings, false);
+            return self.expand_sentence(&s, snippets, lang, settings, false);
         }
         // Space expands a name typed in full that no longer name could
         // still continue.
-        if physical == ' ' && self.sentence_complete(&s, settings) {
-            if let Some(action) = self.expand_sentence(&s, lang, settings, true) {
+        if physical == ' ' && self.sentence_complete(&s, snippets, settings) {
+            if let Some(action) = self.expand_sentence(&s, snippets, lang, settings, true) {
                 return Some(action);
             }
             self.notice = None;
@@ -3812,21 +3848,18 @@ impl Session {
     fn expand_sentence(
         &mut self,
         s: &Sentence,
+        snippets: &Snippets,
         lang: Lang,
         settings: &Settings,
         space: bool,
     ) -> Option<Action> {
         let field = self.field_text.take();
         let (words, expect) = sentence_words(s, field.as_ref(), settings)?;
-        let names = (settings.snippets.keys().map(|n| (n, false)))
-            .chain(settings.snippet_commands.keys().map(|n| (n, true)));
+        let names = (snippets.text.keys().map(|n| (n, false)))
+            .chain(snippets.commands.keys().map(|n| (n, true)));
         let found = snippet::best_match(names, &words);
         if found.is_none() && !space {
-            let names = settings
-                .snippets
-                .keys()
-                .chain(settings.snippet_commands.keys());
-            self.notice = snippet::near_miss(names, &words);
+            self.notice = snippet::near_miss(snippets.names(), &words);
         }
         let (name, values) = match found? {
             Ok(found) => found,
@@ -3836,13 +3869,13 @@ impl Session {
             }
         };
         let now = (settings.clock)();
-        let (text, command) = match settings.snippets.get(name) {
+        let (text, command) = match snippets.text.get(name) {
             Some(template) => (
                 snippet::render(&snippet::fill(template, &values), &now),
                 false,
             ),
             None => {
-                let command = settings.snippet_commands.get(name)?;
+                let command = snippets.commands.get(name)?;
                 if let Some(why) = settings
                     .commands_blocked
                     .as_ref()
@@ -3927,19 +3960,16 @@ impl Session {
     /// A sentence snippet that goes on from the `;name` word typed so far,
     /// when a name of more words starts with it.
     fn sentence_from_word(&self, lang: Lang, settings: &Settings) -> Option<Sentence> {
-        let prefix = settings.snippet_prefix?;
+        let snippets = self.opened(settings)?;
         if self.keys.is_empty() || lang == Lang::Kana {
             return None;
         }
-        let mut s = Sentence::new(&prefix.to_string());
+        let mut s = Sentence::new(&self.opener?.to_string());
         for key in self.keys.chars() {
             s.push(key, lang);
         }
         let words = s.words(&settings.layouts);
-        let mut names = settings
-            .snippets
-            .keys()
-            .chain(settings.snippet_commands.keys());
+        let mut names = snippets.names();
         names.any(|n| snippet::may_continue(n, &words)).then(|| {
             s.push(' ', lang);
             s.line = self.line_before.clone();
@@ -3949,14 +3979,11 @@ impl Session {
 
     /// Whether the sentence typed so far is a name in full that no longer
     /// name could still continue.
-    fn sentence_complete(&self, s: &Sentence, settings: &Settings) -> bool {
+    fn sentence_complete(&self, s: &Sentence, snippets: &Snippets, settings: &Settings) -> bool {
         let Some((words, _)) = sentence_words(s, self.field_text.as_ref(), settings) else {
             return false;
         };
-        let mut names = settings
-            .snippets
-            .keys()
-            .chain(settings.snippet_commands.keys());
+        let mut names = snippets.names();
         !words.is_empty()
             && !names.clone().any(|n| snippet::may_continue(n, &words))
             && names.any(|n| snippet::match_name(n, &words, false).is_some())
@@ -3965,27 +3992,104 @@ impl Session {
     /// A command snippet named by the keys of a `;name` word, or why
     /// commands may not run.
     fn snippet_command(&self, settings: &Settings) -> Option<Result<snippet::Run, String>> {
-        let l = settings.layouts;
-        let command = settings
-            .snippet_commands
-            .get(&l.latin.text(&self.keys))
-            .or_else(|| {
-                settings
-                    .snippet_commands
-                    .get(&l.korean.compose(&self.keys).text)
-            })?;
-        Some(match &settings.commands_blocked {
-            Some(why) if command.is_shell() => Err(why.clone()),
-            _ => Ok(command_run(command, &[], &(settings.clock)())),
+        let commands = &self.opened(settings)?.commands;
+        let command = named(commands, &self.keys, &settings.layouts)?;
+        Some(checked_run(command, settings))
+    }
+
+    /// Deletes the typed snippet and leaves its command to `take_run`.
+    fn hand_over(&mut self, run: snippet::Run, lang: Lang) -> Action {
+        let action = Action {
+            kind: ActionKind::Commit,
+            lang,
+            text: String::new(),
+            delete: Some(self.on_screen()),
+            pass_key: false,
+            on_screen_after: None,
+            expect: format!("{}{}", self.screen, self.screen_after),
+            strict: false,
+            prefix: String::new(),
+        };
+        // What the command types lands here later, so nothing before it can
+        // change any more. The field may still report the deleted name.
+        self.reset();
+        self.context_known = true;
+        self.run = Some(run);
+        action
+    }
+
+    /// The key that completes a name of `Snippets::instant` expands it: the
+    /// key is used up, nothing follows the text, and the mode stays. A
+    /// longer name that starts the same (`!bkk` next to `!bk`) can't be
+    /// typed any more, which is what choosing "at once" means.
+    fn expand_at_once(&mut self, key: char, lang: Lang, settings: &Settings) -> Option<Action> {
+        let snippets = self.opened(settings)?;
+        if snippets.instant.is_empty()
+            || self.dirty
+            || self.code
+            || self.start_lang != Some(lang)
+            || lang == Lang::Kana
+        {
+            return None;
+        }
+        let l = &settings.layouts;
+        let mut keys = self.keys.clone();
+        keys.push(key);
+        // The name Space would take, which may not be one that hurries.
+        let name = [l.latin.text(&keys), l.korean.compose(&keys).text]
+            .into_iter()
+            .find(|n| snippets.text.contains_key(n) || snippets.commands.contains_key(n))
+            .filter(|n| snippets.instant.contains(n))?;
+        if let Some(command) = snippets.commands.get(&name) {
+            return match checked_run(command, settings) {
+                Ok(run) => Some(self.hand_over(run, lang)),
+                Err(why) => {
+                    self.notice = Some(why);
+                    None
+                }
+            };
+        }
+        let text = snippet::render(snippets.text.get(&name)?, &(settings.clock)());
+        let last = LastConversion {
+            original_text: format!("{}{}", self.opener?, l.text(&keys, lang)),
+            keys,
+            original_lang: lang,
+            screen: text.clone(),
+            trailing: String::new(),
+            midword: false,
+            hint: String::new(),
+        };
+        self.pending = Some(Pending::Boundary { last });
+        self.token.clear();
+        self.token_screen.clear();
+        self.token_tail.clear();
+        self.token_held = None;
+        self.held = None;
+        self.kept = None;
+        self.attached = false;
+        self.after_acronym = false;
+        self.context_known = true;
+        self.prev_lang = Some(lang);
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang,
+            text,
+            // The key is on screen nowhere, and the addon drops the syllable
+            // the Hangul engine composes, so only what was committed goes.
+            delete: None,
+            pass_key: false,
+            on_screen_after: None,
+            expect: self.screen.clone(),
+            strict: false,
+            prefix: String::new(),
         })
     }
 
+    /// The expansion of the snippet name typed so far, with its variables
+    /// filled. Names match as typed in Latin or Hangul mode.
     fn snippet_text(&self, settings: &Settings) -> Option<String> {
-        let l = settings.layouts;
-        let template = settings
-            .snippets
-            .get(&l.latin.text(&self.keys))
-            .or_else(|| settings.snippets.get(&l.korean.compose(&self.keys).text))?;
+        let texts = &self.opened(settings)?.text;
+        let template = named(texts, &self.keys, &settings.layouts)?;
         Some(snippet::render(template, &(settings.clock)()))
     }
 
@@ -4909,6 +5013,12 @@ impl Session {
         self.prev_lang = None;
         self.held = None;
         let restored = format!("{}{}", last.original_text, last.trailing);
+        // A snippet that expanded at once ended with no key after it, so
+        // letters typed now go on from its name and are no word of their own.
+        self.attached |= !last.midword
+            && last.trailing.is_empty()
+            && (last.original_text.chars().next())
+                .is_some_and(|c| settings.snippets.contains_key(&c));
         // A romaji engine holds its text in a preedit, which can't be put back.
         let kana = |c: char| ('\u{3040}'..='\u{30ff}').contains(&c);
         let redo = (!last.midword
@@ -6085,9 +6195,322 @@ mod tests {
         let mut f = Field::new(Lang::Latin);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("sig".into(), "Best regards".into());
         f.type_latin(";sig ");
         assert_eq!(f.text, "Best regards ");
+    }
+
+    #[test]
+    fn each_opener_has_its_own_snippets() {
+        let mut f = Field::new(Lang::Latin);
+        let semicolon = f.settings.snippets.entry(';').or_default();
+        semicolon.text.insert("sig".into(), "Best regards".into());
+        let bang = f.settings.snippets.entry('!').or_default();
+        bang.text.insert("now".into(), "at once".into());
+        f.type_latin(";sig !now ");
+        assert_eq!(f.text, "Best regards at once ");
+        f.text.clear();
+        f.type_latin("!sig ;now ");
+        assert_eq!(f.text, "!sig ;now ");
+
+        // An undo brings back the opener that was typed.
+        let mut f = Field::new(Lang::Latin);
+        let bang = f.settings.snippets.entry('!').or_default();
+        bang.text.insert("now".into(), "at once".into());
+        f.settings.snippets.entry(';').or_default();
+        f.type_latin("!now ");
+        let undo = f.session.undo(&f.settings).expect("undo");
+        assert_eq!(undo.text, "!now ");
+    }
+
+    #[test]
+    fn each_opener_has_its_own_commands() {
+        let learned = Learned::default();
+        let mut settings = Settings::default();
+        for (opener, command) in [(';', "uptime"), ('!', "date")] {
+            settings
+                .snippets
+                .entry(opener)
+                .or_default()
+                .commands
+                .insert(
+                    "up".into(),
+                    snippet::Command {
+                        command: command.into(),
+                        ..Default::default()
+                    },
+                );
+        }
+        for (keys, command) in [(";up ", "uptime"), ("!up ", "date")] {
+            let mut s = Session::new();
+            for ch in keys.chars() {
+                s.key(ch, Lang::Latin, &settings, &learned);
+            }
+            assert_eq!(s.take_run().expect("a command").script, command);
+        }
+    }
+
+    /// Types keys one by one as the addon would, with the Hangul engine's
+    /// last syllable in its preedit. Returns the text on screen, the actions
+    /// taken, and the session.
+    fn typed_live(keys: &str, lang: Lang, settings: &Settings) -> (String, Vec<Action>, Session) {
+        let learned = Learned::default();
+        let mut s = Session::new();
+        let (mut text, mut composing) = (String::new(), String::new());
+        let mut actions = Vec::new();
+        let korean = settings.layouts.korean;
+        for key in keys.chars() {
+            let a = s.key(key, lang, settings, &learned);
+            let pass = a.pass_key;
+            if a.kind != ActionKind::None {
+                assert_eq!(a.lang, lang, "{keys}");
+                composing.clear();
+                let delete = a.delete.unwrap_or(s.on_screen());
+                assert_eq!(delete, a.expect.chars().count(), "{keys}");
+                text.truncate(text.len() - a.expect.len());
+                text.push_str(&a.text);
+                s.applied();
+                actions.push(a);
+            }
+            if !pass {
+                continue;
+            }
+            if lang == Lang::Hangul && korean.is_jamo_key(key) {
+                composing.push(key);
+                let shown = korean.compose(&composing).text;
+                let done: String = shown.chars().take(shown.chars().count() - 1).collect();
+                if !done.is_empty() {
+                    s.committed(&done);
+                    text.push_str(&done);
+                    composing = korean
+                        .decompose(&shown.chars().next_back().unwrap().to_string())
+                        .to_string();
+                }
+            } else {
+                let flushed = korean.compose(&std::mem::take(&mut composing)).text;
+                s.committed(&flushed);
+                text.push_str(&flushed);
+                text.push(typed(key, lang, &settings.layouts));
+            }
+        }
+        text.push_str(&korean.compose(&composing).text);
+        (text, actions, s)
+    }
+
+    /// Settings with `!bk` and `!이메일` at once, and names that wait.
+    fn at_once_settings(korean: crate::layout::KoreanLayout) -> Settings {
+        let mut settings = Settings::default();
+        settings.layouts.korean = korean;
+        let bang = settings.snippets.entry('!').or_default();
+        for (name, text) in [
+            ("bk", "backend"),
+            ("bkk", "never"),
+            ("b", "waits"),
+            ("r2", "digits"),
+            ("이메일", "me@example.com"),
+        ] {
+            bang.text.insert(name.into(), text.into());
+        }
+        for name in ["bk", "r2", "이메일", "up", "ai"] {
+            bang.instant.insert(name.into());
+        }
+        bang.commands.insert(
+            "up".into(),
+            snippet::Command {
+                command: "uptime".into(),
+                ..Default::default()
+            },
+        );
+        bang.commands.insert(
+            "ai".into(),
+            snippet::Command {
+                preset: "Instruction".into(),
+                ..Default::default()
+            },
+        );
+        settings
+    }
+
+    #[test]
+    fn names_at_once_expand_at_their_last_key() {
+        use crate::layout::KoreanLayout;
+        for korean in [KoreanLayout::Dubeolsik, KoreanLayout::Sebeolsik390] {
+            let mut settings = at_once_settings(korean);
+            // The ! key types a letter on 세벌식 390, so it opens nothing.
+            let bang = settings.snippets.remove(&'!').unwrap();
+            settings.snippets.insert('@', bang);
+            for lang in [Lang::Latin, Lang::Hangul] {
+                let live = |keys: &str| typed_live(&keys.replace('!', "@"), lang, &settings);
+                let (text, actions, _) = live("!bk");
+                assert_eq!(text, "backend", "{korean:?} {lang:?}");
+                assert!(!actions[0].pass_key);
+                // Nothing waits: Space is an ordinary one, and the longer
+                // name loses to the one that hurries.
+                assert_eq!(live("!bk ").0, "backend ");
+                assert!(live("!bkk").0.starts_with("backend"));
+                assert_eq!(live("!r2").0, "digits", "{korean:?} {lang:?}");
+                // A name that starts it still waits for Space.
+                assert!(live("!b").1.is_empty());
+                assert_eq!(live("!b ").0, "waits ");
+                let email = format!("!{}", korean.decompose("이메일"));
+                if email[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+                    assert_eq!(live(&email).0, "me@example.com");
+                }
+                // Text before the opener stays.
+                assert_eq!(live("a !bk").0, format!("{}backend", live("a ").0));
+            }
+        }
+    }
+
+    #[test]
+    fn names_at_once_start_commands_and_automations() {
+        for lang in [Lang::Latin, Lang::Hangul] {
+            let mut settings = at_once_settings(Settings::default().layouts.korean);
+            let (text, actions, mut s) = typed_live("!up", lang, &settings);
+            assert_eq!((text.as_str(), actions.len()), ("", 1));
+            assert_eq!(s.take_run().expect("a command").script, "uptime");
+            let (text, _, mut s) = typed_live("!ai", lang, &settings);
+            assert_eq!(text, "");
+            let run = s.take_run().expect("an automation");
+            assert_eq!(run.preset.as_deref(), Some("Instruction"));
+            // A blocked command stays as typed and says why.
+            settings.commands_blocked = Some("blocked".into());
+            let (_, actions, mut s) = typed_live("!up", lang, &settings);
+            assert!(actions.is_empty() && s.take_run().is_none());
+            assert_eq!(s.take_notice().as_deref(), Some("blocked"));
+        }
+    }
+
+    #[test]
+    fn an_undo_brings_back_a_name_that_expanded_at_once() {
+        let settings = at_once_settings(Settings::default().layouts.korean);
+        for (lang, name) in [(Lang::Latin, "!bk"), (Lang::Hangul, "!ㅠㅏ")] {
+            let (_, _, mut s) = typed_live("!bk", lang, &settings);
+            let undo = s.undo(&settings).expect("undo");
+            assert_eq!(
+                (undo.text.as_str(), undo.lang, undo.expect.as_str()),
+                (name, lang, "backend")
+            );
+            s.applied();
+            // The key again brings the text back.
+            let mut again = s.clone();
+            let redo = again.undo(&settings).expect("redo");
+            assert_eq!(
+                (redo.text.as_str(), redo.expect.as_str()),
+                ("backend", name)
+            );
+            // Letters typed after an undo go on from the name (!bkrk).
+            for key in "rk ".chars() {
+                let a = s.key(key, lang, &settings, &Learned::default());
+                assert_eq!(a.kind, ActionKind::None, "{lang:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_word_after_a_name_at_once_is_judged_alone() {
+        let mut settings = at_once_settings(Settings::default().layouts.korean);
+        settings.midword = false;
+        // Typed in its own mode it stays; in the wrong one it converts, and
+        // only the word is replaced.
+        assert_eq!(
+            typed_live("!bktjqj ", Lang::Hangul, &settings).0,
+            "backend서버 "
+        );
+        let mut f = Field::new(Lang::Latin);
+        f.settings = settings;
+        f.type_latin("!bk dkssud ");
+        assert_eq!(f.text, "backend 안녕 ");
+    }
+
+    #[test]
+    fn without_names_at_once_every_name_waits() {
+        let mut settings = at_once_settings(Settings::default().layouts.korean);
+        settings.snippets.get_mut(&'!').unwrap().instant.clear();
+        for lang in [Lang::Latin, Lang::Hangul] {
+            assert!(typed_live("!bk", lang, &settings).1.is_empty());
+            assert_eq!(typed_live("!bk ", lang, &settings).0, "backend ");
+            assert_eq!(typed_live("!bkk ", lang, &settings).0, "never ");
+        }
+        // Names the session can't type in one word never fire.
+        let bang = settings.snippets.entry('!').or_default();
+        bang.text.insert("due {n}".into(), "due".into());
+        bang.instant
+            .extend(["due {n}", "", "gone"].map(String::from));
+        assert!(typed_live("!due", Lang::Latin, &settings).1.is_empty());
+        assert!(typed_live("!gone", Lang::Latin, &settings).1.is_empty());
+    }
+
+    #[test]
+    fn a_command_leaves_no_words_waiting_before_it() {
+        // What the command types lands between rm and the next word, so rm
+        // must not turn with it.
+        for (keys, at_once) in [("rm !up tkfka ", false), ("rm !uptkfka ", true)] {
+            let mut settings = at_once_settings(Settings::default().layouts.korean);
+            if !at_once {
+                settings.snippets.get_mut(&'!').unwrap().instant.clear();
+            }
+            let mut s = Session::new();
+            let mut lang = Lang::Latin;
+            for key in keys.chars() {
+                let a = s.key(key, lang, &settings, &Learned::default());
+                assert!(!a.expect.contains("rm"), "{keys}: {a:?}");
+                if a.kind != ActionKind::None {
+                    lang = a.lang;
+                    s.applied();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sentence_sees_only_the_names_of_its_opener() {
+        let mut f = Field::new(Lang::Latin);
+        let semicolon = f.settings.snippets.entry(';').or_default();
+        semicolon
+            .text
+            .insert("greet {name}".into(), "Hello, {name}!".into());
+        let bang = f.settings.snippets.entry('!').or_default();
+        bang.text.insert("greet {name} now".into(), "Hey!".into());
+        bang.text.insert("bye {name}".into(), "Bye, {name}!".into());
+        // The longer name under `!` doesn't keep `;greet` waiting.
+        f.type_latin(";greet Ann ");
+        assert_eq!(f.text, "Hello, Ann! ");
+        f.text.clear();
+        f.type_latin("!greet Ann now ");
+        assert_eq!(f.text, "Hey! ");
+        f.text.clear();
+        f.type_latin("!greet Ann\n");
+        assert_eq!(f.text, "!greet Ann\n");
+        f.text.clear();
+        f.type_latin(";bye Ann\n");
+        assert_eq!(f.text, ";bye Ann\n");
+    }
+
+    #[test]
+    fn a_character_that_opens_nothing_is_ordinary() {
+        let mut f = Field::new(Lang::Latin);
+        f.settings.midword = false;
+        // Letters, digits, and spaces can't open snippets.
+        for opener in ['!', 'd', '1', ' '] {
+            let snippets = f.settings.snippets.entry(opener).or_default();
+            snippets.text.insert("kssud".into(), "wrong".into());
+        }
+        f.type_latin(";dkssud ");
+        assert_eq!(f.text, ";안녕 ");
+        let mut plain = Field::new(Lang::Latin);
+        plain.settings.midword = false;
+        plain.settings.snippets = f.settings.snippets.clone();
+        plain.type_latin("dkssud ");
+        assert_eq!(plain.text, "안녕 ");
+        let mut digit = Field::new(Lang::Latin);
+        digit.settings.midword = false;
+        digit.settings.snippets = f.settings.snippets.clone();
+        digit.type_latin("1kssud ");
+        assert_ne!(digit.text, "wrong ");
     }
 
     #[test]
@@ -6223,11 +6646,13 @@ mod tests {
     #[test]
     fn a_word_after_the_prefix_that_is_no_snippet_converts() {
         let learned = Learned::default();
-        let mut settings = Settings {
-            snippet_prefix: Some('!'),
-            ..Settings::default()
-        };
-        settings.snippets.insert("rd4".into(), "four".into());
+        let mut settings = Settings::default();
+        settings
+            .snippets
+            .entry('!')
+            .or_default()
+            .text
+            .insert("rd4".into(), "four".into());
         let mut s = Session::new();
         // r may start rd4; ra can't, so the word is judged again.
         for ch in "!ra".chars() {
@@ -6247,11 +6672,13 @@ mod tests {
     #[test]
     fn snippet_names_can_hold_digits() {
         let learned = Learned::default();
-        let mut settings = Settings {
-            snippet_prefix: Some('!'),
-            ..Settings::default()
-        };
-        settings.snippets.insert("rd4".into(), "four".into());
+        let mut settings = Settings::default();
+        settings
+            .snippets
+            .entry('!')
+            .or_default()
+            .text
+            .insert("rd4".into(), "four".into());
         for (lang, end) in [
             (Lang::Latin, ' '),
             (Lang::Latin, '\n'),
@@ -6286,6 +6713,9 @@ mod tests {
         f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("today".into(), "{date:yyyy mm dd}".into());
         f.type_latin(";today dkssud ");
         assert_eq!(f.text, "2024 03 05 dkssud ");
@@ -6297,6 +6727,9 @@ mod tests {
         let mut settings = Settings::default();
         settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("서명".into(), "Best regards".into());
         let learned = Learned::default();
         let mut last = None;
@@ -6324,11 +6757,13 @@ mod tests {
                 let mut s = Session::new();
                 let mut settings = Settings {
                     langs,
-                    snippet_prefix: Some('!'),
                     ..Settings::default()
                 };
                 settings
                     .snippets
+                    .entry('!')
+                    .or_default()
+                    .text
                     .insert("이메일".into(), "me@example.com".into());
                 let mut mode = lang;
                 let mut last = None;
@@ -6349,12 +6784,12 @@ mod tests {
         }
         // Switching to Korean with 한/영 before Space still expands it.
         let mut s = Session::new();
-        let mut settings = Settings {
-            snippet_prefix: Some('!'),
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
         settings
             .snippets
+            .entry('!')
+            .or_default()
+            .text
             .insert("이메일".into(), "me@example.com".into());
         for ch in "!dlapdlf".chars() {
             s.key(ch, Lang::Latin, &settings, &learned);
@@ -6373,6 +6808,9 @@ mod tests {
         f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("today date {format}".into(), "{date:{format}}".into());
         f.type_latin("hi ;today date yyyymmdd\n");
         assert_eq!(f.text, "hi 20240305");
@@ -6388,9 +6826,15 @@ mod tests {
         f.settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("today date {format}".into(), "{date:{format}}".into());
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("echo {text:text} !".into(), "<{text}>".into());
         f.type_latin(";today date yyyymmdd and ");
         assert_eq!(f.text, "20240305 and ");
@@ -6398,7 +6842,7 @@ mod tests {
         f.type_latin(";echo it is late! ok ");
         assert_eq!(f.text, "<it is late> ok ");
         // A longer name could still follow: Space waits, Enter expands.
-        f.settings.snippets.insert(
+        f.settings.snippets.entry(';').or_default().text.insert(
             "today date {format} utc".into(),
             "UTC {date:{format}}".into(),
         );
@@ -6417,6 +6861,9 @@ mod tests {
         let mut f = Field::new(Lang::Latin);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("greet {name}".into(), "Hello, {name}!".into());
         f.type_latin(";greet dkssud\n");
         assert_eq!(f.text, "Hello, dkssud!");
@@ -6427,6 +6874,9 @@ mod tests {
         let mut f = Field::new(Lang::Latin);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("echo {text:text} !".into(), "<{text}>".into());
         f.type_latin(";echo it is late!\n");
         assert_eq!(f.text, "<it is late>");
@@ -6441,6 +6891,9 @@ mod tests {
         let mut settings = Settings::default();
         settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("today date {format}".into(), "{date:{format}}".into());
         settings.clock = || crate::snippet::LocalTime::from_unix(1_709_647_629);
         let mut s = Session::new();
@@ -6469,6 +6922,9 @@ mod tests {
         };
         settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("greet {name}".into(), "Hello, {name}!".into());
         let mut s = Session::new();
         let mut last = Action::none();
@@ -6490,11 +6946,8 @@ mod tests {
     }
 
     fn calc_settings() -> Settings {
-        let mut settings = Settings {
-            snippet_prefix: Some('!'),
-            ..Settings::default()
-        };
-        settings.snippet_commands.insert(
+        let mut settings = Settings::default();
+        settings.snippets.entry('!').or_default().commands.insert(
             "calc {sum:text}?".into(),
             snippet::Command {
                 command: "qalc -t {sum}".into(),
@@ -6595,14 +7048,14 @@ mod tests {
     fn command_snippets_hand_over_a_command() {
         let learned = Learned::default();
         let mut settings = Settings::default();
-        settings.snippet_commands.insert(
+        settings.snippets.entry(';').or_default().commands.insert(
             "say {x}".into(),
             snippet::Command {
                 command: "echo {x}".into(),
                 ..Default::default()
             },
         );
-        settings.snippet_commands.insert(
+        settings.snippets.entry(';').or_default().commands.insert(
             "up".into(),
             snippet::Command {
                 command: "uptime".into(),
@@ -6656,7 +7109,7 @@ mod tests {
         assert_eq!(s.take_notice().as_deref(), Some("blocked"));
         // A snippet that runs a preset hands it over with the typed values;
         // a preset is no shell command, so blocked commands don't stop it.
-        settings.snippet_commands.insert(
+        settings.snippets.entry(';').or_default().commands.insert(
             "ai {instruction:text} !".into(),
             snippet::Command {
                 preset: "Instruction".into(),
@@ -6707,6 +7160,9 @@ mod tests {
         f.session.set_conversion_off(true);
         f.settings
             .snippets
+            .entry(';')
+            .or_default()
+            .text
             .insert("sig".into(), "Best regards".into());
         f.type_latin("dkssud ;sig ");
         assert_eq!(f.text, "dkssud Best regards ");
@@ -6833,7 +7289,12 @@ mod flow_tests {
         // Snippets and undos show nothing.
         let mut s = Session::new();
         let mut with_snippet = Settings::default();
-        with_snippet.snippets.insert("sig".into(), "Best".into());
+        with_snippet
+            .snippets
+            .entry(';')
+            .or_default()
+            .text
+            .insert("sig".into(), "Best".into());
         for ch in ";sig ".chars() {
             if s.key(ch, Lang::Latin, &with_snippet, &Learned::default())
                 .kind

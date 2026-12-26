@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -223,6 +224,8 @@ struct Field {
     bool reports = false;
     // The text when Enter last reached the client, which may send it away.
     std::string submitted;
+    // Arrow keys forwarded to the client: < and >.
+    std::string arrows;
     int pendingBackspaces = 0;
     std::string pendingCommits;
     // fcitx5's Wayland frontend handles a report before the done event that
@@ -406,8 +409,9 @@ void run(Instance *instance, const std::string &korean) {
     // a preset).
     instance->watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PostInputMethod,
                          [&f](Event &e) {
-                             if (!e.accepted()) {
-                                 f.commit(static_cast<CommitStringEvent &>(e).text());
+                             auto &commit = static_cast<CommitStringEvent &>(e);
+                             if (!e.accepted() && commit.inputContext() == f.ic) {
+                                 f.commit(commit.text());
                              }
                          })
         .release();
@@ -420,8 +424,18 @@ void run(Instance *instance, const std::string &korean) {
                              if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_Return) {
                                  f.enter();
                              }
+                             if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_Left) {
+                                 f.arrows += "<";
+                             }
+                             if (!fk.isRelease() && fk.rawKey().sym() == FcitxKey_Right) {
+                                 f.arrows += ">";
+                             }
                          })
         .release();
+
+    if (korean == "automations") {
+        return; // See `automationSteps`.
+    }
 
     if (korean == "command") {
         // A command snippet's output is typed once the snippet is gone.
@@ -939,9 +953,9 @@ void run(Instance *instance, const std::string &korean) {
     ic->updateSurroundingText();
     f.press(Key("Control+Alt+space"));
     expect("palette opens in the panel", ic->inputPanel().auxUp().toString(),
-           "Prism · pick a preset");
+           "Prism · pick an automation");
     const auto *list = ic->inputPanel().candidateList().get();
-    expect("palette lists the presets", list ? std::to_string(list->size()) : "none", "11");
+    expect("palette lists the automations", list ? std::to_string(list->size()) : "none", "11");
     f.press(Key(FcitxKey_Down));
     list = ic->inputPanel().candidateList().get();
     expect("arrow keys move in the palette", list ? std::to_string(list->cursorIndex()) : "none",
@@ -1154,6 +1168,402 @@ void finishPredict(Instance *instance) {
            "good morning good night good morning good morning x");
 }
 
+// What an automation test does, what it waits for, and what must hold then.
+struct Step {
+    std::function<void()> act;
+    std::function<bool()> ready;
+    std::function<void()> check;
+};
+
+std::string runtimeFile(const char *name) {
+    std::string content;
+    if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
+        std::getline(std::ifstream(std::filesystem::path(run) / name), content);
+    }
+    return content;
+}
+
+void removeRuntimeFile(const char *name) {
+    if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
+        std::filesystem::remove(std::filesystem::path(run) / name);
+    }
+}
+
+const char *const automationsConfig = R"([[profiles]]
+name = "Default"
+[profiles.conversion]
+enabled = true
+[profiles.assistant]
+enabled = true
+[profiles.snippets]
+enabled = true
+
+[[profiles.automations]]
+name = "Where"
+triggers = [{ on = "key", keys = ["F5"] }]
+steps = [{ do = "reply", text = "[{program} {field} {mode}]", show = "insert" }]
+
+[[profiles.automations]]
+name = "Sent"
+triggers = [{ on = "key", keys = ["Return"] }]
+steps = [{ do = "command", command = 'echo sent > "$XDG_RUNTIME_DIR/sent"' }]
+
+[[profiles.automations]]
+name = "Loud"
+triggers = [{ on = "hotkey", keys = "Control+Alt+j" }]
+steps = [
+  { do = "command", command = "tr a-z A-Z", into = "result" },
+  { do = "reply", show = "insert" },
+]
+
+[[profiles.automations]]
+name = "Korean"
+triggers = [{ on = "hotkey", keys = "Control+Alt+m", when = [{ value = "mode", to = "ko" }] }]
+steps = [{ do = "reply", text = "K", show = "insert" }]
+
+[[profiles.automations]]
+name = "English"
+triggers = [{ on = "hotkey", keys = "Control+Alt+m" }]
+steps = [{ do = "reply", text = "E", show = "insert" }]
+
+[[profiles.automations]]
+name = "Never"
+triggers = [{ on = "hotkey", keys = "Control+Alt+n" }]
+steps = [
+  { do = "only_if", value = "program", to = "nowhere" },
+  { do = "reply", text = "", show = "replace" },
+]
+
+[[profiles.automations]]
+name = "Signature"
+triggers = [{ on = "snippet", text = ";sig" }]
+steps = [{ do = "reply", text = "semicolon", show = "insert" }]
+
+[[profiles.automations]]
+name = "Bang"
+triggers = [{ on = "snippet", text = "!sig" }]
+steps = [{ do = "reply", text = "bang", show = "insert" }]
+
+[[profiles.automations]]
+name = "Only there"
+triggers = [{ on = "snippet", text = ";who", when = [{ value = "program", to = "other" }] }]
+steps = [{ do = "reply", text = "there", show = "insert" }]
+
+[[profiles.automations]]
+name = "Backend"
+triggers = [{ on = "snippet", text = "!bk", at_once = true }]
+steps = [{ do = "reply", text = "backend", show = "insert" }]
+
+[[profiles.automations]]
+name = "Slow"
+triggers = [{ on = "snippet", text = "!slow" }]
+steps = [{ do = "reply", text = "waited", show = "insert" }]
+
+[[profiles.automations]]
+name = "Mail"
+triggers = [{ on = "snippet", text = "!이메일", at_once = true }]
+steps = [{ do = "reply", text = "me@example.com", show = "insert" }]
+
+[[profiles.automations]]
+name = "Echo"
+triggers = [{ on = "snippet", text = "!run", at_once = true }]
+steps = [{ do = "command", command = "printf ran", into = "result" }, { do = "reply", show = "insert" }]
+
+[[profiles.automations]]
+name = "Place"
+triggers = [{ on = "snippet", text = "!at", at_once = true }]
+steps = [{ do = "reply", text = "in {program}", show = "insert" }]
+
+[[profiles.automations]]
+name = "Palette"
+triggers = [
+  { on = "hotkey", keys = "Control+Alt+l", when = [{ value = "mode", to = "ko" }] },
+  { on = "snippet", text = "!list", at_once = true },
+  { on = "key", keys = ["F6"] },
+  { on = "panel" },
+  { on = "program", program = "oth.*" },
+]
+steps = [{ do = "palette" }]
+
+[[profiles.automations]]
+name = "Listed"
+triggers = [{ on = "panel" , when = [{ value = "field", test = "is_not", to = "url" }] }]
+steps = [{ do = "reply", text = "picked", show = "insert" }]
+
+[[profiles.automations]]
+name = "Topic"
+triggers = [{ on = "snippet", text = ";about {topic:text} !" }]
+steps = [
+  { do = "ask", into = "topic", hint = "about what" },
+  { do = "reply", text = "{topic} in {program}", show = "insert" },
+]
+
+[[profiles.automations]]
+name = "Hello"
+triggers = [{ on = "program", program = "oth.*" }]
+steps = [{ do = "reply", text = "hello {program}", show = "insert" }]
+)";
+
+std::vector<Step> automationSteps(Instance *instance) {
+    static Field &f = *field;
+    static InputContext *ic = f.ic;
+    static ICUUID otherId = f.frontend->call<ITestFrontend::createInputContext>("other");
+    static InputContext *other = instance->inputContextManager().findByUUID(otherId);
+    static std::string there;
+    static int waits = 0;
+    if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+        std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+            << automationsConfig;
+    }
+    instance
+        ->watchEvent(EventType::InputContextCommitString, EventWatcherPhase::PostInputMethod,
+                     [](Event &e) {
+                         auto &commit = static_cast<CommitStringEvent &>(e);
+                         if (commit.inputContext() == other) {
+                             there += commit.text();
+                         }
+                     })
+        .release();
+    auto report = [](const std::string &text, unsigned cursor, unsigned anchor) {
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        ic->surroundingText().setText(text, cursor, anchor);
+        ic->updateSurroundingText();
+    };
+    auto idle = [] { return aux_of(ic).find("working") == std::string::npos; };
+    auto awhile = [] { return ++waits > 15; };
+    return {
+        {[] {
+             f.reset("keyboard-us");
+             f.type("a");
+             expect("a key trigger lets its key through",
+                    f.send(Key(FcitxKey_F5)) ? "kept" : "passed", "passed");
+             f.type("b");
+             expect("and shows no panel", aux_of(ic), "");
+         },
+         [] { return f.text != "ab"; },
+         [] { expect("typing goes on while it runs", f.text, "ab[testapp text en]"); }},
+        {[] {
+             removeRuntimeFile("sent");
+             f.reset("keyboard-us");
+             f.submitted.clear();
+             f.type("rkatk");
+             f.press(Key(FcitxKey_Return));
+         },
+         [] { return !runtimeFile("sent").empty() && !f.submitted.empty(); },
+         [] {
+             expect("Enter as a trigger still ends the word and goes on", f.submitted, "감사");
+             expect("and starts the automation", runtimeFile("sent"), "sent");
+             expect("which shows nothing", aux_of(ic), "");
+         }},
+        {[report] {
+             f.reset("keyboard-us");
+             f.text = "abc";
+             report("abc", 3, 3);
+             f.press(Key("Control+Alt+j"));
+             expect("a run shows that it works", aux_of(ic), "Prism · Loud · working…");
+         },
+         [] { return f.text != "abc"; },
+         [] {
+             expect("an insert reply is typed without Enter", f.text, "abcABC");
+             expect("and the panel closes", aux_of(ic), "");
+             expect("with nothing selected no arrow is sent", f.arrows, "");
+         }},
+        {[report] {
+             f.reset("keyboard-us");
+             f.text = "abc";
+             // Selected from the end back to the start.
+             report("abc", 0, 3);
+             f.press(Key("Control+Alt+j"));
+         },
+         [] { return f.text != "abc"; },
+         [] {
+             expect("an arrow ends a selection before the text goes in", f.arrows, "<");
+             expect("so the selection stays", f.text, "abcABC");
+             ic->setCapabilityFlags(
+                 ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+         }},
+        {[] {
+             f.reset("hangul");
+             f.press(Key("Control+Alt+m"));
+         },
+         [] { return !f.text.empty(); },
+         [] { expect("a condition on the mode holds", f.text, "K"); }},
+        {[] {
+             f.reset("keyboard-us");
+             f.press(Key("Control+Alt+m"));
+         },
+         [] { return !f.text.empty(); },
+         [] { expect("else the next one on the shortcut starts", f.text, "E"); }},
+        {[report] {
+             f.reset("keyboard-us");
+             f.text = "keep me";
+             report("keep me", 7, 7);
+             f.press(Key("Control+Alt+n"));
+             // Taking the result as soon as it is done must not take nothing.
+             f.press(Key(FcitxKey_Return));
+         },
+         idle,
+         [] {
+             expect("a run that stops leaves the text", f.text, "keep me");
+             expect("and closes quietly", aux_of(ic), "");
+             ic->setCapabilityFlags(
+                 ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+         }},
+        {[] {
+             f.reset("keyboard-us");
+             f.type(";sig !sig ;who ");
+             expect("each opener has its snippets, and conditions keep one out", f.text,
+                    "semicolon bang ;who ");
+             f.reset("keyboard-us");
+             f.type(";about tea!");
+             f.press(Key(FcitxKey_Return));
+         },
+         [] { return f.text.find("tea in") != std::string::npos; },
+         [] { expect("a snippet answers the block that asks", f.text, "tea in testapp"); }},
+        {[] {
+             f.reset("keyboard-us");
+             f.type("a !bk");
+             expect("a trigger at once needs no Space", f.text, "a backend");
+             f.press(Key(FcitxKey_Hangul));
+             expect("한/영 brings back what was typed", f.text, "a !bk");
+             f.reset("keyboard-us");
+             f.type("!bk !slow");
+             expect("a Space after it is a Space, and others wait for theirs", f.text,
+                    "backend !slow");
+             f.type(" ");
+             expect("which expands them", f.text, "backend waited ");
+             // The last syllable is still in the engine's preedit.
+             f.reset("hangul");
+             f.type("rk !bk");
+             expect("at once in Hangul mode", f.text, "가 backend");
+             f.type("fmf ");
+             expect("and typing goes on in Hangul", f.text, "가 backend를 ");
+             f.reset("hangul");
+             f.type("!dlapdlf");
+             expect("a Korean name at once", f.text, "me@example.com");
+             f.press(Key(FcitxKey_Hangul));
+             expect("which an undo writes again", f.text, "!이메일");
+             // The deletion reaches the client after a commit sent with it.
+             f.reset("hangul");
+             ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+             f.gtk = true;
+             f.type("rk !dlapdl");
+             ic->surroundingText().setText("..", 2, 2);
+             ic->updateSurroundingText();
+             f.type("f");
+             waits = 0;
+         },
+         awhile,
+         [] {
+             expect("the text waits for the deletion in GTK", f.text, "가 me@example.com");
+             f.gtk = false;
+             ic->setCapabilityFlags(
+                 ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+         }},
+        {[] {
+             f.reset("hangul");
+             f.lateCommits = true;
+             f.type("rk !bk");
+             f.lateCommits = false;
+             expect("at once where commits come late", f.text, "가 backend");
+             f.reset("hangul");
+             f.type("!run");
+             expect("a command at once is deleted first", f.text, "");
+         },
+         [] { return !f.text.empty(); },
+         [] { expect("then its output is typed", f.text, "ran"); }},
+        {[] {
+             f.reset("keyboard-us");
+             f.type("!at");
+         },
+         [] { return f.text.find("in ") != std::string::npos; },
+         [] { expect("an automation at once runs by name", f.text, "in testapp"); }},
+        {[report] {
+             f.reset("keyboard-us");
+             f.text = "some text ";
+             report("some text ", 10, 10);
+             f.press(Key("Control+Alt+l"));
+             expect("the palette's shortcut follows its condition", aux_of(ic), "");
+             f.type("!list");
+             expect("a typed trigger opens the palette", aux_of(ic), "Prism · pick an automation");
+             expect("which never lists itself", candidates(ic), "1  Listed");
+             expect("and types nothing", f.text, "some text ");
+             f.press(Key(FcitxKey_Escape));
+             f.reset("hangul");
+             report("some text ", 10, 10);
+             f.press(Key("Control+Alt+l"));
+             expect("the shortcut opens it in Hangul mode", candidates(ic), "1  Listed");
+             f.press(Key(FcitxKey_Escape));
+             ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Url);
+             f.press(Key("Control+Alt+l"));
+             expect("with nothing to list it stays closed", candidates(ic), "");
+             ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Url));
+             waits = 0;
+             f.press(Key(FcitxKey_F6));
+         },
+         [] { return !candidates(ic).empty(); },
+         [] {
+             expect("a key that goes on opens it too", candidates(ic), "1  Listed");
+             f.press(Key(FcitxKey_Escape));
+             ic->setCapabilityFlags(
+                 ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+         }},
+        {[] {
+             f.text.clear();
+             there.clear();
+             other->focusIn();
+         },
+         [] { return !there.empty(); },
+         [] {
+             expect("focus from another program starts its trigger", there, "hello other");
+             expect("and types only there", f.text, "");
+             there.clear();
+         }},
+        // Back at once, as when two triggers send focus to each other.
+        {[] {
+             waits = 0;
+             other->focusOut();
+             ic->focusIn();
+         },
+         awhile, [] { ic->focusOut(); }},
+        {[] {
+             waits = 0;
+             other->focusIn();
+         },
+         awhile, [] { expect("coming back at once doesn't start it", there, ""); }},
+        // Another field of the same program, after the time that guards
+        // against loops.
+        {[] { waits = -45; }, awhile, [] {}},
+        {[] {
+             waits = 0;
+             other->focusOut();
+             other->focusIn();
+         },
+         awhile, [] { expect("a field of the same program doesn't either", there, ""); }},
+        {[] {
+             for (const char c : {';', 'w', 'h', 'o', ' '}) {
+                 f.frontend->call<ITestFrontend::sendKeyEvent>(
+                     otherId, Key(Key::keySymFromUnicode(static_cast<unsigned char>(c)),
+                                  KeyStates(), codeFor(c)),
+                     false);
+             }
+         },
+         [] { return !there.empty(); },
+         [] {
+             expect("a snippet expands in the program it is for", there, "there ");
+             there.clear();
+             other->focusOut();
+             ic->focusIn();
+         }},
+        {[] {
+             ic->focusOut();
+             other->focusIn();
+         },
+         [] { return !there.empty(); },
+         [] { expect("coming back later starts it again", there, "hello other"); }},
+    };
+}
+
 } // namespace
 
 // False for older fcitx5 (5.1.7 in Ubuntu 24.04).
@@ -1168,7 +1578,7 @@ int main(int argc, char **argv) {
     if (const char *data = std::getenv("XDG_DATA_HOME")) {
         std::filesystem::remove_all(std::filesystem::path(data) / "prism-type");
     }
-    if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && korean != "inline") {
+    if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && korean != "inline" && korean != "automations") {
         const auto dir = std::filesystem::path(config) / "prism-type";
         std::filesystem::remove_all(dir);
         // Every feature starts off, so turn on the ones under test.
@@ -1299,6 +1709,29 @@ int main(int argc, char **argv) {
                     f.press(Key(FcitxKey_Return));
                     entered = true;
                     waited = 0;
+                    source->setNextInterval(20000);
+                    source->setOneShot();
+                    return true;
+                });
+            return;
+        }
+        if (korean == "automations") {
+            poll = instance.eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 20000, 0,
+                [&instance, &waited, steps = automationSteps(&instance), at = size_t{0},
+                 acted = false](EventSourceTime *source, uint64_t) mutable {
+                    if (!acted) {
+                        steps[at].act();
+                        acted = true;
+                        waited = 0;
+                    } else if (steps[at].ready() || ++waited > 250) {
+                        steps[at].check();
+                        acted = false;
+                        if (++at == steps.size()) {
+                            instance.exit();
+                            return true;
+                        }
+                    }
                     source->setNextInterval(20000);
                     source->setOneShot();
                     return true;
@@ -1507,9 +1940,7 @@ int main(int argc, char **argv) {
                     field->type(";ping ");
                     step = 8;
                 } else {
-                    // Older fcitx5 shows the note on the panel's line for a moment.
-                    expect("a preset that only runs closes the panel", aux,
-                           hasCustomInformation<Instance> ? "" : "Prism: Ping done");
+                    expect("a preset that only runs closes the panel", aux, "");
                     std::string pong;
                     if (const char *run = std::getenv("XDG_RUNTIME_DIR")) {
                         std::ifstream(std::filesystem::path(run) / "ping") >> pong;

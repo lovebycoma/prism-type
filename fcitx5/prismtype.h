@@ -101,6 +101,8 @@ struct PendingAi {
     // The field reported its text, and the line at the cursor is empty with
     // nothing selected: an instruction there asks for new text.
     bool emptyLine = false;
+    // The result goes in at the cursor and replaces nothing.
+    bool insert = false;
 };
 
 // The line around the cursor: its text and the chars before and after the cursor.
@@ -124,10 +126,10 @@ public:
     fcitx::ExternalOption settings;
 };
 
-// A preset shown in the input method's candidate window.
+// An automation shown in the input method's candidate window.
 struct InlineRun {
-    // Instruction: the preset asks for an instruction ({{instruction}}),
-    // typed through the input method, whose commits we take.
+    // Instruction: the automation asks for text (an instruction), typed
+    // through the input method, whose commits we take.
     enum class Stage { Hidden, Palette, Instruction, Running, Result };
     Stage stage = Stage::Hidden;
     fcitx::TrackableObjectReference<fcitx::InputContext> ic;
@@ -136,14 +138,15 @@ struct InlineRun {
     std::string preset;
     uint32_t output = 0;
     bool failed = false;
-    // Enter was pressed while the preset ran: its result is taken at once.
+    // Enter was pressed while the automation ran: its result is taken at once.
     bool takeWhenDone = false;
     PendingAi pending;
-    // Presets the program's profile offers, as the palette lists them.
+    // The automations the palette lists.
     std::vector<std::string> presets;
     std::string instruction;
-    // What a snippet that started the preset typed for its other
-    // placeholders, as JSON (prism_command_preset).
+    // What the block that asks says it asks for.
+    std::string hint;
+    // The values the run starts with, as JSON (prism_engine_start_values).
     std::string values;
     // What was typed before ↑ brought back earlier instructions, and how
     // far back the one shown is (-1: the typed one).
@@ -152,6 +155,18 @@ struct InlineRun {
     // The field showed the input method's preedit before the instruction
     // took it into the panel.
     bool preeditWasEnabled = true;
+};
+
+// An automation started by a key that went on to the program, or by a
+// program's focus. The person goes on typing, so nothing shows until it is
+// done and no key ends it.
+struct BackgroundRun {
+    std::string preset;
+    PendingAi pending;
+    std::string values;
+    // Set for a program's trigger: the answer goes to whichever of the
+    // program's fields has focus then.
+    std::string program;
 };
 
 class PrismType : public fcitx::AddonInstance {
@@ -167,7 +182,13 @@ private:
     static constexpr int kInactive = -1;
 
     void onKey(fcitx::KeyEvent &event);
-    bool handleHotkey(fcitx::KeyEvent &event, int profile);
+    // The hotkey whose key was pressed and whose conditions hold, or -1.
+    int findHotkey(const fcitx::KeyEvent &event, int profile);
+    void runHotkey(fcitx::KeyEvent &event, const std::string &action);
+    // The PRISM_* language of the active input method, or -1.
+    int32_t languageOf(fcitx::InputContext *ic);
+    // The variables a run started here begins with, and the typed ones.
+    std::string startValues(fcitx::InputContext *ic, const std::string &typed = {});
     // The PRISM_* language of the active input method, or kInactive.
     int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
@@ -200,11 +221,18 @@ private:
     void startAi(fcitx::InputContext *ic, const std::string &preset,
                  const std::string &result = {}, const std::string &instruction = {},
                  const std::string &values = {});
-    // Opens the panel; a snippet that started the preset passes what it
-    // typed for the preset's placeholders.
+    // Starts an automation, or with "" the palette, in the panel or the
+    // window.
+    void start(fcitx::InputContext *ic, const std::string &preset,
+               const std::string &instruction = {}, const std::string &typed = {});
+    void startByKey(fcitx::InputContext *ic, const std::string &preset);
+    void startByProgram(fcitx::InputContext *ic);
+    void runInBackground(const std::string &preset, PendingAi pending, const std::string &values,
+                         const std::string &program);
+    // Opens the panel; `instruction` and `values` are what is known already.
     void startPanel(fcitx::InputContext *ic, const std::string &preset,
                     const std::string &instruction = {}, const std::string &values = {});
-    // Runs the preset, or asks for its instruction first.
+    // Runs the automation, or asks for its instruction first.
     void startPreset(fcitx::InputContext *ic, const std::string &preset);
     void runInline(fcitx::InputContext *ic, const std::string &preset);
     bool handleInlineKey(fcitx::KeyEvent &event);
@@ -216,13 +244,17 @@ private:
     void recallInstruction(fcitx::InputContext *ic, int step);
     // Leaves the instruction stage, the field's preedit back as it was.
     void endInstruction(fcitx::InputContext *ic);
-    // Whether keys in `ic` type an instruction for a preset.
+    // Whether keys in `ic` type an instruction for an automation.
     bool instructing(fcitx::InputContext *ic) const;
     // The text before and after the cursor that conversion reads: the
     // instruction while one is typed, else what the field reports.
     std::optional<std::string> beforeCursor(fcitx::InputContext *ic) const;
     std::string afterCursor(fcitx::InputContext *ic) const;
     void processInlineUpdates();
+    void finishBackground(BackgroundRun run, uint32_t kind, uint32_t output,
+                          const std::string &text);
+    void showResult(fcitx::InputContext *ic);
+    void insertAtCursor(fcitx::InputContext *ic, const std::string &text, bool typing);
     void drawPalette(fcitx::InputContext *ic);
     void drawLines(fcitx::InputContext *ic, const std::string &title, const std::string &hint);
     void closeInline();
@@ -261,6 +293,8 @@ private:
         std::string action;
         fcitx::KeyList keys;
         int profile;
+        // The key goes on to the program too.
+        bool passes;
     };
     std::vector<Hotkey> hotkeys_;
     // The field's key rule keys, parsed once.
@@ -269,6 +303,7 @@ private:
     std::unordered_map<uint64_t, PendingAi> pending_;
     std::vector<PendingAi> waiting_;
     InlineRun inline_;
+    std::unordered_map<uint64_t, BackgroundRun> background_;
     Suggestions suggest_;
     std::unique_ptr<fcitx::EventSourceTime> suggestTimer_;
     mutable std::unique_ptr<PrismTypeConfig> config_;

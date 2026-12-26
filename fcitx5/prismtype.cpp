@@ -406,6 +406,7 @@ PrismType::PrismType(Instance *instance)
             prism_engine_reload_if_changed(engine_);
             loadHotkeys();
             startInputMethod(ic);
+            startByProgram(ic);
             showModeLater(ic);
             if (waiting_.empty()) {
                 return;
@@ -502,7 +503,8 @@ void PrismType::loadHotkeys() {
             keys.push_back(key.normalize());
         }
         hotkeys_.push_back(Hotkey{prism_engine_hotkey_action(engine_, i), std::move(keys),
-                                  prism_engine_hotkey_profile(engine_, i)});
+                                  prism_engine_hotkey_profile(engine_, i),
+                                  prism_engine_hotkey_passes(engine_, i)});
     }
 }
 
@@ -619,48 +621,146 @@ int PrismType::modeOf(InputContext *ic) {
     return current;
 }
 
-bool PrismType::handleHotkey(KeyEvent &event, int profile) {
+int32_t PrismType::languageOf(InputContext *ic) {
+    const auto *entry = instance_->inputMethodEntry(ic);
+    return entry ? prism_engine_lang_of_im(engine_, entry->uniqueName().c_str(),
+                                           entry->isKeyboard())
+                 : -1;
+}
+
+std::string PrismType::startValues(InputContext *ic, const std::string &typed) {
+    return prism_engine_start_values(engine_, ic->program().c_str(), capsOf(ic), languageOf(ic),
+                                     typed.c_str());
+}
+
+int PrismType::findHotkey(const KeyEvent &event, int profile) {
     const Key &key = event.key();
     auto *ic = event.inputContext();
     // Leave our own windows their keys, so shortcut fields can record them.
     if (ic->program() == "prism-type-gui") {
-        return false;
+        return -1;
     }
-    for (const auto &[action, keys, owner] : hotkeys_) {
+    for (size_t i = 0; i < hotkeys_.size(); i++) {
+        const auto &hotkey = hotkeys_[i];
         // Each profile has its own hotkeys; the program's profile decides.
-        if (owner != profile || keys.empty() || !key.checkKeyList(keys)) {
+        if (hotkey.profile != profile || hotkey.keys.empty() ||
+            !(key.checkKeyList(hotkey.keys) ||
+              (hotkey.passes && key.normalize().checkKeyList(hotkey.keys)))) {
             continue;
         }
-        if (ic->capabilityFlags().test(CapabilityFlag::Password)) {
-            return false;
+        if (ic->capabilityFlags().test(CapabilityFlag::Password) ||
+            (hotkey.passes && isPrivateField(ic))) {
+            return -1;
         }
-        if (action != "toggle_conversion" &&
-            !prism_engine_assistant_active(engine_, ic->program().c_str(), capsOf(ic))) {
-            return false;
+        if (prism_engine_hotkey_holds(engine_, static_cast<uint32_t>(i), ic->program().c_str(),
+                                      capsOf(ic), languageOf(ic))) {
+            return static_cast<int>(i);
         }
-        if (action.rfind("preset:", 0) == 0 &&
-            !prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), action.c_str() + 7)) {
-            return false;
-        }
-        prism_session_reset(ic->propertyFor(&factory_)->session);
-        static const std::string presetPrefix = "preset:";
-        if (action == "toggle_conversion") {
-            const bool on = prism_engine_toggle_pause(engine_);
-            showInfo(ic, on ? "Prism: auto conversion on" : "Prism: auto conversion paused");
-        } else if (ic->program() != "prism-type-gui") {
-            const std::string preset = action.rfind(presetPrefix, 0) == 0
-                                           ? action.substr(presetPrefix.size())
-                                           : std::string();
-            if (prism_engine_popup_in_panel(engine_)) {
-                startPanel(ic, preset);
+    }
+    return -1;
+}
+
+// The automation a hotkey's action starts, or "" for the palette.
+static std::string presetOf(const std::string &action) {
+    static const std::string prefix = "preset:";
+    return action.rfind(prefix, 0) == 0 ? action.substr(prefix.size()) : std::string();
+}
+
+void PrismType::runHotkey(KeyEvent &event, const std::string &action) {
+    auto *ic = event.inputContext();
+    prism_session_reset(ic->propertyFor(&factory_)->session);
+    if (action == "toggle_conversion") {
+        const bool on = prism_engine_toggle_pause(engine_);
+        showInfo(ic, on ? "Prism: auto conversion on" : "Prism: auto conversion paused");
+    } else {
+        start(ic, presetOf(action));
+    }
+    event.filterAndAccept();
+}
+
+void PrismType::start(InputContext *ic, const std::string &preset, const std::string &instruction,
+                      const std::string &typed) {
+    const std::string values = startValues(ic, typed);
+    if (prism_engine_popup_in_panel(engine_, preset.c_str())) {
+        startPanel(ic, preset, instruction, values);
+    } else {
+        startAi(ic, preset, {}, instruction, values);
+    }
+}
+
+// The key goes on, and typing with it, so the run stays in the background.
+// The palette, and one that asks for text, opens once the key is through.
+void PrismType::startByKey(InputContext *ic, const std::string &preset) {
+    if (!preset.empty() && !prism_engine_preset_asks(engine_, preset.c_str())) {
+        runInBackground(preset, capture(ic), startValues(ic), {});
+        return;
+    }
+    dispatcher_.schedule([this, ref = ic->watch(), preset, values = startValues(ic)]() {
+        auto *target = ref.get();
+        if (target && target->hasFocus() &&
+            prism_engine_select(engine_, target->program().c_str(), capsOf(target)) >= 0) {
+            if (preset.empty()) {
+                start(target, preset);
             } else {
-                startAi(ic, preset);
+                startPanel(target, preset, {}, values);
             }
         }
-        event.filterAndAccept();
-        return true;
+    });
+}
+
+// Once the focus change has settled, a rule's input method included: a
+// window that only passes focus on starts nothing.
+void PrismType::startByProgram(InputContext *ic) {
+    dispatcher_.schedule([this, ref = ic->watch()]() {
+        auto *target = ref.get();
+        if (!target || !target->hasFocus()) {
+            return;
+        }
+        const char *found = prism_engine_program_trigger(
+            engine_, target->program().c_str(), capsOf(target), languageOf(target));
+        if (!found) {
+            return;
+        }
+        const std::string preset = found;
+        const std::string values = startValues(target);
+        debugLog("program trigger: " + preset);
+        // It works on no text, whatever is selected.
+        PendingAi pending;
+        pending.ic = target->watch();
+        pending.source = "none";
+        if (!prism_engine_preset_asks(engine_, preset.c_str())) {
+            runInBackground(preset, std::move(pending), values, target->program());
+        } else if (!isPrivateField(target)) {
+            closeInline();
+            inline_.ic = target->watch();
+            inline_.pending = std::move(pending);
+            inline_.values = values;
+            askInstruction(target, preset);
+        }
+    });
+}
+
+void PrismType::runInBackground(const std::string &preset, PendingAi pending,
+                                const std::string &values, const std::string &program) {
+    // A key held down doesn't start it over and over.
+    for (const auto &[id, run] : background_) {
+        if (run.preset == preset) {
+            debugLog("ai: " + preset + " still runs");
+            return;
+        }
     }
-    return false;
+    if (program.empty() && pending.original.empty() &&
+        prism_engine_preset_needs_text(engine_, preset.c_str())) {
+        debugLog("ai: no text for " + preset);
+        return;
+    }
+    const uint64_t id =
+        prism_inline_start(engine_, preset.c_str(), pending.original.c_str(), "", values.c_str());
+    if (id == 0) {
+        return;
+    }
+    debugLog("ai: " + preset + " runs in the background on " + pending.source);
+    background_.emplace(id, BackgroundRun{preset, std::move(pending), values, program});
 }
 
 std::string PrismType::preeditText(InputContext *ic) const {
@@ -706,8 +806,18 @@ void PrismType::onKey(KeyEvent &event) {
         scheduleSuggestions(ic, state);
     }
     const int profile = prism_engine_select(engine_, ic->program().c_str(), capsOf(ic));
-    if (handleHotkey(event, profile) || handleInlineKey(event)) {
+    const int hotkey = findHotkey(event, profile);
+    const bool passes = hotkey >= 0 && hotkeys_[hotkey].passes;
+    if (hotkey >= 0 && !passes) {
+        runHotkey(event, hotkeys_[hotkey].action);
         return;
+    }
+    if (handleInlineKey(event)) {
+        return;
+    }
+    // The key goes on below as if it had started nothing.
+    if (passes && !instructing(ic)) {
+        startByKey(ic, presetOf(hotkeys_[hotkey].action));
     }
     const Key &key = event.key();
     if (key.isModifier()) {
@@ -1279,17 +1389,13 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
 }
 
 void PrismType::startCommand(InputContext *ic, uint64_t run) {
-    // A snippet may start a preset, as its hotkey would.
+    // A snippet may start an automation, as its hotkey would.
     const char *instruction = nullptr;
     const char *values = nullptr;
     if (const char *preset = prism_command_preset(engine_, run, &instruction, &values)) {
         const std::string name = preset;
-        debugLog("snippet: runs the preset " + name);
-        if (prism_engine_popup_in_panel(engine_)) {
-            startPanel(ic, name, instruction, values);
-        } else {
-            startAi(ic, name, {}, instruction, values);
-        }
+        debugLog("snippet: runs " + name);
+        start(ic, name, instruction, values);
         return;
     }
     if (!prism_command_start(engine_, run)) {
@@ -1348,6 +1454,8 @@ PendingAi PrismType::capture(InputContext *ic) {
 void PrismType::startAi(InputContext *ic, const std::string &preset, const std::string &result,
                         const std::string &instruction, const std::string &values) {
     PendingAi pending = capture(ic);
+    pending.insert = !preset.empty() && prism_engine_preset_output(engine_, preset.c_str()) ==
+                                            PRISM_OUTPUT_INSERT;
     const uint64_t id =
         prism_ai_start(engine_, preset.c_str(), pending.original.c_str(), pending.source.c_str(),
                        result.c_str(), instruction.c_str(), values.c_str());
@@ -1361,8 +1469,9 @@ void PrismType::startAi(InputContext *ic, const std::string &preset, const std::
 void PrismType::processAiReplies() {
     uint64_t id = 0;
     bool accepted = false;
+    bool insert = false;
     const char *text = nullptr;
-    while (prism_ai_poll(engine_, &id, &accepted, &text)) {
+    while (prism_ai_poll(engine_, &id, &accepted, &insert, &text)) {
         auto it = pending_.find(id);
         if (it == pending_.end()) {
             continue;
@@ -1379,6 +1488,7 @@ void PrismType::processAiReplies() {
             continue;
         }
         pending.result = text ? text : "";
+        pending.insert |= insert;
         auto *ic = pending.ic.get();
         if (!ic) {
             copyToClipboard(pending.result);
@@ -1390,7 +1500,58 @@ void PrismType::processAiReplies() {
     }
 }
 
+// Types `text` at the cursor and replaces nothing. While the person is
+// `typing`, what the input method composes is left alone.
+void PrismType::insertAtCursor(InputContext *ic, const std::string &text, bool typing) {
+    if (text.empty()) {
+        return;
+    }
+    debugLog("ai: insert at the cursor");
+    auto *state = ic->propertyFor(&factory_);
+    flushAfterKeys(state, "text to insert");
+    prism_session_reset(state->session);
+    // What was composed before the shortcut comes before the text.
+    const std::string preedit = preeditText(ic);
+    if (!typing && !preedit.empty()) {
+        switching_ = true;
+        ic->reset();
+        switching_ = false;
+        commit(ic, state, preedit);
+    }
+    // A commit replaces a selection, so an arrow key ends it first, on the
+    // side the cursor is on.
+    const auto &surrounding = ic->surroundingText();
+    if (preedit.empty() && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) &&
+        surrounding.isValid()) {
+        const auto cursor = surrounding.cursor();
+        const auto anchor = surrounding.anchor();
+        bool selected = cursor != anchor;
+        bool atStart = cursor < anchor;
+        if (!selected) {
+            // A selection the client doesn't report (Zen).
+            auto *cb = clipboard();
+            const std::string primary = cb ? cb->call<IClipboard::primary>(ic) : std::string();
+            atStart = prism_hidden_selection("", textAfterCursor(ic).c_str(), primary.c_str());
+            selected = state->selecting || atStart ||
+                       prism_hidden_selection(textBeforeCursor(ic).value_or("").c_str(), "",
+                                              primary.c_str());
+        }
+        if (selected) {
+            const Key arrow(atStart ? FcitxKey_Left : FcitxKey_Right);
+            ic->forwardKey(arrow, false);
+            ic->forwardKey(arrow, true);
+            afterKeys(ic, state, 0, 0, [this, ic, state, text]() { commit(ic, state, text); });
+            return;
+        }
+    }
+    commit(ic, state, text);
+}
+
 void PrismType::applyAi(InputContext *ic, PendingAi &pending) {
+    if (pending.insert) {
+        insertAtCursor(ic, pending.result, false);
+        return;
+    }
     debugLog("ai: apply over " + pending.source);
     auto *state = ic->propertyFor(&factory_);
     prism_session_reset(state->session);
@@ -1431,7 +1592,7 @@ void PrismType::startPanel(InputContext *ic, const std::string &preset,
     closeInline();
     PendingAi pending = capture(ic);
     // With no text to work on, the window's editor is more useful, unless
-    // an instruction alone asks for new text or a command needs none.
+    // the automation needs none.
     if (pending.source == "none" &&
         (preset.empty() || prism_engine_preset_needs_text(engine_, preset.c_str()))) {
         startAi(ic, preset, {}, instruction, values);
@@ -1442,14 +1603,17 @@ void PrismType::startPanel(InputContext *ic, const std::string &preset,
     inline_.pending = std::move(pending);
     inline_.instruction = instruction;
     inline_.values = values;
-    const uint32_t count = prism_engine_preset_count(engine_);
-    for (uint32_t i = 0; i < count; i++) {
-        const char *name = prism_engine_preset_name(engine_, i);
-        if (prism_engine_preset_allowed(engine_, ic->program().c_str(), capsOf(ic), name)) {
-            inline_.presets.emplace_back(name);
-        }
-    }
     if (preset.empty()) {
+        const uint32_t count = prism_engine_palette(engine_, ic->program().c_str(), capsOf(ic),
+                                                    languageOf(ic));
+        for (uint32_t i = 0; i < count; i++) {
+            inline_.presets.emplace_back(prism_engine_palette_name(engine_, i));
+        }
+        if (inline_.presets.empty()) {
+            closeInline();
+            showInfo(ic, "Prism: no automation is listed here");
+            return;
+        }
         inline_.stage = InlineRun::Stage::Palette;
         drawPalette(ic);
     } else {
@@ -1486,6 +1650,9 @@ void PrismType::askInstruction(InputContext *ic, const std::string &preset) {
     inline_.preset = preset;
     inline_.stage = InlineRun::Stage::Instruction;
     inline_.instruction.clear();
+    if (const char *hint = prism_engine_preset_asks(engine_, preset.c_str())) {
+        inline_.hint = hint;
+    }
     inline_.draft.clear();
     inline_.recall = -1;
     // The input method's preedit goes to the panel: in the field it would
@@ -1501,7 +1668,9 @@ void PrismType::askInstruction(InputContext *ic, const std::string &preset) {
 }
 
 void PrismType::drawInstruction(InputContext *ic, bool update) {
-    ic->inputPanel().setAuxUp(Text("Prism · " + inline_.preset + " › " + inline_.instruction));
+    ic->inputPanel().setAuxUp(Text("Prism · " + inline_.preset +
+                                   (inline_.hint.empty() ? "" : " (" + inline_.hint + ")") +
+                                   " › " + inline_.instruction));
     std::string hint = "Enter run";
     if (prism_engine_instruction(engine_, 0)) {
         hint += " · ↑ earlier";
@@ -1673,7 +1842,7 @@ void PrismType::drawPalette(InputContext *ic) {
     list->setLayoutHint(CandidateLayoutHint::Vertical);
     list->setCursorIndex(inline_.cursor);
     ic->inputPanel().setCandidateList(std::move(list));
-    ic->inputPanel().setAuxUp(Text("Prism · pick a preset"));
+    ic->inputPanel().setAuxUp(Text("Prism · pick an automation"));
     ic->inputPanel().setAuxDown(Text("↑↓ Enter · 1–9 · Esc"));
     ic->updateUserInterface(UserInterfaceComponent::InputPanel);
 }
@@ -1739,8 +1908,17 @@ void PrismType::closeInline() {
 void PrismType::processInlineUpdates() {
     uint64_t id = 0;
     uint32_t kind = 0;
+    uint32_t output = 0;
     const char *text = nullptr;
-    while (prism_inline_poll(engine_, &id, &kind, &text)) {
+    while (prism_inline_poll(engine_, &id, &kind, &output, &text)) {
+        if (const auto found = background_.find(id); found != background_.end()) {
+            if (kind != PRISM_PROGRESS) {
+                BackgroundRun run = std::move(found->second);
+                background_.erase(found);
+                finishBackground(std::move(run), kind, output, text ? text : "");
+            }
+            continue;
+        }
         if (inline_.stage != InlineRun::Stage::Running || id != inline_.id) {
             continue;
         }
@@ -1754,32 +1932,86 @@ void PrismType::processInlineUpdates() {
             continue;
         }
         inline_.stage = InlineRun::Stage::Result;
-        debugLog(kind == PRISM_ERROR ? "ai: the preset failed" : "ai: result shown");
-        if (kind == PRISM_ERROR) {
-            inline_.failed = true;
-            drawLines(ic, inline_.preset + " · error", "Esc close");
-            continue;
-        }
+        inline_.failed = kind == PRISM_ERROR;
+        inline_.output = output;
         inline_.pending.result = text ? text : "";
-        if (inline_.output == PRISM_OUTPUT_NONE) {
-            const std::string preset = inline_.preset;
+        if (!inline_.failed && (output == PRISM_OUTPUT_NONE || output == PRISM_OUTPUT_INSERT)) {
+            const std::string result = inline_.pending.result;
             closeInline();
-            showInfo(ic, "Prism: " + preset + " done");
-            continue;
-        }
-        if (inline_.takeWhenDone) {
+            if (output == PRISM_OUTPUT_INSERT) {
+                insertAtCursor(ic, result, false);
+            } else {
+                debugLog("ai: done, with nothing to show");
+            }
+        } else if (!inline_.failed && inline_.takeWhenDone) {
             takeInline(ic);
-            continue;
+        } else {
+            showResult(ic);
         }
-        const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
-        drawLines(ic, inline_.preset,
-                  answer ? "Enter copy · Tab window · Esc close"
-                         : "Enter apply · Tab window · Esc cancel");
     }
 }
 
-// What Enter does while the preset still runs, as the panel says it.
+void PrismType::finishBackground(BackgroundRun run, uint32_t kind, uint32_t output,
+                                 const std::string &text) {
+    auto *ic = run.pending.ic.get();
+    if (!run.program.empty() && !(ic && ic->hasFocus())) {
+        ic = instance_->inputContextManager().lastFocusedInputContext();
+        if (ic && ic->program() != run.program) {
+            ic = nullptr;
+        }
+    }
+    const bool failed = kind == PRISM_ERROR;
+    if (!failed && output == PRISM_OUTPUT_NONE) {
+        debugLog("ai: " + run.preset + " done in the background");
+        return;
+    }
+    // Text only goes where it was meant to, never where focus went since.
+    if (!ic || !ic->hasFocus() || isPrivateField(ic)) {
+        debugLog("ai: " + run.preset + " finished after focus left");
+        return;
+    }
+    if (!failed && output == PRISM_OUTPUT_INSERT) {
+        insertAtCursor(ic, text, true);
+        return;
+    }
+    if (inline_.stage != InlineRun::Stage::Hidden) {
+        debugLog("ai: the panel is in use, so " + run.preset + " shows nothing");
+        return;
+    }
+    hideSuggestions();
+    // The shown result belongs to this field's profile.
+    prism_engine_select(engine_, ic->program().c_str(), capsOf(ic));
+    inline_ = InlineRun{};
+    inline_.ic = ic->watch();
+    inline_.stage = InlineRun::Stage::Result;
+    inline_.preset = run.preset;
+    inline_.output = output;
+    inline_.failed = failed;
+    inline_.pending = std::move(run.pending);
+    inline_.pending.ic = ic->watch();
+    inline_.pending.result = text;
+    inline_.values = run.values;
+    showResult(ic);
+}
+
+// Draws the result, or the error, of the last update polled.
+void PrismType::showResult(InputContext *ic) {
+    debugLog(inline_.failed ? "ai: the automation failed" : "ai: result shown");
+    if (inline_.failed) {
+        drawLines(ic, inline_.preset + " · error", "Esc close");
+        return;
+    }
+    const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
+    drawLines(ic, inline_.preset,
+              answer ? "Enter copy · Tab window · Esc close"
+                     : "Enter apply · Tab window · Esc cancel");
+}
+
+// What Enter does while the automation still runs, as the panel says it.
 std::string PrismType::runningHint() const {
+    if (inline_.output == PRISM_OUTPUT_INSERT || inline_.output == PRISM_OUTPUT_NONE) {
+        return "Esc cancel";
+    }
     const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;
     if (inline_.takeWhenDone) {
         return answer ? "Copies when done · Esc cancel" : "Applies when done · Esc cancel";
@@ -1868,8 +2100,8 @@ bool PrismType::handleInlineKey(KeyEvent &event) {
     default:
         break;
     }
-    // Enter never goes on to the application: the text the preset works on
-    // may be selected, and Enter would replace it. While the preset runs it
+    // Enter never goes on to the application: the text the automation works on
+    // may be selected, and Enter would replace it. While it runs, Enter
     // asks for the result as soon as it is done; after an error it closes
     // the panel.
     if (enter) {

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs the panel test against a mock CLI tool. Usage: run-inline.sh TEST_BINARY BIN_DIR
+# Runs a test that runs automations, with a mock CLI tool as the model.
+# Usage: run-inline.sh TEST_BINARY BIN_DIR [inline|automations]
 set -eu
 config="$XDG_CONFIG_HOME/prism-type"
 tool="$(cd "$(dirname "$0")" && pwd)/mock_tool.py"
@@ -23,4 +24,4 @@ cleanup() {
     rm -rf "$config"
 }
 trap 'cleanup "$@"' EXIT
-PATH="$2:$PATH" "$1" inline
+PATH="$2:$PATH" "$1" "${3:-inline}"

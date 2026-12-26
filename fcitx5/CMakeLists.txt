@@ -91,5 +91,8 @@ if(PRISM_BUILD_TESTS)
     add_test(NAME prismtype-inline
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run-inline.sh"
                 "$<TARGET_FILE:prismtype-test>" "${PRISM_TEST_BIN_DIR}")
-    set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-predict prismtype-pause prismtype-rules prismtype-command prismtype-inline PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
+    add_test(NAME prismtype-automations
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/test/run-inline.sh"
+                "$<TARGET_FILE:prismtype-test>" "${PRISM_TEST_BIN_DIR}" automations)
+    set_tests_properties(prismtype prismtype-390 prismtype-japanese prismtype-predict prismtype-pause prismtype-rules prismtype-command prismtype-inline prismtype-automations PROPERTIES ENVIRONMENT "${test_env}" RUN_SERIAL TRUE)
 endif()
