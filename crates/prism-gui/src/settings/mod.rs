@@ -159,6 +159,8 @@ pub struct Settings {
     redo: Vec<Config>,
     /// When typing has stopped long enough to save.
     save_at: Option<Instant>,
+    /// A model or an automation being tried.
+    trial: Option<crate::worker::Trial>,
     /// What just happened, shown for a while, and how to take it back.
     note: Option<(String, Instant, Back)>,
     /// A file of learned data as it was before the last removal from it;
@@ -303,6 +305,7 @@ impl Settings {
             undo: Vec::new(),
             redo: Vec::new(),
             save_at: None,
+            trial: None,
             note: None,
             erased: None,
             config,
@@ -402,6 +405,7 @@ impl Settings {
                 .is_ok_and(|d| !d.finished && d.error.is_none())
         });
         downloading
+            || self.trial.as_ref().is_some_and(|trial| trial.running())
             || self.save_at.is_some()
             || self.note.is_some()
             || matches!(
@@ -414,6 +418,9 @@ impl Settings {
     /// ones that exist, and reads what the page shows from files. Drawing
     /// can't do either: it only reads the settings.
     fn after(&mut self) {
+        if let Some(trial) = &mut self.trial {
+            trial.poll();
+        }
         if self.profile >= self.config.profiles.len() {
             if self.config.profiles.is_empty() {
                 self.config.profiles.push(Profile::default());
@@ -516,6 +523,35 @@ impl Settings {
             }
             Err(e) => self.status = tf("Not saved: {}", &e),
         }
+    }
+
+    /// Tries a request against the daemon, which reads the saved settings.
+    pub(super) fn try_out(&mut self, what: String, request: prism_ai::TaskRequest) {
+        if self.dirty() {
+            self.save();
+        }
+        self.trial = Some(crate::worker::Trial::start(what, request));
+    }
+
+    /// How the trial of `what` goes, if it is the one tried last.
+    pub(super) fn trial_of<'a>(&'a self, what: &str) -> Option<Element<'a, Msg>> {
+        let trial = self.trial.as_ref().filter(|trial| trial.what == what)?;
+        Some(match &trial.result {
+            None if trial.streamed().is_empty() => {
+                ui::working(t("Waiting for the answer"), trial.turn)
+            }
+            None => ui::quote(trial.streamed().to_string()),
+            Some(Ok(done)) => column![
+                ui::success(tf(
+                    "It answered in {} s",
+                    &format!("{:.1}", done.elapsed_ms as f32 / 1000.0)
+                )),
+                ui::quote(done.text.clone())
+            ]
+            .spacing(8)
+            .into(),
+            Some(Err(e)) => ui::callout(ui::Tone::Danger, e.clone()),
+        })
     }
 
     pub(super) fn close(&mut self) {

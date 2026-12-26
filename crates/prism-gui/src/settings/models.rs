@@ -15,6 +15,9 @@ use super::{Download, El, Settings};
 use crate::i18n::{t, tf};
 use crate::ui;
 
+/// What a model is asked when it is tried.
+const TRIAL_PROMPT: &str = "Reply to this greeting in one short sentence.\n\n{text}";
+
 /// What a lock holds, also after a thread that held it panicked.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -101,7 +104,19 @@ impl Settings {
     fn model_actions(&self) -> El<'_> {
         let i = self.selected_model;
         let last = i + 1 >= self.config.models.len();
+        let name = self.config.models[i].name.clone();
         let whole = ui::line(vec![
+            ui::button(t("Try it"))
+                .on_press(msg(move |s| {
+                    let request = prism_ai::TaskRequest {
+                        prompt: Some(TRIAL_PROMPT.into()),
+                        text: "Hello!".into(),
+                        route: Some(name.clone()),
+                        ..Default::default()
+                    };
+                    s.try_out(format!("model:{name}"), request);
+                }))
+                .into(),
             ui::button(t("Duplicate"))
                 .on_press(msg(Self::duplicate_model))
                 .into(),
@@ -178,7 +193,12 @@ impl Settings {
             }
             ModelKind::Removed => form,
         };
-        form.push(self.model_actions()).into()
+        let form = form.push(self.model_actions());
+        match self.trial_of(&format!("model:{}", m.name)) {
+            Some(trial) => form.push(trial),
+            None => form,
+        }
+        .into()
     }
 
     /// Picks a GGUF file from the models folder.

@@ -59,3 +59,41 @@ impl Drop for Job {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
+
+/// A request tried from the settings window, and how it went.
+pub struct Trial {
+    /// What is tried, so that only its place shows the result.
+    pub what: String,
+    job: Option<Job>,
+    pub result: Option<Result<RunResult, String>>,
+    /// How far the progress symbol has turned.
+    pub turn: f32,
+}
+
+impl Trial {
+    pub fn start(what: String, request: TaskRequest) -> Trial {
+        Trial {
+            what,
+            job: Some(Job::start(request)),
+            result: None,
+            turn: 0.0,
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// What has come so far.
+    pub fn streamed(&self) -> &str {
+        self.job.as_ref().map_or("", |job| job.streamed.as_str())
+    }
+
+    pub fn poll(&mut self) {
+        self.turn = (self.turn + 0.125).fract();
+        if let Some(done) = self.job.as_mut().and_then(Job::poll) {
+            self.result = Some(done);
+            self.job = None;
+        }
+    }
+}
