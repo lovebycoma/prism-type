@@ -54,6 +54,13 @@ today; unchecked items are planned or open.
 - [ ] Typed triggers: an opener whose key types a jamo on the Korean layout (`!`, `;`, `'`, `/` on 세벌식 390, similar on 최종, 순아래, 옛글, 안마태) never opens a trigger in Latin mode; warn on the Automation page, or open it while keeping Korean typed with those keys (`;/f` = 봐)
 - [ ] Typed triggers at once: a Korean name fires as soon as its syllables match (`!가` on the way to `!각`), and a Space typed out of habit after one ends the chance to undo
 - [ ] Automation page: try drag and drop in a real window (a release outside the page), and the long list of blocks beside the properties when it scrolls
+- [x] Auto-conversion with fcitx5-semoe (the Semoe chord keyboard), chord and sequential style, read from its installed layout file and settings
+- [ ] Semoe: try it in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend; after a replay Semoe's chord window starts later than the model's (a mismatch leaves the word alone)
+- [ ] Semoe: an abbreviation that ends in a space, typed in English mode, is not converted; Space pressed inside a chord in English mode splits the word
+- [ ] Semoe: tokens with digits, marks, and capitals typed in Semoe mode (fcitx5, 4.0, `<ESC>`) stay; `;` can't open a typed trigger there (a jamo key); BackSpace into a chord typed out of order leaves the word unconverted
+- [ ] Semoe: Old Hangul mode (conversion is off for Korean while it is on); Caps Lock, and Semoe read through a layout other than `us`, are untested; `--mixed` and `--text` were not run with it
+- [ ] Semoe: report upstream that held keys survive reset and deactivate (the addon works around it)
+- [ ] Marks typed on a Latin layout's letter keys after Korean (`고치기:` on Gallium) turn the word into letters, with 두벌식 too
 - [ ] Automations: a block that changes the profile or the input method, so that rules and key rules can become automations too (profiles as modes)
 - [ ] Automations: typed triggers that start with a letter or a digit, and a `mode` condition on typed triggers
 - [ ] Automations: try in real programs, not only the private test instance: a key trigger on Enter with an `ask` block, a program trigger where a program has no text field, an answer typed at the cursor over a selection in programs that report no surrounding text (it may replace the selection), and the result window (`popup = "window"`) with an automation that types at the cursor

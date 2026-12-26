@@ -146,6 +146,33 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Gallium for all (`EVAL_HANGUL_BASE=gallium`). `trace` reads an argument
   that starts with `@` as Hangul to type with the Korean layout (`@16자`),
   and one that starts with `%` as Latin text typed with the Latin layout.
+- fcitx5-semoe (`semoe`) is a Hangul input method too: its keyboard is
+  `KoreanLayout::Semoe`, read at run time from `semoe/semoe.layout` in
+  fcitx5's data folders with the options of `conf/semoe.conf`
+  (`prism_config::semoe_layout`, on a thread; never copied into the repo,
+  the data is CC BY-SA), and without the file or with Old Hangul on,
+  Hangul stays out of conversion. The Korean layout follows the first of
+  `hangul` and `semoe` in the group. `prism_core::semoe` models its
+  engine: chords in any order, abbreviations, the `/` alias, waiting
+  symbols. A syllable's keys are a chord: the addon reports presses and
+  releases (`prism_session_press`, `semoe::Chords`), the session keeps
+  how the last keys were pressed (`semoe::set_stream`), only whole chords
+  are judged mid-word, and replays carry `semoe::JOIN` before a key
+  pressed in the chord of the key before (`PrismType::replayChords`; the
+  last chord stays down while its keys are). Semoe commits everything it
+  types, so in its Hangul mode the screen is its commits
+  (`Session::engine_committed`): a commit the keys don't explain leaves
+  the word alone, Space inside a chord or an abbreviation that ends in a
+  space ends the word unjudged, and the symbol extension resets the
+  session. Token rules (`finish_token`, `hold_symbols`) are off there.
+  Run every change with `EVAL_KOREAN=semoe` too
+  (`EVAL_SEMOE_STYLE=sequential`, `EVAL_SEMOE_ORDER=plain`; chords are
+  typed last key first by default; in `trace`, `‿` joins keys into a
+  chord), and the ctests `prismtype-semoe` and
+  `prismtype-semoe-sequential` run the real addon when it is installed.
+- XKB layouts are also looked up in `/usr/share/xkeyboard-config.d/*/`
+  (`prism_config::xkb_dirs`), where packages such as fcitx5-gallium put
+  theirs.
 - `Lang` is Latin, Hangul, or Kana. The addon reports which ones the fcitx5
   group has (`prism_engine_set_langs`); the detector only proposes those.
   Input method names map to languages in `prism_engine_lang_of_im`.
