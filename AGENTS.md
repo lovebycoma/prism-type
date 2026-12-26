@@ -1261,6 +1261,13 @@ so run these locally before merging.
   so keys must be unique and stay with what they edit.
 - Text is set in Pretendard JP or Pretendard when installed (`ui::FONTS`,
   the static families first), else in the system's face.
-- The GUI must work from about 360 px wide: rows stack, the sidebar
-  becomes a bar of two pickers under `ui::NARROW`, and split views stack
-  by the page's width (`ui::Layout`).
+- The GUI must work from about 360 px wide: rows stack, and split views
+  stack by the page's width (`ui::Layout`). The sidebar opens and closes
+  with one button (`Settings::sidebar_button`): beside the page in a wide
+  window (`sidebar_hidden`), and over it under `ui::NARROW` (`drawer`),
+  where it starts closed and a page picked, a click beside it, or Esc
+  closes it. Every page has one width (`ui::PAGE_WIDTH`).
+- The General page shows the input methods of the fcitx5 group in use
+  (`Group`, read every second on a thread): the group fcitx5 names
+  (`fcitx5-remote -q`), looked up in its profile, since the profile's
+  `[GroupOrder]` is only as new as fcitx5's last save.

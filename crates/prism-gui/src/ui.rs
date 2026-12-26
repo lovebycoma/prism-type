@@ -277,6 +277,7 @@ pub enum Icon {
     Lightbulb,
     Minus,
     Overview,
+    PanelLeft,
     Plus,
     Route,
     Settings,
@@ -313,6 +314,7 @@ icons! {
     Lightbulb => "lightbulb",
     Minus => "minus",
     Overview => "layout-dashboard",
+    PanelLeft => "panel-left",
     Plus => "plus",
     Route => "route",
     Settings => "settings",
@@ -1478,6 +1480,13 @@ pub fn nav_item<'a, M: Clone + 'a>(
     .width(Length::Fill)
     .clip(true)
     .style(item_style(p.selected, selected))
+}
+
+/// The shade over a page while something is open over it.
+pub fn scrim<'a, M: 'a>() -> Element<'a, M> {
+    container(space().width(Length::Fill).height(Length::Fill))
+        .style(|_| filled(alpha(Color::BLACK, 0.28), 0.0))
+        .into()
 }
 
 /// A group's heading in the sidebar or in a list on a card's side.

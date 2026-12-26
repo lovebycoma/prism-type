@@ -383,6 +383,8 @@ impl Settings {
             } else if ctrl && (name == "z" || name == "y") {
                 self.settle();
                 self.step_back(name == "y" || modifiers.shift());
+            } else if name == "escape" && self.drawer {
+                self.drawer = false;
             } else if name == "escape" {
                 self.settle();
                 self.automation_up();

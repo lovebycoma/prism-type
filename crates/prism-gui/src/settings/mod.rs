@@ -146,6 +146,10 @@ pub struct Settings {
     page: Page,
     /// How often what the window shows changed as a whole.
     screens: u32,
+    /// The sidebar is put away, in a window wide enough to hold it.
+    sidebar_hidden: bool,
+    /// The sidebar is open over the page, in a window too narrow for both.
+    drawer: bool,
     profile: usize,
     config: Config,
     saved: Config,
@@ -172,6 +176,9 @@ pub struct Settings {
     input_methods: Vec<String>,
     /// The keyboard fcitx5-hangul is set to, by its name.
     hangul_layout: Option<String>,
+    /// The fcitx5 group in use, read again and again on a thread, since
+    /// it changes while the window is open.
+    group: Arc<Mutex<Group>>,
     /// The screen the Automation page shows, and the automation open in it.
     automation_view: automation::View,
     selected_automation: usize,
@@ -291,9 +298,12 @@ impl Settings {
             &std::fs::read_to_string(paths::typed_words_file()).unwrap_or_default(),
         );
         let forced = ui::forced_dark();
+        let group = Group::read();
         let mut settings = Settings {
             page: initial_page(),
             screens: 0,
+            sidebar_hidden: false,
+            drawer: false,
             // PRISM_GUI_PROFILE opens another profile, for screenshots.
             profile: std::env::var("PRISM_GUI_PROFILE")
                 .ok()
@@ -312,8 +322,9 @@ impl Settings {
             status,
             learned,
             typed,
-            input_methods: prism_config::fcitx_input_methods(),
-            hangul_layout: hangul_keyboard(),
+            input_methods: group.input_methods.clone(),
+            hangul_layout: group.hangul.clone(),
+            group: watch_group(group),
             automation_view: Default::default(),
             selected_automation: 0,
             dragged: None,
@@ -410,7 +421,11 @@ impl Settings {
             || self.trial.as_ref().is_some_and(|trial| trial.running())
             || self.save_at.is_some()
             || self.note.is_some()
-            || matches!(self.page, Page::Models | Page::Data | Page::About)
+            // The fcitx5 group may change under the pages that show it.
+            || matches!(
+                self.page,
+                Page::General | Page::Profile(_) | Page::Models | Page::Data | Page::About
+            )
     }
 
     /// Runs after every message: keeps the page and the profile on screen
@@ -431,6 +446,14 @@ impl Settings {
             && !part.shown(&self.config.profiles[self.profile])
         {
             self.page = Page::Profile(Part::Overview);
+        }
+        if let Ok(group) = self.group.lock()
+            && (group.input_methods != self.input_methods || group.hangul != self.hangul_layout)
+        {
+            self.input_methods.clone_from(&group.input_methods);
+            self.hangul_layout.clone_from(&group.hangul);
+            // The clock alone doesn't draw the window anew.
+            self.screens = self.screens.wrapping_add(1);
         }
         // What the profiles and the engine read of the automations.
         self.config.distribute();
@@ -729,6 +752,7 @@ impl Settings {
 
     fn open(&mut self, page: Page) {
         self.page = page;
+        self.drawer = false;
         self.automation_view = Default::default();
         self.scroll_up();
     }
@@ -809,6 +833,7 @@ impl Settings {
             choices,
             |s, picked| match picked {
                 Some(i) => {
+                    s.drawer = false;
                     s.profile = i;
                     s.show(Default::default());
                     if !matches!(s.page, Page::Profile(_)) {
@@ -826,16 +851,16 @@ impl Settings {
             .into()
     }
 
-    fn sidebar(&self) -> Element<'_, Msg> {
+    fn sidebar(&self, narrow: bool) -> Element<'_, Msg> {
         let p = ui::palette();
+        let name = widget::text("Prism Type")
+            .size(16)
+            .font(ui::semibold())
+            .color(p.ink)
+            .width(Length::Fill);
+        let head = widget::row![name, self.sidebar_button(narrow)].align_y(Alignment::Center);
         let mut nav = column![
-            container(
-                widget::text("Prism Type")
-                    .size(16)
-                    .font(ui::semibold())
-                    .color(p.ink)
-            )
-            .padding(Padding::from([0, 10]).bottom(14)),
+            container(head).padding(Padding::from([0, 2]).left(10).bottom(8)),
             self.nav(Page::General, "General"),
             ui::nav_heading(t("Profile")),
             container(self.profile_select().width(Length::Fill))
@@ -843,7 +868,7 @@ impl Settings {
                 .width(Length::Fill),
         ]
         .spacing(2)
-        .padding([18, 12]);
+        .padding([12, 12]);
         for (part, text) in self.parts() {
             nav = nav.push(self.nav(Page::Profile(part), text));
         }
@@ -860,24 +885,27 @@ impl Settings {
             .into()
     }
 
-    /// On narrow windows: the page and the profile as two menus on top.
-    fn top_bar(&self) -> Element<'_, Msg> {
-        let mut pages: Vec<(Page, String)> = vec![(Page::General, t("General").into())];
-        for (part, text) in self.parts() {
-            pages.push((Page::Profile(part), t(text).into()));
-        }
-        for (page, text) in SHARED {
-            pages.push((page, t(text).into()));
-        }
-        pages.push((Page::About, t("About").into()));
-        let page = self.select("", Some(self.page), pages, |s, page| s.open(page));
-        ui::bar(
-            ui::line(vec![page.into(), self.profile_select().into()]),
-            ui::palette().sidebar,
-        )
-        .padding([10, 16])
-        .width(Length::Fill)
-        .into()
+    /// Opens and closes the sidebar: over the page in a narrow window,
+    /// beside it in a wide one.
+    fn sidebar_button<'a>(&self, narrow: bool) -> Element<'a, Msg> {
+        let open = if narrow {
+            self.drawer
+        } else {
+            !self.sidebar_hidden
+        };
+        let hint = if open {
+            "Hide the menu"
+        } else {
+            "Show the menu"
+        };
+        let press = msg(move |s| {
+            if narrow {
+                s.drawer = !s.drawer;
+            } else {
+                s.sidebar_hidden = !s.sidebar_hidden;
+            }
+        });
+        ui::icon_button(ui::Icon::PanelLeft, t(hint), Some(press))
     }
 
     /// What floats over the page's end: why the settings can't be saved,
@@ -985,11 +1013,12 @@ impl Settings {
 
     fn window(&self, size: Size) -> Element<'_, Msg> {
         let narrow = size.width < ui::NARROW;
+        let beside = !narrow && !self.sidebar_hidden;
         let side = if narrow { 16.0 } else { 36.0 };
-        let room = if narrow {
-            size.width - 2.0 * side
-        } else {
+        let room = if beside {
             size.width - ui::SIDEBAR - 1.0 - 2.0 * side
+        } else {
+            size.width - 2.0 * side
         };
         let width = ui::PAGE_WIDTH;
         ui::set_look(ui::Look {
@@ -1012,13 +1041,22 @@ impl Settings {
         };
         let column = container(container(page).max_width(width))
             .center_x(Length::Fill)
-            .padding(Padding::from([0.0, side]).top(32).bottom(48));
-        let content = column![
+            .padding(
+                Padding::from([0.0, side])
+                    .top(if beside { 32 } else { 12 })
+                    .bottom(48),
+            );
+        // Without the sidebar beside it, the page has the button that
+        // brings it back above it.
+        let opener = (!beside).then(|| {
+            container(self.sidebar_button(narrow)).padding(Padding::from([8, 10]).bottom(0))
+        });
+        let content = widget::Column::new().push(opener).push(column![
             ui::scroll(column)
                 .id(PAGE)
                 .on_scroll(|_| Msg::Scrolled)
                 .height(Length::Fill)
-        ];
+        ]);
         let content: Element<'_, Msg> = match self.notice(dirty) {
             Some(notice) => widget::Stack::new()
                 .push(content)
@@ -1031,14 +1069,22 @@ impl Settings {
                 .into(),
             None => content.into(),
         };
-        let all: Element<'_, Msg> = if narrow {
-            column![self.top_bar(), ui::divider(), content].into()
-        } else {
+        let all: Element<'_, Msg> = if beside {
             widget::Row::new()
-                .push(self.sidebar())
+                .push(self.sidebar(narrow))
                 .push(upright())
                 .push(content)
                 .into()
+        } else if narrow && self.drawer {
+            // The sidebar over the page; a click beside it puts it away.
+            let rest = mouse_area(ui::scrim()).on_press(msg(|s| s.drawer = false));
+            let drawer = widget::Row::new()
+                .push(self.sidebar(narrow))
+                .push(upright())
+                .push(rest);
+            widget::Stack::new().push(content).push(drawer).into()
+        } else {
+            content
         };
         // A click on nothing leaves the field that was typed in.
         let window = mouse_area(
@@ -1055,25 +1101,71 @@ impl Settings {
     }
 }
 
-/// Whether the group's Korean input method is fcitx5-semoe: the first of
-/// the two in the group is the one conversion follows.
-fn semoe_first() -> bool {
-    prism_config::fcitx_input_methods()
-        .iter()
-        .find(|n| *n == "hangul" || *n == "semoe")
-        .is_some_and(|n| n == "semoe")
+/// The fcitx5 group in use: its input methods, and what the General page
+/// says beside the Korean one.
+#[derive(Clone, Default, PartialEq)]
+struct Group {
+    input_methods: Vec<String>,
+    hangul: Option<String>,
 }
 
-/// What the General page says beside the Korean input method:
-/// fcitx5-hangul's keyboard, and for fcitx5-semoe only that Old Hangul
-/// keeps it out of conversion.
-fn hangul_keyboard() -> Option<String> {
-    if !semoe_first() {
-        return Some(prism_config::fcitx_hangul_layout().label().to_string());
+impl Group {
+    fn read() -> Self {
+        let input_methods = prism_config::fcitx_input_methods(current_group().as_deref());
+        // The first of the two in the group is the one conversion follows.
+        let korean = (input_methods.iter()).find(|n| *n == "hangul" || *n == "semoe");
+        let hangul = if korean.is_some_and(|n| n == "semoe") {
+            // fcitx5-semoe has one keyboard; only Old Hangul, which keeps
+            // it out of conversion, is worth saying.
+            let conf =
+                std::fs::read_to_string(prism_config::fcitx_semoe_conf()).unwrap_or_default();
+            match prism_core::semoe::Options::from_conf(&conf) {
+                Some(_) => None,
+                None => Some(t("Old Hangul: no conversion").to_string()),
+            }
+        } else {
+            Some(prism_config::fcitx_hangul_layout().label().to_string())
+        };
+        Group {
+            input_methods,
+            hangul,
+        }
     }
-    let conf = std::fs::read_to_string(prism_config::fcitx_semoe_conf()).unwrap_or_default();
-    match prism_core::semoe::Options::from_conf(&conf) {
-        Some(_) => None,
-        None => Some(t("Old Hangul: no conversion").to_string()),
+}
+
+/// The name of fcitx5's current group, asked of fcitx5 itself: its profile
+/// only has it as of the last save. None without fcitx5-remote or fcitx5.
+fn current_group() -> Option<String> {
+    // A picture is of the scratch profile, not of this computer's fcitx5.
+    if cfg!(feature = "screenshot") {
+        return None;
     }
+    let output = std::process::Command::new("fcitx5-remote")
+        .arg("-q")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (output.status.success() && !name.is_empty()).then_some(name)
+}
+
+/// Keeps reading the group in use on a thread, for as long as the window
+/// lives.
+fn watch_group(first: Group) -> Arc<Mutex<Group>> {
+    let shared = Arc::new(Mutex::new(first));
+    let weak = Arc::downgrade(&shared);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let Some(shared) = weak.upgrade() else {
+                return;
+            };
+            let group = Group::read();
+            if let Ok(mut held) = shared.lock() {
+                *held = group;
+            }
+        }
+    });
+    shared
 }

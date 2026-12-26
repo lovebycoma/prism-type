@@ -2089,8 +2089,11 @@ pub fn lang_code(lang: prism_core::Lang) -> &'static str {
     }
 }
 
-/// Input methods of fcitx5's current group, from its profile. Read only.
-pub fn fcitx_input_methods() -> Vec<String> {
+/// Input methods of an fcitx5 group, from its profile: the one named
+/// (what fcitx5 says its current group is), else the first of the
+/// profile's `[GroupOrder]`, which is the current one as of fcitx5's last
+/// save. Read only.
+pub fn fcitx_input_methods(group: Option<&str>) -> Vec<String> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -2100,12 +2103,12 @@ pub fn fcitx_input_methods() -> Vec<String> {
                 .unwrap_or_default()
         });
     let text = std::fs::read_to_string(base.join("fcitx5/profile")).unwrap_or_default();
-    group_input_methods(&text)
+    group_input_methods(&text, group)
 }
 
-/// The input methods of the group in use in an fcitx5 profile: the first
-/// of `[GroupOrder]`, which fcitx5 keeps in front, else the first group.
-fn group_input_methods(profile: &str) -> Vec<String> {
+/// The input methods of a group of an fcitx5 profile: the one named, else
+/// the first of `[GroupOrder]`, else the first group.
+fn group_input_methods(profile: &str, named: Option<&str>) -> Vec<String> {
     // Each group: its name and its input methods, in the file's order.
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     let mut current = None;
@@ -2131,8 +2134,10 @@ fn group_input_methods(profile: &str) -> Vec<String> {
             current = Some(name.to_string());
         }
     }
-    let at = current
-        .and_then(|name| groups.iter().position(|group| group.0 == name))
+    let find = |name: &str| groups.iter().position(|group| group.0 == name);
+    let at = named
+        .and_then(find)
+        .or_else(|| current.as_deref().and_then(find))
         .unwrap_or(0);
     groups.into_iter().nth(at).map(|g| g.1).unwrap_or_default()
 }
@@ -3343,15 +3348,27 @@ default_route = "Gemma"
     #[test]
     fn input_methods_come_from_the_group_in_use() {
         let profile = "[Groups/0]\nName=New\nDefaultIM=semoe\n\n[Groups/0/Items/0]\nName=keyboard-gallium_colstag\n\n[Groups/0/Items/1]\nName=semoe\n\n[Groups/1]\nName=Default\n\n[Groups/1/Items/0]\nName=keyboard-us\n\n[Groups/1/Items/1]\nName=hangul\n\n[GroupOrder]\n0=Default\n1=New\n";
-        assert_eq!(group_input_methods(profile), ["keyboard-us", "hangul"]);
+        assert_eq!(
+            group_input_methods(profile, None),
+            ["keyboard-us", "hangul"]
+        );
+        // What fcitx5 reports counts before the file's order.
+        assert_eq!(
+            group_input_methods(profile, Some("New")),
+            ["keyboard-gallium_colstag", "semoe"]
+        );
+        assert_eq!(
+            group_input_methods(profile, Some("gone")),
+            ["keyboard-us", "hangul"]
+        );
         let first = profile.replace("0=Default\n1=New", "0=New\n1=Default");
         assert_eq!(
-            group_input_methods(&first),
+            group_input_methods(&first, None),
             ["keyboard-gallium_colstag", "semoe"]
         );
         let unordered = profile.split("[GroupOrder]").next().unwrap();
         assert_eq!(
-            group_input_methods(unordered),
+            group_input_methods(unordered, None),
             ["keyboard-gallium_colstag", "semoe"]
         );
     }
