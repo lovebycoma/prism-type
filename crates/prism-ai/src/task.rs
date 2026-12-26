@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use prism_config::automation::{self, Automation, Step};
-use prism_config::{Config, Model, ModelKind, Output, Profile};
+use prism_config::{Config, Model, Output, Profile};
 use prism_core::snippet;
 use serde::{Deserialize, Serialize};
 
@@ -387,37 +387,6 @@ pub fn partial_result(raw: &str) -> String {
     out
 }
 
-/// Asks a command-line tool to mark its result.
-const RESULT_TAGS: &str = " Write your whole reply between <result> and </result>, with nothing \
-    before or after: never the original text, an arrow, or a comment.";
-
-/// What a tool wrote between `<result>` and `</result>`, the last such pair.
-/// `None` for a tool that ignored the tags.
-pub fn tagged_result(raw: &str) -> Option<String> {
-    let start = raw.rfind("<result>")? + "<result>".len();
-    let body = &raw[start..];
-    let body = body.find("</result>").map_or(body, |end| &body[..end]);
-    Some(body.trim().to_string())
-}
-
-/// As much of the tagged result as has come in so far, without the start
-/// of a closing tag.
-pub fn tagged_partial(raw: &str) -> String {
-    let Some(start) = raw.rfind("<result>") else {
-        return String::new();
-    };
-    let body = raw[start + "<result>".len()..].trim_start();
-    if let Some(end) = body.find("</result>") {
-        return body[..end].trim_end().to_string();
-    }
-    let close = "</result>";
-    let cut = (1..close.len())
-        .rev()
-        .find(|&n| body.ends_with(&close[..n]))
-        .unwrap_or(0);
-    body[..body.len() - cut].to_string()
-}
-
 /// Removes wrappers models sometimes add around the answer.
 pub fn clean_output(output_kind: Output, input: &str, output: &str) -> String {
     let answer = output_kind == Output::Answer;
@@ -507,9 +476,6 @@ pub fn provider_for(
     model: &Model,
     local_url: &mut dyn FnMut(&str) -> Result<String>,
 ) -> Result<Provider> {
-    if model.kind != ModelKind::Local {
-        return Err(format!("{}: not a local model", model.name));
-    }
     if model.model.trim().is_empty() {
         return Err(format!(
             "{}: no model file chosen. Pick one in Settings → Models.",
@@ -585,31 +551,7 @@ fn ask_model(
         return Err(format!("text is longer than {limit} characters"));
     }
     let model = config.resolve_model(route)?;
-    let mut prompt = chat(profile, template, vars);
-    if model.kind == ModelKind::Command {
-        // A command-line tool can't be held to a JSON shape. Tags mark the
-        // result instead, so that what a tool writes around it (the
-        // original, an arrow, a note) is left out.
-        let json = r#" Reply only with JSON of the form {"result": "..."}."#;
-        prompt.system = prompt.system.replace(json, "");
-        prompt.structured = false;
-        prompt.system.push_str(RESULT_TAGS);
-        let mut raw = String::new();
-        let mut shown = 0;
-        let reply = crate::command::complete(&model.command, &prompt, &mut |delta| {
-            raw.push_str(delta);
-            let visible = tagged_partial(&raw);
-            let fresh: String = visible.chars().skip(shown).collect();
-            shown += fresh.chars().count();
-            fresh.is_empty() || on_delta(&fresh)
-        })?;
-        let reply = tagged_result(&reply).unwrap_or(reply);
-        return Ok(Answer {
-            text: clean_output(output, text, &reply),
-            model: model.summary(),
-            provider: model.name,
-        });
-    }
+    let prompt = chat(profile, template, vars);
     let provider = provider_for(&model, local_url)?;
     let raw = if prompt.structured {
         // Stream the decoded result, not the JSON around it.
@@ -756,23 +698,6 @@ mod tests {
             "맞춤법을 교정해 준다던가"
         );
         assert_eq!(clean_output(r, "a -> b", "a -> c"), "a -> c");
-    }
-
-    #[test]
-    fn reads_tagged_results() {
-        assert_eq!(
-            tagged_result("teh cat\n→ <result>the cat</result>\n").as_deref(),
-            Some("the cat")
-        );
-        assert_eq!(
-            tagged_result("<result>\nthe cat").as_deref(),
-            Some("the cat")
-        );
-        assert_eq!(tagged_result("the cat"), None);
-        assert_eq!(tagged_partial("Sure. <resu"), "");
-        assert_eq!(tagged_partial("<result>the c"), "the c");
-        assert_eq!(tagged_partial("<result>the cat</res"), "the cat");
-        assert_eq!(tagged_partial("<result>the cat</result> done"), "the cat");
     }
 
     #[test]
@@ -964,6 +889,39 @@ show = "insert"
         assert_eq!(go(&config).show, Some(Output::None));
     }
 
+    /// A stand-in for the local server that answers one request; its URL.
+    fn server(answer: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let delta = serde_json::json!({ "choices": [{ "delta": { "content": answer } }] });
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            // Up to the end of the JSON body, whose length is in the header.
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request).to_lowercase();
+                let length = text
+                    .split_once("content-length:")
+                    .and_then(|(_, rest)| rest.lines().next()?.trim().parse::<usize>().ok());
+                let body = text.find("\r\n\r\n").map(|at| at + 4);
+                if n == 0 || matches!((length, body), (Some(l), Some(b)) if request.len() >= b + l)
+                {
+                    break;
+                }
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {delta}\n\ndata: [DONE]\n\n"
+            );
+        });
+        url
+    }
+
     #[test]
     fn a_model_block_needs_text_or_something_given() {
         let mut config = automation(
@@ -978,19 +936,22 @@ text = "Draft: {draft}"
 show = "answer"
 "#,
         );
-        let mut tool = Model::new(ModelKind::Command, "Printer");
-        tool.command = "printf %s written".into();
-        config.models.push(tool);
+        config.models.push(Model::new("small.gguf"));
         let mut req = TaskRequest {
             preset: "test".into(),
             ..Default::default()
         };
         let go = |req: &TaskRequest| {
             let mut deltas = 0;
-            let done = run(&config, req, &mut |_| unreachable!(), &mut |_| {
-                deltas += 1;
-                true
-            });
+            let done = run(
+                &config,
+                req,
+                &mut |_| Ok(server(r#"{"result": "written"}"#)),
+                &mut |_| {
+                    deltas += 1;
+                    true
+                },
+            );
             (done, deltas)
         };
         assert_eq!(go(&req).0.unwrap_err(), "no text");
@@ -1054,31 +1015,57 @@ show = "answer"
     }
 
     #[test]
-    fn runs_a_command_line_tool() {
-        let mut config = Config::default();
-        let mut tool = Model::new(ModelKind::Command, "Printer");
-        tool.command = "printf %s fixed".into();
-        config.models.push(tool);
-        let req = TaskRequest {
-            preset: "grammar".into(),
-            text: "teh".into(),
-            ..Default::default()
-        };
-        let result = run(&config, &req, &mut |_| Err("no local".into()), &mut |_| {
-            true
-        })
-        .unwrap();
-        assert_eq!(result.text, "fixed");
-        assert_eq!(
-            (result.provider.as_str(), result.model.as_str()),
-            ("Printer", "printf")
-        );
+    fn an_older_files_cli_tool_runs_as_a_command() {
+        let prompt = "Say \"it's\" `twice`,\nthen $HOME \\ {who}:\n<text>\n{text}\n</text>";
+        for tool in ["printf %s {prompt}", "cat"] {
+            let config = Config::parse(&format!(
+                "[[models]]\nname = \"Tool\"\nkind = \"command\"\ncommand = \"{tool}\"\n\
+                 [[profiles]]\nname = \"Default\"\n[[profiles.automations]]\nname = \"Test\"\n\
+                 [[profiles.automations.steps]]\ndo = \"ai\"\nprompt = {}\n\
+                 [[profiles.automations.steps]]\ndo = \"reply\"\n",
+                serde_json::to_string(prompt).unwrap()
+            ))
+            .unwrap();
+            let text = "a 'b' \"c\" $(id) {date}\n%s";
+            let done = run_test(&config, text, &[("who", "$(id)")]);
+            let want = prompt.replace("{who}", "$(id)").replace("{text}", text);
+            assert_eq!(
+                done.text,
+                format!("{want}\n\nReply with only the result, nothing else.")
+            );
+            assert_eq!(done.show, Some(Output::Replace));
+        }
+    }
+
+    #[test]
+    fn without_a_model_the_error_says_what_to_do() {
+        let config = Config::default();
+        for req in [
+            TaskRequest {
+                preset: "grammar".into(),
+                ..Default::default()
+            },
+            TaskRequest {
+                original: Some("teh".into()),
+                ..Default::default()
+            },
+        ] {
+            let req = TaskRequest {
+                text: "the".into(),
+                ..req
+            };
+            let err = run(&config, &req, &mut |_| unreachable!(), &mut |_| true).unwrap_err();
+            assert!(err.contains("add a local model"), "{err}");
+        }
     }
 
     #[test]
     fn local_models_need_a_file() {
         let mut config = Config::default();
-        config.models.push(Model::new(ModelKind::Local, "Gemma"));
+        config.models.push(Model {
+            name: "Gemma".into(),
+            model: String::new(),
+        });
         let req = TaskRequest {
             preset: "grammar".into(),
             text: "x".into(),

@@ -1006,38 +1006,46 @@ impl PrismEngine {
 
     /// A key of a key rule was pressed: the first rule with the key whose
     /// profile is not the one in use changes the profile from now on.
-    /// Returns the language to select with it, if any, or `None` when no
-    /// rule changed anything.
+    /// Returns the language to select, if any, or `None` when no rule did
+    /// anything. A rule that only selects a language leaves the profile to
+    /// the others, and gives way to the language of the one that changes it.
     fn rule_key(&mut self, program: &str, caps: u64, key: &str) -> Option<Option<Lang>> {
         let kinds = field_kinds(caps);
         let usual = self
             .config
             .profile_for(&self.rules.matched(program, &kinds));
         let current = self.target(program, caps).profile;
-        let (keyed, lang) = self
+        let (only_mode, rules): (Vec<_>, Vec<_>) = self
             .key_rules
             .matched(program, &kinds)
             .into_iter()
             .filter(|rule| rule.keys.iter().any(|k| k.trim() == key))
-            .find_map(|rule| {
-                let name = rule.profile.trim();
-                let profile = if name.is_empty() {
-                    usual
-                } else if name.eq_ignore_ascii_case(prism_config::PROFILE_OFF) {
-                    None
-                } else {
-                    Some(self.config.profile_index(name)?)
-                };
-                let lang = prism_config::lang_from_code(&rule.input_method);
-                (profile != current).then_some(((!name.is_empty()).then_some(profile), lang))
-            })?;
+            .partition(|rule| rule.keep_profile);
+        let mode = only_mode
+            .iter()
+            .find_map(|rule| prism_config::lang_from_code(&rule.input_method));
+        let changed = rules.into_iter().find_map(|rule| {
+            let name = rule.profile.trim();
+            let profile = if name.is_empty() {
+                usual
+            } else if name.eq_ignore_ascii_case(prism_config::PROFILE_OFF) {
+                None
+            } else {
+                Some(self.config.profile_index(name)?)
+            };
+            let lang = prism_config::lang_from_code(&rule.input_method);
+            (profile != current).then_some(((!name.is_empty()).then_some(profile), lang))
+        });
+        let Some((keyed, lang)) = changed else {
+            return mode.map(Some);
+        };
         let field = (program.to_string(), caps);
         match keyed {
             Some(profile) => self.key_profiles.insert(field, profile),
             None => self.key_profiles.remove(&field),
         };
         self.last_target = None;
-        Some(lang)
+        Some(lang.or(mode))
     }
 
     fn profile_index(&mut self, program: &str, caps: u64) -> Option<usize> {
@@ -1164,7 +1172,7 @@ pub unsafe extern "C" fn prism_engine_rule_keys(
 }
 
 /// Key number `index` of `prism_engine_rule_keys` was pressed. Returns -2
-/// when no rule changes the profile, or else the language (`Lang` code)
+/// when no rule changes anything, or else the language (`Lang` code)
 /// to select, -1 for none. The profile changes for the calls that follow.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_rule_key(

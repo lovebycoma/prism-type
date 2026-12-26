@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Output, Preset, Snippets, default_timeout, is_default_timeout, is_false};
+use crate::{
+    KeyRule, Output, PROFILE_OFF, Preset, Rule, Snippets, default_timeout, is_default_timeout,
+    is_false, lang_from_code,
+};
 
 fn yes() -> bool {
     true
@@ -52,9 +55,17 @@ pub struct Automation {
     pub name: String,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub enabled: bool,
+    /// The profiles it runs in; empty is every profile. A rule
+    /// (`Automation::rules`) ignores them, since it picks the profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
     /// Any one of them starts it.
     #[serde(default)]
     pub triggers: Vec<Trigger>,
+    /// All must hold, whichever trigger starts it. They know what a
+    /// trigger's own `when` does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
     /// The blocks, run in order.
     #[serde(default)]
     pub steps: Vec<Step>,
@@ -65,7 +76,9 @@ impl Default for Automation {
         Automation {
             name: String::new(),
             enabled: true,
+            profiles: Vec::new(),
             triggers: Vec::new(),
+            conditions: Vec::new(),
             steps: Vec::new(),
         }
     }
@@ -292,6 +305,15 @@ pub enum Step {
     /// Lists the automations the input panel offers, to pick one. It
     /// stands alone: the addon opens the list instead of running blocks.
     Palette,
+    /// Uses a profile from then on: a name, `off`, or empty for the one the
+    /// place has otherwise. The addon does it, in rules only.
+    Profile {
+        #[serde(default)]
+        name: String,
+    },
+    /// Selects the input method of a language: `en`, `ko`, or `ja`. The
+    /// addon does it, in rules only.
+    Mode { lang: String },
     /// Gives the answer back: typed at the cursor, or shown first.
     Reply {
         #[serde(default = "reply_text")]
@@ -303,8 +325,9 @@ pub enum Step {
 
 impl Step {
     /// The kinds, as the file names them.
-    pub const KINDS: [&str; 10] = [
+    pub const KINDS: [&str; 12] = [
         "set", "date", "time", "random", "ask", "ai", "command", "only_if", "reply", "palette",
+        "profile", "mode",
     ];
 
     pub fn kind(&self) -> &'static str {
@@ -318,6 +341,8 @@ impl Step {
             Step::Command { .. } => "command",
             Step::OnlyIf(_) => "only_if",
             Step::Palette => "palette",
+            Step::Profile { .. } => "profile",
+            Step::Mode { .. } => "mode",
             Step::Reply { .. } => "reply",
         }
     }
@@ -358,6 +383,10 @@ impl Step {
             },
             "only_if" => Step::OnlyIf(Condition::default()),
             "palette" => Step::Palette,
+            "profile" => Step::Profile {
+                name: PROFILE_OFF.into(),
+            },
+            "mode" => Step::Mode { lang: "en".into() },
             _ => Step::Reply {
                 text: reply_text(),
                 show: Output::Insert,
@@ -375,9 +404,18 @@ impl Step {
             | Step::Ask { into, .. }
             | Step::Ai { into, .. }
             | Step::Command { into, .. } => into,
-            Step::OnlyIf(_) | Step::Reply { .. } | Step::Palette => return None,
+            Step::OnlyIf(_)
+            | Step::Reply { .. }
+            | Step::Palette
+            | Step::Profile { .. }
+            | Step::Mode { .. } => return None,
         };
         Some(name.trim()).filter(|name| !name.is_empty())
+    }
+
+    /// Whether it changes the profile or the input method.
+    pub fn sets_place(&self) -> bool {
+        matches!(self, Step::Profile { .. } | Step::Mode { .. })
     }
 
     /// The text of the block that may hold variables.
@@ -471,7 +509,168 @@ pub enum Typed {
     Run,
 }
 
+/// Why an automation with a `Step::Profile` or `Step::Mode` block is no rule,
+/// so that those blocks do nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleProblem {
+    OtherBlocks,
+    NoTrigger,
+    OtherTrigger,
+    NoKeys,
+    NoPlace,
+    OtherCondition,
+    EmptyCondition,
+    TwoPrograms,
+    TwoFields,
+}
+
+impl RuleProblem {
+    pub fn label(self) -> &'static str {
+        match self {
+            RuleProblem::OtherBlocks => {
+                "Changing the profile or the input method doesn't work together with other actions yet."
+            }
+            RuleProblem::NoTrigger => "Add a trigger: a program or a key.",
+            RuleProblem::OtherTrigger => {
+                "Only a program or a key can change the profile or the input method."
+            }
+            RuleProblem::NoKeys => "Press the keys of the trigger.",
+            RuleProblem::NoPlace => "Name a program, or add a condition on the field.",
+            RuleProblem::OtherCondition => {
+                "Only a program or a field that \"is\" or \"matches\" something can be a condition here."
+            }
+            RuleProblem::EmptyCondition => "A condition has nothing to compare with.",
+            RuleProblem::TwoPrograms => {
+                "Name the program once, in the trigger or in one condition."
+            }
+            RuleProblem::TwoFields => "Only one condition can be on the field.",
+        }
+    }
+}
+
+/// What a rule automation gives the engine.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rules {
+    pub rules: Vec<Rule>,
+    pub key_rules: Vec<KeyRule>,
+}
+
+/// The program and field patterns of a rule, from conditions.
+fn rule_place(program: &str, when: &[&Condition]) -> Result<(String, String), RuleProblem> {
+    let mut place = (program.to_string(), String::new());
+    for condition in when {
+        let (pattern, twice) = match condition.value.trim() {
+            "program" => (&mut place.0, RuleProblem::TwoPrograms),
+            "field" => (&mut place.1, RuleProblem::TwoFields),
+            _ => return Err(RuleProblem::OtherCondition),
+        };
+        let to = match condition.test {
+            Test::Is => regex_lite::escape(condition.to.trim()),
+            Test::Matches => condition.to.clone(),
+            _ => return Err(RuleProblem::OtherCondition),
+        };
+        if to.trim().is_empty() {
+            return Err(RuleProblem::EmptyCondition);
+        }
+        if !pattern.trim().is_empty() {
+            return Err(twice);
+        }
+        *pattern = to;
+    }
+    Ok(place)
+}
+
 impl Automation {
+    /// Whether it runs in the profile named `profile`.
+    pub fn runs_in(&self, profile: &str) -> bool {
+        let same = |name: &String| name.trim().eq_ignore_ascii_case(profile.trim());
+        self.profiles.is_empty() || self.profiles.iter().any(same)
+    }
+
+    /// Whether it only changes the profile or the input method, so that no
+    /// run of it could do anything.
+    pub fn only_sets_place(&self) -> bool {
+        !self.steps.is_empty() && self.steps.iter().all(Step::sets_place)
+    }
+
+    /// Why its profile and input method blocks do nothing. `None` when they
+    /// work, and when it has none.
+    pub fn rule_problem(&self) -> Option<RuleProblem> {
+        self.steps
+            .iter()
+            .any(Step::sets_place)
+            .then(|| self.rules().err())
+            .flatten()
+    }
+
+    /// The rules it stands for, one for each trigger: a program gives a
+    /// `Rule`, a key a `KeyRule`. Of two blocks of a kind the last counts.
+    pub fn rules(&self) -> Result<Rules, RuleProblem> {
+        if !self.only_sets_place() {
+            return Err(RuleProblem::OtherBlocks);
+        }
+        if self.triggers.is_empty() {
+            return Err(RuleProblem::NoTrigger);
+        }
+        let mut profile = None;
+        let mut input_method = String::new();
+        for step in &self.steps {
+            match step {
+                Step::Profile { name } => profile = Some(name.clone()),
+                Step::Mode { lang } => input_method = lang.clone(),
+                _ => {}
+            }
+        }
+        let keep_profile = profile.is_none();
+        let profile = profile.unwrap_or_default();
+        let mut out = Rules::default();
+        for trigger in &self.triggers {
+            let when: Vec<&Condition> = trigger.when.iter().chain(&self.conditions).collect();
+            match &trigger.on {
+                On::Program { program } => {
+                    let (program, field) = rule_place(program, &when)?;
+                    if program.trim().is_empty() && field.trim().is_empty() {
+                        return Err(RuleProblem::NoPlace);
+                    }
+                    out.rules.push(Rule {
+                        program,
+                        field,
+                        profile: profile.clone(),
+                        input_method: input_method.clone(),
+                    });
+                }
+                On::Key { keys } => {
+                    if keys.iter().all(|k| k.trim().is_empty()) {
+                        return Err(RuleProblem::NoKeys);
+                    }
+                    let (program, field) = rule_place("", &when)?;
+                    out.key_rules.push(KeyRule {
+                        program,
+                        field,
+                        keys: keys.clone(),
+                        profile: profile.clone(),
+                        input_method: input_method.clone(),
+                        keep_profile,
+                    });
+                }
+                _ => return Err(RuleProblem::OtherTrigger),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The copy a profile holds: every trigger with the conditions of the
+    /// automation.
+    pub(crate) fn for_profile(&self) -> Automation {
+        let mut own = self.clone();
+        own.profiles.clear();
+        let conditions = std::mem::take(&mut own.conditions);
+        for trigger in &mut own.triggers {
+            trigger.when.extend(conditions.iter().cloned());
+        }
+        own
+    }
+
     pub fn hotkeys(&self) -> impl Iterator<Item = &Trigger> {
         self.triggers
             .iter()
@@ -527,19 +726,26 @@ impl Automation {
             .unwrap_or(Output::None)
     }
 
-    /// Whether it can only run on some text: a model block's prompt names
-    /// nothing asked, typed, or made before it that could stand in for it.
+    /// Whether it can only run on some text: a block goes on only with
+    /// one, or a model block asks about it.
     pub fn needs_text(&self) -> bool {
-        self.steps.iter().enumerate().any(|(at, step)| {
-            let Step::Ai { prompt, .. } = step else {
-                return false;
-            };
-            let made = self.variables(at);
-            !made
-                .iter()
-                .filter(|name| !BUILT_IN.contains(&name.as_str()))
-                .any(|name| mentions(prompt, name))
+        self.steps.iter().enumerate().any(|(at, step)| match step {
+            Step::OnlyIf(c) => c.value.trim() == TEXT && c.test == Test::NotEmpty,
+            _ => self.asks_about_text(at),
         })
+    }
+
+    /// Whether block `at` is a model block whose prompt names nothing
+    /// asked, typed, or made before it that could stand in for the text.
+    pub(crate) fn asks_about_text(&self, at: usize) -> bool {
+        let Some(Step::Ai { prompt, .. }) = self.steps.get(at) else {
+            return false;
+        };
+        let made = self.variables(at);
+        !made
+            .iter()
+            .filter(|name| !BUILT_IN.contains(&name.as_str()))
+            .any(|name| mentions(prompt, name))
     }
 
     /// Whether any block runs a command.
@@ -764,7 +970,122 @@ impl From<&Preset> for Automation {
             enabled: true,
             triggers,
             steps,
+            ..Automation::default()
         }
+    }
+}
+
+/// Which programs and fields a rule is for, in an automation's name.
+fn place_name(program: &str, field: &str) -> String {
+    match (program.trim(), field.trim()) {
+        ("", "") => "anywhere".into(),
+        (program, "") => program.into(),
+        ("", field) => format!("{field} fields"),
+        (program, field) => format!("{program}, {field} fields"),
+    }
+}
+
+/// What a rule does, in an automation's name.
+fn effect_name(profile: Option<&str>, input_method: &str) -> String {
+    let profile = profile.map(|name| match name.trim() {
+        "" => "usual profile".to_string(),
+        name => name.to_string(),
+    });
+    let mode = lang_from_code(input_method).map(|lang| {
+        let name = match lang {
+            prism_core::Lang::Latin => "English",
+            prism_core::Lang::Hangul => "Korean",
+            prism_core::Lang::Kana => "Japanese",
+        };
+        name.to_string()
+    });
+    let both: Vec<String> = profile.into_iter().chain(mode).collect();
+    both.join(", ")
+}
+
+fn rule_automation(
+    name: String,
+    on: On,
+    patterns: [(&str, &str); 2],
+    profile: Option<&str>,
+    input_method: &str,
+) -> Automation {
+    let conditions = patterns
+        .into_iter()
+        .filter(|(_, pattern)| !pattern.trim().is_empty())
+        .map(|(value, pattern)| Condition {
+            value: value.into(),
+            test: Test::Matches,
+            to: pattern.into(),
+        });
+    let mut steps: Vec<Step> = Vec::new();
+    steps.extend(profile.map(|name| Step::Profile { name: name.into() }));
+    if !input_method.trim().is_empty() {
+        steps.push(Step::Mode {
+            lang: input_method.into(),
+        });
+    }
+    Automation {
+        name,
+        triggers: vec![on.into()],
+        conditions: conditions.collect(),
+        steps,
+        ..Automation::default()
+    }
+}
+
+/// The automation that is this rule.
+impl From<&Rule> for Automation {
+    fn from(rule: &Rule) -> Self {
+        // A rule that sets nothing is still being written.
+        let blank = rule.profile.trim().is_empty() && !rule.input_method.trim().is_empty();
+        let profile = (!blank).then_some(rule.profile.as_str());
+        rule_automation(
+            format!(
+                "{}: {}",
+                place_name(&rule.program, &rule.field),
+                effect_name(profile, &rule.input_method)
+            ),
+            On::Program {
+                program: rule.program.clone(),
+            },
+            [("program", ""), ("field", &rule.field)],
+            profile,
+            &rule.input_method,
+        )
+    }
+}
+
+/// The automation that is this key rule.
+impl From<&KeyRule> for Automation {
+    fn from(rule: &KeyRule) -> Self {
+        let profile = (!rule.keep_profile).then_some(rule.profile.as_str());
+        let vim = KeyRule::vim();
+        let name = if *rule == vim[0] {
+            "Vim commands".to_string()
+        } else if *rule == vim[1] {
+            "Vim insert mode".to_string()
+        } else {
+            let mut keys = rule.keys.iter().take(3).cloned().collect::<Vec<_>>();
+            if rule.keys.len() > keys.len() {
+                keys.push("…".into());
+            }
+            format!(
+                "{}, {}: {}",
+                keys.join(" "),
+                place_name(&rule.program, &rule.field),
+                effect_name(profile, &rule.input_method)
+            )
+        };
+        rule_automation(
+            name,
+            On::Key {
+                keys: rule.keys.clone(),
+            },
+            [("program", &rule.program), ("field", &rule.field)],
+            profile,
+            &rule.input_method,
+        )
     }
 }
 
@@ -780,6 +1101,7 @@ pub fn palette_automation(keys: &str) -> Automation {
             .into(),
         ],
         steps: vec![Step::Palette],
+        ..Automation::default()
     }
 }
 
@@ -821,6 +1143,7 @@ pub fn from_older(presets: &[Preset], snippets: &Snippets, palette: &str) -> Vec
                 text: text.clone(),
                 show: Output::Insert,
             }],
+            ..Automation::default()
         };
         all.push(automation);
     }
@@ -859,6 +1182,7 @@ pub fn from_older(presets: &[Preset], snippets: &Snippets, palette: &str) -> Vec
             enabled: true,
             triggers: vec![typed(name)],
             steps,
+            ..Automation::default()
         };
         all.push(automation);
     }
@@ -925,6 +1249,7 @@ mod tests {
                     show: Output::Replace,
                 },
             ],
+            ..Automation::default()
         };
         #[derive(Serialize, Deserialize)]
         struct File {
@@ -1110,5 +1435,102 @@ mod tests {
         sized.steps.insert(0, random);
         let text = "{random:{length} clear}".to_string();
         assert_eq!(sized.typed(), Typed::Text(text));
+    }
+
+    #[test]
+    fn rules_are_automations_that_only_set_the_place() {
+        let condition = |value: &str, test, to: &str| Condition {
+            value: value.into(),
+            test,
+            to: to.into(),
+        };
+        let off = Step::new("profile");
+        let mut a = Automation {
+            triggers: vec![
+                On::Program {
+                    program: "steam_.*".into(),
+                }
+                .into(),
+                On::Key {
+                    keys: vec!["Escape".into()],
+                }
+                .into(),
+            ],
+            conditions: vec![condition("field", Test::Is, "terminal")],
+            steps: vec![off.clone(), Step::Mode { lang: "en".into() }],
+            // Which profile is on is what a rule decides.
+            profiles: vec!["Default".into()],
+            ..Automation::default()
+        };
+        let made = a.rules().unwrap();
+        assert_eq!(
+            made.rules,
+            [Rule {
+                program: "steam_.*".into(),
+                field: "terminal".into(),
+                profile: PROFILE_OFF.into(),
+                input_method: "en".into(),
+            }]
+        );
+        assert_eq!(made.key_rules[0].keys, ["Escape"]);
+        assert_eq!(made.key_rules[0].field, "terminal");
+        assert!(!made.key_rules[0].keep_profile);
+        assert_eq!(a.rule_problem(), None);
+
+        // `is` compares literally.
+        let program = condition("program", Test::Is, "a.b");
+        a.triggers.remove(0);
+        a.triggers[0].when.push(program.clone());
+        assert_eq!(a.rules().unwrap().key_rules[0].program, "a\\.b");
+
+        let problem = |change: &dyn Fn(&mut Automation)| {
+            let mut a = a.clone();
+            change(&mut a);
+            a.rule_problem()
+        };
+        assert_eq!(
+            problem(&|a| a.steps.push(reply("x"))),
+            Some(RuleProblem::OtherBlocks)
+        );
+        assert_eq!(problem(&|a| a.steps = vec![reply("x")]), None);
+        assert_eq!(
+            problem(&|a| a.triggers.clear()),
+            Some(RuleProblem::NoTrigger)
+        );
+        assert_eq!(
+            problem(&|a| a.triggers.push(On::Panel.into())),
+            Some(RuleProblem::OtherTrigger)
+        );
+        assert_eq!(
+            problem(&|a| a.triggers[0].on = On::new("key")),
+            Some(RuleProblem::NoKeys)
+        );
+        assert_eq!(
+            problem(&|a| a.conditions.push(program.clone())),
+            Some(RuleProblem::TwoPrograms)
+        );
+        assert_eq!(
+            problem(&|a| a.conditions.push(condition("field", Test::Is, "url"))),
+            Some(RuleProblem::TwoFields)
+        );
+        assert_eq!(
+            problem(&|a| a.conditions[0].to = " ".into()),
+            Some(RuleProblem::EmptyCondition)
+        );
+        assert_eq!(
+            problem(&|a| a.conditions[0].test = Test::IsNot),
+            Some(RuleProblem::OtherCondition)
+        );
+        assert_eq!(
+            problem(&|a| a.conditions[0].value = "mode".into()),
+            Some(RuleProblem::OtherCondition)
+        );
+        assert_eq!(
+            problem(&|a| {
+                a.triggers = vec![On::new("program").into()];
+                a.conditions.clear();
+            }),
+            Some(RuleProblem::NoPlace)
+        );
     }
 }

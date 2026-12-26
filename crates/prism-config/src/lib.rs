@@ -3,6 +3,7 @@
 pub mod automation;
 pub mod exec;
 pub mod instructions;
+mod older_models;
 pub mod paths;
 pub mod recent;
 
@@ -14,6 +15,7 @@ use prism_core::{KoreanLayout, Langs, LatinLayout, Layouts};
 use serde::{Deserialize, Serialize};
 
 pub use automation::Automation;
+use older_models::{Kind, OlderModel};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -22,7 +24,7 @@ pub struct Config {
     pub enabled: bool,
     /// Language of the settings window: `auto` follows the locale, or `en`, `ko`.
     pub ui_language: String,
-    /// The profile used everywhere unless a rule picks another. The other
+    /// The profile used everywhere unless an automation picks another. The other
     /// profiles take every setting they don't change from it.
     pub profile: String,
     /// The background service exits after this many idle minutes. 0 keeps it running.
@@ -31,7 +33,7 @@ pub struct Config {
     /// reporting problems. It records what you type, so it is off by default.
     pub debug_log: bool,
     /// Keeps the last programs and fields typed in (`recent`) for the
-    /// Rules page, until logout. Off by default.
+    /// settings window, until logout. Off by default.
     pub recent_fields: bool,
     /// Keys or words that are never converted, in any profile.
     pub never_convert: Vec<String>,
@@ -41,19 +43,27 @@ pub struct Config {
     pub words: BTreeMap<String, String>,
     /// When learned data that goes unused is forgotten.
     pub forget: Forget,
-    /// The models presets can use, shared by every profile: local GGUF
-    /// files, CLI tools, and APIs.
+    /// The models automations can use, shared by every profile: local GGUF
+    /// files.
     pub models: Vec<Model>,
     /// The local model server, shared by every local model.
     pub providers: Providers,
     /// Everything Prism Type does lives in a profile. Apps can each use a different one.
     pub profiles: Vec<Profile>,
+    /// What starts something and the blocks it then runs, in every profile
+    /// or the ones it names. What the engine reads (`Profile::automations`,
+    /// `rules`, `key_rules`) is made from this list: call `distribute`
+    /// after changing it.
+    pub automations: Vec<Automation>,
     /// Programs and fields that use another profile, none, or a starting
-    /// input method. Older configs call them `apps`.
-    #[serde(alias = "apps")]
+    /// input method: the automations that only do that on a program
+    /// (`Automation::rules`). Only older files hold them, or call them `apps`.
+    #[serde(alias = "apps", skip_serializing)]
     pub rules: Vec<Rule>,
     /// Keys that change a field's profile while it has focus: Esc turning
-    /// Prism Type off for the commands of vim, i turning it back on.
+    /// Prism Type off for the commands of vim, i turning it back on. Made
+    /// from automations like `rules`.
+    #[serde(skip_serializing)]
     pub key_rules: Vec<KeyRule>,
 }
 
@@ -78,7 +88,9 @@ pub struct Profile {
     pub name: String,
     pub conversion: Conversion,
     pub assistant: Assistant,
-    /// What starts something and the blocks it then runs.
+    /// The automations of `Config::automations` that run here, without the
+    /// rules, made by `Config::distribute`. Only older files hold them.
+    #[serde(skip_serializing)]
     pub automations: Vec<Automation>,
     /// Where presets lived before automations; read only.
     #[serde(skip_serializing)]
@@ -89,9 +101,9 @@ pub struct Profile {
     pub prediction: Prediction,
     /// What follows the input method itself, with any feature on or off.
     pub input: Input,
-    /// Settings this profile sets itself, as `section.key` or `automations`; the
-    /// rest follow the default profile. The file holds only these, so this
-    /// is read from the keys it has. Unused in the default profile.
+    /// Settings this profile sets itself, as `section.key`; the rest follow
+    /// the default profile. The file holds only these, so this is read from
+    /// the keys it has. Unused in the default profile.
     #[serde(skip)]
     pub overrides: BTreeSet<String>,
 }
@@ -247,6 +259,9 @@ pub struct KeyRule {
     /// the profile: `en`, `ko`, or `ja`. Empty leaves it alone.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub input_method: String,
+    /// The key only selects the input method, whatever the profile.
+    #[serde(skip)]
+    pub keep_profile: bool,
 }
 
 /// Keys that leave insert mode in vim, and keys that enter it.
@@ -263,6 +278,7 @@ impl KeyRule {
             keys: keys.iter().map(|k| k.to_string()).collect(),
             profile: profile.into(),
             input_method: input_method.into(),
+            keep_profile: false,
         };
         [
             rule(&VIM_LEAVE_KEYS, PROFILE_OFF, "en"),
@@ -279,6 +295,7 @@ impl KeyRule {
             keys: keys.iter().map(|k| k.to_string()).collect(),
             profile: profile.into(),
             input_method: input_method.into(),
+            keep_profile: false,
         };
         [
             rule(&["Return", "KP_Enter", "Escape"], PROFILE_OFF, "en"),
@@ -542,112 +559,27 @@ pub struct Local {
     pub extra_args: Vec<String>,
 }
 
-/// What a model runs on.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum ModelKind {
-    /// A GGUF file run by llama.cpp.
-    #[default]
-    Local,
-    /// A command-line AI tool the user is signed in to, such as Vibe or Claude Code.
-    Command,
-    /// A cloud API model of an older config. Prism Type no longer calls APIs
-    /// (CLI tools cover them), so these are dropped when a config is read.
-    #[serde(other)]
-    Removed,
-}
-
-impl ModelKind {
-    pub const ALL: [ModelKind; 2] = [ModelKind::Local, ModelKind::Command];
-
-    /// The name configs and `provider[:model]` routes use.
-    pub fn id(self) -> &'static str {
-        match self {
-            ModelKind::Local => "local",
-            ModelKind::Command => "command",
-            ModelKind::Removed => "removed",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<ModelKind> {
-        ModelKind::ALL.into_iter().find(|k| k.id() == id.trim())
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ModelKind::Local => "Local",
-            ModelKind::Command => "CLI tool",
-            ModelKind::Removed => "Removed",
-        }
-    }
-}
-
-/// The command a new CLI tool starts with.
-pub const DEFAULT_COMMAND: &str = "vibe -p {prompt}";
-
-/// A model presets pick by name: a local GGUF file or a CLI tool.
+/// A local model automations pick by name.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Model {
     pub name: String,
-    pub kind: ModelKind,
-    /// Local: a GGUF file, as a path or a file name in the models folder.
+    /// A GGUF file, as a path or a file name in the models folder.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
-    /// CLI tool: the command line, run without a shell. `{prompt}` (system
-    /// and user text), `{system}`, and `{user}` are replaced in its
-    /// arguments; without one, the prompt goes to standard input.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub command: String,
 }
 
 impl Model {
-    pub fn new(kind: ModelKind, name: &str) -> Model {
+    /// A model named after its file.
+    pub fn new(file: &str) -> Model {
+        let stem = Path::new(file).file_stem();
+        let name = stem.map(|s| s.to_string_lossy().to_string());
         Model {
-            name: name.into(),
-            kind,
-            command: if kind == ModelKind::Command {
-                DEFAULT_COMMAND.into()
-            } else {
-                String::new()
-            },
-            ..Default::default()
+            name: name
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "Local".into()),
+            model: file.into(),
         }
-    }
-
-    /// Switches the kind, starting the new kind's settings fresh.
-    pub fn set_kind(&mut self, kind: ModelKind) {
-        if kind == self.kind {
-            return;
-        }
-        let fresh = Model::new(kind, &self.name);
-        self.kind = kind;
-        self.model.clear();
-        self.command = fresh.command;
-    }
-
-    /// What it runs: the file or the program.
-    pub fn summary(&self) -> String {
-        match self.kind {
-            ModelKind::Command => self.command.split_whitespace().next().unwrap_or("").into(),
-            _ => self.model.clone(),
-        }
-    }
-}
-
-/// A name for a model: its file, program, or model id.
-pub fn model_name(m: &Model) -> String {
-    let name = match m.kind {
-        ModelKind::Local => Path::new(&m.model)
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default(),
-        _ => m.summary(),
-    };
-    if name.trim().is_empty() {
-        m.kind.label().to_string()
-    } else {
-        name
     }
 }
 
@@ -1123,7 +1055,15 @@ pub fn default_presets() -> Vec<Preset> {
 
 impl Default for Config {
     fn default() -> Self {
-        Config {
+        let fields = Rule {
+            field: "email|number".into(),
+            profile: FIELDS_PROFILE.into(),
+            ..Rule::default()
+        };
+        let mut automations = default_automations();
+        automations.push(Automation::from(&fields));
+        automations.extend(KeyRule::vim().iter().map(Automation::from));
+        let mut config = Config {
             enabled: true,
             ui_language: "auto".into(),
             profile: "Default".into(),
@@ -1136,13 +1076,12 @@ impl Default for Config {
             models: Vec::new(),
             providers: Providers::default(),
             profiles: vec![Profile::default(), fields_profile(FIELDS_PROFILE)],
-            rules: vec![Rule {
-                field: "email|number".into(),
-                profile: FIELDS_PROFILE.into(),
-                ..Rule::default()
-            }],
-            key_rules: KeyRule::vim().to_vec(),
-        }
+            automations,
+            rules: Vec::new(),
+            key_rules: Vec::new(),
+        };
+        config.distribute();
+        config
     }
 }
 
@@ -1164,12 +1103,12 @@ fn fields_profile(name: &str) -> Profile {
 
 /// Sections of a profile whose keys other profiles inherit one by one.
 const SECTIONS: [&str; 5] = ["conversion", "assistant", "snippets", "prediction", "input"];
-/// The automations are inherited as a whole list, like the presets of
-/// older files.
+/// The list of automations, which older files keep in each profile and
+/// profiles there inherit as a whole, like the presets of still older ones.
 const AUTOMATIONS: &str = "automations";
 const PRESETS: &str = "presets";
 
-/// A profile's settings as `section.key` (and `automations`) with their values.
+/// A profile's settings as `section.key` with their values.
 fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
     let mut out = BTreeMap::new();
     let Ok(toml::Value::Table(table)) = toml::Value::try_from(p) else {
@@ -1182,16 +1121,13 @@ fn profile_values(p: &Profile) -> BTreeMap<String, toml::Value> {
                     out.insert(format!("{name}.{key}"), v);
                 }
             }
-            v if name == AUTOMATIONS => {
-                out.insert(name, v);
-            }
             _ => {}
         }
     }
     out
 }
 
-/// Sets `section.key` (and `automations`) values in a profile.
+/// Sets `section.key` values in a profile.
 fn set_profile_values(p: &mut Profile, values: Vec<(String, toml::Value)>) {
     if values.is_empty() {
         return;
@@ -1200,19 +1136,15 @@ fn set_profile_values(p: &mut Profile, values: Vec<(String, toml::Value)>) {
         return;
     };
     for (key, value) in values {
-        match key.split_once('.') {
-            Some((section, k)) => {
-                if let Some(toml::Value::Table(t)) = table.get_mut(section) {
-                    t.insert(k.to_string(), value);
-                }
-            }
-            None => {
-                table.insert(key, value);
-            }
+        if let Some((section, k)) = key.split_once('.')
+            && let Some(toml::Value::Table(t)) = table.get_mut(section)
+        {
+            t.insert(k.to_string(), value);
         }
     }
     if let Ok(mut new) = toml::Value::Table(table).try_into::<Profile>() {
         new.overrides = std::mem::take(&mut p.overrides);
+        new.automations = std::mem::take(&mut p.automations);
         *p = new;
     }
 }
@@ -1286,6 +1218,68 @@ fn inherit(doc: &mut toml::Table, legacy: bool) -> Vec<BTreeSet<String>> {
         all.push(own);
     }
     all
+}
+
+/// Joins the lists older files keep in each profile into one, the default
+/// profile's (at `base`) first. Every profile's part keeps its order, since
+/// the first automation on a key wins, so one that two profiles have in
+/// another order stays twice.
+fn join_lists(profiles: &mut [Profile], base: usize) -> Vec<Automation> {
+    // Each automation with the profiles that have it.
+    let mut all: Vec<(Automation, BTreeSet<usize>)> = Vec::new();
+    let others = (0..profiles.len()).filter(|&i| i != base);
+    let order: Vec<usize> = std::iter::once(base).chain(others).collect();
+    for i in order {
+        let Some(profile) = profiles.get_mut(i) else {
+            continue;
+        };
+        let mut list = std::mem::take(&mut profile.automations);
+        for a in &mut list {
+            a.profiles.clear();
+        }
+        // The longest list both have in this order.
+        let mut common = vec![vec![0usize; list.len() + 1]; all.len() + 1];
+        for (x, (have, _)) in all.iter().enumerate().rev() {
+            for (y, a) in list.iter().enumerate().rev() {
+                common[x][y] = if have == a {
+                    common[x + 1][y + 1] + 1
+                } else {
+                    common[x + 1][y].max(common[x][y + 1])
+                };
+            }
+        }
+        let mut merged = Vec::with_capacity(all.len() + list.len());
+        let (mut x, mut y) = (0, 0);
+        let mut theirs = all.into_iter().peekable();
+        let mut mine = list.into_iter().peekable();
+        while let (Some((have, _)), Some(a)) = (theirs.peek(), mine.peek()) {
+            if have == a {
+                mine.next();
+                merged.extend(theirs.next().map(|(a, mut owners)| {
+                    owners.insert(i);
+                    (a, owners)
+                }));
+                (x, y) = (x + 1, y + 1);
+            } else if common[x + 1][y] >= common[x][y + 1] {
+                merged.extend(theirs.next());
+                x += 1;
+            } else {
+                merged.extend(mine.next().map(|a| (a, BTreeSet::from([i]))));
+                y += 1;
+            }
+        }
+        merged.extend(theirs);
+        merged.extend(mine.map(|a| (a, BTreeSet::from([i]))));
+        all = merged;
+    }
+    all.into_iter()
+        .map(|(mut a, owners)| {
+            if owners.len() < profiles.len() {
+                a.profiles = owners.iter().map(|&i| profiles[i].name.clone()).collect();
+            }
+            a
+        })
+        .collect()
 }
 
 /// Splits a `provider[:model]` route. An empty model means the provider's own.
@@ -1455,11 +1449,70 @@ impl Config {
         self.profile_index(&self.profile).unwrap_or(0)
     }
 
+    /// Makes what the engine reads from the list of automations: each
+    /// profile's own (`Profile::automations`), and the rules and key rules.
+    /// An automation that only changes the profile or the input method is no
+    /// profile's: it is a rule, or does nothing (`Automation::rule_problem`).
+    pub fn distribute(&mut self) {
+        for i in 0..self.profiles.len() {
+            self.profiles[i].automations = self.automations_in(&self.profiles[i].name);
+        }
+        self.rules.clear();
+        self.key_rules.clear();
+        for a in self.automations.iter().filter(|a| a.enabled) {
+            if let Ok(made) = a.rules() {
+                self.rules.extend(made.rules);
+                self.key_rules.extend(made.key_rules);
+            }
+        }
+    }
+
+    fn automations_in(&self, profile: &str) -> Vec<Automation> {
+        self.automations
+            .iter()
+            .filter(|a| a.runs_in(profile) && !a.only_sets_place())
+            .map(Automation::for_profile)
+            .collect()
+    }
+
+    /// Makes the automations that name a profile follow its new name.
+    pub fn profile_renamed(&mut self, old: &str, new: &str) {
+        let is_old = |name: &str| name.trim().eq_ignore_ascii_case(old.trim());
+        for a in &mut self.automations {
+            for name in a.profiles.iter_mut().filter(|name| is_old(name)) {
+                *name = new.to_string();
+            }
+            for step in &mut a.steps {
+                if let automation::Step::Profile { name } = step
+                    && is_old(name)
+                {
+                    *name = new.to_string();
+                }
+            }
+        }
+        self.distribute();
+    }
+
+    /// Drops what automations say about a profile that is gone. One that ran
+    /// nowhere else, or did nothing but pick it, goes too.
+    pub fn profile_removed(&mut self, old: &str) {
+        let is_old = |name: &str| name.trim().eq_ignore_ascii_case(old.trim());
+        self.automations.retain_mut(|a| {
+            let (names, steps) = (a.profiles.len(), a.steps.len());
+            a.profiles.retain(|name| !is_old(name));
+            a.steps
+                .retain(|s| !matches!(s, automation::Step::Profile { name } if is_old(name)));
+            (names == 0 || !a.profiles.is_empty()) && (steps == 0 || !a.steps.is_empty())
+        });
+        self.distribute();
+    }
+
     /// A new profile that follows the default profile in everything.
     pub fn new_profile(&self, name: &str) -> Profile {
         Profile {
             name: name.into(),
             overrides: BTreeSet::new(),
+            automations: self.automations_in(name),
             ..self.global_profile()
         }
     }
@@ -1526,7 +1579,7 @@ impl Config {
     }
 
     /// Makes a profile follow the default profile again in `key`
-    /// (`section.key` or `automations`), or in everything under a `section.`.
+    /// (`section.key`), or in everything under a `section.`.
     pub fn reset_override(&mut self, profile: usize, key: &str) {
         let base = self.base_index();
         if profile == base || profile >= self.profiles.len() {
@@ -1546,23 +1599,32 @@ impl Config {
     /// settings from older layouts.
     pub fn parse(text: &str) -> Result<Config, toml::de::Error> {
         let mut doc: toml::Table = toml::from_str(text)?;
+        // Files from before automations were one list keep them in each
+        // profile, next to rules and key rules.
+        let one_list = doc.contains_key(AUTOMATIONS);
         // Files from before rules could match fields call them `apps`, or
         // have none.
         let text_has_key_rules = doc.contains_key("key_rules");
-        let legacy = !doc.contains_key("rules");
+        let legacy = !one_list && !doc.contains_key("rules");
         let own_profiles = doc.contains_key("profiles");
-        let no_rules = legacy && own_profiles && !doc.contains_key("apps");
+        let no_rules =
+            (one_list || own_profiles) && !doc.contains_key("rules") && !doc.contains_key("apps");
         // Files from before automations hold presets and snippets.
         let tables = |doc: &toml::Table| -> Vec<toml::Table> {
             let profiles = doc.get("profiles").and_then(|v| v.as_array());
             let tables = profiles.into_iter().flatten();
             tables.filter_map(|p| p.as_table().cloned()).collect()
         };
-        let older = own_profiles && !tables(&doc).iter().any(|p| p.contains_key(AUTOMATIONS));
+        let older =
+            !one_list && own_profiles && !tables(&doc).iter().any(|p| p.contains_key(AUTOMATIONS));
         let overrides = inherit(&mut doc, legacy);
         let has_presets: Vec<bool> = tables(&doc)
             .iter()
             .map(|p| p.contains_key(PRESETS))
+            .collect();
+        let has_list: Vec<bool> = tables(&doc)
+            .iter()
+            .map(|p| p.contains_key(AUTOMATIONS))
             .collect();
         // The palette's shortcut was a setting, with a default.
         let palettes: Vec<String> = tables(&doc)
@@ -1574,6 +1636,10 @@ impl Config {
                     .to_string()
             })
             .collect();
+        let mut models: Vec<OlderModel> = match doc.get("models") {
+            Some(models) => models.clone().try_into()?,
+            None => Vec::new(),
+        };
         let mut config: Config = doc.try_into()?;
         if older {
             for (p, has) in config.profiles.iter_mut().zip(&has_presets) {
@@ -1585,18 +1651,18 @@ impl Config {
         if no_rules {
             config.rules.clear();
         }
+        if one_list {
+            if !text_has_key_rules {
+                config.key_rules.clear();
+            }
+            for (i, p) in config.profiles.iter_mut().enumerate() {
+                if !has_list.get(i).is_some_and(|has| *has) {
+                    p.automations.clear();
+                }
+            }
+        }
         let known = profile_values(&Profile::default());
         for (p, mut own) in config.profiles.iter_mut().zip(overrides) {
-            let moved = [
-                "presets",
-                "snippets.items",
-                "snippets.commands",
-                "snippets.prefix",
-                "assistant.palette_hotkey",
-            ];
-            if older && moved.iter().any(|k| own.contains(*k)) {
-                own.insert(AUTOMATIONS.into());
-            }
             own.retain(|k| known.contains_key(k));
             p.overrides = own;
         }
@@ -1620,6 +1686,7 @@ impl Config {
             profile.conversion.enabled = false;
             profile.prediction.enabled = false;
             profile.overrides = fields_profile(&name).overrides;
+            profile.automations = config.global_profile().automations;
             config.profiles.push(profile);
             config.rules.insert(
                 0,
@@ -1703,7 +1770,7 @@ impl Config {
                 p.presets.insert(i, english);
             }
         }
-        config.move_providers_to_models();
+        config.move_providers_to_models(&mut models);
         for (i, p) in config.profiles.iter_mut().enumerate() {
             p.assistant.palette_hotkey.clear();
             let presets = std::mem::take(&mut p.presets);
@@ -1720,83 +1787,98 @@ impl Config {
                 p.automations = automation::from_older(&presets, &snippets, palette);
             }
         }
+        config.move_tools_to_blocks(&models);
+        let joined = join_lists(&mut config.profiles, base);
+        let rules = std::mem::take(&mut config.rules);
+        let key_rules = std::mem::take(&mut config.key_rules);
+        // Two profiles may each have an automation of one name, but what
+        // joins a list that is there takes a free one.
+        let more = if one_list {
+            joined
+        } else {
+            config.automations = joined;
+            Vec::new()
+        };
+        let rules = rules.iter().map(Automation::from);
+        let key_rules = key_rules.iter().map(Automation::from);
+        for mut a in more.into_iter().chain(rules).chain(key_rules) {
+            let taken = config.automations.iter().map(|a| a.name.as_str());
+            a.name = unique_name(&a.name, taken);
+            config.automations.push(a);
+        }
+        config.distribute();
         Ok(config)
     }
 
     /// Turns the per-provider settings of older configs into models, and
     /// `provider[:model]` routes into model names.
-    fn move_providers_to_models(&mut self) {
+    fn move_providers_to_models(&mut self, models: &mut Vec<OlderModel>) {
         let local = self.providers.local.model.trim().to_string();
-        let command = self.providers.command.take();
+        let command = self.providers.command.take().map(|c| c.template);
+        let command = command.filter(|c| !c.trim().is_empty());
         self.providers.local.model.clear();
-        if self.models.is_empty() {
-            let legacy = |kind: ModelKind| {
-                let mut m = Model::new(kind, "");
-                match kind {
-                    ModelKind::Local => m.model = local.clone(),
-                    _ => {
-                        if let Some(c) = &command
-                            && !c.template.trim().is_empty()
-                        {
-                            m.command = c.template.clone();
-                        }
-                    }
-                }
-                m
-            };
-            let add = |mut m: Model, models: &mut Vec<Model>| -> String {
-                m.name = unique_name(&model_name(&m), models.iter().map(|m| m.name.as_str()));
+        if models.is_empty() {
+            let add = |mut m: OlderModel, models: &mut Vec<OlderModel>| -> String {
+                let name = match m.kind {
+                    Kind::Local => Model::new(&m.model).name,
+                    _ => m.command.split_whitespace().next().unwrap_or("").into(),
+                };
+                m.name = unique_name(&name, models.iter().map(|m| m.name.as_str()));
                 let name = m.name.clone();
                 models.push(m);
                 name
             };
-            let mut models = Vec::new();
             if !local.is_empty() {
-                add(legacy(ModelKind::Local), &mut models);
+                let m = OlderModel {
+                    model: local.clone(),
+                    ..OlderModel::default()
+                };
+                add(m, models);
             }
             // Old `provider[:model]` routes; cloud APIs fall back to the default.
-            let name_of = |route: &str, models: &mut Vec<Model>| -> String {
+            let name_of = |route: &str, models: &mut Vec<OlderModel>| -> String {
                 let (provider, model) = split_route(route);
-                let Some(kind) = ModelKind::from_id(&provider) else {
-                    let api = matches!(provider.as_str(), "openai" | "anthropic" | "gemini");
-                    return if api {
-                        String::new()
-                    } else {
-                        route.trim().to_string()
-                    };
+                let m = match provider.as_str() {
+                    "local" => OlderModel {
+                        model: model.unwrap_or_else(|| local.clone()),
+                        ..OlderModel::default()
+                    },
+                    "command" => OlderModel {
+                        kind: Kind::Command,
+                        command: command.clone().unwrap_or("vibe -p {prompt}".into()),
+                        ..OlderModel::default()
+                    },
+                    "openai" | "anthropic" | "gemini" => return String::new(),
+                    _ => return route.trim().to_string(),
                 };
-                let mut m = legacy(kind);
-                if let Some(model) = model {
-                    m.model = model;
-                }
-                if kind == ModelKind::Local && m.model.is_empty() {
+                if m.kind == Kind::Local && m.model.is_empty() {
                     return String::new();
                 }
-                match models
-                    .iter()
-                    .find(|e| e.kind == kind && (kind == ModelKind::Command || e.model == m.model))
-                {
+                let same = |e: &&OlderModel| e.kind == m.kind && e.model == m.model;
+                match models.iter().find(same) {
                     Some(e) => e.name.clone(),
                     None => add(m, models),
                 }
             };
             for p in &mut self.profiles {
-                p.assistant.default_route = name_of(&p.assistant.default_route, &mut models);
+                p.assistant.default_route = name_of(&p.assistant.default_route, models);
                 for preset in &mut p.presets {
-                    preset.route = name_of(&preset.route, &mut models);
+                    preset.route = name_of(&preset.route, models);
                 }
             }
-            self.models = models;
         }
-        // Cloud API models of older configs: presets using them fall back to
-        // the default model.
-        let removed: Vec<String> = self
-            .models
+        // Presets using a model that is gone fall back to the default model.
+        for m in models.iter_mut() {
+            if m.kind == Kind::Command && m.command.trim().is_empty() {
+                m.kind = Kind::Removed;
+            }
+        }
+        let removed: Vec<String> = models
             .iter()
-            .filter(|m| m.kind == ModelKind::Removed)
+            .filter(|m| m.kind == Kind::Removed)
             .map(|m| m.name.trim().to_lowercase())
             .collect();
-        self.models.retain(|m| m.kind != ModelKind::Removed);
+        models.retain(|m| m.kind != Kind::Removed);
         let gone = |route: &str| removed.contains(&route.trim().to_lowercase());
         for p in &mut self.profiles {
             if gone(&p.assistant.default_route) {
@@ -1810,16 +1892,47 @@ impl Config {
         }
     }
 
-    /// The model a route names: a model's name, or `provider[:model]` as the
-    /// CLI takes it. Empty means the first model.
+    /// Makes blocks that run them of the CLI tools among older models, and
+    /// keeps the local ones.
+    fn move_tools_to_blocks(&mut self, models: &[OlderModel]) {
+        let base = self.base_index();
+        for a in &mut self.automations {
+            let mut home = (self.profiles.iter()).filter(|p| a.runs_in(&p.name));
+            let first = self.profiles.get(base).filter(|p| a.runs_in(&p.name));
+            if let Some(p) = first.or_else(|| home.next()) {
+                older_models::tools_to_commands(a, &p.assistant, models);
+            }
+        }
+        for p in &mut self.profiles {
+            for a in &mut p.automations {
+                older_models::tools_to_commands(a, &p.assistant, models);
+            }
+        }
+        for p in &mut self.profiles {
+            if older_models::is_tool(models, &p.assistant.default_route) {
+                p.assistant.default_route.clear();
+            }
+        }
+        self.models = models
+            .iter()
+            .filter(|m| m.kind == Kind::Local)
+            .map(|m| Model {
+                name: m.name.clone(),
+                model: m.model.clone(),
+            })
+            .collect();
+    }
+
+    /// The model a route names: a model's name, or `local[:file]` as the CLI
+    /// takes it. Empty means the first model.
     pub fn resolve_model(&self, route: &str) -> Result<Model, String> {
         let route = route.trim();
         if route.is_empty() {
-            return self
-                .models
-                .first()
-                .cloned()
-                .ok_or_else(|| "No model yet. Add one in Settings → Models.".to_string());
+            return self.models.first().cloned().ok_or_else(|| {
+                "No model yet: add a local model on the Models page, or run a CLI tool \
+                     with a Command block."
+                    .to_string()
+            });
         }
         if let Some(m) = self
             .models
@@ -1829,14 +1942,16 @@ impl Config {
             return Ok(m.clone());
         }
         let (provider, model) = split_route(route);
-        let kind = ModelKind::from_id(&provider)
-            .ok_or_else(|| format!("No model named \"{route}\". Pick one in Settings → Models."))?;
+        if provider != "local" {
+            return Err(format!(
+                "No model named \"{route}\". Pick one in Settings → Models."
+            ));
+        }
         let mut m = self
             .models
-            .iter()
-            .find(|m| m.kind == kind)
+            .first()
             .cloned()
-            .unwrap_or_else(|| Model::new(kind, kind.label()));
+            .unwrap_or_else(|| Model::new(""));
         if let Some(model) = model {
             m.model = model;
         }
@@ -1868,9 +1983,6 @@ impl Config {
                             table.remove(section);
                         }
                     }
-                }
-                if !own.contains(AUTOMATIONS) {
-                    table.remove(AUTOMATIONS);
                 }
             }
         }
@@ -2209,7 +2321,8 @@ mod tests {
         // another profile becomes its own.
         let before = config.clone();
         config.profiles[1].conversion.pause_ms = 900;
-        config.profiles[1].automations.clear();
+        config.automations.clear();
+        config.distribute();
         config.profiles[0].conversion.midword = true;
         config.track_overrides(&before);
         let other = &config.profiles[0];
@@ -2245,14 +2358,14 @@ mod tests {
         // Written in full, with fields where conversion stayed off.
         let mut old = Config {
             profiles: vec![Profile::default(), Profile::default()],
-            rules: Vec::new(),
+            automations: Vec::new(),
             ..Config::default()
         };
         old.profiles[1].name = "Code".into();
         old.profiles[1].conversion.midword = false;
         let text = toml::to_string_pretty(&old)
             .unwrap()
-            .replace("rules = []", "apps = []")
+            .replace("automations = []", "apps = []")
             .replace(
                 "midword_min_keys",
                 "skip_fields = [\"email\", \"url\"]\nmidword_min_keys",
@@ -2377,6 +2490,14 @@ mod tests {
             .unwrap_or("-")
     }
 
+    /// The command of an automation's command block.
+    fn tool_of(a: &Automation) -> Option<&str> {
+        a.steps.iter().find_map(|step| match step {
+            automation::Step::Command { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+    }
+
     #[test]
     fn moves_providers_into_models() {
         let text = r#"
@@ -2411,27 +2532,17 @@ prompt = "x"
 route = "openai"
 "#;
         let config = Config::parse(text).unwrap();
-        let summary: Vec<(&str, ModelKind, &str)> = config
-            .models
-            .iter()
-            .map(|m| (m.name.as_str(), m.kind, m.summary().leak() as &str))
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                (
-                    "gemma-4-E4B-it-Q4_0",
-                    ModelKind::Local,
-                    "gemma-4-E4B-it-Q4_0.gguf"
-                ),
-                ("claude", ModelKind::Command, "claude"),
-            ]
-        );
+        assert_eq!(config.models, [Model::new("gemma-4-E4B-it-Q4_0.gguf")]);
         let p = &config.profiles[0];
         assert_eq!(p.assistant.default_route, "gemma-4-E4B-it-Q4_0");
         // Cloud API routes fall back to the default model.
         let routes: Vec<&str> = p.automations.iter().map(model_of).collect();
-        assert_eq!(routes[1..], ["", "claude", ""]);
+        assert_eq!(routes[1..], ["", "-", ""]);
+        // The CLI tool is no model any more: its preset runs a command.
+        assert_eq!(
+            tool_of(p.automation("B").unwrap()),
+            Some("claude -p {prompt} < /dev/null")
+        );
         // The old sections are not written back, and a second read keeps the models.
         let saved = config.to_toml().unwrap();
         assert!(!saved.contains("[providers.openai]"), "{saved}");
@@ -2446,24 +2557,30 @@ route = "openai"
         .unwrap();
         assert!(config.models.is_empty());
         assert_eq!(config.profiles[0].assistant.default_route, "");
-        assert!(config.resolve_model("").unwrap_err().contains("Add one"));
+        assert!(
+            config
+                .resolve_model("")
+                .unwrap_err()
+                .contains("add a local")
+        );
     }
 
     #[test]
     fn resolves_names_and_provider_routes() {
-        let mut config = Config::default();
-        let mut local = Model::new(ModelKind::Local, "Gemma");
-        local.model = "gemma.gguf".into();
-        config.models = vec![Model::new(ModelKind::Command, "Vibe"), local];
-        assert_eq!(config.resolve_model("").unwrap().name, "Vibe");
-        assert_eq!(config.resolve_model("gemma").unwrap().model, "gemma.gguf");
+        let config = Config {
+            models: vec![Model::new("gemma.gguf"), Model::new("Other.gguf")],
+            ..Config::default()
+        };
+        assert_eq!(config.resolve_model("").unwrap().name, "gemma");
+        assert_eq!(config.resolve_model("other").unwrap().model, "Other.gguf");
         let other = config.resolve_model("local:qwen.gguf").unwrap();
         assert_eq!(
             (other.name.as_str(), other.model.as_str()),
-            ("Gemma", "qwen.gguf")
+            ("gemma", "qwen.gguf")
         );
         assert!(config.resolve_model("nope").is_err());
         assert!(config.resolve_model("openai:gpt").is_err());
+        assert!(config.resolve_model("command").is_err());
     }
 
     #[test]
@@ -2471,9 +2588,9 @@ route = "openai"
         let config = Config::parse(
             r#"
 [[models]]
-name = "Vibe"
-kind = "command"
-command = "vibe -p {prompt}"
+name = "Gemma"
+kind = "local"
+model = "gemma.gguf"
 [[models]]
 name = "Fast"
 kind = "openai"
@@ -2491,7 +2608,7 @@ route = "Fast"
         )
         .unwrap();
         let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names, ["Vibe"]);
+        assert_eq!(names, ["Gemma"]);
         assert_eq!(config.profiles[0].assistant.default_route, "");
         let a = config.profiles[0].automation("A").unwrap();
         assert_eq!(model_of(a), "");
@@ -2567,18 +2684,16 @@ route = "Fast"
     }
 
     #[test]
-    fn profiles_round_trip_with_their_presets() {
+    fn profiles_round_trip_with_their_automations() {
         let mut config = Config::default();
-        let mut code = Profile {
-            name: "Code".into(),
-            ..Profile::default()
-        };
-        code.automations.truncate(2);
+        let mut code = config.new_profile("Code");
         code.conversion.midword = !code.conversion.midword;
-        code.overrides = ["automations", "conversion.midword"]
-            .map(String::from)
-            .into();
+        code.overrides = ["conversion.midword".to_string()].into();
         config.profiles.push(code);
+        for a in &mut config.automations[2..] {
+            a.profiles = vec!["Default".into(), FIELDS_PROFILE.into()];
+        }
+        config.distribute();
         let text = config.to_toml().unwrap();
         let back = Config::parse(&text).unwrap();
         assert_eq!(config, back);
@@ -2708,10 +2823,12 @@ name = "Other"
         assert_eq!(palettes(&two.profiles[1]), [PALETTE_HOTKEY]);
         assert!(two.profiles[1].overrides.is_empty());
         assert_eq!(palettes(&two.profiles[2]), ["Control+Alt+o"]);
-        assert_eq!(
-            two.profiles[2].overrides.iter().collect::<Vec<_>>(),
-            ["automations"]
-        );
+        assert!(two.profiles[2].overrides.is_empty());
+        let palettes: Vec<_> = (two.automations.iter())
+            .filter(|a| a.opens_palette())
+            .map(|a| a.profiles.join(" "))
+            .collect();
+        assert_eq!(palettes, ["Default Follows", "Own"]);
 
         // A preset may already have the name.
         let named = parse(&format!(
@@ -2831,5 +2948,373 @@ steps = [{ do = "reply", text = "no", show = "insert" }]
         config.share_words(&mut settings);
         assert_eq!(settings.words.get("cmd"), Some(&prism_core::Lang::Latin));
         assert!(settings.never_convert.contains("gg"));
+    }
+
+    /// Every older place for what is one list now.
+    const OLDER: &str = r#"
+profile = "Main"
+[[rules]]
+program = "code|c++("
+field = "email|number"
+profile = "Chat"
+input_method = "ko"
+[[rules]]
+field = "url"
+input_method = "en"
+[[rules]]
+program = "steam"
+profile = "off"
+[[rules]]
+program = "steam"
+profile = "off"
+[[key_rules]]
+keys = ["Return"]
+program = "game"
+input_method = "ko"
+[[key_rules]]
+keys = ["Escape"]
+profile = "off"
+
+[[profiles]]
+name = "Chat"
+[[profiles.automations]]
+name = "First"
+triggers = [{ on = "hotkey", keys = "F1" }]
+steps = [{ do = "reply", text = "chat only" }]
+[[profiles.automations]]
+name = "Same"
+triggers = [{ on = "hotkey", keys = "F1", when = [{ value = "mode", to = "ko" }] }]
+steps = [{ do = "reply", text = "same" }]
+[[profiles.automations]]
+name = "Greet"
+triggers = [{ on = "panel" }]
+steps = [{ do = "reply", text = "hi" }]
+
+[[profiles]]
+name = "Main"
+[[profiles.automations]]
+name = "Greet"
+enabled = false
+triggers = [{ on = "panel" }]
+steps = [{ do = "reply", text = "good day" }]
+[[profiles.automations]]
+name = "Same"
+triggers = [{ on = "hotkey", keys = "F1", when = [{ value = "mode", to = "ko" }] }]
+steps = [{ do = "reply", text = "same" }]
+[[profiles.automations]]
+name = "Last"
+triggers = [{ on = "hotkey", keys = "F1" }]
+steps = [{ do = "reply", text = "main only" }]
+
+[[profiles]]
+name = "Follows"
+"#;
+
+    #[test]
+    fn older_lists_rules_and_key_rules_become_one_list() {
+        // What the lists were, read as they are in the file.
+        #[derive(Deserialize)]
+        struct Old {
+            rules: Vec<Rule>,
+            key_rules: Vec<KeyRule>,
+            profiles: Vec<OldProfile>,
+        }
+        #[derive(Deserialize)]
+        struct OldProfile {
+            #[serde(default)]
+            automations: Vec<Automation>,
+        }
+        let old: Old = toml::from_str(OLDER).unwrap();
+        let config = Config::parse(OLDER).unwrap();
+        assert_eq!(config.rules, old.rules);
+        assert_eq!(config.key_rules, old.key_rules);
+        let lists: Vec<_> = config.profiles.iter().map(|p| &p.automations).collect();
+        let [chat, main] = [0, 1].map(|i| &old.profiles[i].automations);
+        assert_eq!(lists, [chat, main, main]);
+
+        let all: Vec<(&str, String)> = (config.automations.iter())
+            .map(|a| (a.name.as_str(), a.profiles.join(" ")))
+            .collect();
+        let all: Vec<(&str, &str)> = all.iter().map(|(n, p)| (*n, p.as_str())).collect();
+        assert_eq!(
+            all,
+            [
+                ("Greet", "Main Follows"),
+                ("First", "Chat"),
+                ("Same", ""),
+                ("Last", "Main Follows"),
+                ("Greet", "Chat"),
+                ("code|c++(, email|number fields: Chat, Korean", ""),
+                ("url fields: English", ""),
+                ("steam: off", ""),
+                ("steam: off 2", ""),
+                ("Return, game: usual profile, Korean", ""),
+                ("Escape, anywhere: off", ""),
+            ]
+        );
+        let saved = config.to_toml().unwrap();
+        for gone in ["[[rules]]", "key_rules", "profiles.automations"] {
+            assert!(!saved.contains(gone), "{saved}");
+        }
+        let back = Config::parse(&saved).unwrap();
+        assert_eq!(back, config);
+        assert_eq!(back.to_toml().unwrap(), saved);
+    }
+
+    #[test]
+    fn older_files_keep_the_order_of_every_list() {
+        let list = |name: &str, keys: &[&str]| {
+            let all = keys
+                .iter()
+                .map(|k| format!("[[profiles.automations]]\nname = \"{k}\"\n"));
+            format!(
+                "[[profiles]]\nname = \"{name}\"\n{}",
+                all.collect::<String>()
+            )
+        };
+        let lists: [(&str, &[&str]); 4] = [
+            ("Default", &["a", "b", "c", "d"]),
+            ("B", &["x", "c", "a", "d", "y"]),
+            ("C", &["y", "d", "b"]),
+            ("D", &["a"]),
+        ];
+        let text: String = lists.iter().map(|(name, keys)| list(name, keys)).collect();
+        let config = Config::parse(&format!("rules = []\nkey_rules = []\n{text}")).unwrap();
+        for (p, (_, keys)) in config.profiles.iter().zip(lists) {
+            let names: Vec<&str> = p.automations.iter().map(|a| a.name.as_str()).collect();
+            assert_eq!(names, keys);
+        }
+        assert_eq!(Config::parse(&config.to_toml().unwrap()).unwrap(), config);
+    }
+
+    #[test]
+    fn one_list_reaches_the_profiles_and_the_rules() {
+        let text = r#"
+[[automations]]
+name = "Sign"
+profiles = ["work"]
+triggers = [
+  { on = "snippet", text = ";sig" },
+  { on = "hotkey", keys = "F1", when = [{ value = "mode", to = "ko" }] },
+]
+conditions = [{ value = "program", to = "mail" }]
+steps = [{ do = "reply", text = "Best", show = "insert" }]
+[[automations]]
+name = "Game"
+profiles = ["work"]
+triggers = [{ on = "program", program = "game" }, { on = "key", keys = ["Escape"] }]
+steps = [{ do = "profile", name = "off" }, { do = "mode", lang = "en" }]
+[[automations]]
+name = "Off for now"
+enabled = false
+triggers = [{ on = "program", program = "game" }]
+steps = [{ do = "mode", lang = "ko" }]
+[[automations]]
+name = "Korean key"
+triggers = [{ on = "key", keys = ["F2"] }]
+conditions = [{ value = "field", to = "url" }]
+steps = [{ do = "mode", lang = "ko" }]
+[[automations]]
+name = "Unfinished"
+triggers = [{ on = "program" }]
+steps = [{ do = "profile" }]
+[[profiles]]
+name = "Default"
+[profiles.snippets]
+enabled = true
+[[profiles]]
+name = "Work"
+"#;
+        let config = Config::parse(text).unwrap();
+        assert!(config.profiles[0].automations.is_empty());
+        assert!(config.profiles.iter().all(|p| p.overrides.is_empty()));
+        let [sign] = config.profiles[1].automations.as_slice() else {
+            panic!("{:?}", config.profiles[1].automations);
+        };
+        assert!(sign.profiles.is_empty() && sign.conditions.is_empty());
+        let whens: Vec<usize> = sign.triggers.iter().map(|t| t.when.len()).collect();
+        assert_eq!(whens, [1, 2]);
+        // Typed triggers wait for the program too.
+        let p = &config.profiles[1];
+        assert!(p.typed_snippets(&|t| t.when.is_empty()).is_empty());
+        assert_eq!(p.typed_snippets(&|_| true)[&';'].text["sig"], "Best");
+
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(
+            (
+                config.rules[0].program.as_str(),
+                config.rules[0].profile.as_str()
+            ),
+            ("game", PROFILE_OFF)
+        );
+        assert_eq!(config.key_rules.len(), 2);
+        assert_eq!(config.key_rules[0].input_method, "en");
+        assert!(config.key_rules[1].keep_profile && config.key_rules[1].field == "url");
+        assert_eq!(
+            config.automations[4].rule_problem(),
+            Some(automation::RuleProblem::NoPlace)
+        );
+        assert_eq!(Config::parse(&config.to_toml().unwrap()).unwrap(), config);
+
+        // Rules and lists written the older way join the one list.
+        let mixed = Config::parse(&format!(
+            "{text}[[profiles.automations]]\nname = \"Sign\"\n[[rules]]\nprogram = \"x\"\nprofile = \"off\"\n"
+        ))
+        .unwrap();
+        let names: Vec<&str> = (mixed.automations[5..].iter())
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["Sign 2", "x: off"]);
+        assert_eq!(mixed.automations[5].profiles, ["Work"]);
+        assert_eq!(mixed.rules.len(), 2);
+        assert_eq!(Config::parse(&mixed.to_toml().unwrap()).unwrap(), mixed);
+    }
+
+    #[test]
+    fn a_new_config_has_its_rules_as_automations() {
+        let config = Config::default();
+        let names: Vec<&str> = config.automations[default_automations().len()..]
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "email|number fields: Input fields",
+                "Vim commands",
+                "Vim insert mode"
+            ]
+        );
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(config.rules[0].field, "email|number");
+        assert_eq!(config.rules[0].profile, FIELDS_PROFILE);
+        assert_eq!(config.key_rules, KeyRule::vim());
+        assert!(
+            (config.profiles.iter()).all(|p| p.automations == default_automations()),
+            "every profile runs what is no rule"
+        );
+        // An empty file is a new config too.
+        assert_eq!(Config::parse("").unwrap(), config);
+    }
+
+    #[test]
+    fn automations_follow_a_profile_renamed_or_removed() {
+        let mut config = Config::parse(OLDER).unwrap();
+        config.profiles[0].name = "Talk".into();
+        config.profile_renamed("chat", "Talk");
+        assert_eq!(config.rules[0].profile, "Talk");
+        assert_eq!(config.profiles[0].automations.len(), 3);
+
+        let before = config.automations.len();
+        config.profiles.remove(0);
+        config.profile_removed("Talk");
+        // Its own two go, and the rule keeps the input method it selects.
+        assert_eq!(config.automations.len(), before - 2);
+        assert_eq!(config.rules[0].profile, "");
+        assert_eq!(config.rules[0].input_method, "ko");
+        assert!(config.automations.iter().all(|a| a.name != "First"));
+    }
+
+    #[test]
+    fn cli_tools_among_the_models_become_command_blocks() {
+        use automation::Step;
+        let text = r#"
+[[models]]
+name = "Claude"
+kind = "command"
+command = "claude -p {prompt}"
+[[models]]
+name = "Gemma"
+model = "gemma.gguf"
+[[models]]
+name = "Pipe"
+kind = "command"
+command = "my-tool --quiet"
+[[profiles]]
+name = "Default"
+[[profiles.automations]]
+name = "Fix"
+triggers = [{ on = "panel" }]
+steps = [{ do = "ai", prompt = "Fix it.", into = "fixed" }, { do = "reply", text = "{fixed}" }]
+[[profiles.automations]]
+name = "Two"
+steps = [
+  { do = "ask", into = "prompt" },
+  { do = "ai", prompt = "{prompt}: {text}", model = "pipe", into = "a" },
+  { do = "ai", prompt = "Again: {a}", into = "b" },
+  { do = "ai", prompt = "Local", model = "Gemma" },
+]
+[[profiles]]
+name = "Terms"
+[profiles.assistant]
+dictionary = ["Prism"]
+default_route = "Claude"
+[[profiles]]
+name = "Offline"
+[profiles.assistant]
+default_route = "Gemma"
+"#;
+        let config = Config::parse(&format!("rules = []\nkey_rules = []\n{text}")).unwrap();
+        let names: Vec<&str> = config.models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["Gemma"]);
+        let fix = config.profiles[0].automation("Fix").unwrap();
+        assert_eq!(fix.steps.len(), 4);
+        assert!(fix.needs_text());
+        assert_eq!(
+            fix.steps[1..3],
+            [
+                Step::Set {
+                    name: "prompt".into(),
+                    value: "Fix it.\n\n<text>\n{text}\n</text>\n\n\
+                            Reply with only the result, nothing else."
+                        .into(),
+                },
+                Step::Command {
+                    command: "claude -p {prompt} < /dev/null".into(),
+                    root: false,
+                    timeout: 300,
+                    into: "fixed".into(),
+                },
+            ]
+        );
+        // The variable is one the automation doesn't use.
+        let two = config.profiles[0].automation("Two").unwrap();
+        let commands: Vec<&str> = (two.steps.iter())
+            .filter_map(|step| match step {
+                Step::Command { command, .. } => Some(command.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "printf '%s' {prompt2} | my-tool --quiet",
+                "claude -p {prompt3} < /dev/null"
+            ]
+        );
+        assert_eq!(model_of(two), "Gemma");
+        // Each profile's own terms and default model still count.
+        let terms = config.profiles[1].automation("Fix").unwrap();
+        assert!(matches!(
+            &terms.steps[1],
+            Step::Set { value, .. } if value.starts_with("Never change these terms: Prism.\n\nFix it.")
+        ));
+        assert_eq!(config.profiles[1].assistant.default_route, "");
+        let offline = config.profiles[2].automation("Fix").unwrap();
+        assert_eq!(offline.steps.len(), 2);
+        assert_eq!(config.profiles[2].assistant.default_route, "Gemma");
+
+        let saved = config.to_toml().unwrap();
+        assert!(!saved.contains("kind = "), "{saved}");
+        assert_eq!(Config::parse(&saved).unwrap(), config);
+        // The one list is moved the same way.
+        let list = "[[models]]\nname = \"T\"\nkind = \"command\"\ncommand = \"t {user}\"\n\
+             [[automations]]\nname = \"A\"\nsteps = [{ do = \"ai\", prompt = \"x\" }]\n";
+        let config = Config::parse(list).unwrap();
+        assert_eq!(
+            tool_of(&config.automations[0]),
+            Some("t {prompt} < /dev/null")
+        );
+        assert!(config.models.is_empty());
     }
 }

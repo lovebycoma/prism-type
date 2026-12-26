@@ -1422,6 +1422,58 @@ triggers = [{ on = "program", program = "oth.*" }]
 steps = [{ do = "reply", text = "hello {program}", show = "insert" }]
 )";
 
+// One list for every profile, with rules among it.
+const char *const listConfig = R"([[automations]]
+name = "Off in names"
+triggers = [{ on = "program", program = "test.*" }]
+conditions = [{ value = "field", to = "name" }]
+steps = [{ do = "profile", name = "off" }]
+
+[[automations]]
+name = "Korean there"
+triggers = [{ on = "program", program = "other" }]
+steps = [{ do = "mode", lang = "ko" }]
+
+[[automations]]
+name = "Leave"
+triggers = [{ on = "key", keys = ["F7"] }]
+conditions = [{ value = "program", to = "testapp" }]
+steps = [{ do = "profile", name = "off" }, { do = "mode", lang = "en" }]
+
+[[automations]]
+name = "Return"
+triggers = [{ on = "key", keys = ["F8"] }]
+steps = [{ do = "profile" }]
+
+[[automations]]
+name = "Korean key"
+triggers = [{ on = "key", keys = ["F9"] }]
+steps = [{ do = "mode", lang = "ko" }]
+
+[[automations]]
+name = "Default only"
+profiles = ["Default"]
+triggers = [{ on = "snippet", text = ";one" }, { on = "snippet", text = ";two" }]
+conditions = [{ value = "program", to = "testapp" }]
+steps = [{ do = "reply", text = "1", show = "insert" }]
+
+[[automations]]
+name = "Elsewhere"
+profiles = ["Spare"]
+triggers = [{ on = "snippet", text = ";spare" }]
+steps = [{ do = "reply", text = "no", show = "insert" }]
+
+[[profiles]]
+name = "Default"
+[profiles.conversion]
+enabled = true
+[profiles.snippets]
+enabled = true
+
+[[profiles]]
+name = "Spare"
+)";
+
 std::vector<Step> automationSteps(Instance *instance) {
     static Field &f = *field;
     static InputContext *ic = f.ic;
@@ -1679,6 +1731,49 @@ std::vector<Step> automationSteps(Instance *instance) {
          },
          [] { return !there.empty(); },
          [] { expect("coming back later starts it again", there, "hello other"); }},
+        {[] {
+             if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
+                 std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
+                     << listConfig;
+             }
+             other->focusOut();
+             f.reset("keyboard-us");
+             f.type("dkssud ;one ;spare ");
+             expect("an automation runs in its profiles only", f.text, "안녕 1 ;spare ");
+             ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::Name);
+             f.reset("keyboard-us");
+             f.type("dkssud ;one ");
+             expect("one with a profile block turns Prism Type off", f.text, "dkssud ;one ");
+             ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::Name));
+             f.reset("hangul");
+             f.press(Key(FcitxKey_F7));
+         },
+         [instance] { return instance->inputMethod(ic) == "keyboard-us"; },
+         [instance] {
+             expect("a key selects the input method", instance->inputMethod(ic), "keyboard-us");
+             f.reset("keyboard-us");
+             f.type("dkssud ");
+             expect("and turns Prism Type off", f.text, "dkssud ");
+             f.press(Key(FcitxKey_F8));
+             f.reset("keyboard-us");
+             f.type("dkssud ");
+             expect("until another key turns it on", f.text, "안녕 ");
+             f.reset("keyboard-us");
+             f.press(Key(FcitxKey_F9));
+         }},
+        {[] {}, [instance] { return instance->inputMethod(ic) == "hangul"; },
+         [instance] {
+             expect("a key that only selects the input method", instance->inputMethod(ic),
+                    "hangul");
+             instance->setCurrentInputMethod(other, "keyboard-us", false);
+             ic->focusOut();
+             other->focusIn();
+         }},
+        {[] {}, [instance] { return instance->inputMethod(other) == "hangul"; },
+         [instance] {
+             expect("a program starts with its input method", instance->inputMethod(other),
+                    "hangul");
+         }},
     };
 }
 

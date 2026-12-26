@@ -14,10 +14,10 @@ on its own (`assistant.enabled`, `conversion.enabled`).
    answer), which pass values on in variables. Grammar, fluency, rewrite,
    translate, and explain are only default automations, not code paths.
    Models are a global list (`[[models]]`,
-   `Model`), managed like automations: each is a local GGUF file the user
-   downloads by link, or a CLI tool the user is signed in to (Vibe, Claude
-   Code, Codex, Antigravity CLI, opencode) run in its headless mode. There are no
-   cloud API clients and no default models.
+   `Model`): each is a local GGUF file the user downloads by link. There
+   are no cloud API clients and no default models. A CLI tool the user is
+   signed in to (Vibe, Claude Code, Codex, Antigravity CLI, opencode)
+   answers through a command block, in its headless mode.
 2. **Auto-conversion.** An fcitx5 addon watches keystrokes and
    fixes words typed in the wrong input mode, between English (keyboard
    layout), Korean (fcitx5-hangul), and Japanese (mozc, romaji), e.g.
@@ -95,9 +95,9 @@ language. Keep languages pluggable.
 
 ```
 crates/prism-core    Hangul composition, romaji, layouts, detector, per-field session (no deps)
-crates/prism-config  Config schema (TOML), XDG paths, per-app rules
+crates/prism-config  Config schema (TOML), XDG paths, automations and rules
 crates/prism-diff    Word diff of an automation's result and line layout for the panel
-crates/prism-ai      Prompts, the local llama.cpp client, CLI tools, model catalog
+crates/prism-ai      Automation runs, prompts, the local llama.cpp client, model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
 crates/prism-gui     `prism-type-gui` binary: popup and settings (iced)
@@ -816,13 +816,35 @@ packaging/           PKGBUILD, Nix package, desktop entry
 
 ### How automations work
 
-- A profile's `automations` (`prism_config::automation`) replace presets
-  and snippets. An `Automation` has a name (runs name it), `enabled`,
-  `triggers` (any one starts it), and `steps`, the blocks. A file with
-  `presets` or snippet names and no `automations` is an older one:
-  `Config::parse` turns them into automations (`automation::from_older`;
-  a snippet's name gets the prefix it was typed after, and a snippet that
-  started a preset becomes one more trigger of it), and the old keys are
+- Automations are one global list (`Config::automations`,
+  `prism_config::automation`; `[[automations]]` in the file), while a
+  profile is a mode: the settings of the features. An `Automation` has a
+  name (runs name it, so no two that run in one profile share one),
+  `enabled`, `profiles` (the ones it runs in, empty for all), `triggers`
+  (any one starts it), `conditions` (all must hold, whichever trigger
+  started it), and `steps`, the blocks.
+- The engine reads fields made from that list by `Config::distribute`,
+  which `Config::parse` calls and every change of the list must:
+  `Profile::automations` (those that run in the profile, with the
+  automation's conditions added to every trigger's `when`), `Config::rules`,
+  and `Config::key_rules`. They are never written.
+- An automation whose blocks are all `profile` and `mode` is a **rule**
+  (`Automation::rules`): with a `program` trigger it says what a program's
+  fields use while they have focus (`Rule`), with a `key` trigger what a
+  key changes from then on (`KeyRule`; without a `profile` block the key
+  only selects the input method, `keep_profile`). It works without the
+  assistant switch, for every profile (`profiles` is ignored, since it picks
+  the profile), and its conditions are only `program` and `field`, each
+  once, with `is` or `matches`. In any other automation those two blocks do
+  nothing; `Automation::rule_problem` says why, for the settings.
+- Older files are moved when parsed. The `automations` of each profile
+  join the one list (`join_lists`: equal ones become one, and every
+  profile keeps its order, since the first on a key wins), and `[[rules]]`
+  (once `[[apps]]`) and `[[key_rules]]` follow as automations named for what
+  they do. Before that, a file with `presets` or snippet names and no
+  `automations` turns them into automations (`automation::from_older`; a
+  snippet's name gets the prefix it was typed after, and a snippet that
+  started a preset becomes one more trigger of it). The old keys are
   read only.
 - Triggers (`On`): `snippet` (the whole typed text, `;sig` or
   `;due {days:number}`; its `{name}` parts become variables), `hotkey`
@@ -879,9 +901,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - The palette's automation stands alone: its shortcut, key, or typed
   trigger opens the list, it is never listed itself, and program triggers
   skip it (`Automation::opens_palette`).
-- Not built yet: a block that changes the profile or the input method
-  (rules and key rules still do that), and typed triggers that start with
-  a letter or a digit.
+- Not built yet: `profile` and `mode` blocks among other blocks or behind
+  other triggers (a shortcut, typed text), and typed triggers that start
+  with a letter or a digit.
 
 ### How AI works
 
@@ -928,43 +950,44 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Hotkey strings are normalized like fcitx5 key events (`Control+g` →
   `Control+G`) before matching.
 - Everything Prism Type does lives in a **profile** (`[[profiles]]`, each with
-  `conversion`, `assistant`, `snippets`, and its own `automations`). Only the master switch, UI
-  language, default `profile`, `idle_exit_minutes`, `models`, `providers`
-  (the llama.cpp server), `[[rules]]`, and `[[key_rules]]` are global. Rules (regular expressions over
+  `conversion`, `assistant`, `snippets`, `prediction`, and `input`). Only the
+  master switch, UI language, default `profile`, `idle_exit_minutes`,
+  `models`, `providers` (the llama.cpp server), and `[[automations]]` are
+  global. Rules (automations, see above; regular expressions over
   the program name and the field kind, `FIELD_KINDS`, from fcitx5's capability
   flags) pick a profile or `off`, and a starting input method
   (`prism_engine_start_lang`, applied at focus-in when focus comes from another
   program or rule). Each comes from the first matching rule that sets it.
-  With the global `recent_fields` switch (Rules page, off by default) the
+  With the global `recent_fields` switch (off by default) the
   addon keeps the last 8 programs and field kinds typed in
   (`prism_config::recent`, `recent.tsv` in the runtime folder, so gone at
-  logout; names only), which the Rules page lists with the profile each
-  gets and a button that writes a rule; Learned data clears it.
+  logout; names only), for the settings to offer when a rule is written;
+  Learned data clears it.
   `prism_engine_select(program, caps)`
   selects the profile for the calls that follow; hotkeys belong to profiles.
   Profiles other than the default one inherit from it: `Profile::overrides`
   lists the keys a profile sets itself, the file holds only those
   (`Config::to_toml`, never `toml::to_string` on a `Config`), and
-  `Config::parse` fills in the rest. A file without a `rules` key is an older
-  one, written in full. The GUI calls `Config::track_overrides` after each frame.
+  `Config::parse` fills in the rest. A file with neither `automations` at
+  the top nor `rules` is an older one, written in full. The GUI calls `Config::track_overrides` after each frame.
   Requests name their profile (`TaskRequest::profile`, `--profile`). Put new
   behavior settings in the profile, not at the top level.
 - An `ai` block's `model` (and `assistant.default_route`) names a model; empty
   means the default, and an empty default means the first model.
-  `Config::resolve_model` also takes `provider[:model]` for the CLI's `-r`.
-  Older configs' `[providers.*]` sections and `provider[:model]` routes move
-  into `models` when parsed (`move_providers_to_models`); `providers.local`
-  stays for the llama.cpp server settings. Cloud API models of older configs
-  read as `ModelKind::Removed` and are dropped, and blocks using them fall
-  back to the default model. Renaming or removing a model in settings updates
-  the blocks that use it.
-- A `command` model runs a signed-in CLI tool (`command::complete`,
-  default `vibe -p {prompt}`) without a shell, in the runtime folder, with
-  structured output off; it is how personal subscriptions work without API
-  keys. Its prompt asks for the reply between `<result>` and `</result>`
-  (`task::tagged_result`, streamed through `tagged_partial`), so the
-  original or a note a tool writes around the result is left out; without
-  tags, `clean_output` still drops an original followed by an arrow.
+  Without any model the error says to add one or to use a command block;
+  nothing falls back to a CLI tool. `Config::resolve_model` also takes
+  `local:file` for the CLI's `-r`. Renaming or removing a model in settings
+  updates the blocks that use it.
+- Older models (`prism_config::older_models`, read only) are moved when
+  parsed: `[providers.*]` sections and `provider[:model]` routes become
+  models (`move_providers_to_models`; `providers.local` stays for the
+  llama.cpp server settings), cloud API models are dropped, so that blocks
+  using them fall back to the default model, and a CLI tool that was a model
+  becomes blocks (`tools_to_commands`): each `ai` block that used it, by
+  name or by default, is a `set` with the prompt and a `command` with the
+  tool's command line, its arguments quoted for the shell, stdin empty when
+  the prompt is an argument. An `only_if` on `text` comes first when the
+  prompt works on nothing else, which `Automation::needs_text` also reads.
 - Local replies use structured output (`ChatRequest::structured`): a JSON
   schema llama.cpp turns into a grammar. `task::partial_result` streams the
   decoded `result`.

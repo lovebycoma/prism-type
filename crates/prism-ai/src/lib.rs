@@ -1,7 +1,6 @@
-//! Writing presets and the providers that run them.
+//! Runs automations, and the local models they ask.
 
 pub mod catalog;
-pub mod command;
 pub mod download;
 pub mod local;
 pub mod provider;
