@@ -1,5 +1,6 @@
 //! Word lists and character models built from bundled frequency lists.
 
+use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
@@ -15,12 +16,20 @@ static KO_MORE: &str = include_str!("../../../data/dict/ko-more.txt");
 // Korean words of web and news text that the lists above lack, with their
 // counts (`scripts/gen-ko-web.py`).
 static KO_WEB: &str = include_str!("../../../data/dict/ko-web.txt");
+// Korean words from two works of the National Institute of Korean Language
+// that the lists above lack (`scripts/gen-ko-basic.py`).
+static KO_BASIC: &str = include_str!("../../../data/dict/ko-basic.txt");
 /// Web words seen fewer times than this are scarce: common English wins.
 const KO_SCARCE_COUNT: u32 = 100;
 // Hand-kept lists of terms, brands, and slang; Japanese ones are readings.
 static EN_TECH: &str = include_str!("../../../data/dict/en-tech.txt");
+/// Chat in initial consonants that is typed more often than the letters on
+/// its keys (ㄱㅅ over rt; scripts/gen-ko-chat.py).
+static KO_CHAT: &str = include_str!("../../../data/dict/ko-chat.txt");
 static EN_EXTRA: &str = include_str!("../../../data/dict/en-extra.txt");
 static KO_EXTRA: &str = include_str!("../../../data/dict/ko-extra.txt");
+// Readings of Japanese words that ja.txt lacks (`scripts/gen-ja-more.py`).
+static JA_MORE: &str = include_str!("../../../data/dict/ja-more.txt");
 static JA_EXTRA: &str = include_str!("../../../data/dict/ja-extra.txt");
 /// Where hand-kept words rank, unless a list ranks them higher.
 const EXTRA_RANK: u32 = 5_000;
@@ -354,12 +363,18 @@ struct Korean {
     scarce: u32,
     /// Where those words start in the table.
     scarce_at: usize,
+    /// Where the words of ko-basic.txt start in the table. They count once
+    /// complete, like the rare English words: a word in progress waits for
+    /// none of them.
+    uncounted_at: usize,
     /// Ranks of words that only comments supply, ascending.
     chat: Vec<u32>,
 }
 
 struct Japanese {
     ranks: WordTable,
+    /// Where the words of ja-more.txt start in the table.
+    uncounted_at: usize,
     /// log10 probability of each reading as a morpheme.
     logp: HashMap<&'static str, f32>,
     sorted: Vec<&'static str>,
@@ -458,12 +473,19 @@ impl Korean {
                 }
             }
         }
-        let scarce_at = scarce_at.min(ranks.words.len());
+        let uncounted_at = ranks.words.len();
+        if limit.is_none() {
+            for word in KO_BASIC.lines() {
+                ranks.add(word, ranks.words.len() as u32 + 1);
+            }
+        }
+        let scarce_at = scarce_at.min(uncounted_at);
         Korean {
             ranks,
             model,
             scarce,
             scarce_at,
+            uncounted_at,
             chat,
         }
     }
@@ -471,7 +493,7 @@ impl Korean {
 
 impl Japanese {
     fn build() -> Self {
-        let mut ranks = WordTable::new(60_000);
+        let mut ranks = WordTable::new(90_000);
         let mut sorted = Vec::with_capacity(60_000);
         let mut model = CharModel::new(0.1, 90.0, 0.7);
         let entries: Vec<(&'static str, u32)> = parse(JA_DATA).collect();
@@ -494,9 +516,15 @@ impl Japanese {
             }
             logp.insert(word, logp_at(rank));
         });
+        // These count once complete, like the rare English words.
+        let uncounted_at = ranks.words.len();
+        for word in JA_MORE.lines() {
+            ranks.add(word, ranks.words.len() as u32 + 1);
+        }
         sorted.sort_unstable();
         Japanese {
             ranks,
+            uncounted_at,
             logp,
             sorted,
             model,
@@ -681,6 +709,19 @@ impl Lexicon {
         self.ko().ranks.get(word)
     }
 
+    /// True for chat in initial consonants that people type more often than
+    /// the letters on the same keys (ㄱㅅ, not ㅅㅍ, whose keys spell tv).
+    pub fn ko_jamo_chat(&self, jamo: &str) -> bool {
+        static CHAT: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        CHAT.get_or_init(|| {
+            KO_CHAT
+                .lines()
+                .filter_map(|line| line.split(' ').next())
+                .collect()
+        })
+        .contains(jamo)
+    }
+
     /// True for the rank of a Korean word that only comments supply: it
     /// converts like any word, but word suggestions don't count it as one.
     pub fn ko_chat(&self, rank: u32) -> bool {
@@ -691,6 +732,18 @@ impl Lexicon {
     /// then (림팩): a common English word typed with the same keys wins.
     pub fn ko_scarce(&self, rank: u32) -> bool {
         rank >= self.ko().scarce
+    }
+
+    /// True for the rank of a word of ja-more.txt: nothing says how often
+    /// text uses it.
+    pub fn ja_uncounted(&self, rank: u32) -> bool {
+        rank as usize > self.ja().uncounted_at
+    }
+
+    /// True for the rank of a word of ko-basic.txt: nothing says how often
+    /// text uses it.
+    pub fn ko_uncounted(&self, rank: u32) -> bool {
+        rank as usize > self.ko().uncounted_at
     }
 
     /// Frequency rank of a Japanese reading in hiragana (1 is most common).
@@ -788,7 +841,7 @@ impl Lexicon {
         let layout = layout.kind();
         let build = || {
             let ko = self.ko();
-            let (common, scarce) = ko.ranks.words.split_at(ko.scarce_at);
+            let (common, scarce) = ko.ranks.words[..ko.uncounted_at].split_at(ko.scarce_at);
             std::thread::scope(|s| {
                 let rest = s.spawn(|| KeyIndex::build(scarce, layout));
                 let common = KeyIndex::build(common, layout);
@@ -869,5 +922,16 @@ mod tests {
         assert_eq!(lex.loaded(), (false, false, false));
         assert!(lex.en_rank("the").is_some());
         assert_eq!(lex.loaded(), (true, false, false));
+    }
+
+    #[test]
+    fn dictionary_words_count_only_when_complete() {
+        let lex = Lexicon::default();
+        // Words of dictionaries, without a count of their use.
+        let ko = lex.ko_rank("문풍지를").unwrap();
+        let ja = lex.ja_rank("あけましておめでとう").unwrap();
+        assert!(lex.ko_uncounted(ko) && lex.ja_uncounted(ja));
+        assert!(!lex.ko_uncounted(lex.ko_rank("안녕").unwrap()));
+        assert!(!lex.ja_uncounted(lex.ja_rank("ありがとう").unwrap()));
     }
 }

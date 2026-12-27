@@ -10,6 +10,13 @@
 //! eval --sentence "내 github에서" [hangul] [ja] types one sentence straight
 //! through from Latin (or Hangul) mode, with Japanese on too given `ja`, and
 //! prints the result; EVAL_TRACE=1 shows each action.
+//!
+//! eval --slips [N] types the N most common words of each language with
+//! every one-key typo in their own mode, alone and after a word of that
+//! language, and counts those that leave the mode.
+//!
+//! On Semoe's chord keyboard, EVAL_SEMOE_ROLL and EVAL_SEMOE_MISS (percent)
+//! type with overlapping letters and with keys too late for their chord.
 
 use prism_core::semoe::JOIN;
 use prism_core::{
@@ -47,7 +54,32 @@ const JAPANESE: &str = "ありがとう こんにちは すみません おは�
 /// `EVAL_SEMOE_ORDER=plain`: a chord's keys go down in any order.
 fn typed_korean(korean: KoreanLayout, text: &str) -> String {
     let plain = std::env::var("EVAL_SEMOE_ORDER").is_ok_and(|o| o == "plain");
-    korean.typed_keys(text, !plain)
+    let keys = korean.typed_keys(text, !plain);
+    let miss = percent("EVAL_SEMOE_MISS");
+    if miss == 0 || !korean.chorded() {
+        return keys;
+    }
+    let chance = |i: usize| scatter(&keys, i) < miss;
+    keys.char_indices()
+        .filter(|&(i, k)| k != JOIN || !chance(i))
+        .map(|(_, k)| k)
+        .collect()
+}
+
+/// A percentage from the environment, 0 when unset. On a chord keyboard,
+/// `EVAL_SEMOE_ROLL` is how many letters of a word in Latin letters go down
+/// before the key before them is up, and `EVAL_SEMOE_MISS` how many keys of
+/// a syllable come too late for its chord.
+fn percent(name: &str) -> u64 {
+    std::env::var(name).map_or(0, |v| v.parse().unwrap_or_else(|e| panic!("{name}: {e}")))
+}
+
+/// A number below 100 that is the same in every run for a place in a text.
+fn scatter(text: &str, at: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (text, at).hash(&mut hasher);
+    hasher.finish() % 100
 }
 
 /// The Korean keyboard `EVAL_KOREAN` names. `semoe` is read from
@@ -55,7 +87,9 @@ fn typed_korean(korean: KoreanLayout, text: &str) -> String {
 /// in chords unless `EVAL_SEMOE_STYLE=sequential`.
 fn korean_by_name(id: &str) -> Option<KoreanLayout> {
     if id != "semoe" {
-        return KoreanLayout::from_id(id);
+        let layout = KoreanLayout::from_id(id);
+        assert!(layout.is_some(), "no Korean layout is named {id}");
+        return layout;
     }
     let file = std::env::var("EVAL_SEMOE")
         .unwrap_or_else(|_| "/usr/share/fcitx5/semoe/semoe.layout".into());
@@ -160,6 +194,7 @@ fn simulate(words: &[(String, String)], lang: Lang, settings: &Settings) -> Outc
 // mode, for context. Words mix languages the way people write.
 const SENTENCES: &[&str] = &[
     "그다음 tar -xzf 파일을 풀어",
+    "오늘 RT 해 주셔서 ㄱㅅ 합니다",
     "먼저 ls -al 해보고",
     "옵션 -rf 같은 입력",
     "git commit -m 메시지",
@@ -369,6 +404,10 @@ fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
             .or_else(|| chars[i..].iter().find(|c| letter(c)))
             .is_some_and(|&c| prism_core::hangul::is_hangul(c))
     };
+    let roll = match layouts.korean.chorded() {
+        true => percent("EVAL_SEMOE_ROLL"),
+        false => 0,
+    };
     let mut keys = String::new();
     let mut hangul = String::new();
     for (i, &ch) in chars.iter().enumerate() {
@@ -387,6 +426,10 @@ fn sentence_keys(sentence: &str, layouts: &Layouts) -> String {
         {
             keys.push(k);
         } else {
+            let joined = ch.is_ascii_alphabetic() && i > 0 && chars[i - 1].is_ascii_alphabetic();
+            if joined && roll > 0 && scatter(sentence, i) < roll {
+                keys.push(JOIN);
+            }
             keys.push_str(&layouts.latin.keys_for(&ch.to_string()));
         }
     }
@@ -859,6 +902,183 @@ fn typos(n: usize, quiet: bool) {
             "{name}: {right} of {total} shown in the language meant ({:.1}%)",
             100.0 * right as f64 / total.max(1) as f64
         );
+    }
+}
+
+/// Every single typo in `keys`: two keys swapped, a neighbor in the row
+/// hit instead, one key missing, or one typed twice.
+fn all_typos(keys: &str) -> Vec<String> {
+    const ROWS: [&str; 3] = ["qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./"];
+    let k: Vec<char> = keys.chars().collect();
+    let mut out = Vec::new();
+    for i in 0..k.len() {
+        let mut push = |edit: &dyn Fn(&mut Vec<char>)| {
+            let mut v = k.clone();
+            edit(&mut v);
+            out.push(v.into_iter().collect::<String>());
+        };
+        if i + 1 < k.len() && k[i] != k[i + 1] {
+            push(&|v| v.swap(i, i + 1));
+        }
+        push(&|v| {
+            v.remove(i);
+        });
+        push(&|v| v.insert(i, k[i]));
+        let lower = k[i].to_ascii_lowercase();
+        if let Some((row, at)) = ROWS.iter().find_map(|r| Some((r, r.find(lower)?))) {
+            for n in [at.checked_sub(1), Some(at + 1)].into_iter().flatten() {
+                if let Some(c) = row.chars().nth(n).filter(char::is_ascii_lowercase) {
+                    push(&|v| {
+                        v[i] = if lower == k[i] {
+                            c
+                        } else {
+                            c.to_ascii_uppercase()
+                        }
+                    });
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Types the most common words in their own mode with every typo there is,
+/// and counts those that leave the mode, each weighted by how often its
+/// word is used: at Space, and with a pause in the middle of the word.
+fn slips(n: usize, quiet: bool) {
+    let layouts = eval_layouts();
+    let detector = prism_core::Detector::new(prism_core::lexicon::Lexicon::global(), layouts);
+    let counted = |data: &str| -> Vec<(String, f64)> {
+        data.lines()
+            .filter_map(|l| {
+                let (word, count) = l.split_once(' ')?;
+                Some((word.to_string(), count.trim().parse().ok()?))
+            })
+            .take(n)
+            .collect()
+    };
+    let en: Vec<_> = counted(EN_DICT)
+        .into_iter()
+        .map(|(w, c)| (layouts.latin.keys_for(&w), c))
+        .collect();
+    let ko: Vec<_> = counted(KO_DICT)
+        .into_iter()
+        .filter(|(w, _)| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|(w, c)| (typed_korean(layouts.korean, &w), c))
+        .collect();
+    let ja: Vec<_> = counted(JA_DICT)
+        .into_iter()
+        .map(|(w, c)| (kana_keys(&layouts, &romaji::romaji(&w)), c))
+        .collect();
+    let two = Langs::of(&[Lang::Latin, Lang::Hangul]);
+    let all = Langs::of(&Lang::ALL);
+    for (name, words, mode, langs, before) in [
+        ("Korean in Hangul mode", &ko, Lang::Hangul, two, ""),
+        ("  after Korean", &ko, Lang::Hangul, two, "오늘은 "),
+        ("English in Latin mode", &en, Lang::Latin, two, ""),
+        ("  after English", &en, Lang::Latin, two, "the "),
+        (
+            "en+ko+ja: Korean in Hangul mode",
+            &ko,
+            Lang::Hangul,
+            all,
+            "",
+        ),
+        ("  after Korean", &ko, Lang::Hangul, all, "오늘은 "),
+        ("en+ko+ja: English in Latin mode", &en, Lang::Latin, all, ""),
+        ("  after English", &en, Lang::Latin, all, "the "),
+        ("en+ko+ja: Japanese in Kana mode", &ja, Lang::Kana, all, ""),
+        ("  after Japanese", &ja, Lang::Kana, all, "今日は"),
+    ] {
+        let settings = Settings {
+            langs,
+            layouts,
+            ..Settings::default()
+        };
+        let settings = &settings;
+        let left = |keys: &str| -> Option<String> {
+            let shown = type_after(before.into(), &format!("{keys} "), "", mode, settings);
+            let shown = shown[before.len().min(shown.len())..].to_string();
+            let own = match mode {
+                Lang::Latin => shown.is_ascii(),
+                _ => {
+                    // Romaji that is no kana stays letters in the engine too.
+                    shown.trim() == render(keys, mode, &layouts).trim()
+                        || !shown.chars().any(|c| c.is_ascii_alphabetic())
+                            && (mode == Lang::Hangul
+                                || !shown.chars().any(prism_core::hangul::is_syllable))
+                }
+            };
+            (!own).then(|| shown.trim().to_string())
+        };
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(12));
+        let parts: Vec<_> = std::thread::scope(|scope| {
+            let tasks: Vec<_> = (0..threads)
+                .map(|t| {
+                    let (left, detector) = (&left, &detector);
+                    scope.spawn(move || {
+                        let (mut total, mut wrong, mut paused_total, mut paused) =
+                            (0.0, 0.0, 0.0, 0.0);
+                        let mut bad = Vec::new();
+                        for (keys, count) in words.iter().skip(t).step_by(threads) {
+                            let slips = all_typos(keys);
+                            let share = count / slips.len().max(1) as f64;
+                            for typed in &slips {
+                                total += share;
+                                if let Some(shown) = left(typed) {
+                                    wrong += share;
+                                    let word = detector.word_rank(typed, Lang::Latin);
+                                    bad.push((share, keys, typed.clone(), shown, word));
+                                }
+                                let cuts = 2..typed.chars().count();
+                                let share = share / cuts.len().max(1) as f64;
+                                for at in cuts {
+                                    let mut keys = typed.clone();
+                                    keys.insert(at, PAUSE);
+                                    paused_total += share;
+                                    let shown =
+                                        type_after(before.into(), &keys, "", mode, settings);
+                                    let shown = shown[before.len().min(shown.len())..].to_string();
+                                    let own = match mode {
+                                        Lang::Latin => shown.is_ascii(),
+                                        Lang::Hangul => {
+                                            !shown.chars().any(|c| c.is_ascii_alphabetic())
+                                        }
+                                        Lang::Kana => {
+                                            shown.trim() == render(typed, mode, &layouts).trim()
+                                        }
+                                    };
+                                    paused += if own { 0.0 } else { share };
+                                }
+                            }
+                        }
+                        (total, wrong, paused_total, paused, bad)
+                    })
+                })
+                .collect();
+            tasks.into_iter().filter_map(|t| t.join().ok()).collect()
+        });
+        let sum = |f: fn(&(f64, f64, f64, f64, Vec<_>)) -> f64| parts.iter().map(f).sum::<f64>();
+        println!(
+            "{name}: {:.3}% of typos leave the mode, {:.3}% with a pause in the word",
+            100.0 * sum(|p| p.1) / sum(|p| p.0).max(1.0),
+            100.0 * sum(|p| p.3) / sum(|p| p.2).max(1.0),
+        );
+        if !quiet {
+            let total = sum(|p| p.0);
+            let mut bad: Vec<_> = parts.into_iter().flat_map(|p| p.4).collect();
+            bad.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (share, meant, typed, shown, word) in bad.iter().take(20_000) {
+                println!(
+                    "      {:.4}% {} {typed} -> {shown}{}",
+                    100.0 * share / total,
+                    render(meant, mode, &layouts),
+                    word.map_or(String::new(), |rank| format!(" (English {rank})"))
+                );
+            }
+        }
     }
 }
 
@@ -1617,6 +1837,11 @@ fn main() {
         );
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--slips") {
+        let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(1000);
+        slips(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--typos") {
         let n = args
             .get(i + 1)
@@ -2042,7 +2267,7 @@ fn layouts_chosen() -> bool {
 /// The layouts benchmarks type with: QWERTY and 두벌식 unless `EVAL_LATIN`
 /// or `EVAL_KOREAN` names a layout id (`dvorak`, `sebeolsik-390`).
 /// `EVAL_HANGUL_BASE` names the layout fcitx5 gives fcitx5-hangul, when the
-/// group's layout is not QWERTY (`gallium`), `EVAL_KANA_BASE` the one it
+/// group's layout is not QWERTY (`gallium_rowstag`), `EVAL_KANA_BASE` the one it
 /// gives mozc.
 fn eval_layouts() -> Layouts {
     let pick = |name| std::env::var(name).ok();
@@ -2066,10 +2291,10 @@ fn kana_keys(layouts: &Layouts, text: &str) -> String {
     layouts.kana.unwrap_or(layouts.latin).keys_for(text)
 }
 
-/// A Latin layout by id (`dvorak`) or by XKB name (`gallium`, `de(neo)`),
+/// A Latin layout by id (`dvorak`) or by XKB name (`gallium_rowstag`, `de(neo)`),
 /// read from the user's maps or the system's.
 fn latin_by_name(name: &str) -> Option<LatinLayout> {
-    LatinLayout::from_id(name).or_else(|| {
+    let layout = LatinLayout::from_id(name).or_else(|| {
         let config = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
         let mut dirs = vec![format!("{config}/xkb")];
@@ -2088,5 +2313,8 @@ fn latin_by_name(name: &str) -> Option<LatinLayout> {
                 .find_map(|d| std::fs::read_to_string(format!("{d}/symbols/{n}")).ok())
         };
         prism_core::xkb::read(name, &file).map(LatinLayout::from_table)
-    })
+    });
+    // QWERTY in its place would look like a result.
+    assert!(layout.is_some(), "no Latin layout is named {name}");
+    layout
 }

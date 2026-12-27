@@ -493,6 +493,14 @@ impl Semoe {
         self.run(&plain, Some(&joins), None)
     }
 
+    /// What the engine commits for keys pressed as marked: whether each
+    /// joined the chord of the key before it.
+    pub(crate) fn pressed(&self, keys: &[(char, bool)]) -> String {
+        let (keys, joins): (Vec<char>, Vec<bool>) = keys.iter().copied().unzip();
+        self.run(&keys, self.options.chord.then_some(&joins[..]), None)
+            .text
+    }
+
     /// The keys with a `JOIN` before each key pressed in the chord of the
     /// key before it, as a replay must press them. Sequential style has
     /// no chords.
@@ -1033,6 +1041,17 @@ pub(crate) mod tests {
         }
         for k in ['1', ',', '.', '/', '!'] {
             key(k, 0, "char", &format!("U+{:04X}", k as u32), "-");
+        }
+        // Shift and a letter type a sign, and one key another mark than Latin.
+        for (k, sign) in [
+            ('D', "U+2661"),
+            ('E', "U+2191"),
+            ('R', "U+2193"),
+            ('A', "U+25B3"),
+            ('W', "U+300C"),
+            (';', "U+003E"),
+        ] {
+            key(k, 0, "char", sign, "-");
         }
         key('J', 0, "stage", "100", "-");
         key('q', 100, "char", "U+203B", "-");

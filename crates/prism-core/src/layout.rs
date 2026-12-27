@@ -415,6 +415,22 @@ impl KoreanLayout {
         }
     }
 
+    /// What a chord keyboard's engine shows for keys that joined the chord
+    /// before them as marked, whatever the record of the keys says.
+    pub(crate) fn pressed(self, keys: &[(char, bool)]) -> String {
+        match self {
+            KoreanLayout::Semoe(l) => l.pressed(keys),
+            KoreanLayout::Remapped(r) => {
+                let keys: Vec<(char, bool)> = keys.iter().map(|&(k, j)| (r.key(k), j)).collect();
+                r.kind.pressed(&keys)
+            }
+            _ => {
+                self.compose(&keys.iter().map(|&(k, _)| k).collect::<String>())
+                    .text
+            }
+        }
+    }
+
     /// The keys someone presses for `text`: `decompose`, and on a chord
     /// keyboard each syllable's keys as one chord (`semoe::JOIN` before a
     /// key that joins), last key first with `reversed`, since a chord's

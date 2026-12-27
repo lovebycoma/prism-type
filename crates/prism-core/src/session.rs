@@ -9,6 +9,7 @@ use crate::lexicon::Lexicon;
 use crate::romaji;
 use crate::sentence::Sentence;
 use crate::snippet::{self, LocalTime};
+use crate::trail::{Token, Trail};
 
 /// The snippets one character opens: names as typed after it, with the
 /// text they type or the command they run.
@@ -506,6 +507,17 @@ struct Flipped {
     original: String,
 }
 
+/// What the switch key does when it undoes nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Switch {
+    /// It switches, as without Prism Type.
+    Pass,
+    /// Nothing: the mode is already the one it asks for.
+    Stay,
+    /// Types the word being typed again in the other mode.
+    Act(Action),
+}
+
 /// A conversion the language key just undid. The key may have been meant
 /// for the text to come, so pressing it again brings the conversion back.
 #[derive(Debug, Clone)]
@@ -875,6 +887,17 @@ pub struct Session {
     conversion_off: bool,
     /// Language of the previous word, when it was clear.
     prev_lang: Option<Lang>,
+    /// The language of the last clear word typed in this field, whatever
+    /// came since: the first word of a new line or message mostly goes on
+    /// in it. It only weighs a typo against rare English.
+    wrote: Option<Lang>,
+    /// A pause turned capitals typed in Hangul mode into letters (AS), and
+    /// the capitals right after them go on spelling them (ASDF). How many
+    /// have.
+    acronym_open: Option<usize>,
+    /// The key of the last of them, once small letters follow it: they are
+    /// letters too when both spell a word (the Pay of QUICPay).
+    acronym_tail: Option<char>,
     /// The language of the last word on the line, acronyms and unknown
     /// words included: digits and punctuation after a word of their own
     /// mode were meant as typed (Lesson 1.1.1:, LESSON 1.1).
@@ -941,6 +964,9 @@ pub struct Session {
     chord_ended: bool,
     /// The engine's symbol stage (`KoreanLayout::stage_step`).
     stage: i32,
+    /// Keys a chord keyboard got one by one, which a later word may show
+    /// were meant in English.
+    trail: Trail,
     /// What the engine still commits for the word that just ended, by the
     /// keys; when it commits something else, nothing is known about the
     /// text before the cursor.
@@ -1417,6 +1443,7 @@ impl Session {
         self.held = None;
         self.token_held = None;
         self.prev_lang = None;
+        self.close_acronym();
         self.word_before = None;
         self.token.clear();
         self.token_screen.clear();
@@ -1434,6 +1461,7 @@ impl Session {
         self.join_next = false;
         self.chord_ended = false;
         self.stage = 0;
+        self.trail = Trail::default();
         self.expected = None;
         self.replayed_before.clear();
     }
@@ -1764,6 +1792,7 @@ impl Session {
     /// say, or the word is left alone.
     fn engine_committed(&mut self, text: &str, layouts: &Layouts) {
         self.show_chords();
+        self.trail.commit(text);
         let mut text = text;
         while let Some(want) = self.replayed_before.chars().next() {
             let Some(got) = text.chars().next() else {
@@ -1786,7 +1815,13 @@ impl Session {
         if self.start_lang == Some(Lang::Hangul) && !self.keys.is_empty() {
             // The word is over on screen (an abbreviation such as 기는 ).
             if text.contains(char::is_whitespace) {
-                self.end_unjudged();
+                // Signs typed one by one become words with a space too (the
+                // TE of TEST is 지. on Gallium): the token's end tells.
+                if self.trail.lone() {
+                    self.dirty = true;
+                } else {
+                    self.end_unjudged();
+                }
                 return;
             }
             self.screen.push_str(text);
@@ -1830,6 +1865,7 @@ impl Session {
     /// Reports an input method switch the addon didn't make: `by_key` for
     /// the user's switch key, false for a program (fcitx5-remote, the tray).
     pub fn mode_switched(&mut self, by_key: bool) {
+        self.close_acronym();
         // A snippet name reads the same in any mode, so it still expands.
         if !self.keys.is_empty() && !self.snippet {
             self.dirty = true;
@@ -1851,6 +1887,8 @@ impl Session {
         self.missed.clear();
         self.stage = 0;
         self.chord_ended = false;
+        // What comes next was meant in the mode the user chose.
+        self.trail = Trail::after(true, true);
     }
 
     /// Reports Backspace. `preedit_empty` tells whether the engine had no preedit.
@@ -1862,11 +1900,13 @@ impl Session {
             self.sentence = None;
         }
         let before = self.keys.len();
+        self.close_acronym();
         self.wide_space = false;
         self.token_latin_from = None;
         self.engine = layouts.korean.commits_all().then_some(*layouts);
         self.stage = 0;
         self.chord_ended = false;
+        self.trail.erase(preedit_empty);
         if self.expected.take().is_some_and(|rest| !rest.is_empty()) {
             self.forget_before();
         }
@@ -2011,6 +2051,19 @@ impl Session {
                 .push((korean.engine_key(physical), self.in_chord));
         }
         self.show_chords();
+        let lone = lang == Lang::Hangul && korean.chorded();
+        if lone {
+            let mut trail = std::mem::take(&mut self.trail);
+            trail.press(
+                physical,
+                self.in_chord,
+                || self.korean_line(),
+                |token| detector(settings).may_be_letters(&token.text()),
+            );
+            self.trail = trail;
+        } else {
+            self.trail = Trail::default();
+        }
         if lang != Lang::Hangul {
             self.stage = 0;
             self.chord_ended = false;
@@ -2018,19 +2071,25 @@ impl Session {
             // The symbol extension types text the keys don't tell.
             let (extension, stage) = korean.stage_step(self.stage, physical);
             if extension {
+                let trail = std::mem::take(&mut self.trail);
+                let chords = std::mem::take(&mut self.chords);
                 self.reset();
+                self.trail = trail;
+                self.chords = chords;
                 self.stage = stage;
                 return Action::none();
             }
             self.stage = stage;
             if std::mem::take(&mut self.chord_ended) && self.in_chord {
                 self.chord_ended = true;
+                self.trail = Trail::after(true, true);
                 return Action::none();
             }
             // A space pressed inside a chord is the engine's own way to
             // end a word: it types the syllable and then the space.
             if physical == ' ' && self.in_chord && korean.chorded() {
                 self.end_unjudged();
+                self.trail = Trail::after(true, false);
                 self.chord_ended = true;
                 return Action::none();
             }
@@ -2047,7 +2106,10 @@ impl Session {
             && self.start_lang == Some(Lang::Hangul)
             && !self.keys.is_empty())
         .then(|| (self.engine_text(&settings.layouts), self.screen.clone()));
-        let action = self.key_typed(physical, lang, settings, learned);
+        let mut action = self.key_typed(physical, lang, settings, learned);
+        if lone {
+            action = self.with_trail(action, physical, settings, learned);
+        }
         if lang == Lang::Hangul && action.kind == ActionKind::None && self.keys.is_empty() {
             // The word ended as typed: the engine commits the rest of it.
             if let Some((text, screen)) = word {
@@ -2061,7 +2123,270 @@ impl Session {
                 self.forget_before();
             }
         }
-        self.replayed(action, settings)
+        let action = self.replayed(action, settings);
+        if !lone && action.kind != ActionKind::None && action.lang == Lang::Hangul {
+            self.trail = if physical.is_whitespace() {
+                Trail::ended(true)
+            } else if action.kind == ActionKind::Replay {
+                Trail::replayed(&action.text)
+            } else {
+                Trail::after(true, true)
+            };
+        }
+        action
+    }
+
+    /// True when the text before the cursor on its line is Korean.
+    fn korean_line(&self) -> bool {
+        self.prev_lang == Some(Lang::Hangul)
+            || self
+                .line_before
+                .as_ref()
+                .is_some_and(|line| line.chars().any(crate::hangul::is_syllable))
+    }
+
+    /// `action`, or at a token's end one of its own, with the keys pressed
+    /// one by one before it that it shows were meant in English.
+    fn with_trail(
+        &mut self,
+        action: Action,
+        physical: char,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Action {
+        let end = physical.is_whitespace();
+        // An acronym the session found may be the end of a longer one, but
+        // it knows more than the keys once some went down together.
+        let own = if end
+            && (action.kind == ActionKind::None
+                || action.kind == ActionKind::Commit
+                    && action.lang == Lang::Hangul
+                    && self.trail.token.lone())
+        {
+            self.lone_token(physical, settings, learned)
+        } else {
+            None
+        };
+        let kept = own.as_ref().is_some_and(|a| a.lang == Lang::Hangul);
+        let mut action = own.unwrap_or(action);
+        if action.kind != ActionKind::None {
+            action = self.take_trail(action, !end, settings);
+            if kept {
+                // Marks that follow letters are typed as after letters.
+                self.trail.korean &= !self.trail.token.lone();
+                self.trail.token.read = true;
+                let shown = &mut self.trail.token.shown;
+                shown.truncate(shown.len() - action.expect.len());
+                shown.push_str(&action.text);
+            }
+            if action.lang != Lang::Hangul {
+                self.trail = Trail::default();
+            } else if !kept && end {
+                self.trail = Trail::ended(self.trail.korean);
+            } else if !kept {
+                self.trail = Trail::after(self.trail.korean, true);
+            }
+        }
+        // A line of its own begins.
+        if matches!(physical, '\n' | '\t') {
+            self.trail = Trail::after(false, false);
+        }
+        action
+    }
+
+    /// A token whose keys, or some of them, went down one by one and are
+    /// letters (NOTE:, Hold, GS리테일).
+    fn lone_token(&mut self, ch: char, settings: &Settings, learned: &Learned) -> Option<Action> {
+        let Layouts { latin, korean, .. } = settings.layouts;
+        let d = detector(settings);
+        let token = &self.trail.token;
+        let keys = &token.keys;
+        let text = |keys: &[(char, bool)]| keys.iter().map(|&(k, _)| k).collect::<String>();
+        let whole = korean.pressed(keys);
+        if self.trail.lost
+            || !self.converting(settings)
+            || !whole.starts_with(&token.shown)
+            || is_excluded(&text(keys), settings, learned)
+            || (whole.chars().next()).is_some_and(|c| settings.snippets.contains_key(&c))
+        {
+            return None;
+        }
+        let letter = |&(k, _): &(char, bool)| latin.output(k).is_ascii_alphabetic();
+        let (from, new, target) = if token.lone() {
+            // After Korean the marks before the letters are what they show.
+            let from = if self.trail.korean {
+                let typed = text(keys);
+                let at = d.letters_start(&typed)?;
+                typed[..at].chars().count()
+            } else {
+                0
+            };
+            let letters = text(&keys[from..]);
+            (from, latin.text(&letters), d.lone_letters(&letters)?)
+        } else {
+            let mut new = String::new();
+            let mut i = 0;
+            while i < keys.len() {
+                let lone = |i: usize| !keys[i].1 && keys.get(i + 1).is_none_or(|k| !k.1);
+                let run = lone(i);
+                let end = (i + 1..keys.len())
+                    .find(|&j| lone(j) != run)
+                    .unwrap_or(keys.len());
+                let part = &keys[i..end];
+                let shown = korean.pressed(part);
+                match part.iter().position(letter) {
+                    Some(a)
+                        if run
+                            && latin.output(part[a].0).is_ascii_uppercase()
+                            && d.lone_letters(&text(&part[a..])).is_some() =>
+                    {
+                        new.push_str(&korean.pressed(&part[..a]));
+                        new.push_str(&latin.text(&text(&part[a..])));
+                    }
+                    _ => new.push_str(&shown),
+                }
+                i = end;
+            }
+            (0, new, Lang::Hangul)
+        };
+        let before = korean.pressed(&keys[..from]);
+        let original = whole.strip_prefix(before.as_str())?.to_string();
+        if original == new {
+            return None;
+        }
+        let expect = token.shown.strip_prefix(before.as_str())?.to_string();
+        let acronym = token.lone() && target == Lang::Hangul;
+        let last = LastConversion {
+            keys: text(&keys[from..]),
+            original_text: original.clone(),
+            original_lang: Lang::Hangul,
+            screen: format!("{new}{ch}"),
+            trailing: ch.to_string(),
+            midword: false,
+            hint: String::new(),
+        };
+        self.pending_hint = Some(format!("{original} → {new}"));
+        self.pending = Some(Pending::Boundary { last });
+        self.forget_before();
+        self.attached = false;
+        self.after_acronym = acronym;
+        self.prev_lang = (!acronym).then_some(target);
+        self.word_before = Some(target);
+        self.context_known = true;
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang: target,
+            text: new,
+            delete: Some(expect.chars().count()),
+            strict: expect.chars().count() > 3,
+            expect,
+            prefix: String::new(),
+            pass_key: true,
+            on_screen_after: None,
+        })
+    }
+
+    /// `action`, which turned the word into English, with the keys before
+    /// the word pressed one by one: its first letters (the capital
+    /// of Hold opens Semoe's symbol extension), and on a line without Korean
+    /// the marks and tokens before it (`1/ ` is `1. `). `key`: the token
+    /// ends in the key being typed.
+    fn take_trail(&mut self, mut action: Action, key: bool, settings: &Settings) -> Action {
+        let Layouts { latin, korean, .. } = settings.layouts;
+        let trail = &self.trail;
+        if action.kind != ActionKind::Commit
+            || !action.prefix.is_empty()
+            || trail.lost
+            || !trail.token.lone()
+            || action
+                .delete
+                .is_some_and(|n| n != action.expect.chars().count())
+        {
+            return action;
+        }
+        let mut keys = trail.token.text();
+        if key && action.pass_key {
+            keys.pop();
+        }
+        // Whole tokens before this one that the action covers.
+        let mut before: Vec<&Token> = trail.before.iter().collect();
+        while keys.len() < action.text.len() {
+            let Some(token) = before.pop() else {
+                return action;
+            };
+            keys.insert(0, ' ');
+            keys.insert_str(0, &token.text());
+        }
+        let at = keys.len() - action.text.len();
+        if !keys.is_char_boundary(at) || latin.text(&keys[at..]) != action.text {
+            return action;
+        }
+        let from = if trail.korean {
+            detector(settings)
+                .letters_start(&keys)
+                .map_or(at, |i| i.min(at))
+        } else {
+            0
+        };
+        let lead: Vec<(char, bool)> = keys[from..at].chars().map(|k| (k, false)).collect();
+        let (mut shown, mut text) = (String::new(), String::new());
+        if !trail.korean {
+            for token in before {
+                shown.push_str(&token.shown);
+                shown.push(' ');
+                if token.read {
+                    text.push_str(&token.shown);
+                } else {
+                    text.push_str(&latin.text(&token.text()));
+                }
+                text.push(' ');
+            }
+        }
+        shown.push_str(&korean.pressed(&lead));
+        text.push_str(&latin.text(&keys[from..at]));
+        let same: usize = shown
+            .chars()
+            .zip(text.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let (shown, text) = (&shown[same..], &text[same..]);
+        // The screen must hold what the keys say.
+        let mut screen = String::new();
+        for token in &trail.before {
+            screen.push_str(&token.shown);
+            screen.push(' ');
+        }
+        screen.push_str(&trail.token.shown);
+        if shown == text
+            || !screen
+                .strip_suffix(action.expect.as_str())
+                .is_some_and(|s| s.ends_with(shown))
+        {
+            return action;
+        }
+        match &mut self.pending {
+            Some(Pending::Midword { flipped, .. }) if flipped.is_none() => {
+                *flipped = Some(Flipped {
+                    screen: text.to_string(),
+                    original: shown.to_string(),
+                });
+            }
+            Some(Pending::Boundary { last }) => {
+                last.original_text.insert_str(0, shown);
+                last.screen.insert_str(0, text);
+            }
+            _ => return action,
+        }
+        if let Some(hint) = &mut self.pending_hint
+            && let Some((was, is)) = hint.split_once(" → ")
+        {
+            *hint = format!("{shown}{was} → {text}{is}");
+        }
+        action.text.insert_str(0, text);
+        action.expect.insert_str(0, shown);
+        action.delete = Some(action.expect.chars().count());
+        action
     }
 
     /// An action as the addon gets it: keys replayed into a chord keyboard
@@ -2427,6 +2752,9 @@ impl Session {
             Lang::Kana => false,
         };
         self.leave_snippet(ch, settings);
+        if let Some(action) = self.acronym_goes_on(ch, lang, settings) {
+            return action;
+        }
         if self.keys.is_empty() {
             self.late = self.last.take().filter(|l| !l.midword);
             self.words_since_focus = self.words_since_focus.saturating_add(1);
@@ -2557,7 +2885,7 @@ impl Session {
             if !learned_here
                 && !is_excluded(&candidate, settings, learned)
                 && let Some(target) =
-                    detector(settings)
+                    self.detector(settings)
                         .judge_prefix(&candidate, lang)
                         .or_else(|| {
                             let prev = self.prev_lang?;
@@ -2642,18 +2970,128 @@ impl Session {
         Action::none()
     }
 
+    /// A capital typed in Hangul mode right after an acronym that a pause
+    /// already turned into letters: a letter at once, so the acronym doesn't
+    /// change piece by piece. One that Hangul needs Shift for (the Q of 뿐)
+    /// waits for the next key or the word's end.
+    fn acronym_goes_on(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Action> {
+        let went_on = self.acronym_open?;
+        let layouts = &settings.layouts;
+        if lang != Lang::Hangul
+            || !layouts.latin.output(ch).is_ascii_uppercase()
+            || self.dirty
+            || self.code
+            || self.snippet
+            || !self.converting(settings)
+        {
+            let tail = self.last.as_ref().and_then(|l| l.keys.chars().next_back());
+            self.close_acronym();
+            self.acronym_tail = tail.filter(|_| went_on > 0 && lang == Lang::Hangul);
+            return None;
+        }
+        let keys = format!("{}{ch}", self.keys);
+        let d = detector(settings);
+        // After more capitals, one that types a digit or a mark in Hangul
+        // mode is a letter too (ANSI, whose I is 8 on 세벌식 390).
+        let mark = |k| !layouts.korean.composes(k);
+        if !(d.more_capitals(&keys) || went_on > 0 && keys.chars().all(mark)) {
+            return None;
+        }
+        self.acronym_open = Some(went_on + 1);
+        let text = layouts.latin.text(&keys);
+        // Undo takes the whole acronym back, not its last letter.
+        let whole = self.last.take().filter(|l| {
+            self.keys.is_empty() && !l.midword && l.trailing.is_empty() && is_acronym(&l.screen)
+        });
+        let (before, shown) = whole.map_or_else(Default::default, |l| (l.keys, l.screen));
+        let all = format!("{before}{keys}");
+        let last = LastConversion {
+            original_text: layouts.text(&all, lang),
+            keys: all,
+            original_lang: lang,
+            screen: format!("{shown}{text}"),
+            trailing: String::new(),
+            midword: false,
+            hint: String::new(),
+        };
+        self.pending_hint = Some(format!("{} → {}", last.original_text, last.screen));
+        self.pending = Some(Pending::Boundary { last });
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang,
+            text,
+            delete: None,
+            expect: self.screen.clone(),
+            strict: false,
+            prefix: String::new(),
+            pass_key: false,
+            on_screen_after: None,
+        })
+    }
+
+    fn close_acronym(&mut self) {
+        self.acronym_open = None;
+        self.acronym_tail = None;
+    }
+
+    /// True for the last keys of a word that went on in letters after a
+    /// pause (the E of ASDE, the ay of QUICPay).
+    fn acronym_ends(&self, lang: Lang, settings: &Settings) -> bool {
+        let d = detector(settings);
+        lang == Lang::Hangul
+            && !self.keys.is_empty()
+            && (self.acronym_open.is_some_and(|went_on| went_on > 0)
+                && d.capitals_as_jamo(&self.keys)
+                || self
+                    .acronym_tail
+                    .is_some_and(|tail| d.ends_in_jamo(tail, &self.keys)))
+    }
+
+    /// The detector with what the word before says.
+    fn detector<'a>(&self, settings: &'a Settings) -> Detector<'a> {
+        // After a number letters are a unit or a version (1.0a), not a slip.
+        // Nor are letters after a mark: a command, an ending, or a name's
+        // spelling (:set, -ova, 솔(sol)). Only quotes say nothing.
+        let marked = self
+            .token
+            .get(..self.word_at)
+            .and_then(|before| before.chars().next_back())
+            .is_some_and(|k| {
+                let layouts = &settings.layouts;
+                [layouts.latin.output(k), layouts.korean.symbol(k)]
+                    .iter()
+                    .any(|c| c.is_ascii_punctuation() && !matches!(c, '"' | '\''))
+            });
+        let before = self.prev_lang.or(self.doc_lang).or(self.wrote);
+        let d = detector(settings).after(before.filter(|_| !self.after_number && !marked));
+        // Letters right before the cursor go on in letters (mi|ght).
+        if self.joined == Some(Lang::Latin) {
+            d.mid_english()
+        } else {
+            d
+        }
+    }
+
     /// A mid-word switch to English is a guess the whole word may take
     /// back: a word that is no English word at its end goes where its first
     /// mode would have sent it, to Japanese (moshi) or back to the Korean
     /// it was typed as (a typo of 미리 that began like `all`).
     fn midword_retake(&self, settings: &Settings) -> Option<(String, Lang)> {
         let from = self.midword_from.filter(|&l| l != Lang::Latin)?;
-        let d = detector(settings);
+        // English is no slip, which takes longest to tell.
+        let english = detector(settings).is_word(&self.keys, Lang::Latin);
+        let d = if english {
+            detector(settings)
+        } else {
+            self.detector(settings)
+        };
         match d.judge_word(&self.keys, from) {
             Some(j) => (j.lang == Lang::Kana).then_some((j.text, j.lang)),
             None => (from == Lang::Hangul
-                && !d.is_word(&self.keys, Lang::Latin)
-                && d.looks_like_korean_typo(&self.keys))
+                && !english
+                // The end of a word on screen (Ky|oto).
+                && !self.continues_english(&self.keys, settings, true)
+                && (d.is_word(&self.keys, from) || d.looks_like_korean_typo(&self.keys)))
             .then(|| (self.text_in(from, settings), from)),
         }
     }
@@ -2809,7 +3247,11 @@ impl Session {
             .commits_all()
             .then_some(settings.layouts);
         self.show_chords();
-        let action = self.pause_typed(lang, settings, learned)?;
+        let mut action = self.pause_typed(lang, settings, learned)?;
+        if lang == Lang::Hangul && settings.layouts.korean.chorded() {
+            action = self.take_trail(action, false, settings);
+        }
+        self.trail = Trail::after(action.lang == Lang::Hangul, true);
         Some(self.replayed(action, settings))
     }
 
@@ -2860,16 +3302,17 @@ impl Session {
         } {
             return None;
         }
+        let ends = self.acronym_ends(lang, settings);
         let before = self.clone();
         let action = match self.pause_midword(lang, settings, learned) {
-            None if sure || self.midline || self.acronym_typed(lang, settings) => {
+            None if sure || self.midline || ends || self.acronym_typed(lang, settings) => {
                 self.pause_end(lang, settings, learned)
             }
             action => action,
         }?;
         // A pause may come in the middle of a word: keys that still start a
         // word of their own mode wait unless the other reading is common.
-        if !sure && before.may_go_on(lang, action.lang, settings) {
+        if !sure && !ends && before.may_go_on(lang, action.lang, settings) {
             *self = before;
             return None;
         }
@@ -2959,6 +3402,9 @@ impl Session {
                     last.screen.pop();
                 }
                 last.trailing.clear();
+                self.acronym_open =
+                    (lang == Lang::Hangul && action.lang == lang && is_acronym(&action.text))
+                        .then_some(0);
                 action.pass_key = false;
                 Some(action)
             }
@@ -3016,7 +3462,7 @@ impl Session {
         {
             Some(target) => target,
             None => {
-                let Some(j) = detector(settings).judge_word(&self.keys, lang) else {
+                let Some(j) = self.detector(settings).judge_word(&self.keys, lang) else {
                     let alt = self.following_alternative(lang, settings)?;
                     return Some(self.midword(None, lang, alt.lang, settings));
                 };
@@ -3087,6 +3533,8 @@ impl Session {
         if lang == Lang::Hangul
             && digit(physical)
             && self.keys.is_empty()
+            // The capitals of an acronym typed so far were letters.
+            && self.acronym_open.is_none_or(|went_on| went_on == 0)
             // The token already holds this key: look at the one before.
             && self.token.chars().rev().nth(1).is_some_and(digit)
         {
@@ -3252,6 +3700,14 @@ impl Session {
                 self.choice(&self.keys[..*stem], lang, settings)
             });
         }
+        // The last capitals of an acronym that a pause already turned into
+        // letters (the E of ASE).
+        let acronym_end = convertible
+            && (self.acronym_ends(lang, settings)
+                || self.acronym_open.is_some()
+                    && lang == Lang::Hangul
+                    && detector(settings).capitals_as_jamo(&self.keys));
+        self.close_acronym();
         let mut user = None;
         // The text already decided the word: the next word adds nothing.
         let mut by_context = false;
@@ -3284,22 +3740,26 @@ impl Session {
                 && (ch != '\n' || settings.convert_on_enter);
             let midword = self.locked && self.midword_from.is_some();
             if clean && (midword || self.fixed) && lang == Lang::Latin {
-                detector(settings)
+                self.detector(settings)
                     .particle_split(&self.keys)
                     .or_else(|| detector(settings).digits_then_korean(&self.keys))
                     .map(|j| (j.text, j.lang))
                     .or_else(|| fixed_stem.map(|(text, _)| (text, Lang::Hangul)))
                     .or_else(|| self.midword_retake(settings))
             } else if clean && midword && lang == Lang::Hangul {
-                // Switched to Korean mid-word, then an acronym (캐시OS).
-                detector(settings)
-                    .korean_then_acronym(&self.keys)
+                // Switched to Korean mid-word, then an acronym (캐시OS), or
+                // no Korean after all.
+                let d = detector(settings);
+                d.korean_then_acronym(&self.keys)
+                    .or_else(|| d.left_korean_for_romaji(&self.keys))
                     .map(|j| (j.text, j.lang))
             } else {
                 None
             }
         } else if self.snippet {
             self.snippet_text(settings).map(|text| (text, lang))
+        } else if acronym_end {
+            Some((self.text_in(Lang::Latin, settings), lang))
         } else if let Some(text) = self.dashed_option(lang, settings) {
             user = Some(Lang::Latin);
             by_context = true;
@@ -3339,7 +3799,7 @@ impl Session {
             }
             None
         } else {
-            detector(settings)
+            self.detector(settings)
                 .judge_word(&self.keys, lang)
                 .filter(|j| !settings.never_convert.contains(&j.text))
                 .map(|j| (j.text, j.lang))
@@ -3459,6 +3919,10 @@ impl Session {
                 .or(self.doc_lang.filter(|_| self.after_acronym))
             && prev != lang
             && prev != Lang::Kana
+            // One English word before chat (OK ㄱㅅ) is no English text.
+            && !(lang == Lang::Hangul
+                && self.doc_lang != Some(Lang::Latin)
+                && detector(settings).known_chat(&self.keys))
             && let Some(alt) = detector(settings).alternative(&self.keys, lang)
             && alt.lang == prev
         {
@@ -3607,6 +4071,9 @@ impl Session {
         // so it says nothing about the next word.
         let acronym =
             final_lang == Lang::Latin && is_acronym(&settings.layouts.latin.text(&self.keys));
+        if confident && !acronym && !self.snippet {
+            self.wrote = Some(final_lang);
+        }
         // A word left as typed that no list knows (thhe, a name) doesn't end
         // the sentence it is in: the word before it still counts.
         let goes_on = ch == ' '
@@ -4582,7 +5049,10 @@ impl Session {
             && self.keys.is_ascii()
             && self.known_stem(&self.keys, settings)
             && match lang {
-                Lang::Hangul => settings.pairs.allows(lang, Lang::Latin),
+                Lang::Hangul => {
+                    settings.pairs.allows(lang, Lang::Latin)
+                        && !detector(settings).known_chat(&self.keys)
+                }
                 Lang::Latin => detector(settings)
                     .judge_word(&self.keys, lang)
                     .is_none_or(|j| j.lang == Lang::Hangul),
@@ -5179,6 +5649,7 @@ impl Session {
             words: 1,
             bridged: 0,
             before_nouns: (!detector(settings).phrase_english(&self.keys)
+                || lang == Lang::Hangul && detector(settings).known_chat(&self.keys)
                 || lang != Lang::Kana && detector(settings).sentence_korean(&self.keys))
                 && !(lang == Lang::Hangul && detector(settings).rare_reading(&self.keys))
                 // Jamo with no Korean before them (ㅁㄴㅇㄹ hello): any
@@ -5302,6 +5773,86 @@ impl Session {
             pass_key: true,
             on_screen_after: None,
         })
+    }
+
+    /// True when the switch key could undo a conversion that is hardly
+    /// wrong: what was typed is no word, and what it became is one (`dkssud`
+    /// → 안녕). The key then means the mode, and only pressed twice the undo.
+    pub fn sure(&self, settings: &Settings) -> bool {
+        if self.undone.is_some() {
+            return false;
+        }
+        let d = detector(settings);
+        let others = |from: Lang| {
+            let langs = &settings.langs;
+            Lang::ALL
+                .into_iter()
+                .filter(move |&to| to != from && langs.has(to))
+        };
+        if let (Some(from), Some(lang)) = (self.midword_from, self.start_lang) {
+            return !self.keys.is_empty()
+                && !self.dirty
+                && self.midword_flipped.is_none()
+                && from != lang
+                && !d.is_word(&self.keys, from)
+                && !d.starts_word(&self.keys, from)
+                && (d.is_word(&self.keys, lang) || d.starts_word(&self.keys, lang));
+        }
+        let Some(last) = self.last.as_ref().or(self.late.as_ref()) else {
+            return false;
+        };
+        let from = last.original_lang;
+        let text = last.original_text.as_str();
+        // Words held before it were words both ways, and a typed trigger
+        // was no slip.
+        let plain = !text.contains(' ')
+            && !(text.chars().next()).is_some_and(|c| settings.snippets.contains_key(&c));
+        plain
+            && !d.is_word(&last.keys, from)
+            && !(from == Lang::Hangul && d.ko_word_with_particle(text))
+            && (d.particle_split(&last.keys).is_some()
+                || others(from).any(|to| d.is_word(&last.keys, to)))
+    }
+
+    /// What the switch key does after a sure conversion when it wasn't
+    /// pressed twice.
+    pub fn switch_after_sure(&mut self, lang: Lang, settings: &Settings) -> Switch {
+        let d = detector(settings);
+        if self.midword_from.is_some() {
+            // Pressed while the word goes on, it asked for the mode the
+            // conversion has already brought.
+            let just_now = self.last.as_ref().is_some_and(|l| l.midword);
+            return if just_now || !d.is_word(&self.keys, lang) {
+                Switch::Stay
+            } else {
+                Switch::Pass
+            };
+        }
+        // The word being typed after it, when it was meant in the mode the
+        // conversion took away, is typed again there.
+        let from = self.late.as_ref().map(|l| l.original_lang);
+        let clean = !self.keys.is_empty()
+            && self.token == self.keys
+            && !self.dirty
+            && !self.code
+            && !self.snippet
+            && !self.locked
+            && self.stem == 0;
+        match from {
+            Some(from)
+                if clean
+                    && from != lang
+                    && from != Lang::Kana
+                    && lang != Lang::Kana
+                    && !d.is_word(&self.keys, lang)
+                    && !d.starts_word(&self.keys, lang) =>
+            {
+                self.settle_screen();
+                let action = self.midword(None, lang, from, settings);
+                Switch::Act(self.replayed(action, settings))
+            }
+            _ => Switch::Pass,
+        }
     }
 
     /// Reports the language toggle key. Returns an action that reverts the
@@ -5800,7 +6351,11 @@ impl Session {
     /// were reverted, so the caller can update and persist `Learned`.
     pub fn applied(&mut self) -> Option<String> {
         let hint = self.pending_hint.take();
-        match self.pending.take()? {
+        let pending = self.pending.take()?;
+        if !matches!(pending, Pending::Boundary { .. } | Pending::Midword { .. }) {
+            self.trail = Trail::after(true, true);
+        }
+        match pending {
             Pending::Boundary { mut last } => {
                 self.missed.clear();
                 last.hint = hint.clone().unwrap_or_default();
@@ -8073,6 +8628,69 @@ mod flow_tests {
     }
 
     #[test]
+    fn the_switch_key_leaves_sure_conversions() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let sure = |keys: &str, from: Lang| {
+            let mut s = Session::new();
+            let mut lang = from;
+            for ch in keys.chars() {
+                let a = s.key(ch, lang, &settings, &Learned::default());
+                if a.kind != ActionKind::None {
+                    lang = a.lang;
+                    s.applied();
+                }
+            }
+            assert_ne!(lang, from, "{keys}");
+            s.sure(&settings)
+        };
+        // No word as typed, and a word in the other mode.
+        assert!(sure("dkssud ", Lang::Latin));
+        assert!(sure("rkatk ", Lang::Latin));
+        assert!(sure("arigatou ", Lang::Latin));
+        assert!(sure("hello ", Lang::Hangul));
+        assert!(sure("github ", Lang::Hangul));
+        // Mid-word too.
+        assert!(sure("qusghk", Lang::Latin));
+        // Words both ways are guesses, and so are the words held before one.
+        assert!(!sure("rm tkf ", Lang::Latin));
+        // Nothing converted, nothing to undo.
+        let mut s = Session::new();
+        type_keys(&mut s, "hello ", Lang::Latin, &settings);
+        assert!(!s.sure(&settings));
+    }
+
+    #[test]
+    fn the_switch_key_types_the_next_word_again() {
+        let settings = Settings::default();
+        let after = |keys: &str| {
+            let mut s = Session::new();
+            let mut lang = Lang::Latin;
+            for ch in keys.chars() {
+                let a = s.key(ch, lang, &settings, &Learned::default());
+                if a.kind != ActionKind::None {
+                    lang = a.lang;
+                    s.applied();
+                }
+            }
+            s.switch_after_sure(lang, &settings)
+        };
+        // Letters typed in the mode the conversion brought.
+        match after("rkatk str") {
+            Switch::Act(a) => assert_eq!((a.lang, a.text.as_str()), (Lang::Latin, "str")),
+            other => panic!("{other:?}"),
+        }
+        // Korean stays: the key is for what comes after it.
+        assert!(matches!(after("rkatk gks"), Switch::Pass));
+        assert!(matches!(after("rkatk "), Switch::Pass));
+        // The word went to the mode the key asks for by itself.
+        assert!(matches!(after("rkatk kub"), Switch::Stay));
+        assert!(matches!(after("dkssu"), Switch::Stay));
+    }
+
+    #[test]
     fn midword_conversion_is_undoable_after_space() {
         let mut s = Session::new();
         let settings = Settings::default();
@@ -8583,6 +9201,104 @@ mod flow_tests {
             }
         }
         actions
+    }
+
+    /// What typing `keys` in Hangul mode after `before` changes. ⏸ is a
+    /// pause.
+    fn in_hangul(before: &str, keys: &str, settings: &Settings) -> (Vec<Action>, Session) {
+        let learned = Learned::default();
+        let mut s = Session::new();
+        s.seed_context(before, "");
+        let mut actions = Vec::new();
+        let mut lang = Lang::Hangul;
+        for ch in keys.chars() {
+            let a = match ch {
+                '⏸' => s.pause(lang, settings, &learned),
+                _ => Some(s.key(ch, lang, settings, &learned)),
+            };
+            if let Some(a) = a.filter(|a| a.kind != ActionKind::None) {
+                lang = a.lang;
+                s.applied();
+                actions.push(a);
+            }
+        }
+        (actions, s)
+    }
+
+    #[test]
+    fn a_slip_after_korean_stays_korean() {
+        let settings = Settings::default();
+        for keys in ["rdi ", "osrk "] {
+            let (actions, _) = in_hangul("오늘 날씨가 ", keys, &settings);
+            assert!(actions.is_empty(), "{keys}: {actions:?}");
+        }
+        // One that looked like English on the way comes back.
+        let (actions, _) = in_hangul("오늘 날씨가 ", "sorrk ", &settings);
+        let last = actions.last().expect("a way back");
+        assert_eq!((last.lang, last.text.as_str()), (Lang::Hangul, "낵가"));
+        // English that people write still changes, also when a common
+        // Korean word is one key away (sep and 네, sdk and 나).
+        for keys in [
+            "github ", "test ", "server ", "sdk ", "gif ", "curl ", "js ", "seo ", "echo ", "soo ",
+        ] {
+            let (actions, _) = in_hangul("오늘 날씨가 ", keys, &settings);
+            assert_eq!(actions.len(), 1, "{keys}: {actions:?}");
+            assert_eq!(actions[0].lang, Lang::Latin);
+        }
+    }
+
+    #[test]
+    fn chat_stays_whatever_the_page_says() {
+        let settings = Settings::default();
+        for before in ["", "RT 해 주세요 ", "rt 해 주세요 ", "OK ", "네 ", "ㄱㅅ "] {
+            let (actions, _) = in_hangul(before, "rt ", &settings);
+            assert!(actions.is_empty(), "{before}: {actions:?}");
+        }
+        // Capitals are letters, wherever they come.
+        for before in ["", "네 ", "ㄱㅅ ", "OK "] {
+            for keys in ["RT ", "QR ", "RT⏸ "] {
+                let (actions, _) = in_hangul(before, keys, &settings);
+                let text: String = actions.iter().map(|a| a.text.as_str()).collect();
+                assert_eq!(text.trim_end(), &keys[..2], "{before}: {actions:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_acronym_goes_on_in_letters_after_a_pause() {
+        let settings = Settings::default();
+        let typed = |keys: &str, settings: &Settings| {
+            let (actions, s) = in_hangul("네 ", keys, settings);
+            let text: String = actions.iter().map(|a| a.text.as_str()).collect();
+            assert!(actions.iter().all(|a| a.lang == Lang::Hangul));
+            (text.trim_end().to_string(), s)
+        };
+        for keys in ["AS⏸DF ", "AS⏸E ", "AS⏸D⏸F "] {
+            let (text, _) = typed(keys, &settings);
+            assert_eq!(text, keys.replace(['⏸', ' '], ""), "{keys}");
+        }
+        // Undo takes back all of it.
+        let (_, mut s) = typed("AS⏸DF", &settings);
+        let undo = s.undo(&settings).expect("an undo");
+        assert_eq!(undo.expect, "ASDF");
+        assert_eq!(undo.text, "ㅁㄴㅇㄹ");
+        // On 390 the I of ANSI is a digit.
+        let s390 = Settings {
+            layouts: Layouts {
+                korean: crate::KoreanLayout::Sebeolsik390,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        assert_eq!(typed("AN⏸SI ", &s390).0, "ANSI");
+    }
+
+    #[test]
+    fn the_end_of_an_english_word_on_screen_stays_english() {
+        let settings = Settings::default();
+        let (actions, _) = in_hangul("go to Ky", "oto ", &settings);
+        assert_eq!(actions[0].lang, Lang::Latin, "{actions:?}");
+        assert_eq!(actions.len(), 1, "{actions:?}");
     }
 
     #[test]
@@ -9423,6 +10139,69 @@ mod chord_tests {
         f.keys("q");
         assert!(f.session.keys().is_empty());
         assert!(f.actions.is_empty());
+    }
+
+    #[test]
+    fn marks_before_english_follow_it() {
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        f.keys("1; read ");
+        assert_eq!(f.text, "1; read ");
+        assert_eq!(f.lang, Lang::Latin);
+        // The undo brings the marks back too.
+        let undo = f.session.undo(&f.settings).expect("undo");
+        f.apply(&undo);
+        assert!(f.text.starts_with("1> "), "{}", f.text);
+        assert!(!f.text.contains("read"), "{}", f.text);
+        // After Korean, and before it, they are what they show.
+        for (keys, text) in [
+            ("r+a+z q+f+x 1; read ", "한 국 1> read "),
+            ("1; r+a+z q+f+x ", "1> 한 국 "),
+        ] {
+            let mut f = Field::new(Lang::Hangul, Options::default());
+            f.keys(keys);
+            assert_eq!(f.text, text);
+        }
+        // Nor after the switch key.
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        f.session.mode_switched(true);
+        f.keys("1; read ");
+        assert!(f.text.starts_with("1> "), "{}", f.text);
+    }
+
+    #[test]
+    fn capitals_pressed_one_by_one_are_letters() {
+        // J opens the symbol extension.
+        let mut f = Field::new(Lang::Hangul, Options::default());
+        f.keys("Jazz ");
+        assert_eq!(f.text, "Jazz ");
+        assert_eq!(f.lang, Lang::Latin);
+        for (keys, text) in [
+            // An acronym leaves the mode alone: Korean mostly follows.
+            ("WEAR ", "WEAR "),
+            ("r+a+z WEAR ", "한 WEAR "),
+            ("WEARr+a+z ", "WEAR한 "),
+            // One sign is a sign, and so is one repeated after Korean (영화;;
+            // on fcitx5-semoe's own layout).
+            ("A ", "△ "),
+            ("q+f+xAA ", "국△△ "),
+            ("q+f+xER ", "국ER "),
+            ("q+aER ", "가ER "),
+            ("r+a+z q+aERe+d ", "한 가ER이 "),
+        ] {
+            let mut f = Field::new(Lang::Hangul, Options::default());
+            f.keys(keys);
+            assert_eq!(f.text, text);
+            assert_eq!(f.lang, Lang::Hangul, "{keys}");
+        }
+    }
+
+    #[test]
+    fn letters_rolled_into_a_chord_still_turn_english() {
+        for keys in ["re+ad ", "1; rea+d "] {
+            let mut f = Field::new(Lang::Hangul, Options::default());
+            f.keys(keys);
+            assert!(f.text.ends_with("read "), "{keys}: {}", f.text);
+        }
     }
 
     #[test]

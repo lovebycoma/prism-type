@@ -68,6 +68,42 @@ Versions 0.3.1 to 0.3.6 built these three files from the Leipzig Corpora
 Collection and named its license as CC BY; it is CC BY-NC. From 0.3.7 on
 nothing here comes from it.
 
+data/dict/ko-basic.txt
+----------------------
+Korean words the lists above lack, from two works of the National Institute
+of Korean Language (국립국어원), licensed under CC BY-SA 4.0:
+
+- 국어 기초 어휘 선정 및 어휘 등급화 목록 전체 (2023;
+  https://www.korean.go.kr/front/reportData/reportDataView.do?mn_id=45&report_seq=1160),
+  공공누리 제1유형 (KOGL type 1: attribution, commercial use and changes
+  allowed).
+- 한국어기초사전, the Basic Korean Dictionary (https://krdict.korean.go.kr),
+  CC BY-SA 2.0 KR (https://creativecommons.org/licenses/by-sa/2.0/kr/).
+
+Changes: kept the headwords of the first without verbs and adjectives, and
+words of the example sentences of the second used five times or more. See
+scripts/gen-ko-basic.py.
+
+data/dict/ja-more.txt
+---------------------
+Readings of Japanese words ja.txt lacks, licensed under CC BY-SA 4.0:
+
+- JMdict (https://www.edrdg.org/jmdict/j_jmdict.html), the property of the
+  Electronic Dictionary Research and Development Group, used in conformance
+  with the Group's licence (https://www.edrdg.org/edrdg/licence.html),
+  CC BY-SA 4.0. Changes: kept the readings of common words.
+- Jiten's global frequency list (https://jiten.moe/frequency-dictionaries),
+  CC BY-SA 4.0. Changes: kept the readings of the 50,000 most used words.
+
+See scripts/gen-ja-more.py.
+
+data/dict/ko-chat.txt
+---------------------
+`dict/ko-chat.txt`, chat in initial consonants (ㄱㅅ), is counted in the
+Naver movie reviews (NSMC, https://github.com/e9t/nsmc, CC0 1.0) and in the
+news comments of the Korean hate speech dataset above, CC BY-SA 4.0
+(scripts/gen-ko-chat.py).
+
 data/dict/en-tech.txt
 ---------------------
 Derived from the tags of Stack Overflow (https://stackoverflow.com/tags), as

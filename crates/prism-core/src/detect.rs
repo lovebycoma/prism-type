@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use crate::hangul::{self, Composition};
-use crate::layout::{KoreanLayout, Layouts, shifted, unshifted};
+use crate::layout::{KoreanLayout, LatinLayout, Layouts, shifted, unshifted};
 use crate::lexicon::Lexicon;
 use crate::romaji;
 
@@ -205,9 +205,20 @@ fn particle_keys(layout: KoreanLayout) -> &'static [ParticleKeys] {
 const TYPO_EN_RANK: u32 = 5_000;
 /// The same for Korean.
 const TYPO_KO_RANK: u32 = 10_000;
+/// A letter that is a word of its own ranks this high in English (a, I).
+const LONE_LETTER_RANK: u32 = 50;
+
 /// How much more common the other language's nearest word must be to win
 /// over a nearest word in the mode the keys were typed in.
 const TYPO_RATIO: u32 = 4;
+
+/// After a Korean word, English that only en-more.txt has gives way to a
+/// Korean word one typo away that is this many times more common.
+const SLIP_RATIO: u32 = 100;
+/// The same for a short stem before a particle (osrk is 내가, not os가),
+/// when the stem is at least this rare.
+const SLIP_STEM_RANK: u32 = 1_000;
+const SLIP_STEM_RATIO: u32 = 300;
 
 /// Calls `visit` with the keys one typo away from `keys`: two keys swapped,
 /// one too many, a neighbor hit instead, or one missing. Keys are physical,
@@ -231,7 +242,17 @@ fn typo_variants(keys: &str, word_keys: &[char], mut visit: impl FnMut(&str)) {
             visit(&v);
         }
         rebuild(&mut v, &[&chars[..i], &chars[i + 1..]]);
-        visit(&v);
+        // One key too many is one hit twice or brushed beside another; in a
+        // short word any other is a letter of its own (iso is not 내).
+        let brushed = |o: Option<&char>| {
+            o.is_some_and(|&o| o == chars[i] || neighbor_keys(o, word_keys).any(|n| n == chars[i]))
+        };
+        if chars.len() > 3
+            || brushed(chars.get(i + 1))
+            || brushed(i.checked_sub(1).and_then(|p| chars.get(p)))
+        {
+            visit(&v);
+        }
         for n in neighbor_keys(chars[i], word_keys) {
             rebuild(&mut v, &[&chars[..i], &[n], &chars[i + 1..]]);
             visit(&v);
@@ -422,6 +443,12 @@ pub struct Detector<'a> {
     /// Words learned from typing, written in their language; they count as
     /// dictionary words.
     user: Option<&'a HashMap<String, Lang>>,
+    /// The word follows a Korean one, where a slip is likelier than rare
+    /// English.
+    after_korean: bool,
+    /// The keys go on with a word already on screen in letters, so letters
+    /// that spell nothing alone are no slip.
+    mid_english: bool,
 }
 
 impl Default for Detector<'static> {
@@ -438,7 +465,22 @@ impl<'a> Detector<'a> {
             langs: Langs::default(),
             pairs: Pairs::ALL,
             user: None,
+            after_korean: false,
+            mid_english: false,
         }
+    }
+
+    /// Tells the language of the word before.
+    pub fn after(mut self, prev: Option<Lang>) -> Self {
+        self.after_korean = prev == Some(Lang::Hangul);
+        self
+    }
+
+    /// Tells that the keys go on with letters on screen.
+    pub fn mid_english(mut self) -> Self {
+        self.mid_english = true;
+        self.after_korean = false;
+        self
     }
 
     /// Adds words learned from typing.
@@ -452,15 +494,60 @@ impl<'a> Detector<'a> {
     }
 
     fn ko_rank(&self, text: &str) -> Option<u32> {
-        self.ko_word_rank(text)
-            .or_else(|| self.ko_particle_rank(text))
+        let word = self.ko_word_rank(text);
+        if word.is_some_and(|rank| !self.lex.ko_uncounted(rank)) {
+            return word;
+        }
+        // A counted word with a particle (기침에) says more than the same
+        // form in a dictionary.
+        self.ko_particle_rank(text).or(word)
     }
 
     /// A Korean word as listed or learned, without particle splitting.
     fn ko_word_rank(&self, text: &str) -> Option<u32> {
         self.lex
             .ko_rank(text)
+            .filter(|&rank| !(self.lex.ko_uncounted(rank) && self.other_word(text)))
             .or_else(|| self.user_word(text, Lang::Hangul).then_some(USER_RANK))
+    }
+
+    /// The rank of the kana that `keys` type. A word of ja-more.txt gives way
+    /// to a listed English or Korean one.
+    fn ja_rank(&self, keys: &str, kana: &str) -> Option<u32> {
+        let rank = self.lex.ja_rank(kana)?;
+        if self.lex.ja_uncounted(rank) {
+            if self.layouts.korean.kind() == KoreanLayout::Romaja {
+                return None;
+            }
+            let r = self.readings(keys);
+            let korean = || ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some();
+            if self.en_rank(&r).is_some() || self.langs.has(Lang::Hangul) && korean() {
+                return None;
+            }
+        }
+        Some(rank)
+    }
+
+    /// Whether the keys of a Korean word are a listed English or Japanese
+    /// word too, a particle after the Japanese one or not: a word nobody
+    /// counted in text gives way to those. On Romaja nearly any word reads
+    /// as one.
+    fn other_word(&self, text: &str) -> bool {
+        if self.layouts.korean.kind() == KoreanLayout::Romaja {
+            return true;
+        }
+        let keys = self.layouts.korean.decompose(text);
+        let latin = self.layouts.latin.text(&keys).to_ascii_lowercase();
+        // The keys of Hangul may type punctuation around a word (cement,).
+        let latin = latin.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let kana = || {
+            self.kana(&keys).complete().is_some_and(|kana| {
+                let listed = |word: &str| self.lex.ja_rank(word).is_some();
+                listed(&kana)
+                    || (JA_PARTICLES.iter()).any(|p| kana.strip_suffix(p).is_some_and(&listed))
+            })
+        };
+        self.lex.en_rank(latin).is_some() || self.langs.has(Lang::Kana) && kana()
     }
 
     /// A known word followed by a particle that fits it, like 밈이 for a new
@@ -486,7 +573,7 @@ impl<'a> Detector<'a> {
 
     /// True for any listed word followed by a particle that fits it (행을,
     /// 층에): typed in Hangul mode it is Korean, however rare the word.
-    fn ko_word_with_particle(&self, text: &str) -> bool {
+    pub fn ko_word_with_particle(&self, text: &str) -> bool {
         text.chars().all(hangul::is_syllable)
             && text.char_indices().skip(1).any(|(i, _)| {
                 let (stem, tail) = text.split_at(i);
@@ -990,7 +1077,9 @@ impl<'a> Detector<'a> {
         let letters = self.latin_capital(acronym)
             || self.capitals_not_korean(acronym)
                 && (acronym.chars().any(|k| !korean.is_jamo_key(k))
-                    || korean.stray_final(&keys[..end]));
+                    || korean.stray_final(&keys[..end]))
+            // Shift types signs on a chord keyboard.
+            || korean.chorded() && self.lone_letters(acronym).is_some();
         if stem < 2 || !self.capitals(acronym) || !letters {
             return None;
         }
@@ -999,15 +1088,28 @@ impl<'a> Detector<'a> {
             return None;
         }
         let word = korean.compose(head);
-        // The head must be a Korean word and no English one (macOS, dataOS).
-        let english = self
-            .lex
-            .en_rank(&latin[..stem].to_lowercase())
-            .is_some_and(|rank| rank <= EN_RARE_RANK);
+        // The head must be a Korean word and no English one (macOS, dataOS),
+        // which chords never are.
+        let english = !korean.chorded()
+            && self
+                .lex
+                .en_rank(&latin[..stem].to_lowercase())
+                .is_some_and(|rank| rank <= EN_RARE_RANK);
         (ko_clean(&word) && self.ko_rank(&word.text).is_some() && !english).then(|| Judgement {
             text: format!("{}{}{}", word.text, &latin[stem..end], particle.text),
             lang: Lang::Hangul,
         })
+    }
+
+    /// True for a Korean word pressed in chords with capitals after it so
+    /// far (거A on the way to 거AI): the word's end decides.
+    fn chords_then_capitals(&self, keys: &str) -> bool {
+        let head = keys.trim_end_matches(|k| self.layouts.latin.output(k).is_ascii_uppercase());
+        if !self.layouts.korean.chorded() || head.is_empty() || head.len() == keys.len() {
+            return false;
+        }
+        let word = self.layouts.korean.compose(head);
+        ko_clean(&word) && self.ko_rank(&word.text).is_some()
     }
 
     fn acronym_stem_at(&self, keys: &str, latin: &str, stem: usize) -> bool {
@@ -1258,6 +1360,201 @@ impl<'a> Detector<'a> {
             && (keys.chars().any(symbol) || korean.stray_final(keys))
     }
 
+    /// What a token typed on a chord keyboard with no two keys pressed
+    /// together is, when that and its letters say so: English to go on in
+    /// (Hold, :help, fcitx5), or capitals, after which Hangul mostly goes on
+    /// (NOTE:, MP3). Shift types signs there, which nobody mixes so.
+    pub(crate) fn lone_letters(&self, keys: &str) -> Option<Lang> {
+        if !self.can(Lang::Hangul, Lang::Latin) {
+            return None;
+        }
+        let korean = self.layouts.korean;
+        let latin = self.layouts.latin.text(keys);
+        let core = latin.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let letters = core.chars().filter(char::is_ascii_alphabetic).count();
+        let capital = core.chars().any(|c| c.is_ascii_uppercase());
+        if letters < 2 {
+            return None;
+        }
+        if !core.chars().any(|c| c.is_ascii_lowercase()) {
+            // One sign repeated (영화;;) and brackets (「」) were meant. Two
+            // arrows are not: people write SW and AS far more.
+            let signs: Vec<char> = keys
+                .chars()
+                .filter(|&k| self.layouts.latin.output(k).is_ascii_uppercase())
+                .map(|k| korean.symbol(k))
+                .collect();
+            let meant = signs.iter().all(|&c| c == signs[0])
+                || signs.iter().all(|&c| "「」『』〈〉".contains(c));
+            return (!meant).then_some(Lang::Hangul);
+        }
+        // A command (:wq, :q!). One letter may be a face (>ㅅ<).
+        if latin.starts_with(':')
+            && latin.trim_end_matches('!').len() == core.len() + 1
+            && let Some(at) = keys.find(|k| self.layouts.latin.output(k).is_ascii_alphabetic())
+            && at == 1
+            && self.colon_command(&keys[1..=core.len()]).is_some()
+        {
+            return Some(Lang::Latin);
+        }
+        // A word alone is judged as any other.
+        if !capital
+            && (letters < 3 || core == latin)
+            && core.bytes().all(|b| b.is_ascii_lowercase())
+        {
+            return None;
+        }
+        // Chat before a mark (ㅇㅋ!) is a few consonants or vowels alone.
+        let jamo: String = korean
+            .pressed(&keys.chars().map(|k| (k, false)).collect::<Vec<_>>())
+            .chars()
+            .filter(|&c| hangul::is_jamo(c))
+            .collect();
+        let vowels = jamo.chars().filter(|&c| hangul::is_vowel(c)).count();
+        if !capital
+            && (vowels == 0 || vowels == jamo.chars().count())
+            && (letters < 4 || self.lex.ko_jamo_chat(&jamo))
+        {
+            return None;
+        }
+        core.split(|c: char| !c.is_ascii_alphabetic())
+            .filter(|w| !w.is_empty())
+            .all(|w| {
+                let lower = w.to_ascii_lowercase();
+                let rank = self.lex.en_main_rank(&lower);
+                match w.len() {
+                    1 => true,
+                    _ if w.bytes().all(|b| b.is_ascii_uppercase()) => true,
+                    2 => rank.is_some_and(|rank| rank <= EN_COMMON_RANK),
+                    n => {
+                        rank.is_some()
+                            || self.lex.en_tech(&lower)
+                            || self.user_word(&lower, Lang::Latin)
+                            || n > 3 && self.lex.en_score(&lower, true) > EN_PLAUSIBLE
+                    }
+                }
+            })
+            .then_some(Lang::Latin)
+    }
+
+    /// Where the letters of such a token begin when Korean comes before it:
+    /// the marks that lead it are what they show. A key that types a letter
+    /// and shows a mark (Gallium's I is `:`) is a letter when a word starts
+    /// with it (It, not `I!dir`).
+    pub(crate) fn letters_start(&self, keys: &str) -> Option<usize> {
+        let letter = |k: char| self.layouts.latin.output(k).is_ascii_alphabetic();
+        let first = keys.find(letter)?;
+        let marks =
+            keys.find(|k| letter(k) && !self.layouts.korean.symbol(k).is_ascii_punctuation());
+        if marks == Some(first) {
+            return marks;
+        }
+        let latin = self.layouts.latin.text(&keys[first..]);
+        let end = latin
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(latin.len());
+        let word = &latin[..end];
+        let whole = word.len() > 1
+            && (word.bytes().all(|b| b.is_ascii_uppercase())
+                || self.lex.en_main_rank(&word.to_lowercase()).is_some());
+        if whole { Some(first) } else { marks }
+    }
+
+    /// True when a token typed so before English may have been letters or
+    /// marks meant in English too: `1.`, `--->`, `I`, not ㅎ or ㅇㅋ.
+    pub(crate) fn may_be_letters(&self, keys: &str) -> bool {
+        let latin = self.layouts.latin.text(keys);
+        let core = latin.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        if !core.chars().any(|c| c.is_ascii_alphabetic()) || core.len() == 1 && core == latin {
+            return !core.bytes().any(|b| b.is_ascii_lowercase())
+                || self
+                    .lex
+                    .en_main_rank(core)
+                    .is_some_and(|rank| rank <= LONE_LETTER_RANK);
+        }
+        self.lone_letters(keys).is_some()
+    }
+
+    /// True for chat in initial consonants more used than its letters (ㄱㅅ
+    /// over rt), which no English on the page or before it takes away.
+    pub fn known_chat(&self, keys: &str) -> bool {
+        // A capital on a key Shift doesn't change is a letter (DD for ㅇㅇ).
+        let r = self.readings(keys);
+        !self.latin_capital(keys)
+            && self.listed_chat(keys, &r)
+            // Where the list says nothing of the letters, they are no word.
+            && (self.chat_counted(keys) || self.lex.en_main_rank(&r.lower).is_none())
+    }
+
+    /// True for the keys the list of chat was counted on.
+    fn chat_counted(&self, keys: &str) -> bool {
+        self.layouts.korean == KoreanLayout::Dubeolsik
+            && self.layouts.latin == LatinLayout::Qwerty
+            && keys.is_ascii()
+    }
+
+    /// Chat the list has. It was counted against the letters on the 두벌식
+    /// keys of QWERTY, so where the keys type others (ls is ㅈㄴ on 세벌식
+    /// 390) those must be no English word people use.
+    fn listed_chat(&self, keys: &str, r: &Readings) -> bool {
+        self.lex.ko_jamo_chat(&r.ko.text)
+            && (self.chat_counted(keys)
+                || self
+                    .lex
+                    .en_main_rank(&r.lower)
+                    .is_none_or(|rank| rank > EN_RARE_RANK))
+    }
+
+    /// True for capitals that type different doubled consonants alone (RT as
+    /// ㄲㅆ, QR as ㅃㄲ): nobody chats so, but for a few (ㅆㄲ).
+    fn doubled_letters(&self, keys: &str) -> bool {
+        let r = self.readings(keys);
+        let text = &r.ko.text;
+        self.capitals(keys)
+            && text.chars().all(|c| "ㄲㄸㅃㅆㅉ".contains(c))
+            && text.chars().any(|c| !text.starts_with(c))
+            && !self.listed_chat(keys, &r)
+    }
+
+    /// True for capitals typed in Hangul mode after an acronym that go on
+    /// spelling it: one of them types nothing Hangul needs Shift for.
+    pub fn more_capitals(&self, keys: &str) -> bool {
+        let latin = self.layouts.latin.text(keys);
+        self.can(Lang::Hangul, Lang::Latin)
+            && latin.chars().all(|c| c.is_ascii_uppercase())
+            && (self.capital_letters(keys) || self.capital_key(keys))
+            && !self.hangul_digits(keys)
+    }
+
+    /// True for capitals that type jamo alone, no syllable (the E of ASE).
+    pub fn capitals_as_jamo(&self, keys: &str) -> bool {
+        let latin = self.layouts.latin.text(keys);
+        self.can(Lang::Hangul, Lang::Latin)
+            && !keys.is_empty()
+            && latin.chars().all(|c| c.is_ascii_uppercase())
+            && self
+                .layouts
+                .korean
+                .compose(keys)
+                .text
+                .chars()
+                .all(hangul::is_jamo)
+    }
+
+    /// True for keys that finish an English word begun with `capital` and
+    /// type jamo alone in Hangul mode (ay after P).
+    pub fn ends_in_jamo(&self, capital: char, keys: &str) -> bool {
+        self.can(Lang::Hangul, Lang::Latin)
+            && self.is_word(&format!("{capital}{keys}"), Lang::Latin)
+            && self
+                .layouts
+                .korean
+                .compose(keys)
+                .text
+                .chars()
+                .all(hangul::is_jamo)
+    }
+
     /// Capitals typed in Hangul mode that show letters were meant.
     fn capital_letters(&self, keys: &str) -> bool {
         self.latin_capital(keys) || self.capitals_not_korean(keys)
@@ -1305,7 +1602,13 @@ impl<'a> Detector<'a> {
         {
             return false;
         }
-        if jamo.iter().all(|&j| j == jamo[0]) {
+        if jamo.iter().all(|&j| j == jamo[0])
+            || self.after_korean
+                && self.listed_chat(keys, &r)
+                && self
+                    .en_rank(&r)
+                    .is_none_or(|rank| rank >= JAMO_PAIR_EN_RANK)
+        {
             return true;
         }
         let tail = jamo
@@ -2079,7 +2382,9 @@ impl<'a> Detector<'a> {
                         && ko_clean(&r.ko)
                         && r.ko.syllables == 1
                         && self.lex.ko_known_syllables(&r.ko.text)
-                        && self.lex.ja_rank(&self.reading(keys, Lang::Kana)).is_none();
+                        && self
+                            .ja_rank(keys, &self.reading(keys, Lang::Kana))
+                            .is_none();
                     return Some(if syllable {
                         Judgement {
                             text: r.ko.text.clone(),
@@ -2097,6 +2402,7 @@ impl<'a> Detector<'a> {
                 // Hangul, since Korean mostly follows (KTX 탔음).
                 if has(Lang::Latin) && self.capitals(keys) {
                     let english = self.acronym(keys)
+                        || self.doubled_letters(keys)
                         || !self.jamo_chat(keys) && self.hangul_to_latin(keys).is_some();
                     return english.then(|| Judgement {
                         text: r.latin.clone(),
@@ -2140,7 +2446,10 @@ impl<'a> Detector<'a> {
                     && !self.ko_plausible(&r)
                     && !(rare_english && ko_clean(&r.ko) && self.korean_shift(keys))
                     && let Some(j) = self.to_kana(keys)
-                    && !(syllables && self.lex.ja_rank(&self.reading(keys, Lang::Kana)).is_none())
+                    && !(syllables
+                        && self
+                            .ja_rank(keys, &self.reading(keys, Lang::Kana))
+                            .is_none())
                 {
                     return Some(j);
                 }
@@ -2305,7 +2614,7 @@ impl<'a> Detector<'a> {
                 reading.is_clean()
                     && reading
                         .complete()
-                        .is_some_and(|k| k.chars().count() >= 2 && self.lex.ja_rank(&k).is_some())
+                        .is_some_and(|k| k.chars().count() >= 2 && self.ja_rank(keys, &k).is_some())
             }
         }
     }
@@ -2380,7 +2689,7 @@ impl<'a> Detector<'a> {
                 .chars()
                 .filter(|&k| self.layouts.latin.output(k) != '-')
                 .collect();
-            let japanese = self.lex.ja_rank(&kana).is_some()
+            let japanese = self.ja_rank(keys, &kana).is_some()
                 || bare.chars().count() >= 4 && self.to_kana(&bare).is_some();
             return japanese.then_some(Judgement {
                 text: self.layouts.romaji(keys),
@@ -2395,26 +2704,31 @@ impl<'a> Detector<'a> {
             Some(rank) => {
                 let seg = self.lex.ja_segment_score(&kana);
                 rank > EN_RARE_RANK
-                    && match self.lex.ja_rank(&kana) {
+                    && match self.ja_rank(keys, &kana) {
                         Some(j) => j < JA_COMMON_RANK || seg > JA_STRONG,
                         None => rank > EN_RAREST_RANK && seg > JA_STRONG,
                     }
             }
             // Two kana is too little to tell an unknown word (niri → にり) apart.
             None => {
-                let known = self.lex.ja_rank(&kana).is_some();
+                let rank = self.ja_rank(keys, &kana);
+                let known = rank.is_some();
+                let uncounted = rank.is_some_and(|rank| self.lex.ja_uncounted(rank));
                 // A typo of a common English word that is no Japanese word
-                // (aagin, intto) is still English.
-                let english_typo = !known
+                // people use much (aagin, intto, siite) is still English.
+                let english_typo = (uncounted || !known)
                     && self.lex.ja_segment_score(&kana) <= JA_STRONG
                     && keys.len() >= 4
                     && !r.latin_broken
                     && self
                         .near_english(keys)
                         .is_some_and(|rank| rank <= TYPO_EN_RANK);
-                (kana.chars().count() >= 3 || known)
-                    && !english_typo
-                    && self.ja_likely(&kana, self.en_score(&r, true))
+                let long = kana.chars().count() >= 3;
+                // The parts of a word of ja-more.txt need no look (あざける).
+                long && uncounted && !english_typo
+                    || (long || known)
+                        && !english_typo
+                        && self.ja_likely(&kana, self.en_score(&r, true))
             }
         };
         japanese.then(|| Judgement {
@@ -2433,8 +2747,7 @@ impl<'a> Detector<'a> {
         let reading = self.kana(keys);
         let kana = reading.complete().filter(|_| reading.is_clean())?;
         let ja = self
-            .lex
-            .ja_rank(&kana)
+            .ja_rank(keys, &kana)
             .filter(|_| kana.chars().count() >= 2)?;
         let en = self.en_rank(r).unwrap_or(u32::MAX);
         // A single final n reads as English more often (bun, inn).
@@ -2459,7 +2772,7 @@ impl<'a> Detector<'a> {
                 && head.pending.is_empty()
                 && head.invalid == 0
                 && head.kana.chars().count() >= 3
-                && self.lex.ja_rank(&head.kana).is_some()
+                && self.ja_rank(&keys[..i], &head.kana).is_some()
         })
     }
 
@@ -2499,7 +2812,7 @@ impl<'a> Detector<'a> {
         let ja_rank = reading
             .complete()
             .filter(|k| k.chars().count() >= 2)
-            .and_then(|k| self.lex.ja_rank(&k));
+            .and_then(|k| self.ja_rank(keys, &k));
         // A word with a particle (あめが) is as Japanese as the word: on the
         // Romaja keyboard its Korean reading (아메가) is clean Hangul too.
         let ja_with_particle = ja_rank.or_else(|| {
@@ -2509,7 +2822,7 @@ impl<'a> Detector<'a> {
                 // Two kana are a stem only when common (あめ, not あど).
                 let n = stem.chars().count();
                 (n >= 2)
-                    .then(|| self.lex.ja_rank(stem))
+                    .then(|| self.ja_rank(keys, stem))
                     .flatten()
                     .filter(|&rank| n > 2 || rank <= JA_SHORT_STEM_RANK)
             })
@@ -2544,6 +2857,9 @@ impl<'a> Detector<'a> {
                 && seg < JA_STRONG
                 && ko_clean(ko)
                 && self.ko_rank(&ko.text).is_some_and(|ko_rank| {
+                    if self.lex.ko_uncounted(ko_rank) {
+                        return false;
+                    }
                     ja_with_particle.is_none_or(|ja| ja > ko_rank.saturating_mul(KO_OVER_JA))
                         // Japanese only derived from a listed word gives
                         // way to a common Korean word (미안, not あね+と).
@@ -2603,8 +2919,16 @@ impl<'a> Detector<'a> {
                 lang: Lang::Hangul,
             })
         };
+        // A word nobody counted in text is no more likely than a typo of a
+        // common English word (dotn, not 애수).
+        let typo = || {
+            (self.lex.ko_rank(&ko.text)).is_some_and(|rank| self.lex.ko_uncounted(rank))
+                && self
+                    .near_english(keys)
+                    .is_some_and(|rank| rank <= TYPO_EN_RANK)
+        };
         let ko_rank = if ko_clean(ko) {
-            self.ko_rank(&ko.text)
+            self.ko_rank(&ko.text).filter(|_| !typo())
         } else {
             None
         };
@@ -2776,6 +3100,9 @@ impl<'a> Detector<'a> {
         let ko_plausible =
             ko_clean(ko) && self.lex.ko_known_syllables(&ko.text) && ko_score >= KO_IMPLAUSIBLE;
         if let Some(en_rank) = self.en_rank(&r) {
+            if (self.after_korean || !ko_clean(ko)) && self.hangul_slip(keys, &r, Some(en_rank)) {
+                return None;
+            }
             if en_rank < EN_OVER_SCARCE_RANK
                 && self
                     .ko_rank(&ko.text)
@@ -2802,6 +3129,7 @@ impl<'a> Detector<'a> {
             return Some(split);
         }
         if !ko_clean(ko)
+            && !self.hangul_slip(keys, &r, None)
             && (self.typo_of(keys, &r, Lang::Latin)
                 || self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN
                     && !self.korean_typo(ko)
@@ -2850,6 +3178,86 @@ impl<'a> Detector<'a> {
             })
     }
 
+    /// True for keys typed in Hangul mode that are a Korean word with one
+    /// typo in it rather than English: `english` is the rank of the English
+    /// they spell, if any. Letters that spell nothing are a slip of the mode
+    /// they were typed in unless a word as common is one typo away in
+    /// English too. English that people write (cpu, fps, sdk) never is one,
+    /// however common the Korean word next to it: only the rarest list's is,
+    /// after a Korean word.
+    fn hangul_slip(&self, keys: &str, r: &Readings, english: Option<u32>) -> bool {
+        if english.is_some()
+            && (self.lex.en_main_rank(&r.lower).is_some()
+                || self.lex.en_tech(&r.lower)
+                || self.user_word(&r.lower, Lang::Latin))
+        {
+            return false;
+        }
+        self.slip_over(keys, r, english, 0, SLIP_RATIO)
+    }
+
+    /// `hangul_slip`, over English rarer than `min` whose rank is `ratio`
+    /// times the Korean word's.
+    fn slip_over(
+        &self,
+        keys: &str,
+        r: &Readings,
+        english: Option<u32>,
+        min: u32,
+        ratio: u32,
+    ) -> bool {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        let short = keys.chars().count() < 4;
+        if self.mid_english
+            || english.is_some_and(|en| !self.after_korean || en <= min)
+            || r.latin_broken
+            || !keys
+                .chars()
+                .all(|k| latin.output(k).is_ascii_alphabetic() && korean.is_jamo_key(k))
+            || self.stray_capital(keys)
+            || self.capitals(keys)
+            // A capital says the English was meant (kWh, EHR에, Edy).
+            || (english.is_some() || short) && r.latin.bytes().any(|b| b.is_ascii_uppercase())
+            // A few consonants alone are chat or letters, no broken word, and
+            // so is a syllable the keys only imply (sq as 스ㅋ on Romaja).
+            || short
+                && (!r.ko.text.chars().any(|c| hangul::is_syllable(c) || hangul::is_vowel(c))
+                    || korean.decompose(&r.ko.text) != keys)
+        {
+            return false;
+        }
+        // Two or three letters that spell nothing say no more than a slip.
+        if self.after_korean && english.is_none() && short {
+            return true;
+        }
+        let Some(ko) = self.near_korean(keys).filter(|&ko| ko <= TYPO_KO_RANK) else {
+            return false;
+        };
+        if let Some(en) = english {
+            return en / ratio > ko;
+        }
+        let en = self.near_english(keys);
+        if self.after_korean {
+            return en.is_none_or(|en| ko / TYPO_RATIO <= en);
+        }
+        // Three letters say little: common English missing any one of its
+        // letters, the first too, keeps them (uch).
+        let en = if short {
+            en.into_iter().chain(self.first_letter_missing(r)).min()
+        } else {
+            en
+        };
+        en.is_none_or(|en| (!short || en > TYPO_EN_RANK) && ko * TYPO_RATIO <= en)
+    }
+
+    /// The rank of the most common English word that is the letters with one
+    /// more in front.
+    fn first_letter_missing(&self, r: &Readings) -> Option<u32> {
+        ('a'..='z')
+            .filter_map(|c| self.lex.en_main_rank(&format!("{c}{}", r.lower)))
+            .min()
+    }
+
     /// The rank of the most common English word one typo away from the keys.
     fn near_english(&self, keys: &str) -> Option<u32> {
         let latin = self.layouts.latin;
@@ -2895,7 +3303,7 @@ impl<'a> Detector<'a> {
             && self
                 .kana(keys)
                 .complete()
-                .is_some_and(|k| self.lex.ja_rank(&k).is_some())
+                .is_some_and(|k| self.ja_rank(keys, &k).is_some())
         {
             return false;
         }
@@ -2928,7 +3336,7 @@ impl<'a> Detector<'a> {
         let japanese = self
             .kana(keys)
             .complete()
-            .is_some_and(|k| self.lex.ja_rank(&k).is_some());
+            .is_some_and(|k| self.ja_rank(keys, &k).is_some());
         let korean = ko_clean(&r.ko) && self.ko_rank(&r.ko.text).is_some();
         if self.en_rank(&r).is_some() || japanese || korean {
             return None;
@@ -2984,7 +3392,7 @@ impl<'a> Detector<'a> {
             && self
                 .kana(keys)
                 .complete()
-                .is_some_and(|k| self.lex.ja_rank(&k).is_some());
+                .is_some_and(|k| self.ja_rank(keys, &k).is_some());
         if japanese {
             return None;
         }
@@ -2992,6 +3400,20 @@ impl<'a> Detector<'a> {
             .acronym_stem(keys)
             .filter(|_| !korean)
             .or_else(|| self.particle_stem(keys, !korean))?;
+        // So does a Korean word with a typo in it (sorrk for 내가).
+        let stem_word = self.readings(&keys[..stem]);
+        if let Some(en) = self.en_rank(&stem_word)
+            && !korean
+            && self.slip_over(
+                keys,
+                &self.readings(keys),
+                Some(en),
+                SLIP_STEM_RANK,
+                SLIP_STEM_RATIO,
+            )
+        {
+            return None;
+        }
         // The whole word as Korean beats a stem and a particle (내가, not
         // so가), unless capitals show the English (GitHub가).
         if korean && !self.has_english_case(&keys[..stem]) {
@@ -3221,8 +3643,7 @@ impl<'a> Detector<'a> {
                 .any(|(_, k)| k.starts_with(tail))
                 && self.particle_stem_word(stem, false, false)
                 && self.kana(stem).complete().is_none_or(|kana| {
-                    self.lex
-                        .ja_rank(&kana)
+                    self.ja_rank(stem, &kana)
                         .is_none_or(|ja| ja > en.saturating_mul(STEM_JA_RATIO))
                 })
         })
@@ -3362,7 +3783,7 @@ impl<'a> Detector<'a> {
             Lang::Hangul => {
                 // Capitals alone are an acronym in a Korean sentence (CPU온도,
                 // KTX를): the word's end decides and typing stays in Hangul.
-                if self.capitals(keys) {
+                if self.capitals(keys) || self.chords_then_capitals(keys) {
                     return None;
                 }
                 // A number typed on keys with letters in Latin mode, then
@@ -3401,7 +3822,14 @@ impl<'a> Detector<'a> {
                     has(Lang::Kana) && reading.invalid == 0 && reading.rare == 0 && !english;
                 (has(Lang::Latin)
                     && (self.latin_prefix(keys) || !romaji && self.latin_prefix_sure(keys))
-                    && !self.korean_typo_prefix(keys))
+                    && !self.korean_typo_prefix(keys)
+                    // Longer keys that spell nothing yet are on their way.
+                    && !(self.after_korean && {
+                        let r = self.readings(keys);
+                        let english = self.en_rank(&r);
+                        (english.is_some() || keys.chars().count() < 4)
+                            && self.hangul_slip(keys, &r, english)
+                    }))
                 .then_some(Lang::Latin)
             }
             Lang::Kana => {
@@ -3468,6 +3896,21 @@ impl<'a> Detector<'a> {
             && !self.en_prefix(&r.lower)
             && !self.lex.en_more_starts(&r.lower)
             && self.kana_prefix(keys, false)
+    }
+
+    /// The romaji of a word that switched to Hangul mid-word and was a
+    /// Japanese one after all: listed, while its Hangul is broken
+    /// (akemashiteomedetou, whose start is 마듬).
+    pub fn left_korean_for_romaji(&self, keys: &str) -> Option<Judgement> {
+        let kana = (self.can(Lang::Latin, Lang::Kana))
+            .then(|| self.kana(keys))?
+            .complete()
+            .filter(|k| k.chars().count() >= 3)?;
+        let listed = self.ja_rank(keys, &kana).is_some();
+        (listed && !ko_clean(&self.readings(keys).ko)).then(|| Judgement {
+            text: self.layouts.romaji(keys),
+            lang: Lang::Kana,
+        })
     }
 
     /// The best rank among Japanese words the romaji read so far may start.
@@ -3702,6 +4145,32 @@ mod tests {
             ("dlqfurtl", "입력시"),
         ] {
             assert_eq!(word(keys, Lang::Latin).as_deref(), Some(expected), "{keys}");
+        }
+    }
+
+    #[test]
+    fn dictionary_words_give_way_to_counted_ones() {
+        // 녹다 is in the dictionary, and its keys are a listed English word.
+        assert_eq!(word("shrek", Lang::Latin), None);
+        assert_eq!(word("works", Lang::Latin), None);
+        // One typo from dont, not 애수.
+        assert_eq!(word("dotn", Lang::Latin), None);
+        assert_eq!(word("dotn", Lang::Hangul), None);
+        assert_eq!(
+            word("ansvndwlfmf", Lang::Latin).as_deref(),
+            Some("문풍지를")
+        );
+        let all = Detector::default().with_langs(Langs::of(&Lang::ALL));
+        for mode in [Lang::Latin, Lang::Hangul] {
+            // One typo from site, not しいて.
+            assert!(
+                all.judge_word("siite", mode)
+                    .is_none_or(|j| j.lang != Lang::Kana)
+            );
+            assert_eq!(
+                all.judge_word("akemashiteomedetou", mode).map(|j| j.lang),
+                Some(Lang::Kana)
+            );
         }
     }
 

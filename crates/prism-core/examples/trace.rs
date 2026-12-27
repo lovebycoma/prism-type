@@ -3,7 +3,7 @@
 //! separate words; ⌫ is BackSpace and ⏸ a pause. English, Korean, and Japanese are all
 //! enabled. `EVAL_LATIN` and `EVAL_KOREAN` pick layouts by id (`colemak`,
 //! `sebeolsik-390`), `EVAL_HANGUL_BASE` the layout fcitx5-hangul reads
-//! (`gallium`); keys are physical, named by the US QWERTY character,
+//! (`gallium_rowstag`); keys are physical, named by the US QWERTY character,
 //! and an argument starting with `@` is Hangul typed through the Korean
 //! layout (`@16자` on 세벌식 types the keys for 1, 6, and 자), one starting
 //! with `%` Latin text typed through the Latin layout (`%1.` on Gallium).
@@ -116,7 +116,9 @@ fn main() {
 
 fn korean_by_name(id: &str) -> Option<KoreanLayout> {
     if id != "semoe" {
-        return KoreanLayout::from_id(id);
+        let layout = KoreanLayout::from_id(id);
+        assert!(layout.is_some(), "no Korean layout is named {id}");
+        return layout;
     }
     let file = std::env::var("EVAL_SEMOE")
         .unwrap_or_else(|_| "/usr/share/fcitx5/semoe/semoe.layout".into());
@@ -129,10 +131,10 @@ fn korean_by_name(id: &str) -> Option<KoreanLayout> {
     Some(KoreanLayout::semoe(&text, options).unwrap_or_else(|e| panic!("{file}: {e}")))
 }
 
-/// A Latin layout by id (`dvorak`) or by XKB name (`gallium`, `de(neo)`),
+/// A Latin layout by id (`dvorak`) or by XKB name (`gallium_rowstag`, `de(neo)`),
 /// read from the user's maps or the system's.
 fn latin_by_name(name: &str) -> Option<LatinLayout> {
-    LatinLayout::from_id(name).or_else(|| {
+    let layout = LatinLayout::from_id(name).or_else(|| {
         let config = std::env::var("XDG_CONFIG_HOME")
             .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
         let mut dirs = vec![format!("{config}/xkb")];
@@ -151,5 +153,8 @@ fn latin_by_name(name: &str) -> Option<LatinLayout> {
                 .find_map(|d| std::fs::read_to_string(format!("{d}/symbols/{n}")).ok())
         };
         prism_core::xkb::read(name, &file).map(LatinLayout::from_table)
-    })
+    });
+    // QWERTY in its place would look like a result.
+    assert!(layout.is_some(), "no Latin layout is named {name}");
+    layout
 }

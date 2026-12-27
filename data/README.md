@@ -83,6 +83,22 @@ python3 ../scripts/gen-ko-web.py heldout $KO > ko-heldout.txt
 cargo run --release -p prism-core --example eval -- --text ko-heldout.txt 3000
 ```
 
+`dict/ko-chat.txt` lists chat in initial consonants (ㄱㅅ, ㅇㅈ, ㅎㄷㄷ) that people type more often than the letters on the same 두벌식 keys, counted in the movie reviews and the news comments:
+
+```sh
+python3 ../scripts/gen-ko-chat.py nsmc-sentences.txt comments-sentences.txt > dict/ko-chat.txt
+```
+
+`dict/ko-basic.txt` adds Korean words those lists lack from two works of the National Institute of Korean Language: its graded basic vocabulary (국어 기초 어휘 선정 및 어휘 등급화 목록, 2023; save `국어 기초 어휘 선정 및 어휘 등급화 목록 전체.xlsx` from [its page](https://www.korean.go.kr/front/reportData/reportDataView.do?mn_id=45&report_seq=1160) as `LIST.xlsx`) and the example sentences of the [Basic Korean Dictionary](https://krdict.korean.go.kr) (한국어기초사전). `dict/ja-more.txt` adds the readings of Japanese words `ja.txt` lacks: common words of JMdict, and the words used most in Jiten's global frequency list. Neither says how often ordinary text uses a word, so these words rank last, count once complete, and give way to a listed word of another language on the same keys:
+
+```sh
+git clone --depth 1 https://github.com/spellcheck-ko/korean-dict-nikl
+python3 ../scripts/gen-ko-basic.py LIST.xlsx korean-dict-nikl/krdict > dict/ko-basic.txt
+curl -sLO http://ftp.edrdg.org/pub/Nihongo/JMdict_e.gz
+curl -sL -o jiten.csv 'https://api.jiten.moe/api/frequency-list/download?downloadType=csv'
+python3 ../scripts/gen-ja-more.py JMdict_e.gz jiten.csv > dict/ja-more.txt
+```
+
 `dict/en-extra.txt`, `dict/ko-extra.txt`, and `dict/ja-extra.txt` are kept by
 hand for brand names, technical terms, and slang (밈) the other lists lack
 (or, for English, that `en-more.txt` has but should rank as common words);
