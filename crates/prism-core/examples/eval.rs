@@ -1082,6 +1082,149 @@ fn slips(n: usize, quiet: bool) {
     }
 }
 
+/// Names in capitals and numbers with Korean, typed in Hangul mode.
+const PAUSED: &[&str] = &[
+    "KTX",
+    "SNS",
+    "ASDF",
+    "CCTV",
+    "RTX",
+    "Y2K",
+    "MP3",
+    "MP4",
+    "PS5",
+    "S26U",
+    "GPT4",
+    "USB3",
+    "H264",
+    "RTX4090",
+    "B2B",
+    "BY-SA",
+    "CC-BY-SA",
+    "KTX에서",
+    "Y2K는",
+    "MP3는",
+    "MP3까지",
+    "S26U도",
+    "GPT4로",
+    "A4용지",
+    "3시",
+    "3까지",
+    "2차",
+    "10뿐",
+    "26만",
+    "100마리",
+];
+
+/// Types common words in their own mode, and names in capitals in Hangul
+/// mode, with a pause after each key in turn and after every key, and counts
+/// what a pause changed.
+fn pauses(n: usize, quiet: bool) {
+    let layouts = eval_layouts();
+    let paused = |keys: &str| -> Vec<String> {
+        let keys: Vec<char> = keys.chars().collect();
+        // Keys pressed together leave no time for a pause.
+        let gaps: Vec<usize> = (1..=keys.len())
+            .filter(|&i| keys[i - 1] != JOIN && keys.get(i) != Some(&JOIN))
+            .collect();
+        let with = |at: &dyn Fn(usize) -> bool| -> String {
+            let mut out = String::new();
+            for (i, &k) in keys.iter().enumerate() {
+                out.push(k);
+                if at(i + 1) && gaps.contains(&(i + 1)) {
+                    out.push(PAUSE);
+                }
+            }
+            out
+        };
+        let mut out: Vec<String> = gaps.iter().map(|&g| with(&|i| i == g)).collect();
+        out.push(with(&|_| true));
+        out
+    };
+    let words = |data: &str| dict_words(data, n);
+    let korean: Vec<_> = (words(KO_DICT).into_iter())
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|w| (typed_korean(layouts.korean, &w), w))
+        .collect();
+    let english: Vec<_> = (words(EN_DICT).into_iter())
+        .map(|w| (layouts.latin.keys_for(&w), w))
+        .collect();
+    let japanese: Vec<_> = (words(JA_DICT).into_iter())
+        .map(|w| (kana_keys(&layouts, &romaji::romaji(&w)), w))
+        .collect();
+    let names: Vec<_> = (PAUSED.iter())
+        .map(|w| (sentence_keys(w, &layouts), w.to_string()))
+        .collect();
+    let two = Langs::of(&[Lang::Latin, Lang::Hangul]);
+    let all = Langs::of(&Lang::ALL);
+    for (name, words, mode, langs) in [
+        ("Korean in Hangul mode", &korean, Lang::Hangul, two),
+        ("English in Latin mode", &english, Lang::Latin, two),
+        (
+            "Names in capitals in Hangul mode",
+            &names,
+            Lang::Hangul,
+            two,
+        ),
+        (
+            "en+ko+ja: Korean in Hangul mode",
+            &korean,
+            Lang::Hangul,
+            all,
+        ),
+        (
+            "en+ko+ja: English in Latin mode",
+            &english,
+            Lang::Latin,
+            all,
+        ),
+        (
+            "en+ko+ja: Japanese in Kana mode",
+            &japanese,
+            Lang::Kana,
+            all,
+        ),
+        ("en+ko+ja: Names in capitals", &names, Lang::Hangul, all),
+    ] {
+        let settings = &Settings {
+            langs,
+            layouts,
+            ..Settings::default()
+        };
+        let (mut total, mut wrong, mut changed) = (0, 0, 0);
+        let mut bad = Vec::new();
+        for (keys, word) in words {
+            for before in ["", "네 "] {
+                let typed = |keys: &str| -> String {
+                    let shown = type_after(before.into(), &format!("{keys} "), "", mode, settings);
+                    shown.strip_prefix(before).unwrap_or(&shown).trim().into()
+                };
+                let whole = typed(keys);
+                for keys in paused(keys) {
+                    let shown = typed(&keys);
+                    total += 1;
+                    wrong += usize::from(
+                        shown != if mode == Lang::Kana { &whole } else { word }.as_str(),
+                    );
+                    if shown != whole {
+                        changed += 1;
+                        bad.push(format!(
+                            "{before}{word}: {} -> {shown}",
+                            keys.replace(PAUSE, "⏸")
+                        ));
+                    }
+                }
+            }
+        }
+        println!("{name}: {total} pauses, {wrong} not as meant, {changed} changed by the pause");
+        if !quiet {
+            for line in bad.iter().take(200) {
+                println!("      {line}");
+            }
+        }
+    }
+}
+
 /// Types Korean words the lexicon has never seen in Hangul mode and counts
 /// those that would switch to English mid-word.
 fn held_out_korean(quiet: bool) {
@@ -1840,6 +1983,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--slips") {
         let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(1000);
         slips(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--pauses") {
+        let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(2000);
+        pauses(n, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--typos") {

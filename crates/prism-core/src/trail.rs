@@ -38,6 +38,9 @@ pub(crate) struct Trail {
     /// The tokens before the current one, each ended by a space.
     pub before: Vec<Token>,
     pub token: Token,
+    /// How many keys of `token`, from its first, a pause already turned into
+    /// letters (the KT of KTX).
+    pub name: usize,
     /// A space ended the token, once the engine has committed the rest.
     spaced: bool,
     /// Korean came before on the line, so marks typed after it, and before
@@ -99,6 +102,7 @@ impl Trail {
         }
         if std::mem::take(&mut self.spaced) {
             let token = std::mem::take(&mut self.token);
+            self.name = 0;
             let lost = std::mem::take(&mut self.lost);
             let keys: usize = self.before.iter().map(|t| t.keys.len() + 1).sum();
             if !token.lone() {
@@ -146,6 +150,7 @@ impl Trail {
             return;
         }
         self.token.keys.pop();
+        self.name = self.name.min(self.token.keys.len());
         if preedit_empty {
             self.token.shown.pop();
         }

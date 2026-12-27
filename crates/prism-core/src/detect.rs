@@ -747,7 +747,7 @@ impl<'a> Detector<'a> {
     /// True when every key types a digit in Hangul mode, as capitals do on
     /// 세벌식 (Shift+M is 1 on 390): typed in Hangul mode they were digits
     /// (16자), not an acronym.
-    fn hangul_digits(&self, keys: &str) -> bool {
+    pub fn hangul_digits(&self, keys: &str) -> bool {
         let korean = self.layouts.korean;
         !keys.is_empty()
             && keys

@@ -60,6 +60,9 @@ today; unchecked items are planned or open.
 - [x] Combo trigger: keys pressed together start an automation; the delay (`combo_ms`) is under Options on the Automations page
 - [x] Block "Press the switch key" (`switch_key`): a combo such as f and j works as 한/영, undo included
 - [x] A conversion in a long text waited the full 400 ms for a report that never showed it, and the keys typed meanwhile with it; 한/영 after a sure conversion switches at once
+- [x] A pause turns names in capitals with digits (Y2K, MP3, S26U) into letters as Space does, on Semoe's chords too (KTX); what a pause converted was written twice when a digit or a hyphen followed (`MP`, a pause, `3 ` → MPMP3)
+- [ ] 세벌식: a number typed in Hangul mode right before a space turns into capitals when it is all Shift keys (26 → KU on 최종, 10 → MN on 390); a pause leaves it alone
+- [ ] Pauses in the middle of a word (`eval --pauses`): Japanese in Kana mode that spells an English word so far (`hit`, then o → hito) or Hangul (`so`, then u), and Korean on 세벌식 (`he`, then s → 년)
 - [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
 - [x] Recipe: `!remind 30m` shows a notification later

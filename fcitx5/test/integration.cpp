@@ -2223,8 +2223,31 @@ int main(int argc, char **argv) {
         if (korean == "pause") {
             poll = instance.eventLoop().addTimeEvent(
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 500000, 0,
-                [&instance](EventSourceTime *, uint64_t) {
+                [&instance](EventSourceTime *source, uint64_t) {
                     Field &f = *field;
+                    static int step = 0;
+                    // Names in capitals turn into letters at the pause, and
+                    // what comes after doesn't write them again.
+                    const auto next = [&](const char *keys) {
+                        step++;
+                        f.reset("hangul");
+                        f.type(keys);
+                        source->setNextInterval(500000);
+                        source->setOneShot();
+                    };
+                    if (step == 1) {
+                        expect("a pause turns a name into letters", f.text, "Y2K");
+                        f.type("sms ");
+                        expect("Korean goes on after it", f.text, "Y2K는 ");
+                        next("MP");
+                        return true;
+                    }
+                    if (step == 2) {
+                        f.type("3 ");
+                        expect("a digit after a pause goes on the name", f.text, "MP3 ");
+                        instance.exit();
+                        return true;
+                    }
                     // 가 is still composing in fcitx5-hangul. Ubuntu 24.04's
                     // shows the test frontend no preedit then; the next
                     // checks still see the conversion there.
@@ -2238,7 +2261,7 @@ int main(int argc, char **argv) {
                            "hangul");
                     f.type("w ");
                     expect("typing goes on in the new mode", f.text, "갖 ");
-                    instance.exit();
+                    next("Y2K");
                     return true;
                 });
             return;

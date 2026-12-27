@@ -181,9 +181,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`Session::take_trail`: `1/ ` → `1. ` on Gallium), but not after Korean
   on the line or the switch key. One sign repeated (영화;;) and brackets
   stay signs. A listed word pressed in chords stays Korean before capitals
-  (`Detector::chords_then_capitals`). The sequential style tells nothing
-  of this, so the trail is off there, and single letters (`c`, `2w`) can't
-  be told either way.
+  (`Detector::chords_then_capitals`). A pause judges capitals pressed one by
+  one like Space (`Session::lone_acronym`: KTX, Y2K; two of one sign wait,
+  ○○고등학교), and the trail keeps them (`Trail::name`), so that the X of
+  KT⏸X, a sign there, is a letter too. The sequential style tells nothing of
+  this, so the trail is off there, and single letters (`c`, `2w`) can't be
+  told either way.
 - Run every change with `EVAL_KOREAN=semoe` too
   (`EVAL_SEMOE_STYLE=sequential`, `EVAL_SEMOE_ORDER=plain`; chords are
   typed last key first by default; in `trace`, `‿` joins keys into a
@@ -524,7 +527,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   capitals after it are letters at once, each with its key
   (`Session::acronym_goes_on`: AS⏸DF), so an acronym never changes piece by
   piece; one that Hangul needs Shift for waits, and undo takes the whole
-  acronym back.
+  acronym back. So do capitals with digits after the first
+  (`Session::code_name_at_pause`: Y2K, MP3, S26U, `is_code_name`), judged by
+  the whole token as at Space. Small letters (mp3), a number first (3D, on
+  the way to 3시), a capital Hangul needs Shift for after a digit (the R of
+  MP3까지), and capitals that type digits (26 as KU on 최종) wait for Space.
+  What a pause converted leaves the token (`forget_token`), or Space would
+  write it again. Where digits are jamo keys, the ones after such a name
+  are digits (`digits_as_jamo`: S2⏸6U).
 - Broken Hangul with one stray jamo among common syllables (암ㅎ아 for a
   typo of 않아) is a typo, not English, unless the letters are a listed
   English word (`Detector::korean_typo`). Mid-word, Hangul mode doesn't
@@ -1135,6 +1145,9 @@ regressions such as 소다 typed as `the`.
 `eval --slips [N]` types the most common words of each language with every
 one-key typo in their own mode, alone and after a word of that language,
 ended by a space or with a pause inside, and counts those that leave it.
+`eval --pauses [N]` types common words in their own mode, and names in
+capitals in Hangul mode, with a pause after each key in turn and after every
+key, and lists what a pause changed; it takes a second or two.
 `eval --readme` (also run at the end of the plain `eval`) types the three
 READMEs as someone would write them, without watching the mode: their
 text without code blocks, inline code (keys shown typed in the wrong mode),
