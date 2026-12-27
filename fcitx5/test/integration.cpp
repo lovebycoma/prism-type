@@ -225,6 +225,11 @@ struct Field {
     bool lateCommits = false;
     // Like most clients: the field reports its text after each key.
     bool reports = false;
+    // Like many programs in a long text, which report only what is near the
+    // cursor: this many characters of it, 0 for all.
+    size_t window = 0;
+    // The field reports nothing about what changed.
+    bool silent = false;
     // The text when Enter last reached the client, which may send it away.
     std::string submitted;
     // Arrow keys forwarded to the client: < and >.
@@ -306,9 +311,12 @@ struct Field {
             text += pendingCommits;
         }
         pendingCommits.clear();
-        if (gtk || lateCommits || reports) {
-            const auto cursor = static_cast<unsigned>(utf8::length(text));
-            ic->surroundingText().setText(text, cursor, cursor);
+        if ((gtk || lateCommits || reports) && !silent) {
+            const size_t length = utf8::length(text);
+            const size_t from = window > 0 && length > window ? length - window : 0;
+            const std::string near(utf8::nextNChar(text.begin(), from), text.end());
+            const auto cursor = static_cast<unsigned>(length - from);
+            ic->surroundingText().setText(near, cursor, cursor);
             reporting = true;
             ic->updateSurroundingText();
             reporting = false;
@@ -1653,20 +1661,71 @@ std::vector<Step> busySteps(Instance *instance) {
          "안녕하세요 반갑습니다 ");
     type("without reports", "keyboard-us", false, "dkssudgktpdy qksrkqtmqslek ", 2,
          "안녕하세요 반갑습니다 ");
-    // 한/영 once after a sure conversion: the mode switches a moment later.
-    steps.push_back({[] {
+    // How long a conversion takes to show, for each kind of client.
+    auto timed = [&](const char *name, const char *im, const std::string &keys,
+                     const std::string &want, size_t window, bool silent, uint64_t most) {
+        static uint64_t start = 0;
+        steps.push_back({[=] {
+                             Field &f = *field;
+                             f.busy = false;
+                             f.queue.clear();
+                             f.reset(im);
+                             f.ic->setCapabilityFlags(f.ic->capabilityFlags() |
+                                                      CapabilityFlag::SurroundingText);
+                             f.gtk = true;
+                             f.window = window;
+                             for (int i = 0; i < 12; i++) {
+                                 f.text += "이 글은 아주 길다 ";
+                             }
+                             f.press(Key(FcitxKey_Shift_L));
+                             if (silent) {
+                                 // The reports stop before the last letter.
+                                 f.type(keys.substr(0, keys.size() - 2));
+                                 f.sendBatch(Key(FcitxKey_Shift_L), true);
+                                 f.silent = true;
+                             }
+                             start = now(CLOCK_MONOTONIC);
+                             f.type(silent ? keys.substr(keys.size() - 2) : keys);
+                         },
+                         [want] { return field->text.ends_with(want); },
+                         [name, want, most] {
+                             const uint64_t took = (now(CLOCK_MONOTONIC) - start) / 1000;
+                             std::printf("      %s: %d ms\n", name, static_cast<int>(took));
+                             expect(name, field->text.ends_with(want) ? "" : field->text, "");
+                             expect("and it takes no longer than it must",
+                                    took <= most ? "soon" : std::to_string(took), "soon");
+                             field->gtk = field->silent = false;
+                             field->window = 0;
+                         }});
+    };
+    timed("English converts at once", "hangul", "there ", "길다 there ", 0, false, 60);
+    timed("in a long text too", "hangul", "there ", "길다 there ", 100, false, 60);
+    timed("and Korean", "keyboard-us", "dho rkatk ", "길다 왜 감사 ", 0, false, 60);
+    timed("Korean in a long text", "keyboard-us", "dho rkatk ", "길다 왜 감사 ", 100, false, 60);
+    // One that stopped reporting is waited for once, then only a moment.
+    timed("a client that stopped reporting", "keyboard-us", "dho ", "길다 왜 ", 0, true, 450);
+    timed("the next time", "keyboard-us", "dho ", "길다 왜 ", 0, true, 150);
+    // 한/영 once after a sure conversion switches the mode at once.
+    steps.push_back({[instance] {
                          field->busy = false;
                          field->reset("keyboard-us");
                          field->type("rkatk ");
                          field->press(Key(FcitxKey_Hangul));
-                         waits = 0;
-                     },
-                     [instance] { return instance->inputMethod(field->ic) == "keyboard-us"; },
-                     [instance] {
-                         expect("one press switches after a moment",
-                                instance->inputMethod(field->ic), "keyboard-us");
+                         expect("one press switches at once", instance->inputMethod(field->ic),
+                                "keyboard-us");
                          expect("and keeps the text", field->text, "감사 ");
-                     }});
+                         field->press(Key(FcitxKey_Hangul));
+                         expect("a second one undoes the conversion", field->text, "rkatk ");
+                         expect("with its mode", instance->inputMethod(field->ic), "keyboard-us");
+                         field->press(Key(FcitxKey_Hangul));
+                         expect("a third brings it back", field->text, "감사 ");
+                         field->reset("keyboard-us");
+                         field->type("rkatk ");
+                         field->press(Key(FcitxKey_Hangul));
+                         field->type("hello ");
+                         expect("typing goes on in the new mode", field->text, "감사 hello ");
+                     },
+                     once, nothing});
     return steps;
 }
 
@@ -2088,6 +2147,7 @@ int main(int argc, char **argv) {
         // Every feature starts off, so turn on the ones under test.
         std::filesystem::create_directories(dir);
         std::ofstream(dir / "config.toml")
+            << (std::getenv("PRISM_TEST_DEBUG") ? "debug_log = true\n" : "")
             << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
             << (korean == "pause" ? "convert_on_pause = true\npause_ms = 200\n" : "")
             << "[profiles.assistant]\nenabled = true\n[profiles.snippets]\nenabled = true\n"

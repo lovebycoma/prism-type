@@ -120,6 +120,9 @@ constexpr uint64_t kAfterKeysUsec = 100000;
 // The same for a client whose reports will show it: only a busy one takes
 // longer than a moment.
 constexpr uint64_t kAfterKeysReportedUsec = 400000;
+// After a wait that long, how many reports must show their deletion in time
+// before the client is waited for so long again.
+constexpr int kHastyWaits = 3;
 
 bool isAscii(const std::string &text) {
     return std::all_of(text.begin(), text.end(),
@@ -396,10 +399,24 @@ PrismType::PrismType(Instance *instance)
                                    after.shows) == 0) {
                     why = "the client committed";
                 }
-            } else if (after.run && after.known &&
-                       (after.byCursor ? surrounding.cursor() <= after.cursor
-                                       : utf8::length(surrounding.text()) <= after.length)) {
-                why = "the client deleted";
+            } else if (after.run && after.known) {
+                const auto text = textBeforeCursor(ic);
+                const uint32_t shown =
+                    text && !after.expect.empty()
+                        ? prism_deletion(after.left.c_str(), after.expect.c_str(), text->c_str())
+                        : PRISM_DELETION_PENDING;
+                if (shown == PRISM_DELETION_DONE ||
+                    (after.byCursor ? surrounding.cursor() <= after.cursor
+                                    : utf8::length(surrounding.text()) <= after.length)) {
+                    why = "the client deleted";
+                    state->after.hasty = std::max(0, after.hasty - 1);
+                } else if (shown == PRISM_DELETION_UNKNOWN) {
+                    // Its reports won't show the deletion.
+                    debugLog("the client reports something else");
+                    state->after.known = false;
+                    state->after.timer->setTime(
+                        std::max(now(CLOCK_MONOTONIC), after.since + kAfterKeysUsec));
+                }
             }
             if (!why) {
                 return;
@@ -466,6 +483,9 @@ PrismType::PrismType(Instance *instance)
             debugLog(byKey ? "manual input method switch" : "input method switched by a program");
             auto *state = ic->propertyFor(&factory_);
             // The mode was chosen another way meanwhile.
+            if (!byKey) {
+                state->switchedAt = 0;
+            }
             state->switchWaits = false;
             state->switchTimer.reset();
             prism_session_mode_switched(state->session, byKey);
@@ -931,17 +951,34 @@ std::string PrismType::typeComboKeys(InputContext *ic, State *state) {
 }
 
 bool PrismType::onSwitchKey(InputContext *ic, State *state, const Key &key) {
-    const bool second = state->switchWaits;
+    const uint64_t pressed = now(CLOCK_MONOTONIC);
+    const bool switched =
+        state->switchedAt != 0 && pressed - state->switchedAt < kSecondSwitchUsec;
+    const bool second = state->switchWaits || switched;
+    state->switchedAt = 0;
     state->switchWaits = false;
     state->switchTimer.reset();
     if (!prism_engine_undo_enabled(engine_)) {
         return false;
     }
-    if (!second && prism_session_sure(engine_, state->session)) {
-        waitForSecondSwitch(ic, state, key);
-        return true;
-    }
     PrismAction action{};
+    if (switched) {
+        prism_session_before_switch(state->session);
+        if (modeOf(ic) != static_cast<int>(state->switchedFrom)) {
+            switchTo(ic, state->switchedFrom);
+        }
+    } else if (const int mode = modeOf(ic);
+               !second && mode != kInactive && prism_session_sure(engine_, state->session)) {
+        const auto lang = static_cast<uint32_t>(mode);
+        if (prism_session_switch_waits(engine_, state->session, lang)) {
+            waitForSecondSwitch(ic, state, key);
+            return true;
+        }
+        state->switchedAt = pressed;
+        state->switchedFrom = lang;
+        debugLog("language key: after a sure conversion, switches");
+        return prism_session_switch(engine_, state->session, lang, &action);
+    }
     if (!prism_session_undo(engine_, state->session, &action)) {
         debugLog("language key: nothing to undo");
         return false;
@@ -1077,6 +1114,9 @@ void PrismType::onKey(KeyEvent &event) {
     }
     const uint64_t pressed = now(CLOCK_MONOTONIC);
     state->ic = ic;
+    if (!event.key().isModifier() && !isSwitchKey(event)) {
+        state->switchedAt = 0;
+    }
     if (state->switchWaits && !event.key().isModifier() && !isSwitchKey(event)) {
         // The switch comes first, and the key is typed again after it: this
         // event has the layout of the input method before.
@@ -1522,6 +1562,8 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     pending.run = std::move(work);
     pending.shows.clear();
     pending.done = false;
+    pending.since = now(CLOCK_MONOTONIC);
+    pending.expect.clear();
     const uint64_t generation = ++pending.generation;
     const auto &surrounding = ic->surroundingText();
     pending.known =
@@ -1543,6 +1585,8 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
             }
             pending.known = shown > 0;
             before = static_cast<int>(shown);
+            pending.expect = expect;
+            pending.left = text.substr(0, text.size() - start.size());
         }
         pending.known = pending.known && (pending.byCursor ? cursor >= static_cast<size_t>(before)
                                                            : length >= static_cast<size_t>(after));
@@ -1552,9 +1596,13 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     // Clients that don't report, or report something else, get a moment.
     pending.timer = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC,
-        now(CLOCK_MONOTONIC) + (pending.known ? kAfterKeysReportedUsec : kAfterKeysUsec), 0,
-        [this, state, generation](EventSourceTime *, uint64_t) {
+        pending.since +
+            (pending.known && pending.hasty == 0 ? kAfterKeysReportedUsec : kAfterKeysUsec),
+        0, [this, state, generation](EventSourceTime *, uint64_t) {
             if (state->after.generation == generation) {
+                if (state->after.run && state->after.known) {
+                    state->after.hasty = kHastyWaits;
+                }
                 flushAfterKeys(state, "timeout");
             }
             return true;
@@ -1572,6 +1620,7 @@ void PrismType::afterCommit(State *state, const std::string &text, std::function
     pending.known = false;
     pending.done = false;
     pending.shows = text;
+    pending.since = now(CLOCK_MONOTONIC);
     const uint64_t generation = ++pending.generation;
     // A separate timer: this may run inside the callback of the other one.
     pending.commitTimer = instance_->eventLoop().addTimeEvent(
@@ -1592,7 +1641,8 @@ void PrismType::flushAfterKeys(State *state, const char *why) {
     state->after.run = nullptr;
     state->after.shows.clear();
     state->after.done = false;
-    debugLog(std::string("after forwarded keys: ") + why);
+    debugLog(std::string("after forwarded keys: ") + why + ", " +
+             std::to_string((now(CLOCK_MONOTONIC) - state->after.since) / 1000) + " ms");
     state->committed.clear();
     run();
     typeWaitingKeys(state);

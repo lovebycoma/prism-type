@@ -59,6 +59,8 @@ today; unchecked items are planned or open.
 - [x] ㄱㅅ and other consonant chat stays whatever the page says, and capitals (RT, ASDF) become letters as one, not piece by piece
 - [x] Combo trigger: keys pressed together start an automation; the delay (`combo_ms`) is under Options on the Automations page
 - [x] Block "Press the switch key" (`switch_key`): a combo such as f and j works as 한/영, undo included
+- [x] A conversion in a long text waited the full 400 ms for a report that never showed it, and the keys typed meanwhile with it; 한/영 after a sure conversion switches at once
+- [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
 - [x] Recipe: `!remind 30m` shows a notification later
 - [ ] Reminders with a message, and ones that outlive a logout

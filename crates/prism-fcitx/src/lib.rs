@@ -150,6 +150,9 @@ pub struct PrismSession {
     prefix: CString,
     kept: CString,
     hint: CString,
+    /// The session before the switch key, while a second press may undo the
+    /// conversion instead.
+    before_switch: Option<Box<Session>>,
 }
 
 #[repr(C)]
@@ -1506,6 +1509,7 @@ pub extern "C" fn prism_session_new() -> *mut PrismSession {
         prefix: CString::default(),
         kept: CString::default(),
         hint: CString::default(),
+        before_switch: None,
     }))
 }
 
@@ -1781,6 +1785,42 @@ pub unsafe extern "C" fn prism_session_sure(
     // SAFETY: valid pointers from the addon.
     let (e, s) = unsafe { (&*engine, &*session) };
     guard(false, || s.session.sure(&e.profiles[e.current]))
+}
+
+/// Whether the switch key, pressed once after such a conversion, must wait to
+/// learn if a second press follows: what it does then changes the text.
+/// Otherwise it acts at once, and this keeps the session for the second press
+/// (`prism_session_before_switch`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_switch_waits(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    lang: u32,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    guard(true, || {
+        let mut copy = Box::new(s.session.clone());
+        let typing = !copy.keys().is_empty();
+        let what = copy.switch_after_sure(lang_of(lang), &e.profiles[e.current]);
+        let waits = match what {
+            Switch::Stay => false,
+            Switch::Pass => typing,
+            Switch::Act(_) => true,
+        };
+        s.before_switch = (!waits).then(|| Box::new(s.session.clone()));
+        waits
+    })
+}
+
+/// Brings back the session `prism_session_switch_waits` kept, if any.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_before_switch(session: *mut PrismSession) {
+    // SAFETY: valid session pointer.
+    let s = unsafe { &mut *session };
+    if let Some(before) = s.before_switch.take() {
+        s.session = *before;
+    }
 }
 
 /// The switch key after such a conversion, pressed once. False when it
@@ -2177,6 +2217,54 @@ fn expect_consistent(before: &str, expect: &str) -> bool {
     (0..=lag).any(|k| before.ends_with(&expect[..expect.len() - k].iter().collect::<String>()))
 }
 
+/// What a report of the text before the cursor says about a deletion.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deletion {
+    /// The report is about something else.
+    Unknown = 0,
+    /// The text, or a part of it, is still there.
+    Pending = 1,
+    Done = 2,
+}
+
+/// How much text tells one place in a field from another.
+const PLACE: usize = 32;
+
+/// Whether `text` before the cursor, which was `left` and then the text to
+/// delete, shows it gone. Positions can't tell: many programs report only
+/// what is near the cursor of a long text, so it stays where it is.
+fn deletion(left: &str, expect: &str, text: &str) -> Deletion {
+    let long = left.chars().count() >= PLACE;
+    let start = left.char_indices().rev().nth(PLACE - 1);
+    let place = &left[start.map_or(0, |(i, _)| i)..];
+    let ends = expect.char_indices().map(|(i, _)| i).chain([expect.len()]);
+    // The longest first: what is left may end like the text to delete.
+    for end in ends.rev() {
+        let shown = text.strip_suffix(&expect[..end]);
+        if shown.is_some_and(|t| if long { t.ends_with(place) } else { t == place }) {
+            return if end > 0 {
+                Deletion::Pending
+            } else {
+                Deletion::Done
+            };
+        }
+    }
+    Deletion::Unknown
+}
+
+/// See `deletion`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_deletion(
+    left: *const c_char,
+    expect: *const c_char,
+    text: *const c_char,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (left, expect, text) = unsafe { (str_arg(left), str_arg(expect), str_arg(text)) };
+    guard(Deletion::Unknown, || deletion(left, expect, text)) as u32
+}
+
 /// See `expect_consistent`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_expect_consistent(
@@ -2422,6 +2510,24 @@ mod selection_tests {
         // At the end of the field nothing after the cursor counts.
         assert!(!hidden_selection("위 줄\n", "", long));
         assert!(!hidden_selection("위 줄\n", "저리 다른", long));
+    }
+
+    #[test]
+    fn a_report_tells_whether_a_deletion_is_done() {
+        use super::{Deletion::*, deletion};
+        let long = "이 글은 아주 길다 ".repeat(8);
+        for left in ["", "나 ", "가", long.as_str()] {
+            for (after, told) in [("", Done), ("dk", Pending), ("dkssud", Pending)] {
+                assert_eq!(deletion(left, "dkssud", &format!("{left}{after}")), told);
+            }
+            // Partly deleted, or a report from before the last keys.
+            assert_eq!(deletion(left, "가가", &format!("{left}가")), Pending);
+            assert_eq!(deletion(left, "dkssud", "다른 글"), Unknown);
+        }
+        // Only the text near the cursor is reported.
+        let near: String = long.chars().skip(20).collect();
+        assert_eq!(deletion(&long, "dkssud", &near), Done);
+        assert_eq!(deletion(&long, "dkssud", &format!("{near}dks")), Pending);
     }
 
     #[test]

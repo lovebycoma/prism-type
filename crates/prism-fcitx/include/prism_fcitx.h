@@ -182,6 +182,10 @@ uint32_t prism_fitting_punctuation(PrismEngine *engine, const char *before, uint
 /* False when `before`, the text reported before the cursor, contradicts
    `expect`; a report a few characters behind still counts. */
 bool prism_expect_consistent(const char *before, const char *expect);
+/* What `text` before the cursor says about deleting `expect` after `left`:
+ * PRISM_DELETION_UNKNOWN when it is about something else. */
+enum { PRISM_DELETION_UNKNOWN = 0, PRISM_DELETION_PENDING = 1, PRISM_DELETION_DONE = 2 };
+uint32_t prism_deletion(const char *left, const char *expect, const char *text);
 /* True when `primary`, the last selected text, sits right before or after the
    cursor: a selection the client didn't report. */
 bool prism_hidden_selection(const char *before, const char *after, const char *primary);
@@ -209,9 +213,13 @@ void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t phys
                        uint32_t lang, PrismAction *out);
 bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction *out);
 /* The conversion the language key could undo is hardly wrong: the key waits
- * for a second press, which undoes it. Pressed once, prism_session_switch says
- * what it does: false to switch as usual, true when it is used up. */
+ * for a second press, which undoes it, when prism_session_switch_waits says
+ * so. Else it acts at once, and a second press first brings back the session
+ * as it was. Pressed once, prism_session_switch says what it does: false to
+ * switch as usual, true when it is used up. */
 bool prism_session_sure(PrismEngine *engine, PrismSession *session);
+bool prism_session_switch_waits(PrismEngine *engine, PrismSession *session, uint32_t lang);
+void prism_session_before_switch(PrismSession *session);
 bool prism_session_switch(PrismEngine *engine, PrismSession *session, uint32_t lang,
                           PrismAction *out);
 void prism_session_applied(PrismEngine *engine, PrismSession *session);

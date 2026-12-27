@@ -363,8 +363,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
   surrounding report shows the deletion, or 400 ms pass (a busy client is
   slow to delete, and text committed before that lands in the word it
-  replaces, so both stay). A client that reports nothing waits until that
-  same key is released, or 100 ms. Keys pressed meanwhile wait too
+  replaces, so both stay). Whether it does is told by the text
+  (`prism_deletion`), never by the cursor's position alone: many clients
+  report only what is near the cursor of a long text, where it stays the
+  same, and every conversion there once took the full 400 ms. A client that
+  reports nothing, or something else, waits until that same key is
+  released, or 100 ms, and so do the next waits of one that let the 400 ms
+  pass (`AfterKeys::hasty`). `prismtype-busy` measures how long each kind
+  takes; the debug log ends each wait with why and its length. Keys pressed meanwhile wait too
   (`State::waiting`) and are typed after it in order. The integration test's `gtk` field models this order. A
   report ends the wait only on the dispatcher: fcitx5's Wayland frontend
   reports surrounding text before the `done` that raises its serial, and
@@ -541,8 +547,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the switch key only switches the mode, and letters of the next word typed
   meanwhile move to the new mode (`Session::switch_after_sure`,
   `prism_session_sure`, `prism_session_switch`); pressed twice within 300 ms
-  it undoes. The addon holds the first press for that long
-  (`PrismType::pressSwitchKey`, `finishSwitch`), or until another key. A
+  it undoes. The first press switches at once, and the second brings back
+  the session and the mode from before it (`State::switchedAt`,
+  `prism_session_before_switch`). Only when letters of the next word are
+  there does the addon hold the first press for that long
+  (`prism_session_switch_waits`, `finishSwitch`), or until another key. A
   conversion that was a guess (both readings are words) is undone by the
   first press. What follows describes the undo.
 - The switch key undoes the conversion at the end of the previous word while the

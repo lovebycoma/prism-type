@@ -42,6 +42,14 @@ struct AfterKeys {
     bool byCursor = true;
     size_t cursor = 0;
     size_t length = 0;
+    // The text before the cursor that the deletion leaves, and what it
+    // deletes, when known.
+    std::string left;
+    std::string expect;
+    uint64_t since = 0;
+    // Waits ahead that are short, since this client's reports didn't show an
+    // earlier deletion in time.
+    int hasty = 0;
     // Waiting for a commit instead: a report shows it once the text before
     // the cursor ends with it. A key release says nothing then.
     std::string shows;
@@ -110,6 +118,10 @@ public:
     std::unique_ptr<fcitx::EventSourceTime> switchTimer;
     // It is on its way to fcitx5 now.
     bool switchPasses = false;
+    // When the language key switched right after a sure conversion, and the
+    // mode before: a second press soon after undoes both.
+    uint64_t switchedAt = 0;
+    uint32_t switchedFrom = 0;
 };
 
 // Next-word suggestions shown after a space and a pause.
