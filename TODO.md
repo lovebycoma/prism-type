@@ -55,10 +55,19 @@ today; unchecked items are planned or open.
 - [ ] Typed triggers at once: a Korean name fires as soon as its syllables match (`!가` on the way to `!각`), and a Space typed out of habit after one ends the chance to undo
 - [ ] Automations page: try drag and drop in a real window (a release outside the page), and the long list of blocks beside the properties when it scrolls
 - [x] Auto-conversion with fcitx5-semoe (the Semoe chord keyboard), chord and sequential style, read from its installed layout file and settings
+- [x] A typo after Korean stays Korean instead of turning into rare English (`eval --slips`: 10.9% of typos left Hangul mode, now 3.5%)
+- [x] ㄱㅅ and other consonant chat stays whatever the page says, and capitals (RT, ASDF) become letters as one, not piece by piece
+- [x] Combo trigger: keys pressed together start an automation; the delay (`combo_ms`) is under Options on the Automations page
+- [x] Block "Press the switch key" (`switch_key`): a combo such as f and j works as 한/영, undo included
+- [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
+- [x] Recipe: `!remind 30m` shows a notification later
+- [ ] Reminders with a message, and ones that outlive a logout
 - [ ] Semoe: try it in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend; after a replay Semoe's chord window starts later than the model's (a mismatch leaves the word alone)
 - [ ] Semoe: an abbreviation that ends in a space, typed in English mode, is not converted; Space pressed inside a chord in English mode splits the word
-- [ ] Semoe: tokens with digits, marks, and capitals typed in Semoe mode (fcitx5, 4.0, `<ESC>`) stay; `;` can't open a typed trigger there (a jamo key); BackSpace into a chord typed out of order leaves the word unconverted
-- [ ] Semoe: Old Hangul mode (conversion is off for Korean while it is on); Caps Lock, and Semoe read through a layout other than `us`, are untested; `--mixed` and `--text` were not run with it
+- [ ] Semoe: `;` can't open a typed trigger there (a jamo key); BackSpace into a chord typed out of order leaves the word unconverted
+- [x] Semoe, chord style: keys pressed one by one are letters, marks and capitals too (`1.` typed as `1/` on Gallium, `NOTE:`, `Hold`, `가PC`). Vimtutor started in Hangul mode on Gallium: 348 → 63 of 5,316 words wrong, on QWERTY 54 → 44
+- [ ] Semoe: what chords can't tell stays: single letters and short commands (`c`, `d$`, `2w`), marks before Korean (`2.` as `2/` on Gallium), two of one sign alone (`△△` turns into letters), and all of it in the sequential style; a word of one or two syllables with an acronym typed in English mode (`rkAI` for 거AI) stays too
+- [ ] Semoe: Old Hangul mode (conversion is off for Korean while it is on); Caps Lock, and Semoe read through a layout other than `us`, are untested
 - [ ] Semoe: report upstream that held keys survive reset and deactivate (the addon works around it)
 - [ ] Marks typed on a Latin layout's letter keys after Korean (`고치기:` on Gallium) turn the word into letters, with 두벌식 too
 - [x] Automations: one global list instead of one per profile, with conditions for every trigger and the profiles each runs in; blocks that change the profile or the input method, so rules and key rules are automations too and the Rules page is gone (older files are converted when read)
@@ -147,6 +156,7 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Character models for words missing from the lists
 - [x] Accuracy evaluation tool (`cargo run -p prism-core --example eval`), with a dictionary stress test and unseen Korean words (`--dict N`)
 - [ ] Larger evaluation corpus and published accuracy numbers
+- [x] Dictionary words the lists lack, used only when complete: Korean from the National Institute of Korean Language (`ko-basic.txt`), Japanese from JMdict and Jiten (`ja-more.txt`); English lists already have all but 57 of the 20,000 most used words of Google Books
 - [x] English and Japanese lists from wordfreq (web, social media, subtitles), Korean words wordfreq adds (`ko-more.txt`), and hand-kept lists (`-extra.txt`) for terms and slang (밈)
 - [ ] Korean eojeol list from a newer, broader corpus than 2018 subtitles
 - [x] `AI` typed with Shift in Hangul mode became Japanese, and the next Korean word dropped it from mozc's preedit
@@ -190,7 +200,8 @@ Right from the first day, with no learning period: people don't put up with the 
 - [x] Files typing changes (typed words, word pairs, learned reverts) are written on a thread of their own; a synced write no longer blocks a key (5 ms on a fast SSD)
 - [x] Enter while a preset is still running applies the result as soon as it is done, and the panel's hint says so
 - [x] 한/영 undoes a mid-word conversion until the word ends, not only until the next key (#1)
-- [ ] A sure conversion (`dkssud`, no word as typed) could keep 한/영 as a plain mode switch and undo on the second press; today the first press always undoes
+- [x] After a sure conversion (`dkssud`, no word as typed) one press of 한/영 only switches the mode, and two within 300 ms undo; a guess is still undone by the first press
+- [x] Text replaced in a busy client waits until its BackSpaces are done, so fast typing no longer leaves both the old and the new word
 - [x] Learn words reverted N times (default 3) and stop converting them
 - [x] Learned-from-typing words: turn learning off, set how many uses it takes, add words by hand
 - [x] Learn names and terms in no dictionary from typing (kept twice, confirmed by the next word), shown and removable in settings

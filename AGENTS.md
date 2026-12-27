@@ -40,6 +40,10 @@ properly, what they will write next. Judge every change by that.
   never a rule for one word.
 - Text typed the way it was meant must never be damaged; that comes before
   fixing more of the rest.
+- Real use comes before typos: a rule for typos that costs real text
+  (the mixed sentences, the READMEs, the tutor, a typing history, common
+  English in Korean text) goes, whatever it gains in `--slips` and
+  `--typos`.
 - When the guess is wrong, one obvious key takes it back, and taking that
   back is as easy.
 
@@ -100,7 +104,7 @@ crates/prism-diff    Word diff of an automation's result and line layout for the
 crates/prism-ai      Automation runs, prompts, the local llama.cpp client, model catalog
 crates/prism-ipc     JSON-lines protocol over a Unix socket; spawns the daemon on demand
 crates/prism-type    `prism-type` binary: daemon + CLI
-crates/prism-gui     `prism-type-gui` binary: popup and settings (iced)
+crates/prism-gui     `prism-type-gui` binary: popup and settings (iced); its texts in i18n/
 crates/prism-fcitx   C ABI static library linked into the addon (header in include/)
 fcitx5/              C++ addon shim, CMake, integration test
 data/dict            Frequency word lists (CC BY-SA 4.0) and context tables (CC BY), see data/LICENSE
@@ -138,12 +142,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   layout's properties (`is_jamo_key`, `word_keys`, `shift_matters`), never
   its name. `eval`, `--dict`, `--typos`, and `trace` read `EVAL_LATIN` and
   `EVAL_KOREAN` (layout ids; `EVAL_LATIN` also takes an XKB name such as
-  `gallium`), and `EVAL_HANGUL_BASE` and `EVAL_KANA_BASE` the layouts
+  `gallium_rowstag`), and `EVAL_HANGUL_BASE` and `EVAL_KANA_BASE` the layouts
   fcitx5 gives fcitx5-hangul and mozc; run every change on several combinations
   (QWERTY with 두벌식, 세벌식 390 and 최종, Romaja; Dvorak, Colemak, Workman
   with 두벌식), not only QWERTY and 두벌식, and Gallium both ways: English
   on Gallium with `us` for Hangul and mozc (`EVAL_KANA_BASE=qwerty`), and
-  Gallium for all (`EVAL_HANGUL_BASE=gallium`). `trace` reads an argument
+  Gallium for all (`EVAL_HANGUL_BASE=gallium_rowstag`; fcitx5-gallium has several, see its
+  `symbols` folder; an unknown name ends the run). `trace` reads an argument
   that starts with `@` as Hangul to type with the Korean layout (`@16자`),
   and one that starts with `%` as Latin text typed with the Latin layout.
 - fcitx5-semoe (`semoe`) is a Hangul input method too: its keyboard is
@@ -163,13 +168,30 @@ packaging/           PKGBUILD, Nix package, desktop entry
   types, so in its Hangul mode the screen is its commits
   (`Session::engine_committed`): a commit the keys don't explain leaves
   the word alone, Space inside a chord or an abbreviation that ends in a
-  space ends the word unjudged, and the symbol extension resets the
-  session. Token rules (`finish_token`, `hold_symbols`) are off there.
-  Run every change with `EVAL_KOREAN=semoe` too
+  space ends the word unjudged. Token rules (`finish_token`,
+  `hold_symbols`) are off there; the trail does their work.
+- In the chord style, how keys were pressed tells what they are: a chord
+  is Korean, and keys that went down one by one are mostly letters. The
+  trail (`prism_core::trail`, `Session::with_trail`) keeps the keys pressed
+  one by one with what they show, across the symbol extension too (Shift+J,
+  the capital of Just, and Gallium's of Hold). At a token's end they are
+  letters when `Detector::lone_letters` says so (NOTE:, `:wq`, Hold), also
+  next to chords (`Session::lone_token`: GS리테일, 가PC); a word that turns
+  English takes the marks and tokens before it along
+  (`Session::take_trail`: `1/ ` → `1. ` on Gallium), but not after Korean
+  on the line or the switch key. One sign repeated (영화;;) and brackets
+  stay signs. A listed word pressed in chords stays Korean before capitals
+  (`Detector::chords_then_capitals`). The sequential style tells nothing
+  of this, so the trail is off there, and single letters (`c`, `2w`) can't
+  be told either way.
+- Run every change with `EVAL_KOREAN=semoe` too
   (`EVAL_SEMOE_STYLE=sequential`, `EVAL_SEMOE_ORDER=plain`; chords are
   typed last key first by default; in `trace`, `‿` joins keys into a
-  chord), and the ctests `prismtype-semoe` and
-  `prismtype-semoe-sequential` run the real addon when it is installed.
+  chord), and with hands that aren't exact: `EVAL_SEMOE_ROLL=10` presses
+  one letter in ten of English before the last is up, `EVAL_SEMOE_MISS=5`
+  one key in twenty of a syllable too late for its chord. The ctests
+  `prismtype-semoe` and `prismtype-semoe-sequential` run the real addon
+  when it is installed.
 - XKB layouts are also looked up in `/usr/share/xkeyboard-config.d/*/`
   (`prism_config::xkb_dirs`), where packages such as fcitx5-gallium put
   theirs.
@@ -339,8 +361,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - GTK (Firefox, Zen) queues forwarded keys but applies commits at once, so a
   commit sent right after BackSpaces lands first. After a BackSpace deletion
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
-  surrounding report shows the deletion, a key is pressed or released, or
-  100 ms pass. The integration test's `gtk` field models this order. A
+  surrounding report shows the deletion, or 400 ms pass (a busy client is
+  slow to delete, and text committed before that lands in the word it
+  replaces, so both stay). A client that reports nothing waits until that
+  same key is released, or 100 ms. Keys pressed meanwhile wait too
+  (`State::waiting`) and are typed after it in order. The integration test's `gtk` field models this order. A
   report ends the wait only on the dispatcher: fcitx5's Wayland frontend
   reports surrounding text before the `done` that raises its serial, and
   wlroots drops a commit sent with the old serial.
@@ -393,8 +418,16 @@ packaging/           PKGBUILD, Nix package, desktop entry
   lack (밝혔다, 맘), ranked after them by count; those seen under 100 times
   are scarce (`Lexicon::ko_scarce`): English within rank 10000 beats them
   at a word's end and doesn't wait for them mid-word (`english_over`,
-  `ko_keys_alive_common`: flavor over 림팩, torn over 새구장). Each language
-  then loads the hand-kept `-extra.txt` (ranked at 5000). Rank thresholds in
+  `ko_keys_alive_common`: flavor over 림팩, torn over 새구장). `ko-basic.txt`
+  (`scripts/gen-ko-basic.py`: the National Institute of Korean Language's
+  graded vocabulary and the examples of its Basic Korean Dictionary) and
+  `ja-more.txt` (`scripts/gen-ja-more.py`: JMdict's common words and Jiten's
+  frequency list) add what the lists of their language lack, without a count
+  of their use (`Lexicon::ko_uncounted`, `ja_uncounted`): they come last,
+  count only for complete words, and give way to any listed word of another
+  language on the same keys (`works`, not 재간), which on Romaja means
+  always. English needs no such list: `en.txt` and `en-more.txt` have all but
+  57 of the 20,000 most used words of Google Books. Each language then loads the hand-kept `-extra.txt` (ranked at 5000). Rank thresholds in
   `detect.rs` were tuned on these lists; recheck them when a list changes.
 - The Korean list holds whole words (밥을), so a known word followed by a
   particle that fits it (`particle_fits`: 이/가, 을/를, ...) counts as Korean
@@ -464,6 +497,28 @@ packaging/           PKGBUILD, Nix package, desktop entry
   BackSpace into the held words ends the wait. The token loses the deleted keys too, and
   a word switched mid-word is judged again after a BackSpace, since a typo
   often caused the switch.
+- After Korean (the word before, the page, or the last words typed in the
+  field: `Session::detector`, `Session::wrote`), a short word that is one
+  typo from a common Korean word stays Korean when its letters are no
+  English word or one only `en-more.txt` has (`Detector::hangul_slip`,
+  `slip_over`; `rdi`). English that people write always changes (`sdk`,
+  `cpu`, `gif`): a rule that kept it Korean when it was rarer than the
+  Korean word next to it cost up to 230 such words a layout.
+  Letters after a number, a mark, or letters on screen (`mi|ght`,
+  `mid_english`) are no slips. `eval --slips` counts the typos that leave
+  Hangul mode; keep its rows from rising. It is slow to tell, so it runs
+  mid-word only for short keys or English words.
+- Chat in initial consonants that people type more than the letters on its
+  keys (`ko-chat.txt`, `Lexicon::ko_jamo_chat`, `Detector::known_chat`: ㄱㅅ
+  over rt) stays whatever the page or the word before says; a page that
+  shows `rt` must not turn the next ㄱㅅ. Capitals are letters (RT). On other
+  layouts than QWERTY with 두벌식 the list decides only when the letters
+  are in no list.
+- A pause turns capitals typed in Hangul mode into letters (AS), and the
+  capitals after it are letters at once, each with its key
+  (`Session::acronym_goes_on`: AS⏸DF), so an acronym never changes piece by
+  piece; one that Hangul needs Shift for waits, and undo takes the whole
+  acronym back.
 - Broken Hangul with one stray jamo among common syllables (암ㅎ아 for a
   typo of 않아) is a typo, not English, unless the letters are a listed
   English word (`Detector::korean_typo`). Mid-word, Hangul mode doesn't
@@ -482,6 +537,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   never for a Japanese word in romaji. Turning Latin into Hangul needs every
   key after leading symbols to type a jamo (`typo_to_hangul`). `eval --typos` types common words with one typo in each mode;
   keep its two own-mode rows from falling.
+- After a sure conversion (what was typed is no word: `dkssud`), one press of
+  the switch key only switches the mode, and letters of the next word typed
+  meanwhile move to the new mode (`Session::switch_after_sure`,
+  `prism_session_sure`, `prism_session_switch`); pressed twice within 300 ms
+  it undoes. The addon holds the first press for that long
+  (`PrismType::pressSwitchKey`, `finishSwitch`), or until another key. A
+  conversion that was a guess (both readings are words) is undone by the
+  first press. What follows describes the undo.
 - The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
   the current one is typed again in the original mode. The note at the
@@ -530,7 +593,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
   their own. Ranks live in a compact table (`WordTable`: 24 bytes a word
   instead of a map's 50) with a fast hasher, since the lists are fixed data.
   `cargo run --release -p prism-core --example loads` prints each load's
-  time and memory (about 150 ms and 43 MB for all three languages; keep
+  time and memory (about 150 ms and 46 MB for all three languages; keep
   them there), `--example bench` times keys (one-time loads and the steady cost), and
   `--example trace LANG KEYS...` prints the actions for raw keys (⏸ is a
   pause; romaji
@@ -849,7 +912,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   snippet's name gets the prefix it was typed after, and a snippet that
   started a preset becomes one more trigger of it). The old keys are
   read only.
-- Triggers (`On`): `snippet` (the whole typed text, `;sig` or
+- Triggers (`On`): `combo` (keys pressed together, named by what they type
+  and matched by place, so they are the same in every mode: `combo_keys`),
+  `snippet` (the whole typed text, `;sig` or
   `;due {days:number}`; its `{name}` parts become variables), `hotkey`
   (the program never sees it), `key` (keys that still reach the program:
   the run starts in the background and the key goes its usual way,
@@ -858,6 +923,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   another one; not again within a second, and the answer goes only to
   that program's focused field). `assistant.enabled` gates all but typed
   triggers, which `snippets.enabled` gates.
+- While a combo is on, its keys wait up to `assistant.combo_ms` (one value
+  for every profile, under Options; the settings say so on the trigger).
+  `prism_core::combo::Keys` decides what each key does: held, passed on, or
+  the combo fires. The addon only applies it (`handleCombo`, `endCombo`):
+  another key, a release, the timer, or a lost focus types the held keys in
+  order through the usual path (`typeComboKeys`), the session included.
+  Not with modifiers held, in private fields, or while the panel is open.
 - A trigger's conditions (`Trigger::when`, all must hold,
   `Condition::holds`) read `program`, `field` (the field's kinds), and
   `mode` (`en`, `ko`, `ja`), in `prism-fcitx/src/triggers.rs` (`Place`).
@@ -901,6 +973,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A snippet that hands over a command resets the session
   (`Session::hand_over`): its output lands later, so no held word before
   it may still flip.
+- The switch key block (`Step::SwitchKey`) does what the user's own switch key
+  does, undo included: a combo such as f and j can be 한/영. The engine names
+  it `PRISM_SWITCH_KEY` instead of the automation (`Automation::start_name`)
+  and the addon presses it itself, so no run starts. Like the palette's
+  block it stands alone (`Automation::stands_alone`).
 - The palette's automation stands alone: its shortcut, key, or typed
   trigger opens the list, it is never listed itself, and program triggers
   skip it (`Automation::opens_palette`).
@@ -1046,6 +1123,9 @@ Judge changes by its en+ko+ja rows, with all three languages on; the English
 list holds romaji words and Japanese names (kimi, sasaki), so its en+ko+ja
 "changed" count is not zero. Rare words matter: a sample of common words alone hides
 regressions such as 소다 typed as `the`.
+`eval --slips [N]` types the most common words of each language with every
+one-key typo in their own mode, alone and after a word of that language,
+ended by a space or with a pause inside, and counts those that leave it.
 `eval --readme` (also run at the end of the plain `eval`) types the three
 READMEs as someone would write them, without watching the mode: their
 text without code blocks, inline code (keys shown typed in the wrong mode),
@@ -1126,8 +1206,15 @@ so run these locally before merging.
 - User docs exist in English (`README.md`), Korean (`README.ko.md`), and
   Japanese (`README.ja.md`); update all three. Write each paragraph on one line, without hard wraps, so it is easy
   to edit.
-- GUI text goes through `i18n::t` / `tf` with the English text as the key. Add
-  the Korean line to `KO` in `crates/prism-gui/src/i18n.rs` for new text.
+- GUI text goes through `i18n::t` / `tf` with a key, `t("common.add")`. The
+  texts are in `crates/prism-gui/i18n/`, one TOML file per language with the
+  same sections and keys; add new text to `en.toml` and `ko.toml`. A line a
+  language lacks shows in English. Tests fail on a key that `en.toml` lacks
+  or code never uses, and on a translation with an unknown key or other
+  `{}`. A section never has the name of a config table with settings of the
+  same names (`conversion_page`, not `conversion`), since controls are
+  named by their setting. A new language is one more file and its line in
+  `LANGUAGES`.
 - Settings: a profile's page turns features on and off; each feature that is
   on gets a page under it (Auto-conversion, Word suggestions), and pages
   of features that are off are hidden. The Automation switch sets

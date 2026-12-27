@@ -43,7 +43,7 @@ Everything starts off, so turn on only what you need. Nothing uses the network e
 ## What to expect
 
 - **It guesses from word lists and statistics, not AI.** That makes it fast and offline, and sometimes wrong: `cmd` and `층` are the same three keys, and only the sentence around them can tell.
-- **A wrong guess takes one key.** The switch key (한/영) brings the word back as typed, and a word you take back a few times stops converting.
+- **A wrong guess takes one key.** The switch key (한/영), pressed once or twice, brings the word back as typed, and a word you take back a few times stops converting.
 - **For now it fits everyday writing:** chat, notes, posts. Games, vim, and code editors need one setting each ([When it gets in the way](#when-it-gets-in-the-way)).
 
 If something converts strangely, please [send a debug log](#send-a-debug-log). Fixing one case usually fixes many like it.
@@ -126,7 +126,7 @@ Type as usual. A word typed in the wrong mode is fixed at its end (Space, a peri
 | Typos, shown in the language you meant | `dkdsud` → `앙녕` |
 | A word put into the middle of a sentence | a short pause or an arrow key converts it |
 
-**Taking it back.** The switch key (한/영) right after a conversion, or while you type the next word, undoes it. Pressed again, it brings the conversion back. Pressed after a word that stayed in the wrong mode (`dkssud`), it converts that word. The word you type right after switching yourself is never converted.
+**Taking it back.** Press the switch key (한/영) twice quickly right after a conversion, or while you type the next word, to undo it. One press is enough when the keys were a word in both languages (`so`, 내). After a sure conversion (`dkssud` → 안녕), one press only switches the mode, for what you type next. Pressed again after an undo, it brings the conversion back. Pressed after a word that stayed in the wrong mode (`dkssud`), it converts that word. The word you type right after switching yourself is never converted.
 
 **Teaching it.** A new word is learned once you have typed and kept it twice, and a word you take back 3 times stops converting. Settings → Learned data shows everything learned, removes it, and takes words you add yourself.
 
@@ -139,7 +139,7 @@ An input method sees keys, not what you are doing. Where keys are commands, one 
 | Where | What to do |
 | --- | --- |
 | Games | Settings → Automations → New automation → "Off in a program", with the game's name (or `steam_.*`) in its Program trigger. |
-| A game with chat | The recipe "A game's chat": Enter turns Prism Type on for the chat and off again. |
+| A game with chat | The recipe "A game's chat": Enter turns Prism Type on for the chat, and Enter again or Esc turns it off. |
 | vim, neovim, helix in a terminal | Works out of the box: Esc turns Prism Type off and selects English, and i, a, o turn it back on (the "Vim commands" and "Vim insert mode" automations). |
 | One program in a terminal | Give its window a name (`foot --app-id=nvim nvim`, `kitty --class yazi yazi`) and use that name as the program. |
 | Code editors | Give the editor a profile with auto-conversion off ([Profiles](#profiles)). Code-like words (`build.sh`, `a/b`, `x_y`) are left alone anyway. |
@@ -161,6 +161,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Typed text | You type its text, such as `;sig` ([Typed triggers](#typed-triggers)). |
 | Shortcut | You press it. The program never sees the keys. |
 | Key | You press it, and the key still reaches the program. |
+| Combo | You press two or more keys at the same time, such as `r` and `t` for "thank you" ([Combos](#combos)). |
 | Input panel | You pick it from the list that opens next to the cursor (`Ctrl+Alt+Space`). |
 | Program | You come into that program from another one. |
 
@@ -184,6 +185,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Run a command | Runs a shell command with `{text}` on its input, and saves its output. |
 | Only if | Ends the automation when its condition doesn't hold. |
 | List the automations | Opens the list of automations next to the cursor. |
+| Press the switch key | Does what 한/영 does, so a combo or a shortcut can be your switch key. |
 | Use a profile, Select an input method | Changes the profile or the input mode where you are ([Profiles](#profiles)). |
 | Give the answer | Ends with its text: typed at the cursor, or shown first as changes, a replacement, or an answer. |
 
@@ -200,11 +202,17 @@ An automation does something for you when you start it: types a signature, asks 
 | Shortcut `Ctrl+Alt+N` | Run a command `notify-send "Prism Type" {text}` | The selected text shows as a notification. |
 | Shortcut `Ctrl+Alt+E`, only in `foot` or `kitty` | Ask for text → Ask a model `Write one shell command for this: {instruction}` → Give the answer `{result}` | In a terminal, it writes a command from your description. |
 
-**Recipes.** "New automation" has some ready to add: off in a program, Vim, a game's chat, ask a CLI tool, ask AI anywhere (`;ai … !`), a webhook, Home Assistant, offline translation, a dictionary, a calculator (`;calc 12*7.5?`), notes, a notification, today's date. The tools they run must be installed.
+**Recipes.** "New automation" has some ready to add: off in a program, Vim, a game's chat, ask a CLI tool, ask AI anywhere (`;ai … !`), a webhook, Home Assistant, offline translation, a dictionary, a calculator (`;calc 12*7.5?`), notes, a notification, a reminder (`!remind 30m`), today's date. The tools they run must be installed.
 
 **Secrets.** Tokens that commands need (`WEBHOOK_URL`, `HA_TOKEN`) go under Secrets on the Automations page. They are kept in `~/.config/prism-type/secrets.env`, which only you can read, and reach commands as environment variables.
 
 Presets, snippets, and rules of an older version turn into automations by themselves.
+
+#### Combos
+
+Press the keys of a combo together, in any order, and its automation runs. They are the same keys in every input mode: `r` and `t` are ㄱ and ㅅ in Korean. With the block "Press the switch key", a combo such as `f` and `j` works as 한/영.
+
+While a combo is on, each of its keys waits a moment for the others before it is typed: 50 ms at most, or what you set under Options on the Automations page. When another key comes first, or you let go, everything is typed as you pressed it. A longer delay makes combos easier to hit, but quick typing may then start one; keys you rarely type one after the other work best.
 
 #### Typed triggers
 
@@ -312,7 +320,7 @@ It follows the layouts you chose in fcitx5, with nothing to set: any English key
 | --- | --- |
 | Handling one key | about 3 µs on average, 12 µs for 99% of keys, about 1 ms at worst |
 | Reading the text before the cursor when a word starts | about 16 µs |
-| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 43 MB of memory for all three languages |
+| Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 46 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
 Measured on a Ryzen desktop with `cargo run --release -p prism-core --example bench` and `--example loads`. Detection runs inside fcitx5 with no extra process, nothing is read from or written to disk while a key is handled, and a language you don't use is never loaded.
@@ -322,7 +330,7 @@ Measured on a Ryzen desktop with `cargo run --release -p prism-core --example be
 | Problem | What to do |
 | --- | --- |
 | No conversion at all | Check that your fcitx5 group has two or more input methods and that auto-conversion is on in your profile. Restart fcitx5 after installing (`fcitx5 -rd`). |
-| A word converts wrongly | Press the switch key (한/영) to undo it. If others would hit it too, [send a debug log](#send-a-debug-log). |
+| A word converts wrongly | Press the switch key (한/영) twice quickly to undo it. If others would hit it too, [send a debug log](#send-a-debug-log). |
 | Keys stop working in a game, or vim commands come out in Korean | See [When it gets in the way](#when-it-gets-in-the-way). |
 | Problems in one app only | Turn auto-conversion or Prism Type off there with an automation ([Profiles](#profiles)). |
 | The AI result went to the clipboard | The text changed while the result was on its way, so it wasn't overwritten. Paste it in. |
@@ -366,4 +374,4 @@ To make a package from a checkout: `cd packaging/arch && makepkg -si` (Arch), `p
 
 ## License
 
-The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), and the context tables and the Korean web word list are CC BY-SA 4.0 too (from Wikipedia, Wikinews, Tatoeba, Global Voices, VOA, korea.kr, KLUE, and two Korean review and comment sets). See [data/LICENSE](data/LICENSE) for details.
+The code is MIT, the word lists are CC BY-SA 4.0 (the technical terms come from Stack Overflow tags), and the context tables and the Korean web word list are CC BY-SA 4.0 too (from Wikipedia, Wikinews, Tatoeba, Global Voices, VOA, korea.kr, KLUE, and two Korean review and comment sets). More Korean words come from the National Institute of Korean Language (its graded vocabulary, KOGL type 1, and its [Basic Korean Dictionary](https://krdict.korean.go.kr), CC BY-SA 2.0 KR), and more Japanese ones from [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) of the Electronic Dictionary Research and Development Group and from [Jiten](https://jiten.moe) (both CC BY-SA 4.0). See [data/LICENSE](data/LICENSE) for details.
