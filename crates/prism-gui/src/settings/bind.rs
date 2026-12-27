@@ -44,7 +44,7 @@ pub enum Msg {
     /// The shortcut field `key` was clicked.
     Record {
         key: String,
-        escape: bool,
+        keys: Keys,
         set: Set,
     },
     /// A key was pressed anywhere in the window.
@@ -110,8 +110,21 @@ pub(super) type Areas = elsa::FrozenMap<String, Box<Area>>;
 /// The shortcut being recorded.
 pub(super) struct Recording {
     key: String,
-    escape: bool,
+    keys: Keys,
     set: Set,
+}
+
+/// What a shortcut field records.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Keys {
+    /// One shortcut; Esc leaves it as it was.
+    Shortcut,
+    /// One key, Esc too.
+    Key,
+    /// Keys by where they are, one after another or together, until Esc,
+    /// Enter, or a click elsewhere: the setting gets the US QWERTY character
+    /// of each.
+    Places,
 }
 
 /// How a text field looks and what its keys do.
@@ -213,6 +226,43 @@ fn key_name(key: &keyboard::Key) -> String {
     }
 }
 
+/// The US QWERTY character of the key at that place, without Shift. `name`
+/// stands in where the window system doesn't say which key it is.
+fn place_of(physical: &keyboard::key::Physical, name: &str) -> Option<char> {
+    let keyboard::key::Physical::Code(code) = physical else {
+        let mut chars = name.chars();
+        return match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_graphic() => {
+                Some(prism_core::layout::unshifted(c).unwrap_or(c))
+            }
+            _ => (name == "space").then_some(' '),
+        };
+    };
+    let code = format!("{code:?}");
+    let named = code.strip_prefix("Key").or(code.strip_prefix("Digit"));
+    if let Some(c) = named
+        .filter(|n| n.len() == 1)
+        .and_then(|n| n.chars().next())
+    {
+        return Some(c.to_ascii_lowercase());
+    }
+    Some(match code.as_str() {
+        "Space" => ' ',
+        "Minus" => '-',
+        "Equal" => '=',
+        "BracketLeft" => '[',
+        "BracketRight" => ']',
+        "Semicolon" => ';',
+        "Quote" => '\'',
+        "Backquote" => '`',
+        "Backslash" => '\\',
+        "Comma" => ',',
+        "Period" => '.',
+        "Slash" => '/',
+        _ => return None,
+    })
+}
+
 impl Settings {
     /// Applies a message. What a profile sets itself is tracked here, so
     /// no control has to.
@@ -277,7 +327,7 @@ impl Settings {
                     // No field to put it in: it can be pasted instead.
                     None => {
                         self.copy(text);
-                        self.tell(t("Copied"), super::Back::No);
+                        self.tell(t("common.copied"), super::Back::No);
                     }
                 }
             }
@@ -297,11 +347,11 @@ impl Settings {
                     self.areas.as_mut().retain(|other, _| *other == key);
                 }
             }
-            Msg::Record { key, escape, set } => {
+            Msg::Record { key, keys, set } => {
                 let stop = self.recording.as_ref().is_some_and(|r| r.key == key);
                 self.settle();
                 if !stop {
-                    self.recording = Some(Recording { key, escape, set });
+                    self.recording = Some(Recording { key, keys, set });
                     // Keys pressed for the shortcut must not land in a field.
                     self.unfocus();
                 }
@@ -366,6 +416,7 @@ impl Settings {
         let keyboard::Event::KeyPressed {
             key,
             modified_key,
+            physical_key,
             modifiers,
             text,
             ..
@@ -393,11 +444,19 @@ impl Settings {
         };
         let plain = !(modifiers.control() || modifiers.alt() || modifiers.shift());
         let set = Arc::clone(&recording.set);
+        if recording.keys == Keys::Places {
+            if name == "escape" || name == "enter" {
+                self.recording = None;
+            } else if let Some(place) = place_of(&physical_key, &name) {
+                set(self, place.to_string());
+            }
+            return;
+        }
         let typed = match &modified_key {
             keyboard::Key::Character(c) => Some(c.to_string()),
             _ => text.map(|text| text.to_string()),
         };
-        if name == "escape" && !recording.escape {
+        if name == "escape" && recording.keys == Keys::Shortcut {
             self.recording = None;
         } else if name == "backspace" && plain {
             self.recording = None;
@@ -583,9 +642,9 @@ impl Settings {
         let mut line = widget::Row::new()
             .spacing(4)
             .align_y(Alignment::Center)
-            .push(step(-number.step, ui::Icon::Minus, "Less"))
+            .push(step(-number.step, ui::Icon::Minus, "common.decrease"))
             .push(field.width(width).align_x(Alignment::Center))
-            .push(step(number.step, ui::Icon::Plus, "More"));
+            .push(step(number.step, ui::Icon::Plus, "common.increase"));
         if !number.unit.is_empty() {
             line = line.push(ui::note(t(number.unit)));
         }
@@ -593,19 +652,19 @@ impl Settings {
     }
 
     /// A shortcut: click it, then press the keys. `empty` shows while it
-    /// holds none, and Esc is recorded like any key with `escape`.
+    /// holds none.
     pub(super) fn shortcut<'a>(
         &self,
         key: &str,
         value: &str,
         empty: &str,
-        escape: bool,
+        keys: Keys,
         set: impl Fn(&mut Settings, String) + Send + Sync + 'static,
     ) -> Element<'a, Msg> {
         let set: Set = Arc::new(set);
         let recording = self.recording.as_ref().is_some_and(|r| r.key == key);
         let shown = if recording {
-            t("Press keys…").to_string()
+            t("common.press_keys").to_string()
         } else if value.is_empty() {
             empty.to_string()
         } else {
@@ -613,7 +672,7 @@ impl Settings {
         };
         let field = ui::key_field(shown, recording, value.is_empty()).on_press(Msg::Record {
             key: key.to_string(),
-            escape,
+            keys,
             set: Arc::clone(&set),
         });
         let mut line = widget::Row::new()
@@ -623,7 +682,7 @@ impl Settings {
         if !value.is_empty() && !recording {
             line = line.push(ui::icon_button(
                 ui::Icon::Close,
-                t("Remove"),
+                t("common.remove"),
                 Some(msg(move |s| set(s, String::new()))),
             ));
         }

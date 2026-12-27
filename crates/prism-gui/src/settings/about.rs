@@ -27,8 +27,8 @@ pub(super) fn debug_log() -> (PathBuf, u64) {
 /// The end of the debug log with the version and desktop on top, for an
 /// issue report.
 fn debug_report(log: &Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(log)
-        .map_err(|e| tf("Could not read the debug log: {}", &e.to_string()))?;
+    let text =
+        std::fs::read_to_string(log).map_err(|e| tf("about.log_unreadable", &e.to_string()))?;
     let lines: Vec<&str> = text.lines().collect();
     let tail = &lines[lines.len().saturating_sub(REPORT_LINES)..];
     let env = |name| std::env::var(name).unwrap_or_else(|_| "?".into());
@@ -44,8 +44,8 @@ fn debug_report(log: &Path) -> Result<String, String> {
 impl Settings {
     pub(super) fn clear_debug_log(&mut self) {
         self.status = match std::fs::write(debug_log().0, "") {
-            Ok(()) => t("Debug log cleared").into(),
-            Err(e) => tf("Could not clear the debug log: {}", &e.to_string()),
+            Ok(()) => t("about.log_cleared").into(),
+            Err(e) => tf("about.log_not_cleared", &e.to_string()),
         };
     }
 
@@ -81,7 +81,7 @@ impl Settings {
             }
         }
         self.status = if errors.is_empty() {
-            t("All data deleted.").into()
+            t("about.all_data_deleted").into()
         } else {
             errors.join("; ")
         };
@@ -103,7 +103,7 @@ impl Settings {
         self.status = match debug_report(&debug_log().0) {
             Ok(text) => {
                 self.copy(text);
-                t("Debug log copied").into()
+                t("about.log_copied").into()
             }
             Err(e) => e,
         };
@@ -115,37 +115,31 @@ impl Settings {
             Ok(mut opener) => {
                 std::thread::spawn(move || opener.wait());
             }
-            Err(e) => self.status = tf("Could not open the browser: {}", &e.to_string()),
+            Err(e) => self.status = tf("about.no_browser", &e.to_string()),
         }
     }
 
     fn troubleshooting(&self) -> ui::Section<'_, Msg> {
         let (log, size) = debug_log();
         ui::section()
-            .title(t("Troubleshooting"))
+            .title(t("about.troubleshooting"))
             .push(
-                ui::row(t("Debug log"))
-                    .description(tf(
-                        "Records keys and actions in {}. It contains what you type; turn it off when done.",
-                        &log.display().to_string(),
-                    ))
+                ui::row(t("common.debug_log"))
+                    .description(tf("about.debug_log_about", &log.display().to_string()))
                     .control(self.switch(self.config.debug_log, |s, on| s.config.debug_log = on)),
             )
             .push(
-                ui::row(t("Recorded log"))
+                ui::row(t("about.recorded_log"))
                     .description(if size == 0 {
-                        t("Empty.").to_string()
+                        t("about.empty").to_string()
                     } else {
-                        tf(
-                            "{} KB. Copy adds the version and desktop, for an issue report.",
-                            &size.div_ceil(1024).to_string(),
-                        )
+                        tf("about.log_size", &size.div_ceil(1024).to_string())
                     })
                     .control(ui::line(vec![
-                        ui::button(t("Copy"))
+                        ui::button(t("common.copy"))
                             .on_press_maybe(msg_if(size > 0, Self::copy_debug_log))
                             .into(),
-                        ui::button(t("Clear"))
+                        ui::button(t("about.clear"))
                             .on_press_maybe(msg_if(size > 0, Self::clear_debug_log))
                             .into(),
                     ])),
@@ -154,48 +148,44 @@ impl Settings {
 
     fn start_over(&self) -> ui::Section<'_, Msg> {
         ui::section()
-            .title(t("Start over"))
+            .title(t("about.start_over"))
             .push(
-                ui::row(t("Reset settings"))
-                    .description(t(
-                        "Puts every setting back to its default. Models, downloaded files, and learned words stay. Takes effect when you save.",
-                    ))
-                    .control(ui::button(t("Reset settings")).on_press(msg(Self::reset_settings))),
+                ui::row(t("about.reset_settings"))
+                    .description(t("about.reset_settings_about"))
+                    .control(
+                        ui::button(t("about.reset_settings")).on_press(msg(Self::reset_settings)),
+                    ),
             )
             .push(
-                ui::row(t("Remove everything"))
-                    .description(t(
-                        "Deletes settings, learned words, and downloaded models. Program files are removed by your package manager or `prism-type uninstall`.",
-                    ))
+                ui::row(t("about.remove_everything"))
+                    .description(t("about.remove_everything_about"))
                     .below(ui::ends(
-                        ui::checkbox(t("I understand"), self.purge_confirm, |on| {
+                        ui::checkbox(t("about.i_understand"), self.purge_confirm, |on| {
                             msg(move |s| s.purge_confirm = on)
                         }),
-                        ui::danger_button(t("Delete all Prism Type data"))
+                        ui::danger_button(t("about.delete_all"))
                             .on_press_maybe(msg_if(self.purge_confirm, Self::purge)),
                     )),
             )
     }
 
     pub(super) fn about_page(&self) -> El<'_> {
-        let mut files = ui::section().title(t("Files"));
+        let mut files = ui::section().title(t("about.files"));
         for (label, path) in [
-            ("Settings", paths::config_file()),
-            ("Data", paths::data_dir()),
-            ("Models", paths::models_dir()),
-            ("Runtime", paths::runtime_dir()),
+            ("about.settings", paths::config_file()),
+            ("about.data", paths::data_dir()),
+            ("common.models", paths::models_dir()),
+            ("about.runtime", paths::runtime_dir()),
         ] {
             files = files.push(ui::row(t(label)).wide(ui::path_control(&path, |path| {
                 msg(move |s| s.copy(path.clone()))
             })));
         }
         ui::page(format!("Prism Type {}", env!("CARGO_PKG_VERSION")))
-            .subtitle(t(
-                "Conversion and local models run entirely on this computer. Nothing is collected.",
-            ))
+            .subtitle(t("about.offline"))
             .push(
                 ui::section().push(
-                    ui::row(t("Free and open source under the MIT license."))
+                    ui::row(t("about.license"))
                         .description(REPOSITORY)
                         .control(ui::button("GitHub").on_press(msg(Self::open_repository))),
                 ),

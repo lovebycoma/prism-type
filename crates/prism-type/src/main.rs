@@ -180,6 +180,7 @@ fn started_by(trigger: &prism_config::automation::Trigger) -> String {
         On::Snippet { text, .. } => text.trim().to_string(),
         On::Hotkey { keys } => keys.trim().to_string(),
         On::Key { keys } => format!("key {}", keys.join(" ")),
+        On::Combo { keys } => format!("combo {}", keys.join("+")),
         On::Panel => "panel".into(),
         On::Program { program } if program.trim().is_empty() => "any program".into(),
         On::Program { program } => format!("program {}", program.trim()),

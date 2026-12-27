@@ -60,8 +60,8 @@ impl Settings {
     }
 
     pub(super) fn models_page(&self) -> El<'_> {
-        ui::page(t("Models"))
-            .subtitle(t("The models automations ask. Every profile shares them."))
+        ui::page(t("common.models"))
+            .subtitle(t("models.about"))
             .push(self.models_card())
             .push(self.model_files())
             .push(self.ai_section())
@@ -72,13 +72,11 @@ impl Settings {
     }
 
     fn models_card(&self) -> El<'_> {
-        let add = ui::button(t("Add")).on_press(msg(Self::add_model));
-        let section = ui::section().title(t("Models")).trailing(add);
+        let add = ui::button(t("common.add")).on_press(msg(Self::add_model));
+        let section = ui::section().title(t("common.models")).trailing(add);
         match self.config.models.get(self.selected_model) {
             Some(m) => section.push(ui::split(self.model_list(), self.model_detail(m))),
-            None => section.push(ui::empty(t(
-                "No models yet. Add one for automations to ask.",
-            ))),
+            None => section.push(ui::empty(t("models.no_models"))),
         }
         .into()
     }
@@ -98,7 +96,7 @@ impl Settings {
     /// Asks the selected model something, to see that it answers.
     fn model_actions(&self) -> El<'_> {
         let name = self.config.models[self.selected_model].name.clone();
-        ui::button(t("Try it"))
+        ui::button(t("models.try"))
             .on_press(msg(move |s| {
                 let request = prism_ai::TaskRequest {
                     prompt: Some(TRIAL_PROMPT.into()),
@@ -114,14 +112,14 @@ impl Settings {
     /// What else is done to the selected model as a whole.
     fn model_more(&self) -> El<'_> {
         let i = self.selected_model;
-        let mut choices = vec![(0, t("Duplicate").to_string())];
+        let mut choices = vec![(0, t("common.duplicate").to_string())];
         if i > 0 {
-            choices.push((1, t("Move up").to_string()));
+            choices.push((1, t("models.move_up").to_string()));
         }
         if i + 1 < self.config.models.len() {
-            choices.push((2, t("Move down").to_string()));
+            choices.push((2, t("models.move_down").to_string()));
         }
-        choices.push((3, t("Remove").to_string()));
+        choices.push((3, t("common.remove").to_string()));
         ui::more(choices, |what| match what {
             0 => msg(Self::duplicate_model),
             1 => msg(|s| s.move_model(false)),
@@ -139,10 +137,10 @@ impl Settings {
             move |s, name| s.rename_model(i, name),
         );
         let file = ui::field(
-            t("File"),
+            t("models.file"),
             column![
                 self.local_file_picker(i, &m.model),
-                ui::note(t("Download or copy .gguf files in Model files below."))
+                ui::note(t("models.file_about"))
             ]
             .spacing(6),
         );
@@ -151,7 +149,7 @@ impl Settings {
             .align_y(Alignment::Center)
             .push(name.width(Length::Fill))
             .push(self.model_more());
-        let form = column![ui::field(t("Name"), name), file]
+        let form = column![ui::field(t("common.name"), name), file]
             .spacing(16)
             .width(Length::Fill);
         let form = form.push(self.model_actions());
@@ -164,7 +162,11 @@ impl Settings {
 
     /// Picks a GGUF file from the models folder.
     fn local_file_picker(&self, i: usize, model: &str) -> El<'_> {
-        let shown = if model.is_empty() { t("None") } else { model };
+        let shown = if model.is_empty() {
+            t("models.none")
+        } else {
+            model
+        };
         let choices: Vec<(String, String)> = self
             .model_files
             .iter()
@@ -174,7 +176,7 @@ impl Settings {
             })
             .collect();
         if choices.is_empty() {
-            let none = vec![((), t("No model files yet.").to_string())];
+            let none = vec![((), t("models.no_files").to_string())];
             return self.select(shown, None, none, |_, ()| {}).into();
         }
         self.select(shown, Some(model.to_string()), choices, move |s, file| {
@@ -206,7 +208,7 @@ impl Settings {
             return;
         };
         copy.name = prism_config::unique_name(
-            &tf("{} copy", &copy.name),
+            &tf("common.copy_of", &copy.name),
             models.iter().map(|m| m.name.as_str()),
         );
         models.insert(i + 1, copy);
@@ -257,8 +259,10 @@ impl Settings {
             msg(move |s| s.copy(path.clone()))
         }))];
         if !rows.is_empty() {
-            folder = folder
-                .push(ui::block().push(ui::list(tf("{} files", &rows.len().to_string()), rows)));
+            folder = folder.push(ui::block().push(ui::list(
+                tf("models.file_count", &rows.len().to_string()),
+                rows,
+            )));
         }
         let link = self.input(
             "model-link",
@@ -268,16 +272,14 @@ impl Settings {
                 .on_enter(Self::download_typed_link),
             |s, link| s.model_link = link,
         );
-        let start = ui::button(t("Download")).on_press(msg(Self::download_typed_link));
+        let start = ui::button(t("models.download")).on_press(msg(Self::download_typed_link));
         ui::section()
-            .title(t("Model files"))
-            .description(t(
-                ".gguf files in this folder show up here, downloaded or copied in.",
-            ))
+            .title(t("models.model_files"))
+            .description(t("models.model_files_about"))
             .push(folder)
             .push(
                 ui::block()
-                    .push(ui::label(t("Download any GGUF model")))
+                    .push(ui::label(t("models.download_link")))
                     .push(
                         widget::row![link.width(Length::Fill), start]
                             .spacing(8)
@@ -285,7 +287,7 @@ impl Settings {
                     )
                     .push(match &self.link_error {
                         Some(e) => ui::error(e.as_str()),
-                        None => ui::note(t("A direct https:// link to a .gguf file.")),
+                        None => ui::note(t("models.download_link_hint")),
                     }),
             )
             .into()
@@ -298,9 +300,9 @@ impl Settings {
         let row = ui::list_row(name).detail(catalog::human_size(bytes));
         if self.confirm_delete.as_ref() == Some(&id) {
             return row
-                .trailing(ui::button(t("Keep")).on_press(msg(|s| s.confirm_delete = None)))
+                .trailing(ui::button(t("common.keep")).on_press(msg(|s| s.confirm_delete = None)))
                 .trailing(
-                    ui::danger_button(t("Really delete")).on_press(msg(move |s| {
+                    ui::danger_button(t("models.really_delete")).on_press(msg(move |s| {
                         if let Err(e) = download::remove_file(&path) {
                             s.status = e;
                         }
@@ -310,7 +312,8 @@ impl Settings {
                 .into();
         }
         row.trailing(
-            ui::button(t("Delete")).on_press(msg(move |s| s.confirm_delete = Some(id.clone()))),
+            ui::button(t("models.delete"))
+                .on_press(msg(move |s| s.confirm_delete = Some(id.clone()))),
         )
         .into()
     }
@@ -340,7 +343,7 @@ impl Settings {
             let mut s = lock(&state);
             s.finished = true;
             s.error = match result {
-                Err(_) if s.cancel => Some(t("Paused. Download it again to resume.").into()),
+                Err(_) if s.cancel => Some(t("models.paused").into()),
                 other => other.err(),
             };
         });
@@ -389,21 +392,21 @@ impl Settings {
             )
             .width(240);
         ui::section()
-            .title(t("llama.cpp server"))
-            .push(ui::row(t("Server program")).control(server))
-            .push(ui::row(t("Context size")).control(context))
-            .push(ui::row(t("GPU layers")).control(gpu_layers))
+            .title(t("models.llama_cpp_server"))
+            .push(ui::row(t("models.server_program")).control(server))
+            .push(ui::row(t("models.context_size")).control(context))
+            .push(ui::row(t("models.gpu_layers")).control(gpu_layers))
             .push(
-                ui::row(t("Threads"))
-                    .description(t("0 is automatic"))
+                ui::row(t("models.threads"))
+                    .description(t("models.threads_about"))
                     .control(threads),
             )
             .push(
-                ui::row(t("Unload after idle (minutes)"))
-                    .description(t("0 keeps the model loaded"))
+                ui::row(t("models.unload_after"))
+                    .description(t("models.unload_after_about"))
                     .control(unload),
             )
-            .push(ui::row(t("Extra arguments")).control(extra))
+            .push(ui::row(t("models.extra_arguments")).control(extra))
             .into()
     }
 
@@ -415,10 +418,10 @@ impl Settings {
             |s, v| s.config.idle_exit_minutes = v as _,
         );
         ui::section()
-            .title(t("Background service"))
+            .title(t("models.background_service"))
             .push(
-                ui::row(t("Stop the background service after idle (minutes)"))
-                    .description(t("0 keeps it running"))
+                ui::row(t("models.stop_service_after"))
+                    .description(t("models.stop_service_after_about"))
                     .control(idle),
             )
             .into()
@@ -447,6 +450,8 @@ fn download_row<'a>(file: &str, state: &Arc<Mutex<Download>>) -> El<'a> {
     ui::list_row(file)
         .detail(amount)
         .trailing(container(ui::progress(s.done as f32 / s.total.max(1) as f32)).width(96))
-        .trailing(ui::button(t("Cancel")).on_press(msg(move |_| lock(&cancelled).cancel = true)))
+        .trailing(
+            ui::button(t("models.cancel")).on_press(msg(move |_| lock(&cancelled).cancel = true)),
+        )
         .into()
 }

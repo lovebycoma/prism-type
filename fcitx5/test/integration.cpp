@@ -234,9 +234,17 @@ struct Field {
     // fcitx5's Wayland frontend handles a report before the done event that
     // raises its serial, and wlroots drops a commit sent meanwhile.
     bool reporting = false;
+    // A busy GTK client: keys wait in its queue until it gets to them
+    // (`catchUp`), while commits still apply at once.
+    bool busy = false;
+    std::vector<std::string> queue;
 
     void commit(const std::string &s) {
         if (reporting) {
+            return;
+        }
+        if (busy) {
+            text += s;
             return;
         }
         if (batching) {
@@ -260,7 +268,9 @@ struct Field {
     }
 
     void backspace() {
-        if (batching) {
+        if (busy) {
+            queue.emplace_back();
+        } else if (batching) {
             pendingBackspaces++;
         } else {
             popChar(text);
@@ -268,8 +278,8 @@ struct Field {
     }
 
     bool send(const Key &key) {
-        if (gtk) {
-            // A key's press and release reach GTK clients as separate events.
+        if (gtk || reports) {
+            // A key's press and release reach these clients as separate events.
             const bool handled = sendBatch(key, false);
             sendBatch(key, true);
             return handled;
@@ -322,6 +332,34 @@ struct Field {
         }
     }
 
+    // One key of a fast typist, who lets go of a key after pressing the next.
+    void half(char c, bool release) {
+        KeyStates states;
+        if (isShifted(c)) {
+            states |= KeyState::Shift;
+        }
+        const Key key(Key::keySymFromUnicode(static_cast<unsigned char>(c)), states, codeFor(c));
+        if (!frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, release) && !release) {
+            queue.emplace_back(1, c);
+        }
+    }
+
+    // The busy client handles the keys in its queue and reports its text.
+    void catchUp() {
+        for (const auto &key : std::exchange(queue, {})) {
+            if (key.empty()) {
+                popChar(text);
+            } else {
+                text += key;
+            }
+        }
+        if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText)) {
+            const auto cursor = static_cast<unsigned>(utf8::length(text));
+            ic->surroundingText().setText(text, cursor, cursor);
+            ic->updateSurroundingText();
+        }
+    }
+
     // Keys pressed together and then let go, as on a chord keyboard; with
     // `space`, Space goes down before they come up.
     void chord(const std::string &physical, bool space = false) {
@@ -351,6 +389,11 @@ struct Field {
         if (!send(key) && key.sym() == FcitxKey_BackSpace) {
             popChar(text);
         }
+    }
+
+    void pressTwice() {
+        press(Key(FcitxKey_Hangul));
+        press(Key(FcitxKey_Hangul));
     }
 
     void reset(const std::string &im) {
@@ -454,11 +497,11 @@ void semoeSteps(Instance *instance, bool sequential) {
     f.reset("semoe");
     f.type("there ");
     expect("a word turns English at its end too", f.text, "there ");
-    f.press(Key(FcitxKey_Hangul));
+    f.pressTwice();
     // Back to what Semoe typed for the keys: jamo, whatever its layout.
     const bool letters = std::any_of(f.text.begin(), f.text.end(),
                                      [](char c) { return std::isalpha(static_cast<unsigned char>(c)); });
-    expect("the switch key takes the conversion back",
+    expect("the switch key twice takes the conversion back",
            f.text.empty() || letters ? f.text : "jamo", "jamo");
     expect("and goes back to Semoe", instance->inputMethod(f.ic), "semoe");
     f.press(Key(FcitxKey_Hangul));
@@ -502,6 +545,23 @@ void semoeSteps(Instance *instance, bool sequential) {
         expect("in Semoe", instance->inputMethod(f.ic), "semoe");
         f.type("hello ");
         expect("English after it still turns English", f.text, "안 녕 hello ");
+        // Keys pressed one by one are letters, though Shift types signs.
+        f.reset("semoe");
+        f.type("NOTE: ");
+        expect("capitals pressed one by one are letters", f.text, "NOTE: ");
+        f.type("hello ");
+        expect("and English goes on after them", f.text, "NOTE: hello ");
+        f.reset("semoe");
+        f.type("Just ");
+        expect("a capital that opens the symbol extension is one too", f.text, "Just ");
+        f.reset("semoe");
+        f.chord("fk");
+        f.type("PC ");
+        expect("letters after a chord leave its Hangul", f.text, "가PC ");
+        expect("and stay in Semoe", instance->inputMethod(f.ic), "semoe");
+        f.chord("sfj");
+        f.type("PP ");
+        expect("one sign repeated stays", f.text, "가PC 안;; ");
     }
 }
 
@@ -573,6 +633,10 @@ void run(Instance *instance, const std::string &korean) {
         // A pause ends the word like Space, without typing one.
         f.reset("keyboard-us");
         f.type("rk");
+        return;
+    }
+
+    if (korean == "busy") {
         return;
     }
 
@@ -801,7 +865,7 @@ void run(Instance *instance, const std::string &korean) {
         ic->surroundingText().setText(text, 0, 0);
         ic->updateSurroundingText();
     }
-    f.press(Key(FcitxKey_Hangul));
+    f.pressTwice();
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("reports after a conversion keep undo", f.text, "rkatk ");
 
@@ -820,23 +884,56 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a cursor move drops the context", f.text, "안녕 ");
 
-    // 한/영 still undoes a conversion while the next word is typed, and the
+    // 한/영 twice still undoes a conversion while the next word is typed, and the
     // word goes on in the original mode.
     f.reset("keyboard-us");
     f.type("dkssud gks");
-    f.press(Key(FcitxKey_Hangul));
+    f.pressTwice();
     f.type("w ");
     expect("undo while typing the next word", f.text, "dkssud gksw ");
 
-    // 한/영 undoes a mid-word conversion keys after it, while the Hangul
+    // 한/영 twice undoes a mid-word conversion keys after it, while the Hangul
     // engine still composes the last syllable (issue #1).
     f.reset("keyboard-us");
     f.type("qusghk");
-    f.press(Key(FcitxKey_Hangul));
+    f.pressTwice();
     expect("mid-word undo with a preedit", f.text, "qusghk");
     expect("mid-word undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
     f.type("s ");
     expect("the rest of the word stays as typed", f.text, "qusghks ");
+
+    // After a sure conversion, 한/영 pressed once is about the mode: the text
+    // stays, and the next word is typed in the mode it chose.
+    f.reset("keyboard-us");
+    f.type("rkatk ");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("you ");
+    expect("one press keeps a sure conversion", f.text, "감사 you ");
+    expect("and switches the mode", instance->inputMethod(ic), "keyboard-us");
+    f.reset("hangul");
+    f.type("hello ");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("dkssud ");
+    expect("the same from Hangul to English", f.text, "hello 안녕 ");
+    // In the middle of the word, the mode the key asks for is there already.
+    f.reset("keyboard-us");
+    f.type("dkssu");
+    expect("a word turned Korean halfway", instance->inputMethod(ic), "hangul");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("d gktpdy ");
+    expect("one press mid-word changes nothing", f.text, "안녕 하세요 ");
+    // Keys of the next word typed in the wrong mode are typed again.
+    f.reset("keyboard-us");
+    f.type("rkatk str");
+    f.press(Key(FcitxKey_Hangul));
+    f.type("ing ");
+    expect("the next word goes on in the mode chosen", f.text, "감사 string ");
+    // A word both ways is a guess: one press takes it back.
+    f.reset("keyboard-us");
+    f.type("rm tkf ");
+    expect("a guess", f.text, "그 살 ");
+    f.press(Key(FcitxKey_Hangul));
+    expect("one press undoes a guess", f.text, "rm tkf ");
 
     // The word typed right after 한/영 stays; the next one is checked again.
     f.reset("hangul");
@@ -919,7 +1016,9 @@ void run(Instance *instance, const std::string &korean) {
     f.text += "\"mcp add x\"";
     ic->surroundingText().setText(f.text, 26, 26);
     ic->updateSurroundingText();
+    f.reports = true;
     f.type(" dlrj ");
+    f.reports = false;
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a held word waits past a paste", f.text, "Claude Code 로 \"mcp add x\" 이거 ");
 
@@ -928,10 +1027,14 @@ void run(Instance *instance, const std::string &korean) {
     // as the test frontend does.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    ic->surroundingText().setText("", 0, 0);
+    ic->updateSurroundingText();
     f.type("git alc github cli fmf");
     ic->surroundingText().setText(f.text, utf8::length(f.text), utf8::length(f.text));
     ic->updateSurroundingText();
+    f.reports = true;
     f.type(" ");
+    f.reports = false;
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("held words flipped from a preedit", f.text, "git 및 github cli 를 ");
 
@@ -1009,8 +1112,8 @@ void run(Instance *instance, const std::string &korean) {
 
     f.reset("keyboard-us");
     f.type("rkatk ");
-    f.press(Key(FcitxKey_Hangul));
-    expect("language key undoes the conversion", f.text, "rkatk ");
+    f.pressTwice();
+    expect("language key twice undoes the conversion", f.text, "rkatk ");
     expect("undo restores Latin mode", instance->inputMethod(ic), "keyboard-us");
     // The key again right away: it was meant for the next word, so the
     // conversion comes back and typing goes on in the mode the key chose.
@@ -1058,10 +1161,10 @@ void run(Instance *instance, const std::string &korean) {
     // Deleting through surrounding text leaves the client's report as it was.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
-    ic->surroundingText().setText("reported", 8, 8);
+    ic->surroundingText().setText("reports", 7, 7);
     f.type("dkssud ");
     expect("surrounding text is restored after deleting", ic->surroundingText().text(),
-           "reported");
+           "reports");
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
     // The palette opens in the candidate window when there is text to work on.
@@ -1237,7 +1340,7 @@ void run(Instance *instance, const std::string &korean) {
     for (int i = 0; i < 3; i++) {
         f.reset("keyboard-us");
         f.type("dkssud ");
-        f.press(Key(FcitxKey_Hangul));
+        f.pressTwice();
     }
     f.reset("keyboard-us");
     f.type("dkssud ");
@@ -1423,6 +1526,21 @@ steps = [
 ]
 
 [[profiles.automations]]
+name = "Thanks"
+triggers = [{ on = "combo", keys = ["r", "ㅅ"] }]
+steps = [{ do = "reply", text = "감사합니다", show = "insert" }]
+
+[[profiles.automations]]
+name = "Switch"
+triggers = [{ on = "combo", keys = ["f", "j"] }, { on = "hotkey", keys = "Control+F9" }]
+steps = [{ do = "switch_key" }]
+
+[[profiles.automations]]
+name = "Combo by name"
+triggers = [{ on = "combo", keys = ["z", "x"], when = [{ value = "mode", to = "en" }] }]
+steps = [{ do = "reply", text = "at {program}", show = "insert" }]
+
+[[profiles.automations]]
 name = "Hello"
 triggers = [{ on = "program", program = "oth.*" }]
 steps = [{ do = "reply", text = "hello {program}", show = "insert" }]
@@ -1480,6 +1598,78 @@ enabled = true
 name = "Spare"
 )";
 
+// Fast typing in a client that handles its keys late: what replaces a word
+// must wait until the client has deleted it, whatever keys come meanwhile.
+std::vector<Step> busySteps(Instance *instance) {
+    static int waits = 0;
+    std::vector<Step> steps;
+    auto once = [] { return true; };
+    auto nothing = [] {};
+    // `every` is how many keys pass before the client gets to its queue.
+    auto type = [&](const char *name, const char *im, bool reports, const std::string &keys,
+                    size_t every, const std::string &want) {
+        steps.push_back({[im, reports] {
+                             Field &f = *field;
+                             f.busy = false;
+                             f.reset(im);
+                             f.queue.clear();
+                             auto caps = f.ic->capabilityFlags();
+                             f.ic->setCapabilityFlags(
+                                 reports ? caps | CapabilityFlag::SurroundingText
+                                         : caps.unset(CapabilityFlag::SurroundingText));
+                             f.busy = true;
+                             f.catchUp();
+                         },
+                         once, nothing});
+        for (size_t i = 0; i < keys.size(); i++) {
+            steps.push_back({[keys, i, every] {
+                                 field->half(keys[i], false);
+                                 if (i % every == every - 1) {
+                                     field->catchUp();
+                                 }
+                                 if (i > 0) {
+                                     field->half(keys[i - 1], true);
+                                 }
+                             },
+                             once, nothing});
+        }
+        steps.push_back({[keys] {
+                             field->half(keys.back(), true);
+                             waits = 0;
+                         },
+                         [] {
+                             field->catchUp();
+                             return ++waits > 20;
+                         },
+                         [name, want] { expect(name, field->text, want); }});
+    };
+    type("fast English in Hangul mode", "hangul", true, "watchtower and sensitive data ", 2,
+         "watchtower and sensitive data ");
+    type("in a client that handles keys later", "hangul", true, "watchtower and sensitive data ",
+         4, "watchtower and sensitive data ");
+    type("and one that reports no text", "hangul", false, "watchtower and sensitive data ", 2,
+         "watchtower and sensitive data ");
+    type("fast Korean in Latin mode", "keyboard-us", true, "dkssudgktpdy qksrkqtmqslek ", 3,
+         "안녕하세요 반갑습니다 ");
+    type("without reports", "keyboard-us", false, "dkssudgktpdy qksrkqtmqslek ", 2,
+         "안녕하세요 반갑습니다 ");
+    // 한/영 once after a sure conversion: the mode switches a moment later.
+    steps.push_back({[] {
+                         field->busy = false;
+                         field->reset("keyboard-us");
+                         field->type("rkatk ");
+                         field->press(Key(FcitxKey_Hangul));
+                         waits = 0;
+                     },
+                     [instance] { return instance->inputMethod(field->ic) == "keyboard-us"; },
+                     [instance] {
+                         expect("one press switches after a moment",
+                                instance->inputMethod(field->ic), "keyboard-us");
+                         expect("and keeps the text", field->text, "감사 ");
+                     }});
+    return steps;
+}
+
 std::vector<Step> automationSteps(Instance *instance) {
     static Field &f = *field;
     static InputContext *ic = f.ic;
@@ -1507,7 +1697,102 @@ std::vector<Step> automationSteps(Instance *instance) {
     };
     auto idle = [] { return aux_of(ic).find("working") == std::string::npos; };
     auto awhile = [] { return ++waits > 15; };
+    static const Key r(FcitxKey_r, KeyStates(), codeFor('r'));
     return {
+        {[] {
+             f.reset("hangul");
+             f.chord("rt");
+             expect("keys pressed together start a combo", f.text, "감사합니다");
+             f.chord("tr");
+             expect("in any order, again and again", f.text, "감사합니다감사합니다");
+             f.reset("keyboard-us");
+             f.chord("rt");
+             expect("and in any input mode", f.text, "감사합니다");
+             f.reset("hangul");
+             f.type("gk");
+             f.chord("rt");
+             expect("after what is still composed", f.text, "하감사합니다");
+             f.type("gksrmf ");
+             expect("combo keys typed one by one are typed", f.text, "하감사합니다한글 ");
+             f.reset("hangul");
+             f.chord("rk");
+             f.type(" ");
+             expect("so is one with another key after it", f.text, "가 ");
+             f.reset("keyboard-us");
+             f.type("art rat ");
+             expect("in English too", f.text, "art rat ");
+             f.reset("keyboard-us");
+             f.type("gkrtod ");
+             expect("and conversion sees them", f.text, "학생 ");
+             f.reset("keyboard-us");
+             f.submitted.clear();
+             f.sendBatch(r, false);
+             expect("a combo key waits", f.text, "");
+             f.press(Key(FcitxKey_Return));
+             f.sendBatch(r, true);
+             f.reset("keyboard-us");
+             f.sendBatch(r, false);
+         },
+         [] { return !f.text.empty(); },
+         [] {
+             expect("until the delay is over", f.text, "r");
+             if (!f.sendBatch(r, false)) {
+                 f.text += "r";
+             }
+             f.sendBatch(r, true);
+             expect("held down, it repeats", f.text, "rr");
+         }},
+        // A block that is the switch key: a mode, an undo, and pressed once
+        // after a sure conversion, the mode again.
+        {[instance] {
+             f.reset("keyboard-us");
+             f.chord("fj");
+             expect("a combo is the switch key", instance->inputMethod(ic), "hangul");
+             f.chord("jf");
+             expect("and back", instance->inputMethod(ic), "keyboard-us");
+             expect("which types nothing", f.text, "");
+             f.type("rkatk ");
+             f.chord("fj");
+             f.chord("fj");
+             expect("twice it undoes a conversion", f.text, "rkatk ");
+             expect("with the mode", instance->inputMethod(ic), "keyboard-us");
+             f.reset("keyboard-us");
+             f.type("rm tkf ");
+             f.chord("fj");
+             expect("once a guess", f.text, "rm tkf ");
+             f.reset("keyboard-us");
+             f.type("rkatk ");
+             f.chord("fj");
+             f.type("you ");
+             expect("once it keeps a sure one", f.text, "감사 you ");
+             static const Key f9(FcitxKey_F9, KeyStates(KeyState::Ctrl));
+             f.reset("keyboard-us");
+             f.press(f9);
+             expect("a shortcut can be it too", instance->inputMethod(ic), "hangul");
+             f.reset("keyboard-us");
+             f.type("rkatk ");
+             f.press(f9);
+             f.press(f9);
+             expect("and undo", f.text, "rkatk ");
+             f.reset("keyboard-us");
+             f.type("rkatk ");
+             f.chord("fj");
+         },
+         [instance] { return instance->inputMethod(ic) == "keyboard-us"; },
+         [instance] {
+             expect("the mode follows after a moment", instance->inputMethod(ic), "keyboard-us");
+             expect("with the text kept", f.text, "감사 ");
+         }},
+        {[] {
+             f.reset("hangul");
+             f.chord("zx");
+             f.type(" ");
+             expect("a combo follows its conditions", f.text, "ㅋㅌ ");
+             f.reset("keyboard-us");
+             f.chord("zx");
+         },
+         [idle] { return idle() && !f.text.empty(); },
+         [] { expect("one that needs a run runs", f.text, "at testapp"); }},
         {[] {
              f.reset("keyboard-us");
              f.type("a");
@@ -1975,10 +2260,10 @@ int main(int argc, char **argv) {
                 });
             return;
         }
-        if (korean == "automations") {
+        if (korean == "automations" || korean == "busy") {
             poll = instance.eventLoop().addTimeEvent(
                 CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 20000, 0,
-                [&instance, &waited, steps = automationSteps(&instance), at = size_t{0},
+                [&instance, &waited, steps = korean == "busy" ? busySteps(&instance) : automationSteps(&instance), at = size_t{0},
                  acted = false](EventSourceTime *source, uint64_t) mutable {
                     if (!acted) {
                         steps[at].act();

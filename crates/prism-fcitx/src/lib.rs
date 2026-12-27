@@ -23,7 +23,7 @@ use prism_core::lexicon::Lexicon;
 use prism_core::predict::{Context, WordPairs};
 use prism_core::{
     Action, ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session,
-    Settings, TypedWords, Used,
+    Settings, Switch, TypedWords, Used,
 };
 
 /// Where a `prism-xkb` thread puts the layout it read.
@@ -67,6 +67,7 @@ pub struct PrismEngine {
     typed: TypedWords,
     paused: bool,
     hotkeys: Vec<Hotkey>,
+    combos: Vec<triggers::Combo>,
     ai: Arc<AiQueue>,
     next_id: u64,
     /// Commands snippets handed over, until the addon starts them.
@@ -140,6 +141,10 @@ pub struct PrismSession {
     session: Session,
     /// The chords a chord keyboard's engine reads from the keys.
     chords: prism_core::semoe::Chords,
+    /// The keys of a combo held back, and what the combo starts.
+    combo: prism_core::combo::Keys,
+    combo_action: CString,
+    combo_text: CString,
     text: CString,
     expect: CString,
     prefix: CString,
@@ -291,6 +296,7 @@ impl PrismEngine {
             typed: TypedWords::default(),
             paused: false,
             hotkeys: Vec::new(),
+            combos: Vec::new(),
             ai: Arc::new(AiQueue {
                 fd,
                 wake_fd,
@@ -411,7 +417,7 @@ impl PrismEngine {
                         let action = if a.opens_palette() {
                             "palette".to_string()
                         } else {
-                            format!("preset:{}", a.name)
+                            format!("preset:{}", a.start_name())
                         };
                         match &t.on {
                             On::Hotkey { keys } => add(action, keys, false, &t.when),
@@ -548,6 +554,7 @@ impl PrismEngine {
         }
         self.current = self.current.min(self.profiles.len() - 1);
         self.field_snippets = triggers::FieldSnippets::new(&self.config.profiles);
+        self.combos = triggers::Combo::all(&self.config, &detected);
     }
 
     fn learns_typed(&self) -> bool {
@@ -1298,6 +1305,15 @@ pub unsafe extern "C" fn prism_engine_undo_enabled(engine: *mut PrismEngine) -> 
         .is_some_and(|p| p.conversion.undo_with_language_key)
 }
 
+/// How the switch key undoes the conversion a note tells of.
+fn undo_key(session: &Session, settings: &Settings) -> &'static str {
+    if session.sure(settings) {
+        "한/영 ×2"
+    } else {
+        "한/영"
+    }
+}
+
 /// What the conversion just applied changed, with the undo key, for a brief
 /// note at the cursor. NULL when there is nothing to show.
 #[unsafe(no_mangle)]
@@ -1318,7 +1334,8 @@ pub unsafe extern "C" fn prism_session_hint(
         if !(c.show_undo_hint && c.undo_with_language_key) {
             return None;
         }
-        s.hint = CString::new(format!("{hint}   ↶ 한/영")).ok()?;
+        let key = undo_key(&s.session, &e.profiles[e.current]);
+        s.hint = CString::new(format!("{hint}   ↶ {key}")).ok()?;
         Some(s.hint.as_ptr())
     });
     hint.unwrap_or(std::ptr::null())
@@ -1358,7 +1375,10 @@ pub unsafe extern "C" fn prism_session_undo_hint(
         }
         let hint = match s.session.redo_hint() {
             Some(converted) => format!("{converted}   ↷ 한/영"),
-            None => format!("{}   ↶ 한/영", s.session.undo_hint()?),
+            None => {
+                let key = undo_key(&s.session, &e.profiles[e.current]);
+                format!("{}   ↶ {key}", s.session.undo_hint()?)
+            }
         };
         s.hint = CString::new(hint).ok()?;
         Some(s.hint.as_ptr())
@@ -1478,6 +1498,9 @@ pub extern "C" fn prism_session_new() -> *mut PrismSession {
     Box::into_raw(Box::new(PrismSession {
         session: Session::new(),
         chords: Default::default(),
+        combo: Default::default(),
+        combo_action: CString::default(),
+        combo_text: CString::default(),
         text: CString::default(),
         expect: CString::default(),
         prefix: CString::default(),
@@ -1746,6 +1769,42 @@ pub unsafe extern "C" fn prism_session_key(
         0,
     ));
     write_action(s, &action, out, run);
+}
+
+/// Whether the switch key should wait for a second press before it does
+/// anything: the conversion it could undo is hardly wrong.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_sure(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &*session) };
+    guard(false, || s.session.sure(&e.profiles[e.current]))
+}
+
+/// The switch key after such a conversion, pressed once. False when it
+/// should switch as usual; else it is used up, and `out` may hold an action.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_switch(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    lang: u32,
+    out: *mut PrismAction,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    match guard(Switch::Pass, || {
+        s.session
+            .switch_after_sure(lang_of(lang), &e.profiles[e.current])
+    }) {
+        Switch::Pass => false,
+        Switch::Stay => true,
+        Switch::Act(action) => {
+            write_action(s, &action, out, 0);
+            true
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -2234,8 +2293,8 @@ pub unsafe extern "C" fn prism_session_field_text(
 
 /// The automation a snippet handed over as `run` of an action, to start like
 /// its hotkey does, with the instruction and the other values typed for it
-/// (a JSON array of pairs) in `instruction` and `values`. "" is the palette.
-/// NULL when the snippet runs a command instead (`prism_command_start`).
+/// (a JSON array of pairs) in `instruction` and `values`. "" is the palette
+/// and `SWITCH_KEY` the switch key. NULL when the snippet runs a command instead (`prism_command_start`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_command_preset(
     engine: *mut PrismEngine,
@@ -2253,8 +2312,8 @@ pub unsafe extern "C" fn prism_command_preset(
         e.commands.clear();
         let automation = e.current_profile().and_then(|p| p.automation(&preset));
         let preset = match automation {
-            Some(a) if a.opens_palette() => String::new(),
-            _ => preset,
+            Some(a) => a.start_name().to_string(),
+            None => preset,
         };
         // What was typed for the variable the automation asks for.
         let asked = automation

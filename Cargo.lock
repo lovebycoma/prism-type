@@ -2558,6 +2558,7 @@ dependencies = [
  "prism-diff",
  "prism-ipc",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

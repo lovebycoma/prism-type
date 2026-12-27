@@ -46,9 +46,9 @@ impl Settings {
             })
             .width(220);
         // What is done to the profile as a whole.
-        let mut whole = vec![(false, t("Duplicate").to_string())];
+        let mut whole = vec![(false, t("common.duplicate").to_string())];
         if count > 1 {
-            whole.push((true, t("Delete profile").to_string()));
+            whole.push((true, t("profile_page.delete_profile").to_string()));
         }
         let more = ui::more(whole, |remove| {
             if remove {
@@ -71,13 +71,10 @@ impl Settings {
         self.profile_page(Part::Overview)
             .push(
                 ui::section()
-                    .push(ui::row(t("Name").to_string()).control(name_field))
+                    .push(ui::row(t("common.name").to_string()).control(name_field))
                     .push(
-                        ui::row(t("Default profile").to_string())
-                            .description(
-                                t("Used where no automation picks another. The other profiles follow its settings.")
-                                    .to_string(),
-                            )
+                        ui::row(t("profile_page.default_profile").to_string())
+                            .description(t("profile_page.default_profile_about").to_string())
                             .control(if is_default {
                                 self.fixed_switch(true)
                             } else {
@@ -87,40 +84,30 @@ impl Settings {
             )
             .push(
                 ui::section()
-                    .title(t("Features").to_string())
-                    .description(
-                        t("Each feature that is on gets a page of its own in the menu.").to_string(),
+                    .title(t("profile_page.features").to_string())
+                    .description(t("profile_page.features_about").to_string())
+                    .push(
+                        self.row("assistant.enabled", t("common.automation"))
+                            .description(t("profile_page.automations_about").to_string())
+                            .control(self.switch(automation, |s, on| {
+                                let p = &mut s.config.profiles[s.profile];
+                                p.assistant.enabled = on;
+                                p.snippets.enabled = on;
+                            })),
                     )
                     .push(
-                        self.row("assistant.enabled", t("Automation"))
-                            .description(
-                                t("Typed text, a shortcut, or a program starts blocks that ask AI, run commands, or type text")
-                                    .to_string(),
-                            )
-                            .control(self.switch(automation,
-                                |s, on| {
-                                    let p = &mut s.config.profiles[s.profile];
-                                    p.assistant.enabled = on;
-                                    p.snippets.enabled = on;
-                                },
-                            )),
+                        self.row("conversion.enabled", t("common.auto_conversion"))
+                            .description(t("profile_page.conversion_about").to_string())
+                            .control(self.switch(conversion, |s, on| {
+                                s.config.profiles[s.profile].conversion.enabled = on
+                            })),
                     )
                     .push(
-                        self.row("conversion.enabled", t("Auto-conversion"))
-                            .description(t("Fix words typed in the wrong input mode").to_string())
-                            .control(self.switch(conversion,
-                                |s, on| s.config.profiles[s.profile].conversion.enabled = on,
-                            )),
-                    )
-                    .push(
-                        self.row("prediction.enabled", t("Word suggestions"))
-                            .description(
-                                t("After a space and a pause, the words you often type next")
-                                    .to_string(),
-                            )
-                            .control(self.switch(prediction,
-                                |s, on| s.config.profiles[s.profile].prediction.enabled = on,
-                            )),
+                        self.row("prediction.enabled", t("common.word_suggestions"))
+                            .description(t("profile_page.prediction_about").to_string())
+                            .control(self.switch(prediction, |s, on| {
+                                s.config.profiles[s.profile].prediction.enabled = on
+                            })),
                     ),
             )
             .into()

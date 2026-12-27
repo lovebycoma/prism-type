@@ -45,6 +45,10 @@ struct AfterKeys {
     // Waiting for a commit instead: a report shows it once the text before
     // the cursor ends with it. A key release says nothing then.
     std::string shows;
+    // A report showed the client is done.
+    bool done = false;
+    // The key pressed when the wait began.
+    uint32_t key = 0;
     // Tells a timer of an earlier wait from the current one.
     uint64_t generation = 0;
 };
@@ -57,6 +61,8 @@ public:
     State &operator=(const State &) = delete;
 
     PrismSession *session;
+    // The field this belongs to, known from its first key on.
+    fcitx::InputContext *ic = nullptr;
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
@@ -72,6 +78,13 @@ public:
     // Capability flags last written to the debug log.
     uint64_t loggedCaps = 0;
     AfterKeys after;
+    // Presses that came during that wait, as they came from the client: a
+    // key handled sooner would reach the client before the word it follows.
+    std::vector<fcitx::Key> waiting;
+    // Those are being typed now; they are no longer pressed for the first time.
+    bool typingWaiting = false;
+    // The last text committed since the wait ended.
+    std::string committed;
     // A space was typed; learn the word pair before it once the client reports it.
     bool learnPending = false;
     // Text before the cursor when a pair was last learned, so a late report
@@ -82,6 +95,21 @@ public:
     bool selecting = false;
     // Converts the current word when typing pauses.
     std::unique_ptr<fcitx::EventSourceTime> pauseTimer;
+    // Presses held back for a combo, as they came from the client.
+    std::vector<fcitx::Key> comboKeys;
+    std::unique_ptr<fcitx::EventSourceTime> comboTimer;
+    // Tells a timer of earlier combo keys from the current one.
+    uint64_t comboGeneration = 0;
+    // The key being handled has already waited for a combo.
+    bool comboDone = false;
+    // The language key after a sure conversion, until it is pressed again or
+    // something else comes.
+    // No key when a block of an automation stands for it.
+    bool switchWaits = false;
+    fcitx::Key switchKey;
+    std::unique_ptr<fcitx::EventSourceTime> switchTimer;
+    // It is on its way to fcitx5 now.
+    bool switchPasses = false;
 };
 
 // Next-word suggestions shown after a space and a pause.
@@ -195,6 +223,8 @@ private:
     // The PRISM_* language of the active input method, or kInactive.
     int modeOf(fcitx::InputContext *ic);
     bool isLanguageKey(const fcitx::Key &key) const;
+    // That key, or a shortcut that stands for it.
+    bool isSwitchKey(const fcitx::KeyEvent &event);
     // Returns true when it holds back `passed`, the key that caused the
     // action, to send it after the action's text.
     bool apply(fcitx::InputContext *ic, State *state, const PrismAction &action,
@@ -213,9 +243,18 @@ private:
     bool deleteAround(fcitx::InputContext *ic, int before, int after, bool ascii);
     // Runs `work` once the client has applied the keys just forwarded to
     // delete `before` chars before the cursor and `after` chars after it.
+    // `expect` is the text those before it are, when known.
     void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
-                   std::function<void()> work);
+                   std::function<void()> work, const std::string &expect = "");
+    void typeWaitingKeys(State *state);
     void afterCommit(State *state, const std::string &text, std::function<void()> work);
+    void waitForSecondSwitch(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
+    // The language key was pressed; true when that was not a plain switch.
+    bool onSwitchKey(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
+    // The same from a block of an automation.
+    void pressSwitchKey(fcitx::InputContext *ic);
+    // The language key was pressed once.
+    void finishSwitch(fcitx::InputContext *ic, State *state);
     void flushAfterKeys(State *state, const char *why);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
@@ -231,6 +270,18 @@ private:
     void start(fcitx::InputContext *ic, const std::string &preset,
                const std::string &instruction = {}, const std::string &typed = {});
     void startByKey(fcitx::InputContext *ic, const std::string &preset);
+    // Holds back keys that may become a combo; true when it took the key.
+    bool handleCombo(fcitx::KeyEvent &event, State *state);
+    // What became of the keys held back, once the delay is over or one is
+    // let go. True when they started something.
+    bool endCombo(fcitx::InputContext *ic, State *state, uint32_t released);
+    void runCombo(fcitx::InputContext *ic, State *state);
+    // Types the keys held back; returns what was committed for the client
+    // itself.
+    std::string typeComboKeys(fcitx::InputContext *ic, State *state);
+    // Sends a key on as if it came now. `shown` is text just committed that
+    // it must follow.
+    void typeKey(fcitx::InputContext *ic, State *state, const fcitx::Key &key, std::string &shown);
     void startByProgram(fcitx::InputContext *ic);
     void runInBackground(const std::string &preset, PendingAi pending, const std::string &values,
                          const std::string &program);

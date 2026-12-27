@@ -246,7 +246,7 @@ impl Popup {
     /// The automations the window offers: those the input panel lists.
     fn listed(&self) -> impl Iterator<Item = &prism_config::Automation> {
         let all = self.profile.automations.iter();
-        all.filter(|a| a.enabled && a.panel().is_some() && !a.opens_palette())
+        all.filter(|a| a.enabled && a.panel().is_some() && !a.stands_alone())
     }
 
     /// Another automation for the same text and instruction.
@@ -361,7 +361,7 @@ impl Popup {
                     self.explanation = None;
                 }
                 Some(Err(e)) => {
-                    self.explanation_text = format!("{}: {e}", t("Error"));
+                    self.explanation_text = format!("{}: {e}", t("popup.error"));
                     self.explanation = None;
                 }
                 None => self.explanation_text.clone_from(&job.streamed),
@@ -476,7 +476,7 @@ impl Popup {
         let mut all = Column::new()
             .spacing(10)
             .width(Length::Fill)
-            .push(ui::working(t("Working…"), self.turn));
+            .push(ui::working(t("popup.working"), self.turn));
         if !streamed.is_empty() {
             all = all.push(ui::prose(streamed));
         }
@@ -494,19 +494,19 @@ impl Popup {
         let result = self.result.as_ref()?;
         let body: Element<'_, Msg> = match self.output {
             Output::Diff if diff::changes(&self.pieces) == 0 => column![
-                ui::success(t("No changes needed")),
+                ui::success(t("popup.no_changes_needed")),
                 ui::prose(self.source.as_str()).color(muted)
             ]
             .spacing(10)
             .into(),
             Output::Diff => column![
-                ui::note(t("Click a change to accept or reject it.")),
+                ui::note(t("popup.click_to_accept")),
                 ui::diff(&self.pieces, Msg::Toggle)
             ]
             .spacing(10)
             .into(),
             Output::Answer => ui::prose(result.text.as_str()).into(),
-            Output::None => ui::success(t("Done")),
+            Output::None => ui::success(t("popup.done")),
             Output::Replace | Output::Insert => {
                 area(&self.edited, 16).on_action(Msg::Edited).into()
             }
@@ -538,24 +538,27 @@ impl Popup {
         let when = |on: bool, message: Msg| on.then_some(message);
         let mut buttons = Row::new()
             .spacing(8)
-            .push(ui::tip(ui::button(t("Close")).on_press(Msg::Close), "Esc"))
             .push(ui::tip(
-                ui::button(t("Retry")).on_press_maybe(when(self.job.is_none(), Msg::Run)),
+                ui::button(t("popup.close")).on_press(Msg::Close),
+                "Esc",
+            ))
+            .push(ui::tip(
+                ui::button(t("popup.retry")).on_press_maybe(when(self.job.is_none(), Msg::Run)),
                 "Ctrl+R",
             ));
         if self.can_explain() {
             buttons = buttons.push(ui::tip(
-                ui::button(t("Explain changes")).on_press(Msg::Explain),
+                ui::button(t("common.explain_changes")).on_press(Msg::Explain),
                 "Ctrl+E",
             ));
         }
         buttons = buttons
             .push(ui::tip(
-                ui::button(t("Copy")).on_press_maybe(when(self.result.is_some(), Msg::Copy)),
+                ui::button(t("common.copy")).on_press_maybe(when(self.result.is_some(), Msg::Copy)),
                 "Ctrl+Shift+C",
             ))
             .push(
-                ui::primary_button(format!("{}  ↵", t("Apply")))
+                ui::primary_button(format!("{}  ↵", t("popup.apply")))
                     .on_press_maybe(when(self.can_apply(), Msg::Apply)),
             );
         let status = self.status();
@@ -589,17 +592,17 @@ impl Popup {
                 .push(
                     area(&self.input, 12)
                         .id(INPUT)
-                        .placeholder(t("Type or paste text, then pick an automation"))
+                        .placeholder(t("popup.text_hint"))
                         .on_action(Msg::Input),
                 )
-                .push(ui::button(t("Run")).on_press_maybe(run));
+                .push(ui::button(t("popup.run")).on_press_maybe(run));
         } else if self.preset.is_empty() {
             all = all
-                .push(ui::note(t("Pick an automation above (Alt+1…9).")))
+                .push(ui::note(t("popup.pick_above")))
                 .push(ui::prose(self.text.as_str()));
         } else {
             all = all.spacing(6).push(ui::disclosure(
-                t("Original"),
+                t("popup.original"),
                 self.show_original,
                 Msg::Original,
             ));
@@ -631,12 +634,9 @@ impl Popup {
             .push(self.presets());
         if self.asks {
             head = head.push(
-                ui::input(
-                    t("What to do with the text, e.g. fix the spelling"),
-                    &self.instruction,
-                )
-                .id(INSTRUCTION)
-                .on_input(Msg::Instruction),
+                ui::input(t("common.instruction_hint"), &self.instruction)
+                    .id(INSTRUCTION)
+                    .on_input(Msg::Instruction),
             );
         }
         let mut body = Column::new()

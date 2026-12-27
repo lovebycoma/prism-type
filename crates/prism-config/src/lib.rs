@@ -346,6 +346,8 @@ pub struct Assistant {
     /// Keeps the instructions typed for presets (in the runtime folder,
     /// gone at logout), so ↑ brings the last ones back.
     pub learn_instructions: bool,
+    /// How long a key used in a combo waits for the others, in milliseconds.
+    pub combo_ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -838,6 +840,7 @@ impl Default for Assistant {
             max_input_chars: 12_000,
             structured_output: true,
             learn_instructions: true,
+            combo_ms: 50,
         }
     }
 }
@@ -2094,6 +2097,13 @@ pub fn lang_code(lang: prism_core::Lang) -> &'static str {
 /// profile's `[GroupOrder]`, which is the current one as of fcitx5's last
 /// save. Read only.
 pub fn fcitx_input_methods(group: Option<&str>) -> Vec<String> {
+    let items = fcitx_group(group);
+    items.into_iter().map(|(name, _)| name).collect()
+}
+
+/// The input methods of `fcitx_input_methods`, each with the keyboard layout
+/// fcitx5 gives it (`us`, `us-dvorak`).
+pub fn fcitx_group(group: Option<&str>) -> Vec<(String, String)> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -2108,9 +2118,16 @@ pub fn fcitx_input_methods(group: Option<&str>) -> Vec<String> {
 
 /// The input methods of a group of an fcitx5 profile: the one named, else
 /// the first of `[GroupOrder]`, else the first group.
-fn group_input_methods(profile: &str, named: Option<&str>) -> Vec<String> {
-    // Each group: its name and its input methods, in the file's order.
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+fn group_input_methods(profile: &str, named: Option<&str>) -> Vec<(String, String)> {
+    #[derive(Default)]
+    struct Group {
+        name: String,
+        layout: String,
+        // Input methods with their own layouts, "" for the group's.
+        items: Vec<(String, String)>,
+    }
+    // In the file's order.
+    let mut groups: Vec<Group> = Vec::new();
     let mut current = None;
     let (mut in_group, mut in_item, mut in_order) = (false, false, false);
     for line in profile.lines().map(str::trim) {
@@ -2124,22 +2141,36 @@ fn group_input_methods(profile: &str, named: Option<&str>) -> Vec<String> {
             }
         } else if let Some(name) = line.strip_prefix("Name=") {
             match groups.last_mut() {
-                Some(group) if in_group => group.0 = name.to_string(),
-                Some(group) if in_item && !group.1.iter().any(|n| n == name) => {
-                    group.1.push(name.to_string());
+                Some(group) if in_group => group.name = name.to_string(),
+                Some(group) if in_item && !group.items.iter().any(|(n, _)| n == name) => {
+                    group.items.push((name.to_string(), String::new()));
                 }
                 _ => {}
+            }
+        } else if in_group && let Some(layout) = line.strip_prefix("Default Layout=") {
+            if let Some(group) = groups.last_mut() {
+                group.layout = layout.to_string();
+            }
+        } else if in_item && let Some(layout) = line.strip_prefix("Layout=") {
+            if let Some((_, own)) = groups.last_mut().and_then(|g| g.items.last_mut()) {
+                *own = layout.to_string();
             }
         } else if in_order && let Some(name) = line.strip_prefix("0=") {
             current = Some(name.to_string());
         }
     }
-    let find = |name: &str| groups.iter().position(|group| group.0 == name);
+    let find = |name: &str| groups.iter().position(|group| group.name == name);
     let at = named
         .and_then(find)
         .or_else(|| current.as_deref().and_then(find))
         .unwrap_or(0);
-    groups.into_iter().nth(at).map(|g| g.1).unwrap_or_default()
+    let Some(group) = groups.into_iter().nth(at) else {
+        return Vec::new();
+    };
+    let default = group.layout;
+    let layout = |own: String| if own.is_empty() { default.clone() } else { own };
+    let items = group.items.into_iter();
+    items.map(|(name, own)| (name, layout(own))).collect()
 }
 
 /// fcitx5-hangul's config file, read for its keyboard and never written.
@@ -2254,6 +2285,32 @@ pub fn latin_layout(input_method: &str) -> Option<LatinLayout> {
             .find_map(|d| std::fs::read_to_string(d.join("symbols").join(name)).ok())
     };
     prism_core::xkb::read(&layout, &file).map(LatinLayout::from_table)
+}
+
+/// The layouts keys are typed with in an fcitx5 group (`fcitx_group`), as
+/// the addon has them. Reads files.
+pub fn group_layouts(group: &[(String, String)]) -> Layouts {
+    let read = |name: &str| LatinLayout::from_input_method(name).or_else(|| latin_layout(name));
+    let latin = (group.iter())
+        .find(|(name, _)| name.starts_with("keyboard-"))
+        .and_then(|(name, _)| read(name))
+        .unwrap_or_default();
+    let hangul = group
+        .iter()
+        .find(|(name, _)| name == "hangul" || name == "semoe");
+    let korean = match hangul {
+        Some((name, _)) if name == "semoe" => semoe_layout().unwrap_or_default(),
+        _ => fcitx_hangul_layout(),
+    };
+    let base = hangul
+        .filter(|(_, layout)| !layout.is_empty())
+        .and_then(|(_, layout)| read(&format!("keyboard-{layout}")))
+        .unwrap_or_default();
+    Layouts {
+        latin,
+        korean: korean.on(base),
+        kana: None,
+    }
 }
 
 /// Reads the Korean layout from fcitx5-hangul's config. Read only.
@@ -3346,29 +3403,70 @@ default_route = "Gemma"
     }
 
     #[test]
+    fn a_group_says_the_layout_of_each_input_method() {
+        let profile = "[Groups/0]\nName=Default\nDefault Layout=us-dvorak\nDefaultIM=hangul\n\n[Groups/0/Items/0]\nName=keyboard-us-dvorak\nLayout=\n\n[Groups/0/Items/1]\nName=hangul\nLayout=us\n\n[GroupOrder]\n0=Default\n";
+        let group = group_input_methods(profile, None);
+        let own = |name: &str, layout: &str| (name.to_string(), layout.to_string());
+        assert_eq!(
+            group,
+            [own("keyboard-us-dvorak", "us-dvorak"), own("hangul", "us")]
+        );
+        assert_eq!(group_layouts(&group).latin, LatinLayout::Dvorak);
+    }
+
+    #[test]
+    fn a_combo_names_keys_by_what_they_type() {
+        use automation::combo_keys;
+        let config = Config::parse(
+            "[[automations]]\nname = \"Thanks\"\ntriggers = [{ on = \"combo\", keys = [\"t\", \"ㄱ\"] }]\n",
+        )
+        .unwrap();
+        let (keys, _) = config.automations[0].combos().next().unwrap();
+        let mut layouts = Layouts::default();
+        assert_eq!(combo_keys(keys, &layouts), Some(vec!['r', 't']));
+        // Dvorak's t is on QWERTY's k.
+        layouts.latin = LatinLayout::Dvorak;
+        assert_eq!(combo_keys(keys, &layouts), Some(vec!['k', 'r']));
+        let keys = |all: &[&str]| all.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let layouts = Layouts::default();
+        assert_eq!(
+            combo_keys(&keys(&["space", ";"]), &layouts),
+            Some(vec![' ', ';'])
+        );
+        // Shift makes no other key, and one key is no combo.
+        for bad in [&["r"][..], &["r", "R"], &["r", "F5"], &["r", ""], &[]] {
+            assert_eq!(combo_keys(&keys(bad), &layouts), None, "{bad:?}");
+        }
+    }
+
+    fn names(group: Vec<(String, String)>) -> Vec<String> {
+        group.into_iter().map(|(name, _)| name).collect()
+    }
+
+    #[test]
     fn input_methods_come_from_the_group_in_use() {
         let profile = "[Groups/0]\nName=New\nDefaultIM=semoe\n\n[Groups/0/Items/0]\nName=keyboard-gallium_colstag\n\n[Groups/0/Items/1]\nName=semoe\n\n[Groups/1]\nName=Default\n\n[Groups/1/Items/0]\nName=keyboard-us\n\n[Groups/1/Items/1]\nName=hangul\n\n[GroupOrder]\n0=Default\n1=New\n";
         assert_eq!(
-            group_input_methods(profile, None),
+            names(group_input_methods(profile, None)),
             ["keyboard-us", "hangul"]
         );
         // What fcitx5 reports counts before the file's order.
         assert_eq!(
-            group_input_methods(profile, Some("New")),
+            names(group_input_methods(profile, Some("New"))),
             ["keyboard-gallium_colstag", "semoe"]
         );
         assert_eq!(
-            group_input_methods(profile, Some("gone")),
+            names(group_input_methods(profile, Some("gone"))),
             ["keyboard-us", "hangul"]
         );
         let first = profile.replace("0=Default\n1=New", "0=New\n1=Default");
         assert_eq!(
-            group_input_methods(&first, None),
+            names(group_input_methods(&first, None)),
             ["keyboard-gallium_colstag", "semoe"]
         );
         let unordered = profile.split("[GroupOrder]").next().unwrap();
         assert_eq!(
-            group_input_methods(unordered, None),
+            names(group_input_methods(unordered, None)),
             ["keyboard-gallium_colstag", "semoe"]
         );
     }

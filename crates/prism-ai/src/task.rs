@@ -606,8 +606,8 @@ pub fn run(
             )?;
             return Ok(done(answer.text, output, (answer.provider, answer.model)));
         }
-        // The addon opens the list; there is nothing to run or to give.
-        Work::Automation(a) if a.opens_palette() => {
+        // The addon does it; there is nothing to run or to give.
+        Work::Automation(a) if a.stands_alone() => {
             return Ok(done(String::new(), Output::None, used));
         }
         Work::Automation(automation) => automation,

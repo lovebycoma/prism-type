@@ -92,9 +92,9 @@ impl Settings {
             .map(|p| p.name.as_str())
             .collect();
         if names.is_empty() {
-            t("Learning is off in every profile.").to_string()
+            t("data.learned_nowhere").to_string()
         } else {
-            tf("Learning is on in: {}", &names.join(", "))
+            tf("data.learned_in", &names.join(", "))
         }
     }
 
@@ -114,7 +114,7 @@ impl Settings {
             self.input(
                 "words.new",
                 new,
-                text().hint(t("Word")).on_enter(Self::add_word),
+                text().hint(t("data.word")).on_enter(Self::add_word),
                 |s, word| s.new_word.0 = word,
             )
             .width(200)
@@ -126,7 +126,7 @@ impl Settings {
                 |s, lang| s.new_word.1 = lang,
             )
             .into(),
-            ui::primary_button(t("Add"))
+            ui::primary_button(t("common.add"))
                 .on_press_maybe(msg_if(!new.trim().is_empty(), Self::add_word))
                 .into(),
         ]);
@@ -159,22 +159,23 @@ impl Settings {
         let never = self.area(
             "words.never",
             &self.config.never_convert.join("\n"),
-            text().hint(t("One per line")).rows(2, 8),
+            text().hint(t("data.one_per_line")).rows(2, 8),
             |s, text| s.config.never_convert = text.split('\n').map(str::to_string).collect(),
         );
 
         ui::section()
-            .title(t("Your words"))
-            .description(t(
-                "Words you add win when a word reads well in two languages, unless the words before or after it clearly say otherwise.",
-            ))
-            .push(ui::block().push(form).push(ui::note(t(
-                "Write the word the way it should end up: 뜸, github, ありがとう.",
-            ))))
-            .push_maybe((!rows.is_empty()).then(|| ui::block().push(ui::list(tf("{} words", &rows.len().to_string()), rows))))
+            .title(t("data.words"))
+            .description(t("data.words_about"))
+            .push(ui::block().push(form).push(ui::note(t("data.words_hint"))))
+            .push_maybe((!rows.is_empty()).then(|| {
+                ui::block().push(ui::list(
+                    tf("data.word_count", &rows.len().to_string()),
+                    rows,
+                ))
+            }))
             .push(
                 ui::block()
-                    .push(ui::label(t("Never convert these words")))
+                    .push(ui::label(t("data.never_convert")))
                     .push(never),
             )
     }
@@ -189,7 +190,7 @@ impl Settings {
                 s.keep_file(&path);
                 act(s);
                 s.confirm_delete = None;
-                s.tell(t("Forgotten"), super::Back::Removal);
+                s.tell(t("data.forgotten"), super::Back::Removal);
             }),
             other => other,
         };
@@ -197,21 +198,21 @@ impl Settings {
         let mut buttons = Vec::new();
         if self.confirm_delete.as_ref() == Some(&asked) {
             buttons.push(
-                ui::button(t("Keep"))
+                ui::button(t("common.keep"))
                     .on_press(msg(|s| s.confirm_delete = None))
                     .into(),
             );
             buttons.push(
-                ui::danger_button(t("Forget all"))
+                ui::danger_button(t("data.forget_all"))
                     .on_press(kept(data.forget_all, data.path.clone()))
                     .into(),
             );
         } else {
             if let Some(refresh) = data.refresh {
-                buttons.push(ui::button(t("Refresh")).on_press(refresh).into());
+                buttons.push(ui::button(t("data.refresh")).on_press(refresh).into());
             }
             buttons.push(
-                ui::button(t("Forget all"))
+                ui::button(t("data.forget_all"))
                     .on_press_maybe(
                         (data.any).then(|| msg(move |s| s.confirm_delete = Some(asked.clone()))),
                     )
@@ -237,7 +238,7 @@ impl Settings {
             let field = self.input(
                 &format!("sought.{id}"),
                 sought,
-                text().hint(t("Search")),
+                text().hint(t("common.search")),
                 move |s, text| {
                     s.sought.insert(id, text);
                 },
@@ -286,7 +287,7 @@ impl Settings {
                 ui::row(label).description(about).control(self.number(
                     &format!("{id}.{key}"),
                     value as f64,
-                    whole(0, 3650).unit("days"),
+                    whole(0, 3650).unit("data.days"),
                     move |s, v| *days(&mut s.config.forget) = v as u32,
                 ))
             };
@@ -294,14 +295,14 @@ impl Settings {
                 .push(row(
                     "learning-days",
                     learning,
-                    t("Forget what is still being learned"),
-                    t("After this many days without use. 0 keeps it."),
+                    t("data.forget_learning"),
+                    t("data.forget_learning_about"),
                 ))
                 .push(row(
                     "learned-days",
                     learned,
-                    t("Forget what is learned"),
-                    t("After this many days without being typed or used. 0 keeps it."),
+                    t("data.forget_learned"),
+                    t("data.forget_learned_about"),
                 ));
         }
         section
@@ -326,14 +327,9 @@ impl Settings {
         }
         Learnt {
             id: "typed",
-            title: "Words you type",
-            about: format!(
-                "{} {status}",
-                t(
-                    "Words in no dictionary that you typed and kept; once known, they count as dictionary words."
-                )
-            ),
-            count: tf("{} words", &words.len().to_string()),
+            title: "data.typed_words",
+            about: format!("{} {status}", t("data.typed_words_about")),
+            count: tf("data.word_count", &words.len().to_string()),
             path: paths::typed_words_file(),
             days: Some([
                 |f| &mut f.typed_learning_days,
@@ -344,13 +340,13 @@ impl Settings {
             entry: Box::new(move |i| {
                 let (word, lang, count) = &words[i];
                 let state = if *count >= TypedWords::ADDED {
-                    t("added").to_string()
+                    t("data.added").to_string()
                 } else if self.typed.is_chosen(word) {
-                    t("chosen").to_string()
+                    t("data.chosen").to_string()
                 } else if *count >= after {
-                    format!("{} ×{count}", t("known"))
+                    format!("{} ×{count}", t("data.known"))
                 } else {
-                    format!("{} ×{count}", t("learning"))
+                    format!("{} ×{count}", t("data.being_learned"))
                 };
                 let gone = word.clone();
                 Entry {
@@ -389,14 +385,9 @@ impl Settings {
         }
         Learnt {
             id: "undone",
-            title: "Conversions you undid",
-            about: format!(
-                "{} {status}",
-                t(
-                    "How often you undid the conversion of a word; undone often enough, it is left alone."
-                )
-            ),
-            count: tf("{} words", &undone.len().to_string()),
+            title: "data.reverts",
+            about: format!("{} {status}", t("data.reverts_about")),
+            count: tf("data.word_count", &undone.len().to_string()),
             path: paths::learned_file(),
             days: Some([
                 |f| &mut f.reverts_learning_days,
@@ -408,9 +399,9 @@ impl Settings {
                 let (keys, count) = &undone[i];
                 let hangul = korean.compose(keys).text;
                 let state = if *count >= after {
-                    t("left alone")
+                    t("data.left_alone")
                 } else {
-                    t("counting")
+                    t("data.counting")
                 };
                 let gone = keys.clone();
                 Entry {
@@ -436,12 +427,9 @@ impl Settings {
         let count = pairs.len();
         Learnt {
             id: "pairs",
-            title: "Word pairs",
-            about: format!(
-                "{} {status}",
-                t("Which word you typed after which, for word suggestions.")
-            ),
-            count: tf("{} pairs", &count.to_string()),
+            title: "data.word_pairs",
+            about: format!("{} {status}", t("data.word_pairs_about")),
+            count: tf("data.pair_count", &count.to_string()),
             path: paths::word_pairs_file(),
             days: Some([
                 |f| &mut f.pairs_learning_days,
@@ -452,7 +440,7 @@ impl Settings {
             entry: Box::new(|i| {
                 let (prev, next, count, _) = &pairs[i];
                 let shown = if prev == "^" {
-                    t("(sentence start)")
+                    t("data.sentence_start")
                 } else {
                     prev.as_str()
                 };
@@ -489,14 +477,9 @@ impl Settings {
         }
         Learnt {
             id: "instructions",
-            title: "Instructions",
-            about: format!(
-                "{} {status}",
-                t(
-                    "What you told automations such as Instruction to do, for ↑. Gone when you log out."
-                )
-            ),
-            count: tf("{} instructions", &instructions.len().to_string()),
+            title: "data.instructions",
+            about: format!("{} {status}", t("data.instructions_about")),
+            count: tf("data.instruction_count", &instructions.len().to_string()),
             path: paths::instructions_file(),
             days: None,
             entries: instructions.len(),
@@ -522,14 +505,14 @@ impl Settings {
         let fields = self.recent().fields;
         Learnt {
             id: "recent",
-            title: "Programs you used",
+            title: "data.recent",
             about: if self.config.recent_fields {
-                t("Where you typed last, to pick a program from when you write an automation. Names only, never text, and gone when you log out.")
+                t("data.recent_about")
             } else {
-                t("Not recorded.")
+                t("data.not_recorded")
             }
             .to_string(),
-            count: tf("{} programs and fields", &fields.len().to_string()),
+            count: tf("data.recent_count", &fields.len().to_string()),
             path: paths::recent_fields_file(),
             days: None,
             entries: fields.len(),
@@ -555,20 +538,15 @@ impl Settings {
     fn logged(&self) -> Learnt<'_> {
         let (path, size) = super::about::debug_log();
         let state = if self.config.debug_log {
-            t("Recording is on; turn it off in About when done.")
+            t("data.log_on")
         } else {
-            t("Recording is off; it is turned on in About.")
+            t("data.log_off")
         };
         Learnt {
             id: "log",
-            title: "Debug log",
-            about: format!(
-                "{} {state}",
-                t(
-                    "Keys and actions recorded to find a bug. It contains what you typed and is removed when you log out."
-                )
-            ),
-            count: tf("{} KB", &size.div_ceil(1024).to_string()),
+            title: "common.debug_log",
+            about: format!("{} {state}", t("data.log_about")),
+            count: tf("data.kilobytes", &size.div_ceil(1024).to_string()),
             path,
             days: None,
             entries: 0,
@@ -584,10 +562,8 @@ impl Settings {
     }
 
     pub(super) fn data_page(&self) -> El<'_> {
-        let mut page = ui::page(t("Learned data"))
-            .subtitle(t(
-                "What Prism Type learned from your typing. It stays in files on this computer and is never sent anywhere.",
-            ))
+        let mut page = ui::page(t("common.learned_data"))
+            .subtitle(t("data.about"))
             .push(self.words_section());
         for kind in [
             self.typed_words(),
@@ -604,10 +580,8 @@ impl Settings {
                     s.config.recent_fields = on
                 });
                 section = section.push(
-                    ui::row(t("Remember where you typed last"))
-                        .description(t(
-                            "The last 8 programs and fields, as fcitx5 reports them. Turning this off clears the list.",
-                        ))
+                    ui::row(t("data.recent_fields"))
+                        .description(t("data.recent_fields_about"))
                         .control(on),
                 );
             }

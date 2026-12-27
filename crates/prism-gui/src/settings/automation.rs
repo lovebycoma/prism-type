@@ -6,11 +6,13 @@
 
 use iced::widget::{Column, Row, column, row};
 use iced::{Alignment, Length};
-use prism_config::automation::{Condition, On, Step, Test, Trigger};
+use prism_config::automation::{
+    Condition, On, RuleProblem, Step, Test, Trigger, combo_key, combo_keys,
+};
 use prism_config::{Assistant, Automation, Output, PROFILE_OFF, Popup, exec, paths};
-use prism_core::{Lang, snippet};
+use prism_core::{Lang, Layouts, snippet};
 
-use super::bind::{msg, msg_if, text, whole};
+use super::bind::{Keys, msg, msg_if, text, whole};
 use super::{El, Msg, Part, Settings, model_names};
 use crate::i18n::{t, tf};
 use crate::{keys, ui};
@@ -24,28 +26,30 @@ macro_rules! profile {
 
 fn trigger_label(kind: &str) -> &'static str {
     match kind {
-        "snippet" => "Typed text",
-        "hotkey" => "Shortcut",
-        "key" => "Key (still reaches the program)",
-        "panel" => "Input panel",
-        _ => "Program",
+        "snippet" => "trigger.snippet",
+        "hotkey" => "trigger.hotkey",
+        "key" => "trigger.key",
+        "combo" => "trigger.combo",
+        "panel" => "trigger.panel",
+        _ => "trigger.program",
     }
 }
 
 fn block_label(kind: &str) -> &'static str {
     match kind {
-        "set" => "Set a variable",
-        "date" => "Date",
-        "time" => "Time",
-        "random" => "Random text",
-        "ask" => "Ask for text",
-        "ai" => "Ask a model",
-        "command" => "Run a command",
-        "only_if" => "Only if",
-        "palette" => "List the automations",
-        "profile" => "Use a profile",
-        "mode" => "Select an input method",
-        _ => "Give the answer",
+        "set" => "block.set",
+        "date" => "block.date",
+        "time" => "block.time",
+        "random" => "block.random",
+        "ask" => "block.ask",
+        "ai" => "block.ai",
+        "command" => "block.command",
+        "only_if" => "block.only_if",
+        "palette" => "block.palette",
+        "switch_key" => "block.switch_key",
+        "profile" => "block.profile",
+        "mode" => "block.mode",
+        _ => "block.reply",
     }
 }
 
@@ -54,58 +58,99 @@ fn kinds(list: &[&'static str], label: fn(&str) -> &'static str) -> Vec<(&'stati
 }
 
 fn tests_list() -> Vec<(Test, String)> {
-    Test::ALL.map(|test| (test, t(test.label()).into())).into()
+    Test::ALL
+        .map(|test| (test, t(test_label(test)).into()))
+        .into()
+}
+
+fn test_label(test: Test) -> &'static str {
+    match test {
+        Test::Is => "test.is",
+        Test::IsNot => "test.is_not",
+        Test::Contains => "test.contains",
+        Test::Matches => "test.matches",
+        Test::Empty => "test.empty",
+        Test::NotEmpty => "test.not_empty",
+    }
+}
+
+fn output_label(output: Output) -> &'static str {
+    match output {
+        Output::Diff => "output.diff",
+        Output::Replace => "output.replace",
+        Output::Answer => "output.answer",
+        Output::None => "output.none",
+        Output::Insert => "output.insert",
+    }
+}
+
+/// Why a profile or input method block doesn't work.
+fn place_problem(problem: RuleProblem) -> &'static str {
+    match problem {
+        RuleProblem::OtherBlocks => "place.other_blocks",
+        RuleProblem::NoTrigger => "place.no_trigger",
+        RuleProblem::OtherTrigger => "place.other_trigger",
+        RuleProblem::NoKeys => "place.no_keys",
+        RuleProblem::NoPlace => "place.no_place",
+        RuleProblem::OtherCondition => "place.other_condition",
+        RuleProblem::EmptyCondition => "place.empty_condition",
+        RuleProblem::TwoPrograms => "place.two_programs",
+        RuleProblem::TwoFields => "place.two_fields",
+    }
 }
 
 /// A trigger's kind where there is little room.
 fn trigger_name(on: &On) -> &'static str {
     match on {
-        On::Key { .. } => t("Key"),
+        On::Key { .. } => t("automation.key"),
+        On::Combo { .. } => t("automation.combo"),
         other => t(trigger_label(other.kind())),
     }
 }
 
 /// The variables a trigger's conditions can test.
 const TESTED: [(&str, &str); 3] = [
-    ("program", "Program"),
-    ("field", "Field"),
-    ("mode", "Input mode"),
+    ("program", "trigger.program"),
+    ("field", "automation.field"),
+    ("mode", "automation.input_mode"),
 ];
 
 /// What a kind of trigger is for.
 fn trigger_about(kind: &str) -> &'static str {
     match kind {
-        "snippet" => "Text you type in any field, such as ;sig",
-        "hotkey" => "A key combination that only Prism Type gets",
-        "key" => "A key that also does its usual job in the program",
-        "panel" => "Picked from the list next to the cursor",
-        _ => "Coming into a program from another one",
+        "snippet" => "trigger.snippet_about",
+        "hotkey" => "trigger.hotkey_about",
+        "key" => "trigger.key_about",
+        "combo" => "trigger.combo_about",
+        "panel" => "trigger.panel_about",
+        _ => "trigger.program_about",
     }
 }
 
 /// The kinds of blocks, by what they are for.
 const BLOCK_GROUPS: [(&str, &[&str]); 5] = [
-    ("Give a result", &["reply", "palette"]),
-    ("Ask and run", &["ai", "command", "ask"]),
-    ("Make a value", &["set", "date", "time", "random"]),
-    ("Decide", &["only_if"]),
-    ("Profile and input method", &["profile", "mode"]),
+    ("block_group.result", &["reply", "palette"]),
+    ("block_group.run", &["ai", "command", "ask"]),
+    ("block_group.value", &["set", "date", "time", "random"]),
+    ("block_group.decide", &["only_if"]),
+    ("block_group.place", &["switch_key", "profile", "mode"]),
 ];
 
 fn block_about(kind: &str) -> &'static str {
     match kind {
-        "set" => "Keeps a text under a name for the blocks after it",
-        "date" => "Today's date, in a format you choose",
-        "time" => "The time now, in a format you choose",
-        "random" => "Random letters and digits, such as a password",
-        "ask" => "Asks you for a line of text before the rest runs",
-        "ai" => "Sends a prompt to a model on this computer and keeps its answer",
-        "command" => "Runs a shell command and keeps what it prints",
-        "only_if" => "Goes on only when a variable is as you say",
-        "palette" => "Opens the list of automations next to the cursor",
-        "profile" => "Changes the profile where you are, or turns Prism Type off there",
-        "mode" => "Switches to English, Korean, or Japanese input",
-        _ => "Types the answer at the cursor, replaces the text, or shows it first",
+        "set" => "block.set_about",
+        "date" => "block.date_about",
+        "time" => "block.time_about",
+        "random" => "block.random_about",
+        "ask" => "block.ask_about",
+        "ai" => "block.ai_about",
+        "command" => "block.command_about",
+        "only_if" => "block.only_if_about",
+        "palette" => "block.palette_about",
+        "switch_key" => "block.switch_key_about",
+        "profile" => "block.profile_about",
+        "mode" => "block.mode_about",
+        _ => "block.reply_about",
     }
 }
 
@@ -141,6 +186,7 @@ fn writes_to(step: &mut Step) -> Option<&mut String> {
         Step::OnlyIf(_)
         | Step::Reply { .. }
         | Step::Palette
+        | Step::SwitchKey
         | Step::Profile { .. }
         | Step::Mode { .. } => None,
     }
@@ -159,7 +205,7 @@ fn content(step: &mut Step) -> Option<&mut String> {
         Step::Reply { text, .. } => text,
         Step::Profile { name } => name,
         Step::Mode { lang } => lang,
-        Step::Palette => return None,
+        Step::Palette | Step::SwitchKey => return None,
     })
 }
 
@@ -313,6 +359,18 @@ fn typed(text: &str) -> On {
     }
 }
 
+/// The command that reminds after a time typed as `{after}`. It checks the
+/// time first, since nobody sees what fails later, and then waits in the
+/// background, so nothing of Prism Type waits with it.
+fn reminder() -> String {
+    format!(
+        "echo {{after}} | grep -Eq '^[0-9.]+[smhd]$' || {{ echo \"{}\" >&2; exit 1; }}\n\
+         (sleep {{after}}; notify-send -u critical \"Prism Type\" \"{}\") > /dev/null 2>&1 &",
+        t("recipe.remind_me_bad_time"),
+        t("recipe.remind_me_due"),
+    )
+}
+
 /// Runs a command and gives its output as `show` says, or drops it.
 fn runs(command: &str, show: Output) -> Vec<Step> {
     let into = if show == Output::None { "" } else { "result" };
@@ -337,8 +395,8 @@ fn runs(command: &str, show: Output) -> Vec<Step> {
 
 const RECIPES: &[Recipe] = &[
     Recipe {
-        title: "Off in a program",
-        about: "Turns Prism Type off while you are in one program, such as a game. Put the program's name in the trigger.",
+        title: "recipe.off_program",
+        about: "recipe.off_program_about",
         many: None,
         secrets: &[],
         on: || On::Program {
@@ -351,12 +409,12 @@ const RECIPES: &[Recipe] = &[
         },
     },
     Recipe {
-        title: "Vim in a terminal",
-        about: "Esc turns Prism Type off and selects English for Vim's commands; i, a, and o turn it back on.",
+        title: "recipe.vim_terminal",
+        about: "recipe.vim_terminal_about",
         many: Some(|| {
             named(
                 prism_config::KeyRule::vim().into(),
-                ["Vim commands", "Vim insert mode"],
+                ["recipe.vim_terminal_commands", "recipe.vim_terminal_insert"],
             )
         }),
         secrets: &[],
@@ -364,12 +422,12 @@ const RECIPES: &[Recipe] = &[
         steps: none,
     },
     Recipe {
-        title: "A game's chat",
-        about: "Enter turns Prism Type off and selects English in a game; Enter again, or T, brings the usual profile back. Put the game's program name in both automations.",
+        title: "recipe.games_chat",
+        about: "recipe.games_chat_about",
         many: Some(|| {
             named(
                 prism_config::KeyRule::game_chat(GAME, "").into(),
-                ["Game", "Game chat"],
+                ["recipe.games_chat_game", "recipe.games_chat_chat"],
             )
         }),
         secrets: &[],
@@ -377,16 +435,16 @@ const RECIPES: &[Recipe] = &[
         steps: none,
     },
     Recipe {
-        title: "Ask a CLI tool",
-        about: "Asks a tool you are signed in to, such as Claude Code, about the selected text or the current line. For another tool, change the command: codex exec {prompt}, vibe -p {prompt}, agy -p {prompt}, opencode run {prompt}.",
+        title: "recipe.ask_cli_tool",
+        about: "recipe.ask_cli_tool_about",
         many: None,
         secrets: &[],
         on: || On::Panel,
         steps: cli_tool,
     },
     Recipe {
-        title: "Ask AI anywhere",
-        about: "Type ;ai, what you want, and ! to ask a model, about the text on the line or for new text, such as ;ai write a short thank-you note !",
+        title: "recipe.ask_ai_anywhere",
+        about: "recipe.ask_ai_anywhere_about",
         many: None,
         secrets: &[],
         on: || typed(";ai {instruction:text} !"),
@@ -399,8 +457,8 @@ const RECIPES: &[Recipe] = &[
         },
     },
     Recipe {
-        title: "Send to a webhook",
-        about: "Posts the selected text or the current line to the address in WEBHOOK_URL (Slack, Discord, ntfy, n8n).",
+        title: "recipe.send_webhook",
+        about: "recipe.send_webhook_about",
         many: None,
         secrets: &["WEBHOOK_URL"],
         on: || On::Panel,
@@ -412,8 +470,8 @@ const RECIPES: &[Recipe] = &[
         },
     },
     Recipe {
-        title: "Home Assistant script",
-        about: "Type ;ha and a script's name to run it, such as ;ha lights_off. Needs HA_URL and a long-lived HA_TOKEN.",
+        title: "recipe.home_assistant_script",
+        about: "recipe.home_assistant_script_about",
         many: None,
         secrets: &["HA_URL", "HA_TOKEN"],
         on: || typed(";ha {script:word}"),
@@ -425,48 +483,56 @@ const RECIPES: &[Recipe] = &[
         },
     },
     Recipe {
-        title: "Translate offline",
-        about: "Translates Korean into English on this computer with argos-translate and its ko→en package; change -f and -t for other languages.",
+        title: "recipe.translate_offline",
+        about: "recipe.translate_offline_about",
         many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs("argos-translate -f ko -t en", Output::Replace),
     },
     Recipe {
-        title: "Look up a word",
-        about: "Shows the dictionary entry of the selected word next to the cursor, with sdcv and a StarDict dictionary.",
+        title: "recipe.look_up_word",
+        about: "recipe.look_up_word_about",
         many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs("sdcv -n --utf8-output {text}", Output::Answer),
     },
     Recipe {
-        title: "Calculate",
-        about: "Type ;calc and a sum or a conversion ending in ? to type its result, such as ;calc 12*7.5? or ;calc 1 GiB to MB?. Needs qalc (libqalculate).",
+        title: "recipe.calculate",
+        about: "recipe.calculate_about",
         many: None,
         secrets: &[],
         on: || typed(";calc {sum:text}?"),
         steps: || runs("qalc -t '{sum}'", Output::Insert),
     },
     Recipe {
-        title: "Save to notes",
-        about: "Adds the selected text or the current line to ~/notes.md.",
+        title: "recipe.save_notes",
+        about: "recipe.save_notes_about",
         many: None,
         secrets: &[],
         on: || On::Panel,
         steps: || runs(r#"{ cat; echo; } >> "$HOME/notes.md""#, Output::None),
     },
     Recipe {
-        title: "Notify",
-        about: "Type ;notify, a message, and ! to show it as a desktop notification.",
+        title: "recipe.notify",
+        about: "recipe.notify_about",
         many: None,
         secrets: &[],
         on: || typed(";notify {message:text} !"),
         steps: || runs(r#"notify-send "Prism Type" {message}"#, Output::None),
     },
     Recipe {
-        title: "Date stamp",
-        about: "Type ;today to type today's date.",
+        title: "recipe.remind_me",
+        about: "recipe.remind_me_about",
+        many: None,
+        secrets: &[],
+        on: || typed("!remind {after:word}"),
+        steps: || runs(&reminder(), Output::None),
+    },
+    Recipe {
+        title: "recipe.date_stamp",
+        about: "recipe.date_stamp_about",
         many: None,
         secrets: &[],
         on: || typed(";today"),
@@ -524,29 +590,18 @@ fn typed_problem(text: &str) -> Option<String> {
     let opener = chars.next()?;
     let name = chars.as_str();
     if opener.is_alphanumeric() || opener.is_whitespace() {
-        return Some(
-            t("Start it with a mark such as ; or !, not a letter, digit, or space.").into(),
-        );
+        return Some(t("typed.bad_opener").into());
     }
     if name.trim().is_empty() {
-        return Some(t("Put a name after the mark, such as ;sig").into());
+        return Some(t("typed.no_name").into());
     }
     if let Some(word) = snippet::unknown_kind(name) {
-        return Some(tf(
-            "{} is no placeholder: use {name}, {name:number}, {name:word}, or {name:text}",
-            &word,
-        ));
+        return Some(tf("typed.bad_placeholder", &word));
     }
     if snippet::open_sentence(name) {
-        return Some(
-            t("This never starts: {name:text} needs text after it, such as ;ai {prompt:text} !")
-                .into(),
-        );
+        return Some(t("typed.never_ends").into());
     }
-    snippet::one_word_sentence(name).then(|| {
-        t("This takes one word before the end. For a whole sentence, use {name:text}, such as ;ai {prompt:text};")
-            .into()
-    })
+    snippet::one_word_sentence(name).then(|| t("typed.one_word_only").into())
 }
 
 /// Whether text can name a variable: only these are read back.
@@ -575,13 +630,50 @@ fn first_words(text: &str) -> String {
     line.unwrap_or_default().trim().chars().take(120).collect()
 }
 
+/// What the keys of combos type here.
+#[derive(Clone, Copy)]
+struct Board {
+    layouts: Layouts,
+    /// The fcitx5 group types Hangul.
+    hangul: bool,
+}
+
+/// The jamo a combo's key types, for whoever knows the key by it.
+fn combo_jamo(name: &str, board: &Board) -> Option<char> {
+    let key = combo_key(name, &board.layouts).filter(|_| board.hangul)?;
+    let typed = board.layouts.korean.compose(&key.to_string()).text;
+    let mut typed = typed.chars();
+    match (typed.next(), typed.next()) {
+        (Some(c), None) if prism_core::hangul::is_jamo(c) => Some(c),
+        _ => None,
+    }
+}
+
+fn combo_key_label(name: &str) -> &str {
+    if name == "space" { "Space" } else { name }
+}
+
+/// A combo as people read it: r+t (ㄱ+ㅅ).
+fn combo_label(keys: &[String], board: &Board) -> String {
+    let names: Vec<&str> = keys.iter().map(|k| combo_key_label(k)).collect();
+    let names = names.join("+");
+    let jamo: Option<Vec<String>> = keys
+        .iter()
+        .map(|k| combo_jamo(k, board).map(String::from))
+        .collect();
+    match jamo {
+        Some(jamo) if !jamo.is_empty() => format!("{names} ({})", jamo.join("+")),
+        _ => names,
+    }
+}
+
 /// What a trigger waits for, in short.
-fn trigger_summary(trigger: &Trigger) -> String {
+fn trigger_summary(trigger: &Trigger, board: &Board) -> String {
     match &trigger.on {
         On::Snippet { text, .. } => {
             let text = text.trim();
             if !text.is_empty() && Automation::at_once(trigger) {
-                format!("{text} ({})", t("at once"))
+                format!("{text} ({})", t("automation.once"))
             } else {
                 text.to_string()
             }
@@ -591,8 +683,9 @@ fn trigger_summary(trigger: &Trigger) -> String {
             let keys: Vec<String> = keys.iter().map(|k| keys::label(k)).collect();
             keys.join(", ")
         }
-        On::Panel => t("Input panel").into(),
-        On::Program { program } if program.trim().is_empty() => t("any program").into(),
+        On::Combo { keys } => combo_label(keys, board),
+        On::Panel => t("trigger.panel").into(),
+        On::Program { program } if program.trim().is_empty() => t("automation.any_program").into(),
         On::Program { program } => program.trim().to_string(),
     }
 }
@@ -601,7 +694,7 @@ fn condition_summary(condition: &Condition) -> String {
     let value = condition.value.trim();
     let name = TESTED.iter().find(|(name, _)| *name == value);
     let name = name.map_or(value, |(_, label)| t(label));
-    let mut all = format!("{name} {}", t(condition.test.label()));
+    let mut all = format!("{name} {}", t(test_label(condition.test)));
     if condition.test.compares() {
         all.push(' ');
         all.push_str(condition.to.trim());
@@ -621,14 +714,14 @@ fn block_summary(step: &Step) -> String {
         Step::OnlyIf(condition) => condition_summary(condition),
         Step::Reply { text, .. } => first_words(text),
         Step::Profile { name } => match name.trim() {
-            "" => t("The usual one").into(),
-            name if name.eq_ignore_ascii_case(PROFILE_OFF) => t("Off").into(),
+            "" => t("automation.usual_profile").into(),
+            name if name.eq_ignore_ascii_case(PROFILE_OFF) => t("automation.off").into(),
             name => name.into(),
         },
         Step::Mode { lang } => prism_config::lang_from_code(lang)
             .map(|lang| super::lang_label(lang).to_string())
             .unwrap_or_default(),
-        Step::Palette => String::new(),
+        Step::Palette | Step::SwitchKey => String::new(),
     };
     match step.writes() {
         Some(name) if text.is_empty() => format!("→ {name}"),
@@ -638,18 +731,18 @@ fn block_summary(step: &Step) -> String {
 }
 
 /// What starts an automation, in short.
-fn summary(automation: &Automation) -> String {
+fn summary(automation: &Automation, board: &Board) -> String {
     if !automation.enabled {
-        return t("Off").into();
+        return t("automation.off").into();
     }
     let triggers: Vec<String> = automation
         .triggers
         .iter()
-        .map(trigger_summary)
+        .map(|trigger| trigger_summary(trigger, board))
         .filter(|text| !text.is_empty())
         .collect();
     let mut all = if triggers.is_empty() {
-        t("Nothing starts it").to_string()
+        t("automation.nothing_starts").to_string()
     } else {
         triggers.join(" · ")
     };
@@ -659,24 +752,24 @@ fn summary(automation: &Automation) -> String {
         .map(condition_summary)
         .collect();
     if !tests.is_empty() {
-        let tests = tests.join(&format!(" {} ", t("and")));
-        all.push_str(&format!(" · {}", tf("Only when {}", &tests)));
+        let tests = tests.join(&format!(" {} ", t("automation.list_and")));
+        all.push_str(&format!(" · {}", tf("automation.only_when", &tests)));
     }
     if automation.only_sets_place() {
         let does: Vec<String> = automation.steps.iter().map(block_summary).collect();
         all.push_str(&format!(" → {}", does.join(", ")));
     } else if !automation.profiles.is_empty() {
         let names = automation.profiles.join(", ");
-        all.push_str(&format!(" · {}", tf("only in {}", &names)));
+        all.push_str(&format!(" · {}", tf("automation.only_in", &names)));
     }
     all
 }
 
-const BAD_NAME: &str = "Only letters, digits, - and _.";
-const BAD_TEST: &str = "Typed text can only test the program and the field.";
-const BAD_PATTERN: &str = "Not a valid pattern; matching the exact name";
-const BAD_OPTIONS: &str = "These options can't be read.";
-const NOT_ALONE: &str = "The other blocks of this automation don't run.";
+const BAD_NAME: &str = "automation.bad_name";
+const BAD_TEST: &str = "automation.bad_test";
+const BAD_PATTERN: &str = "automation.bad_pattern";
+const BAD_OPTIONS: &str = "automation.bad_options";
+const NOT_ALONE: &str = "automation.not_alone";
 
 fn known_options(options: &str) -> bool {
     options.contains('{') || random_parts(options).is_some()
@@ -705,12 +798,12 @@ fn block_problem(step: &Step, blocks: usize) -> Option<&'static str> {
     match step {
         Step::Random { options, .. } if !known_options(options) => Some(BAD_OPTIONS),
         Step::OnlyIf(condition) => pattern_problem(condition).map(|_| BAD_PATTERN),
-        Step::Palette if blocks > 1 => Some(NOT_ALONE),
+        Step::Palette | Step::SwitchKey if blocks > 1 => Some(NOT_ALONE),
         _ => None,
     }
 }
 
-const NO_MODEL: &str = "No model yet: add one on the Models page.";
+const NO_MODEL: &str = "automation.no_model";
 
 /// Names older prompts read that no block makes.
 const GIVEN: [&str; 4] = ["instruction", "original", "language", "target_language"];
@@ -752,7 +845,7 @@ fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
     if steps[index].sets_place()
         && let Some(why) = automation.rule_problem()
     {
-        return Some(t(why.label()).into());
+        return Some(t(place_problem(why)).into());
     }
     if let Some(why) = block_problem(&steps[index], steps.len()) {
         return Some(t(why).into());
@@ -761,25 +854,25 @@ fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
         .iter()
         .any(|step| matches!(step, Step::Reply { .. }))
     {
-        return Some(t("Never runs: the answer above ends the automation.").into());
+        return Some(t("automation.after_answer").into());
     }
     let unknown = unknown_names(automation, index);
     unknown
         .first()
-        .map(|name| tf("No block before this one makes {}.", &format!("{{{name}}}")))
+        .map(|name| tf("automation.unknown_variable", &format!("{{{name}}}")))
 }
 
-/// Whether running it leaves anything behind: an answer, a command, or
-/// the list of automations.
+/// Whether running it leaves anything behind: an answer, a command, the
+/// list of automations, or another input method.
 fn has_effect(automation: &Automation) -> bool {
     automation.runs_command()
         || (automation.steps.iter())
-            .any(|step| matches!(step, Step::Reply { .. } | Step::Palette) || step.sets_place())
+            .any(|step| matches!(step, Step::Reply { .. }) || step.sets_place())
+        || automation.stands_alone()
 }
 
-const NO_TRIGGER: &str = "Nothing starts it yet: add a trigger.";
-const NO_EFFECT: &str =
-    "Nothing comes of it yet: add a block that gives the answer or runs a command.";
+const NO_TRIGGER: &str = "automation.no_trigger";
+const NO_EFFECT: &str = "automation.no_effect";
 
 /// Shortcuts programs use themselves.
 const TAKEN_KEYS: [&str; 6] = [
@@ -907,37 +1000,50 @@ impl Settings {
     }
 
     pub(super) fn automation_page(&self) -> El<'_> {
-        let top = || (t("Automations").to_string(), msg(|s| s.show(View::List)));
+        let top = || {
+            (
+                t("common.automations").to_string(),
+                msg(|s| s.show(View::List)),
+            )
+        };
         let screen = |name: &'static str| ui::subpage(ui::crumbs(vec![top()], t(name)));
         match self.automation_view {
-            View::List => ui::page(t("Automations"))
-                .subtitle(t(
-                    "When something happens and the conditions hold, the blocks run. Every profile shares the list.",
-                ))
+            View::List => ui::page(t("common.automations"))
+                .subtitle(t("automation.about"))
                 .push_maybe(self.automations_off())
                 .push(self.automations())
-                .push(self.automation_main().push(
-                    ui::entry(
-                        t("Secrets"),
-                        t("Tokens and addresses that commands read"),
-                        msg(|s| s.show(View::Secrets)),
-                    )
-                    .opens(),
-                )),
-            View::Add => screen("Add")
+                .push(
+                    self.automation_main().push(
+                        ui::entry(
+                            t("automation.secrets"),
+                            t("automation.secrets_about"),
+                            msg(|s| s.show(View::Secrets)),
+                        )
+                        .opens(),
+                    ),
+                ),
+            View::Add => screen("common.add")
                 .push(ui::section().push(empty_automation()))
                 .push(self.recipes()),
             View::Editor(selected) => match self.config.automations.get(self.selected_automation) {
                 Some(automation) => self.editor_screen(top(), automation, selected),
-                None => screen("Automation"),
+                None => screen("common.automation"),
             },
             View::Pick(list) => {
                 let open = self.config.automations.get(self.selected_automation);
                 let name = open.map_or("", |automation| automation.name.trim());
-                let name = if name.is_empty() { t("New automation") } else { name };
+                let name = if name.is_empty() {
+                    t("automation.new_automation")
+                } else {
+                    name
+                };
                 let back = (name.to_string(), msg(|s| s.show(View::Editor(None))));
                 let triggers = list == List::Triggers;
-                let title = if triggers { "Add trigger" } else { "Add block" };
+                let title = if triggers {
+                    "automation.add_trigger"
+                } else {
+                    "automation.add_block"
+                };
                 let page = ui::subpage(ui::crumbs(vec![top(), back], t(title)));
                 if triggers {
                     let section = On::KINDS.iter().fold(ui::section(), |section, kind| {
@@ -967,7 +1073,7 @@ impl Settings {
                     })
                 }
             }
-            View::Secrets => screen("Secrets").push(self.secrets_section()),
+            View::Secrets => screen("automation.secrets").push(self.secrets_section()),
         }
         .into()
     }
@@ -978,14 +1084,12 @@ impl Settings {
         if self.config.profiles.iter().any(on) {
             return None;
         }
-        let open = ui::button(t("Choose features"))
+        let open = ui::button(t("common.choose_features"))
             .on_press(msg(|s| s.open(super::Page::Profile(Part::Overview))));
         Some(
             ui::section().push(
-                ui::row(t("Automations are off in every profile"))
-                    .description(t(
-                        "Only those that change the profile or the input method work until a profile turns them on.",
-                    ))
+                ui::row(t("automation.all_off"))
+                    .description(t("automation.all_off_about"))
                     .control(open),
             ),
         )
@@ -996,51 +1100,96 @@ impl Settings {
         let popup = self.segmented(
             &p.assistant.popup,
             &[
-                (Popup::Panel, t("Next to the cursor").into()),
-                (Popup::Window, t("In a window").into()),
+                (Popup::Panel, t("automation.results_at_cursor").into()),
+                (Popup::Window, t("automation.results_in_window").into()),
             ],
             |s, popup| shared(s, |p| p.assistant.popup = popup),
         );
         let pause = self.switch(p.snippets.pause_conversion, |s, on| {
             shared(s, |p| p.snippets.pause_conversion = on)
         });
+        let combo = self.number(
+            "automations.combo_ms",
+            p.assistant.combo_ms.into(),
+            whole(10, 1000).step(10.0).unit("ms"),
+            |s, ms| shared(s, |p| p.assistant.combo_ms = ms as _),
+        );
+        let held = self.combo_keys_on();
+        let held = if held.is_empty() {
+            t("automation.combo_delay_unused").to_string()
+        } else {
+            tf("automation.combo_delay_about", &held.join(", "))
+        };
         ui::section()
-            .title(t("Options"))
-            .description(t("For every automation, in every profile."))
+            .title(t("automation.options"))
+            .description(t("automation.options_about"))
             .push(
-                ui::row(t("Show results"))
-                    .description(t(
-                        "Next to the cursor uses the input method's candidate window",
-                    ))
+                ui::row(t("automation.show_results"))
+                    .description(t("automation.show_results_about"))
                     .wide(popup),
             )
             .push(
-                ui::row(t("Pause auto-conversion in typed triggers"))
-                    .description(t(
-                        "Words after a trigger's first word stay as typed until it ends",
-                    ))
+                ui::row(t("automation.pause_conversion"))
+                    .description(t("automation.pause_conversion_about"))
                     .control(pause),
+            )
+            .push(
+                ui::row(t("automation.combo_delay"))
+                    .description(held)
+                    .control(combo),
             )
     }
 
+    fn board(&self) -> Board {
+        Board {
+            layouts: self.layouts,
+            hangul: self.langs().contains(&Lang::Hangul),
+        }
+    }
+
+    /// The keys that combos hold back as things are.
+    fn combo_keys_on(&self) -> Vec<String> {
+        let mut held: Vec<String> = Vec::new();
+        let on = |a: &&Automation| {
+            let profiles = &self.config.profiles;
+            let runs = |p: &prism_config::Profile| p.assistant.enabled && a.runs_in(&p.name);
+            a.enabled && profiles.iter().any(runs)
+        };
+        for automation in self.config.automations.iter().filter(on) {
+            for (keys, _) in automation.combos() {
+                if combo_keys(keys, &self.layouts).is_none() {
+                    continue;
+                }
+                for key in keys {
+                    let label = combo_label(std::slice::from_ref(key), &self.board());
+                    if !held.contains(&label) {
+                        held.push(label);
+                    }
+                }
+            }
+        }
+        held
+    }
+
     fn automations(&self) -> ui::Section<'_, Msg> {
-        let add = ui::primary_button(t("New automation")).on_press(msg(|s| s.show(View::Add)));
+        let add =
+            ui::primary_button(t("automation.new_automation")).on_press(msg(|s| s.show(View::Add)));
         let mut section = ui::section()
             .title(tf(
-                "{} automations",
+                "automation.count",
                 &self.config.automations.len().to_string(),
             ))
             .trailing(add);
         let all = &self.config.automations;
         if all.is_empty() {
-            return section.push(ui::empty(t("No automations yet.")));
+            return section.push(ui::empty(t("automation.no_automations_yet")));
         }
         let sought = self.sought.get("automations").map_or("", String::as_str);
         if all.len() > SEARCHED_FROM {
             let field = self.input(
                 "sought.automations",
                 sought,
-                text().hint(t("Search")),
+                text().hint(t("common.search")),
                 |s, text| {
                     s.sought.insert("automations", text);
                 },
@@ -1050,7 +1199,7 @@ impl Settings {
         let wanted = sought.trim().to_lowercase();
         let mut found = false;
         for (index, automation) in all.iter().enumerate() {
-            let about = summary(automation);
+            let about = summary(automation, &self.board());
             if !wanted.is_empty()
                 && !automation.name.to_lowercase().contains(&wanted)
                 && !about.to_lowercase().contains(&wanted)
@@ -1078,7 +1227,7 @@ impl Settings {
             });
         }
         if !found {
-            section = section.push(ui::empty(t("Nothing found.")));
+            section = section.push(ui::empty(t("automation.nothing_found")));
         }
         section
     }
@@ -1224,7 +1373,7 @@ impl Settings {
             return;
         };
         copy.name = prism_config::unique_name(
-            &tf("{} copy", &copy.name),
+            &tf("common.copy_of", &copy.name),
             all.iter().map(|x| x.name.as_str()),
         );
         // One shortcut starts one automation.
@@ -1254,7 +1403,7 @@ impl Settings {
             return;
         };
         let base = if name.is_empty() {
-            t("New automation")
+            t("automation.new_automation")
         } else {
             &name
         };
@@ -1309,7 +1458,7 @@ impl Settings {
             .filter(|_| automation.runs_command())
             .map(|why| ui::callout(ui::Tone::Danger, why.as_str()));
         let name = match automation.name.trim() {
-            "" => t("New automation"),
+            "" => t("automation.new_automation"),
             name => name,
         };
         let mut properties = selected.and_then(|item| self.properties(item, automation));
@@ -1329,9 +1478,9 @@ impl Settings {
             return page.push(section.push(ui::side(flow)));
         }
         let hint = if automation.triggers.is_empty() && automation.steps.is_empty() {
-            "Add a trigger that starts it, and blocks for what it does."
+            "automation.empty_hint"
         } else {
-            "Pick a trigger or a block to see its settings."
+            "automation.pick_hint"
         };
         let main = properties.unwrap_or_else(|| ui::note(t(hint)).into());
         page.push(section.push(ui::split(flow, main)))
@@ -1350,12 +1499,12 @@ impl Settings {
             self.switch(automation.enabled, move |s, on| {
                 s.with_automation(a, |x| x.enabled = on)
             }),
-            t("On"),
+            t("automation.on"),
         );
         let more = ui::more(
             vec![
-                (false, t("Duplicate").to_string()),
-                (true, t("Remove").to_string()),
+                (false, t("common.duplicate").to_string()),
+                (true, t("common.remove").to_string()),
             ],
             |remove| {
                 if remove {
@@ -1368,7 +1517,7 @@ impl Settings {
         let line = row![name.width(Length::Fill), on, more]
             .spacing(12)
             .align_y(Alignment::Center);
-        ui::block().push(ui::field(t("Name"), line)).into()
+        ui::block().push(ui::field(t("common.name"), line)).into()
     }
 
     /// The triggers and the blocks of an automation, in short.
@@ -1385,24 +1534,24 @@ impl Settings {
             .map(|(index, trigger)| {
                 let summary = match trigger.on {
                     On::Panel => String::new(),
-                    _ => Some(trigger_summary(trigger))
+                    _ => Some(trigger_summary(trigger, &self.board()))
                         .filter(|text| !text.is_empty())
-                        .unwrap_or_else(|| t("Not set").into()),
+                        .unwrap_or_else(|| t("common.not_set").into()),
                 };
                 let tests: Vec<String> = trigger.when.iter().map(condition_summary).collect();
-                let tests = tests.join(&format!(" {} ", t("and")));
+                let tests = tests.join(&format!(" {} ", t("automation.list_and")));
                 let at = Place {
                     automation: self.selected_automation,
                     item: index,
                 };
                 let list = List::Triggers;
                 let entry = entry(Item { list, index }, trigger_name(&trigger.on), summary)
-                    .conditions((!tests.is_empty()).then(|| tf("Only when {}", &tests)))
+                    .conditions((!tests.is_empty()).then(|| tf("automation.only_when", &tests)))
                     .problem(self.trigger_problem(at, trigger));
                 self.draggable(Item { list, index }, entry)
             });
-        let add_trigger =
-            ui::button(t("Add trigger")).on_press(msg(|s| s.show(View::Pick(List::Triggers))));
+        let add_trigger = ui::button(t("automation.add_trigger"))
+            .on_press(msg(|s| s.show(View::Pick(List::Triggers))));
         let mut triggers: Vec<El<'a>> = triggers.collect();
         if triggers.is_empty() {
             triggers.push(ui::callout(ui::Tone::Info, t(NO_TRIGGER)));
@@ -1415,8 +1564,8 @@ impl Settings {
                 .problem(flow_problem(automation, index).or_else(|| self.model_problem(step)));
             self.draggable(Item { list, index }, entry)
         });
-        let add_block =
-            ui::button(t("Add block")).on_press(msg(|s| s.show(View::Pick(List::Blocks))));
+        let add_block = ui::button(t("automation.add_block"))
+            .on_press(msg(|s| s.show(View::Pick(List::Blocks))));
         let mut blocks: Vec<El<'a>> = blocks.collect();
         if !has_effect(automation) {
             blocks.push(ui::callout(ui::Tone::Info, t(NO_EFFECT)));
@@ -1424,15 +1573,15 @@ impl Settings {
         // One that picks the profile itself runs whatever the profile is.
         let names = match automation.profiles.as_slice() {
             names if !names.is_empty() && !automation.only_sets_place() => names.join(", "),
-            _ => t("Every profile").to_string(),
+            _ => t("automation.every_profile").to_string(),
         };
         let list = List::Scope;
-        let scope: El<'a> = entry(Item { list, index: 0 }, t("Profiles"), names).into();
+        let scope: El<'a> = entry(Item { list, index: 0 }, t("automation.profiles"), names).into();
         let tests = automation.conditions.iter().enumerate().map(|(index, c)| {
             let list = List::Conditions;
             let name = TESTED.iter().find(|(name, _)| *name == c.value.trim());
             let name = name.map_or(c.value.trim(), |(_, label)| t(label));
-            let mut about = t(c.test.label()).to_string();
+            let mut about = t(test_label(c.test)).to_string();
             if c.test.compares() {
                 about = format!("{about} {}", c.to.trim());
             }
@@ -1440,23 +1589,24 @@ impl Settings {
                 .problem(bad_pattern(c).map(|_| t(BAD_PATTERN).to_string()));
             self.draggable(Item { list, index }, entry)
         });
-        let add_condition = ui::button(t("Add condition")).on_press(msg(Self::add_condition));
+        let add_condition =
+            ui::button(t("automation.add_condition")).on_press(msg(Self::add_condition));
         column![
             ui::side_list(
-                t("When"),
-                t("Any one of these starts it."),
+                t("automation.when"),
+                t("automation.when_about"),
                 triggers,
                 add_trigger,
             ),
             ui::side_list(
-                t("Conditions"),
-                t("All must hold, whichever trigger starts it."),
+                t("automation.conditions"),
+                t("automation.conditions_about"),
                 std::iter::once(scope).chain(tests).collect(),
                 add_condition,
             ),
             ui::side_list(
-                t("Do"),
-                t("Blocks run from top to bottom and pass values on in variables."),
+                t("automation.do"),
+                t("automation.do_about"),
                 blocks,
                 add_block,
             ),
@@ -1475,7 +1625,7 @@ impl Settings {
             List::Scope => Some(self.scope_panel(automation)),
             List::Conditions => {
                 let condition = automation.conditions.get(item.index)?;
-                let panel = self.item_panel(item, t("Condition"));
+                let panel = self.item_panel(item, t("automation.condition"));
                 let tests = Tests::Automation(at.automation);
                 Some(
                     panel
@@ -1509,8 +1659,9 @@ impl Settings {
             }
             On::Hotkey { keys } => self.hotkey_problem(at, keys),
             On::Key { keys } if keys.iter().all(|key| key.trim().is_empty()) => {
-                Some(t("No key yet.").into())
+                Some(t("automation.no_key_yet").into())
             }
+            On::Combo { keys } => self.combo_problem(at, keys),
             _ => None,
         };
         own.or_else(|| {
@@ -1526,9 +1677,25 @@ impl Settings {
     fn hotkey_problem(&self, at: Place, keys: &str) -> Option<String> {
         let wanted = keys.trim().to_lowercase();
         if wanted.is_empty() {
-            return Some(t("No shortcut yet.").into());
+            return Some(t("automation.no_shortcut_yet").into());
         }
         let p = &profile!(self);
+        let same =
+            |on: &On| matches!(on, On::Hotkey { keys } if keys.trim().to_lowercase() == wanted);
+        if let Some(other) = self.starts_elsewhere(at, same) {
+            return Some(tf("automation.shortcut_taken", &other));
+        }
+        if p.conversion.toggle_hotkey.trim().to_lowercase() == wanted {
+            return Some(t("automation.shortcut_pauses_conversion").into());
+        }
+        TAKEN_KEYS
+            .contains(&wanted.as_str())
+            .then(|| t("automation.shortcut_of_programs").into())
+    }
+
+    /// The automation with a trigger like that one, but another, in a profile
+    /// this one runs in too.
+    fn starts_elsewhere(&self, at: Place, same: impl Fn(&On) -> bool) -> Option<String> {
         let own = self.config.automations.get(at.automation);
         let meets = |other: &Automation| {
             own.is_none_or(|own| {
@@ -1539,30 +1706,31 @@ impl Settings {
         };
         let all = self.config.automations.iter().enumerate();
         let mut all = all.filter(|(_, other)| other.enabled && meets(other));
-        let other = all.find_map(|(a, other)| {
+        all.find_map(|(a, other)| {
             let mut triggers = other.triggers.iter().enumerate();
             triggers
-                .any(|(item, trigger)| {
-                    (a, item) != (at.automation, at.item)
-                        && matches!(&trigger.on, On::Hotkey { keys } if keys.trim().to_lowercase() == wanted)
-                })
+                .any(|(item, trigger)| (a, item) != (at.automation, at.item) && same(&trigger.on))
                 .then(|| other.name.clone())
-        });
-        if let Some(other) = other {
-            return Some(tf("{} already has this shortcut.", &other));
-        }
-        if p.conversion.toggle_hotkey.trim().to_lowercase() == wanted {
-            return Some(t("Pausing auto-conversion already has this shortcut.").into());
-        }
-        TAKEN_KEYS
-            .contains(&wanted.as_str())
-            .then(|| t("Programs use this shortcut themselves, and would no longer get it.").into())
+        })
+    }
+
+    /// Why a combo can't be used as it is.
+    fn combo_problem(&self, at: Place, keys: &[String]) -> Option<String> {
+        let Some(own) = combo_keys(keys, &self.layouts) else {
+            return Some(t("automation.combo_too_short").into());
+        };
+        let same = |on: &On| {
+            matches!(on, On::Combo { keys }
+                if combo_keys(keys, &self.layouts).as_ref() == Some(&own))
+        };
+        let other = self.starts_elsewhere(at, same)?;
+        Some(tf("automation.combo_taken", &other))
     }
 
     fn text_problem(&self, at: Place, typed: &str) -> Option<String> {
         typed_problem(typed).or_else(|| {
             let taken = !typed.trim().is_empty() && self.typed_elsewhere(at, typed);
-            taken.then(|| t("Another trigger has the same text.").into())
+            taken.then(|| t("automation.text_taken").into())
         })
     }
 
@@ -1576,7 +1744,7 @@ impl Settings {
         if names.is_empty() {
             Some(t(NO_MODEL).into())
         } else if !model.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(model)) {
-            Some(tf("The model {} is gone: choose another.", model))
+            Some(tf("automation.model_gone", model))
         } else {
             None
         }
@@ -1624,7 +1792,10 @@ impl Settings {
         };
         let panel = self
             .item_panel(item, trigger_name(&trigger.on))
-            .push(ui::field(t("Started by"), picker.width(Length::Fill)));
+            .push(ui::field(
+                t("automation.started_by"),
+                picker.width(Length::Fill),
+            ));
         let panel = match &trigger.on {
             On::Snippet { text: value, .. } => {
                 let field = self
@@ -1641,12 +1812,7 @@ impl Settings {
                 if let Some(problem) = self.text_problem(at, value) {
                     all.push(ui::error(problem).into());
                 }
-                all.push(
-                    ui::note(t(
-                        "Type it in any field, then Space or Enter. Its first character opens it, so it is no letter or digit. {name} takes one word, {name:number} a number, {name:word} letters and digits, and {name:text} a sentence, which needs text after it to end it. Each becomes a variable.",
-                    ))
-                    .into(),
-                );
+                all.push(ui::note(t("typed.text_about")).into());
                 let one_word = can_run_at_once(value);
                 let at_once = self.switch(Automation::at_once(trigger), move |s, on| {
                     s.with_trigger(at, |trigger| {
@@ -1656,12 +1822,12 @@ impl Settings {
                     })
                 });
                 let about = if one_word {
-                    "Without Space or Enter."
+                    "typed.at_once_about"
                 } else {
-                    "Only for one word without {name} parts: longer text needs its end."
+                    "typed.at_once_not_here"
                 };
                 panel.push(close(all)).push(close(vec![
-                    ui::when_on(one_word, heading("Run as soon as it is typed", [at_once])),
+                    ui::when_on(one_word, heading("typed.at_once", [at_once])),
                     ui::note(t(about)).into(),
                 ]))
             }
@@ -1669,8 +1835,8 @@ impl Settings {
                 let field = self.shortcut(
                     &key("keys"),
                     keys,
-                    t("Not set"),
-                    false,
+                    t("common.not_set"),
+                    Keys::Shortcut,
                     move |s, binding| {
                         s.with_trigger(at, |trigger| {
                             if let On::Hotkey { keys } = &mut trigger.on {
@@ -1681,7 +1847,7 @@ impl Settings {
                 );
                 panel.push(close(vec![
                     field,
-                    ui::note(t("The program never sees these keys.")).into(),
+                    ui::note(t("automation.shortcut_about")).into(),
                 ]))
             }
             On::Key { keys } => {
@@ -1704,8 +1870,8 @@ impl Settings {
                 chips.push(self.shortcut(
                     &key("key"),
                     "",
-                    t("Add a key"),
-                    true,
+                    t("automation.add_key"),
+                    Keys::Key,
                     move |s, binding| {
                         let key = keys::plain_key(&binding);
                         s.with_trigger(at, |trigger| {
@@ -1720,19 +1886,67 @@ impl Settings {
                 ));
                 panel.push(close(vec![
                     ui::line(chips),
-                    ui::note(t(
-                        "The keys still reach the program. Esc is added like any key; click elsewhere to stop adding.",
-                    ))
-                    .into(),
+                    ui::note(t("automation.add_key_about")).into(),
                 ]))
             }
-            On::Panel => panel.push(ui::note(t(
-                "Listed in the input panel and in the result window.",
-            ))),
+            On::Combo { keys } => {
+                let mut chips: Vec<El<'a>> = keys
+                    .iter()
+                    .enumerate()
+                    .map(|(k, key)| {
+                        let remove = msg(move |s| {
+                            s.with_trigger(at, |trigger| {
+                                if let On::Combo { keys } = &mut trigger.on
+                                    && k < keys.len()
+                                {
+                                    keys.remove(k);
+                                }
+                            })
+                        });
+                        let label = combo_label(std::slice::from_ref(key), &self.board());
+                        ui::chip(label, remove)
+                    })
+                    .collect();
+                chips.push(self.shortcut(
+                    &key("combo"),
+                    "",
+                    t("automation.add_keys"),
+                    Keys::Places,
+                    move |s, place| {
+                        let Some(place) = place.chars().next() else {
+                            return;
+                        };
+                        let name = match s.layouts.latin.output(place) {
+                            ' ' => "space".to_string(),
+                            typed => typed.to_string(),
+                        };
+                        s.with_trigger(at, |trigger| {
+                            if let On::Combo { keys } = &mut trigger.on
+                                && !keys.contains(&name)
+                            {
+                                keys.push(name.clone());
+                            }
+                        })
+                    },
+                ));
+                let mut all: Vec<El<'a>> = vec![ui::line(chips)];
+                if !keys.is_empty()
+                    && let Some(problem) = self.combo_problem(at, keys)
+                {
+                    all.push(ui::error(problem).into());
+                }
+                all.push(ui::note(t("automation.add_keys_about")).into());
+                let delay = base!(self).assistant.combo_ms.to_string();
+                panel.push(close(all)).push(ui::callout(
+                    ui::Tone::Info,
+                    tf("automation.combo_waits", &delay),
+                ))
+            }
+            On::Panel => panel.push(ui::note(t("automation.panel_about"))),
             On::Program { program } => panel.push(close(vec![
                 self.pattern_field(
                     &key("program"),
-                    t("Program"),
+                    t("trigger.program"),
                     program,
                     "firefox|chromium",
                     move |s, typed| {
@@ -1743,10 +1957,7 @@ impl Settings {
                         })
                     },
                 ),
-                ui::note(t(
-                    "Starts when you come into the program from another one. Empty is any program. A pattern such as firefox|chromium names several.",
-                ))
-                .into(),
+                ui::note(t("automation.program_about")).into(),
                 self.program_picks(move |s, name| {
                     s.with_trigger(at, |trigger| {
                         if let On::Program { program } = &mut trigger.on {
@@ -1775,7 +1986,7 @@ impl Settings {
         if picks.is_empty() {
             self.recent_offer()
         } else {
-            ui::field(t("Recently used"), ui::line(picks))
+            ui::field(t("automation.recently_used"), ui::line(picks))
         }
     }
 
@@ -1797,7 +2008,7 @@ impl Settings {
     fn conditions<'a>(&'a self, at: Place, trigger: &'a Trigger) -> El<'a> {
         let known = tested_at(&trigger.on);
         let tests = Tests::Trigger(at);
-        let add = ui::button(t("Add condition")).on_press(msg(move |s| {
+        let add = ui::button(t("automation.add_condition")).on_press(msg(move |s| {
             s.with_tests(tests, |all| {
                 all.push(Condition {
                     value: "program".into(),
@@ -1808,7 +2019,7 @@ impl Settings {
         if trigger.when.is_empty() {
             return close(vec![
                 add.into(),
-                ui::note(t("Only for this trigger. Conditions for all of them are in the list on the left.")).into(),
+                ui::note(t("automation.trigger_conditions_about")).into(),
             ]);
         }
         let rows = trigger
@@ -1818,9 +2029,9 @@ impl Settings {
             .map(|(c, condition)| self.condition(tests, c, condition, known, true));
         let mut all = Column::with_children(rows).spacing(12);
         if trigger.when.len() > 1 {
-            all = all.push(ui::note(t("All must hold.")));
+            all = all.push(ui::note(t("automation.all_must_hold")));
         }
-        ui::field(t("Only when"), all.push(add))
+        ui::field(t("automation.trigger_conditions"), all.push(add))
     }
 
     fn condition<'a>(
@@ -1851,7 +2062,7 @@ impl Settings {
             change(s, &|condition| condition.value = name.clone())
         });
         let test = self.select(
-            t(condition.test.label()),
+            t(test_label(condition.test)),
             Some(condition.test),
             tests_list(),
             move |s, test| change(s, &|condition| condition.test = test),
@@ -1943,18 +2154,12 @@ impl Settings {
     /// How to get program names to pick from, while there are none.
     fn recent_offer<'a>(&self) -> El<'a> {
         if self.config.recent_fields {
-            return ui::note(t(
-                "Type something in the program and come back: its name will be here to pick.",
-            ))
-            .into();
+            return ui::note(t("automation.recent_empty")).into();
         }
-        let on = ui::button(t("Remember where I typed last"))
+        let on = ui::button(t("automation.recent_fields"))
             .on_press(msg(|s| s.config.recent_fields = true));
         close(vec![
-            ui::note(t(
-                "Prism Type can keep the names of the last 8 programs you typed in, to pick from here. Names only, never text, and gone when you log out.",
-            ))
-            .into(),
+            ui::note(t("automation.recent_fields_about")).into(),
             on.into(),
         ])
     }
@@ -1977,15 +2182,15 @@ impl Settings {
                 x.profiles = if on { Vec::new() } else { vec![first] };
             })
         });
-        let mut panel = ui::panel(t("Profiles"))
+        let mut panel = ui::panel(t("automation.profiles"))
             .push(ui::note(t(if picks {
-                "This automation picks the profile itself, so it runs whatever the profile is."
+                "automation.scope_unused"
             } else {
-                "The profiles this automation runs in."
+                "automation.scope_about"
             })))
             .push(ui::when_on(
                 !picks,
-                line(t("Every profile").to_string(), all),
+                line(t("automation.every_profile").to_string(), all),
             ));
         for name in self.profile_names() {
             let of = name.clone();
@@ -2036,20 +2241,23 @@ impl Settings {
         let value = value.trim();
         let known = names.iter().find(|n| n.eq_ignore_ascii_case(value));
         let (shown, current) = if value.eq_ignore_ascii_case(PROFILE_OFF) {
-            (t("Off").to_string(), PROFILE_OFF.to_string())
+            (t("automation.off").to_string(), PROFILE_OFF.to_string())
         } else if value.is_empty() {
-            (unset.unwrap_or(t("No change")).to_string(), String::new())
+            (
+                unset.unwrap_or(t("automation.no_change")).to_string(),
+                String::new(),
+            )
         } else if let Some(name) = known {
             (name.clone(), name.clone())
         } else {
-            (tf("{} (missing)", value), value.to_string())
+            (tf("automation.missing", value), value.to_string())
         };
         let mut choices: Vec<(String, String)> = Vec::new();
         if let Some(unset) = unset {
             choices.push((String::new(), unset.to_string()));
         }
         if off {
-            choices.push((PROFILE_OFF.to_string(), t("Off").to_string()));
+            choices.push((PROFILE_OFF.to_string(), t("automation.off").to_string()));
         }
         choices.extend(names.into_iter().map(|n| (n.clone(), n)));
         self.select(shown, Some(current), choices, set)
@@ -2071,7 +2279,7 @@ impl Settings {
             .map(|lang| (lang, super::lang_label(lang).to_string()))
             .collect();
         self.select(
-            current.map_or(t("Not set"), super::lang_label),
+            current.map_or(t("common.not_set"), super::lang_label),
             current,
             choices,
             move |s, lang| set(s, prism_config::lang_code(lang).to_string()),
@@ -2140,11 +2348,21 @@ impl Settings {
         let panel = self
             .item_panel(item, t(block_label(step.kind())))
             .number(at.item + 1);
-        let save_as = |value: &str| self.step_into(at, t("Save as"), value, "", writes_to);
+        let save_as =
+            |value: &str| self.step_into(at, t("automation.save_as"), value, "", writes_to);
         let panel = match step {
             Step::Set { name, value } => panel.push(pair(
-                self.step_into(at, t("Variable"), name, t("name"), writes_to),
-                ui::field(t("Value"), self.step_input(at, "value", value, "", content)),
+                self.step_into(
+                    at,
+                    t("automation.variable"),
+                    name,
+                    t("automation.name_hint"),
+                    writes_to,
+                ),
+                ui::field(
+                    t("automation.value"),
+                    self.step_input(at, "value", value, "", content),
+                ),
             )),
             Step::Date { format, into } | Step::Time { format, into } => {
                 let date = matches!(step, Step::Date { .. });
@@ -2161,17 +2379,10 @@ impl Settings {
                 made.fold(panel, ui::Panel::push)
             }
             Step::Ask { into, hint } => {
-                let hint = self.step_input(
-                    at,
-                    "hint",
-                    hint,
-                    t("What to do with the text, e.g. fix the spelling"),
-                    content,
-                );
-                panel.push(pair(ui::field(t("Hint"), hint), save_as(into)))
-                    .push(ui::note(t(
-                        "Asked in the input panel before the rest runs. A typed trigger's {instruction:text} answers it already.",
-                    )))
+                let hint = self.step_input(at, "hint", hint, t("common.instruction_hint"), content);
+                panel
+                    .push(pair(ui::field(t("automation.hint"), hint), save_as(into)))
+                    .push(ui::note(t("automation.hint_about")))
             }
             Step::Ai {
                 prompt,
@@ -2193,18 +2404,16 @@ impl Settings {
                         })
                     })
                     .width(Length::Fill);
-                let panel = panel.push(close(vec![
-                    ui::field(t("Prompt"), prompt),
-                    ui::note(t(
-                        "Without {text} in it, the selected text or the current line is added at the end.",
-                    ))
-                    .into(),
-                ]))
-                .push(pair(ui::field(t("Model"), model), save_as(into)));
+                let panel = panel
+                    .push(close(vec![
+                        ui::field(t("automation.prompt"), prompt),
+                        ui::note(t("automation.prompt_about")).into(),
+                    ]))
+                    .push(pair(ui::field(t("automation.model"), model), save_as(into)));
                 match self.model_problem(step) {
                     Some(why) => {
-                        let models =
-                            ui::button(t("Models")).on_press(msg(|s| s.open(super::Page::Models)));
+                        let models = ui::button(t("common.models"))
+                            .on_press(msg(|s| s.open(super::Page::Models)));
                         panel.push(ui::error(why)).push(models)
                     }
                     None => panel,
@@ -2234,7 +2443,7 @@ impl Settings {
                 let limit = self.number(
                     &self.step_key(at, "timeout"),
                     *timeout as f64,
-                    whole(0, 3600).step(5.0).unit("s"),
+                    whole(0, 3600).step(5.0).unit("automation.seconds"),
                     move |s, v| {
                         s.with_step(at, |step| {
                             if let Step::Command { timeout, .. } = step {
@@ -2244,27 +2453,22 @@ impl Settings {
                     },
                 );
                 let waits = !into.trim().is_empty();
-                panel.push(close(vec![
-                    ui::field(t("Command"), command),
-                    ui::note(t(
-                        "Runs with /bin/sh, with the text on its input. Variables reach it as arguments, never as code, and secrets as $NAME. notify-send, curl, and the like work.",
-                    ))
-                    .into(),
-                ]))
-                .push(close(vec![
-                    self.step_into(at, t("Save output as"), into, "", writes_to),
-                    ui::note(t("Empty runs it without waiting for its output.")).into(),
-                ]))
-                .push(ui::when_on(
-                    waits,
-                    heading("Stop after (0 is no limit)", [limit]),
-                ))
-                .push(heading("Run as root (asks with polkit)", [root]))
+                panel
+                    .push(close(vec![
+                        ui::field(t("automation.command"), command),
+                        ui::note(t("automation.command_about")).into(),
+                    ]))
+                    .push(close(vec![
+                        self.step_into(at, t("automation.save_output"), into, "", writes_to),
+                        ui::note(t("automation.save_output_about")).into(),
+                    ]))
+                    .push(ui::when_on(waits, heading("automation.timeout", [limit])))
+                    .push(heading("automation.run_as_root", [root]))
             }
             Step::OnlyIf(condition) => {
                 let test = self
                     .select(
-                        t(condition.test.label()),
+                        t(test_label(condition.test)),
                         Some(condition.test),
                         tests_list(),
                         move |s, test| {
@@ -2277,18 +2481,22 @@ impl Settings {
                     )
                     .width(Length::Fill);
                 let mut panel = panel.push(pair(
-                    self.step_into(at, t("Variable"), &condition.value, "result", tested),
-                    ui::field(t("Test"), test),
+                    self.step_into(
+                        at,
+                        t("automation.variable"),
+                        &condition.value,
+                        "result",
+                        tested,
+                    ),
+                    ui::field(t("automation.test"), test),
                 ));
                 if condition.test.compares() {
                     let value = self.step_input(at, "to", &condition.to, "", content);
-                    let mut field = vec![ui::field(t("Value"), value)];
+                    let mut field = vec![ui::field(t("automation.value"), value)];
                     field.extend(bad_pattern(condition));
                     panel = panel.push(close(field));
                 }
-                panel.push(ui::note(t(
-                    "The automation ends here when it doesn't hold.",
-                )))
+                panel.push(ui::note(t("automation.only_if_about")))
             }
             Step::Reply { text: value, show } => {
                 let area = self.area(
@@ -2298,34 +2506,41 @@ impl Settings {
                     move |s, typed| s.set_step(at, content, typed),
                 );
                 let choices = Output::SHOWN
-                    .map(|output| (output, t(output.label()).to_string()))
+                    .map(|output| (output, t(output_label(output)).to_string()))
                     .into();
-                let show = self.select(t(show.label()), Some(*show), choices, move |s, output| {
-                    s.with_step(at, |step| {
-                        if let Step::Reply { show, .. } = step {
-                            *show = output;
-                        }
-                    })
-                });
+                let show = self.select(
+                    t(output_label(*show)),
+                    Some(*show),
+                    choices,
+                    move |s, output| {
+                        s.with_step(at, |step| {
+                            if let Step::Reply { show, .. } = step {
+                                *show = output;
+                            }
+                        })
+                    },
+                );
                 panel
-                    .push(ui::field(t("Answer"), area))
-                    .push(ui::field(t("How it is given"), show))
-                    .push(ui::note(t("This ends the automation.")))
+                    .push(ui::field(t("automation.answer"), area))
+                    .push(ui::field(t("automation.show_answer"), show))
+                    .push(ui::note(t("automation.show_answer_about")))
             }
             Step::Profile { name } => {
-                let picker =
-                    self.profile_picker(name, Some(t("The usual one")), true, move |s, picked| {
+                let picker = self.profile_picker(
+                    name,
+                    Some(t("automation.usual_profile")),
+                    true,
+                    move |s, picked| {
                         s.with_step(at, |step| {
                             if let Step::Profile { name } = step {
                                 *name = picked;
                             }
                         })
-                    });
+                    },
+                );
                 let panel = panel
-                    .push(ui::field(t("Profile"), picker.width(Length::Fill)))
-                    .push(ui::note(t(
-                        "Off turns Prism Type off there. The usual one is the profile the place has without this automation.",
-                    )));
+                    .push(ui::field(t("common.profile"), picker.width(Length::Fill)))
+                    .push(ui::note(t("automation.use_profile_about")));
                 place_note(panel, automation)
             }
             Step::Mode { lang } => {
@@ -2336,13 +2551,18 @@ impl Settings {
                         }
                     })
                 });
-                let panel = panel.push(ui::field(t("Input method"), picker.width(Length::Fill)));
+                let panel = panel.push(ui::field(
+                    t("common.input_method"),
+                    picker.width(Length::Fill),
+                ));
                 place_note(panel, automation)
             }
-            Step::Palette => {
-                let panel = panel.push(ui::note(t(
-                    "Opens the list of automations with an Input panel trigger next to the cursor, to pick one. It stands alone: other blocks of the same automation don't run.",
-                )));
+            Step::Palette | Step::SwitchKey => {
+                let panel = panel.push(ui::note(t(if *step == Step::Palette {
+                    "automation.palette_about"
+                } else {
+                    "automation.switch_key_about"
+                })));
                 match block_problem(step, automation.steps.len()) {
                     Some(why) => panel.push(ui::error(t(why))),
                     None => panel,
@@ -2358,7 +2578,7 @@ impl Settings {
         });
         panel
             .push(ui::field(
-                t("Variables (click to put one in)"),
+                t("automation.variables"),
                 ui::line(known.collect()),
             ))
             .into()
@@ -2374,16 +2594,16 @@ impl Settings {
     ) -> ui::Select<'a, String, Msg> {
         let names = model_names(&self.config);
         let empty = match names.first() {
-            _ if allow_default => t("Default model").to_string(),
-            Some(first) => tf("First model ({})", first),
-            None => t("No models yet").to_string(),
+            _ if allow_default => t("automation.default_model").to_string(),
+            Some(first) => tf("automation.first_model", first),
+            None => t("automation.no_models_yet").to_string(),
         };
         let route = route.trim();
         let known = names.iter().find(|n| n.eq_ignore_ascii_case(route));
         let current = known.cloned().unwrap_or_else(|| route.to_string());
         let mut choices = vec![(String::new(), empty)];
         choices.extend(names.into_iter().map(|n| (n.clone(), n)));
-        self.select(tf("{} (missing)", route), Some(current), choices, set)
+        self.select(tf("automation.missing", route), Some(current), choices, set)
     }
 
     fn has_recipe(&self, recipe: &Recipe) -> bool {
@@ -2411,17 +2631,21 @@ impl Settings {
     }
 
     fn recipes(&self) -> ui::Section<'_, Msg> {
-        let mut section = ui::section().title(t("Recipes")).description(t(
-            "Ready automations made of the same blocks as yours; change them as you like. Tools they run must be installed.",
-        ));
+        let mut section = ui::section()
+            .title(t("automation.recipes"))
+            .description(t("automation.recipes_about"));
         for recipe in RECIPES {
             let added = self.has_recipe(recipe);
-            let add = ui::button(t(if added { "Added" } else { "Add" }))
-                .on_press_maybe(msg_if(!added, move |s| s.add_recipe(recipe)));
+            let add = ui::button(t(if added {
+                "automation.added"
+            } else {
+                "common.add"
+            }))
+            .on_press_maybe(msg_if(!added, move |s| s.add_recipe(recipe)));
             let mut about = t(recipe.about).to_string();
             if !recipe.secrets.is_empty() {
                 about.push('\n');
-                about.push_str(&tf("Needs the secrets {}", &recipe.secrets.join(", ")));
+                about.push_str(&tf("automation.needs_secrets", &recipe.secrets.join(", ")));
             }
             section = section.push(ui::row(t(recipe.title)).description(about).control(add));
         }
@@ -2444,7 +2668,7 @@ impl Settings {
         let text = exec::serialize_secrets(&filled);
         if !text.is_empty() || path.exists() {
             prism_config::write_private(&path, text.as_bytes())
-                .map_err(|e| tf("Cannot save the secrets: {}", &e.to_string()))?;
+                .map_err(|e| tf("automation.cannot_save_secrets", &e.to_string()))?;
         }
         self.secrets_edited = false;
         Ok(())
@@ -2466,9 +2690,7 @@ impl Settings {
     }
 
     fn secrets_section(&self) -> ui::Section<'_, Msg> {
-        let mut section = ui::section().description(t(
-            "Values such as tokens and webhook addresses, kept apart from the settings in a file only you can read. Commands get them as environment variables ($NAME). Every profile shares them.",
-        ));
+        let mut section = ui::section().description(t("automation.secrets_page_about"));
         if let Some(why) = &self.secrets_off {
             section = section.push(ui::block().push(ui::callout(ui::Tone::Danger, why.as_str())));
         }
@@ -2484,7 +2706,7 @@ impl Settings {
             )
             .font(ui::mono_font())
             .size(13);
-        let add = ui::button(t("Add"))
+        let add = ui::button(t("common.add"))
             .on_press_maybe(msg_if(self.new_secret_name().is_some(), Self::add_secret));
         section.push(
             ui::block()
@@ -2504,7 +2726,7 @@ impl Settings {
         let field = self.input(
             &format!("secret-{name}"),
             value,
-            text().hint(t("value")).masked(),
+            text().hint(t("automation.value_hint")).masked(),
             move |s, value| {
                 if let Some(entry) = s.secrets.iter_mut().flatten().find(|(n, _)| *n == of) {
                     entry.1 = value;
@@ -2546,7 +2768,7 @@ impl Settings {
         );
         let restore: Option<El<'_>> =
             (a.system_prompt != Assistant::default().system_prompt).then(|| {
-                ui::button(t("Restore default"))
+                ui::button(t("automation.restore_default"))
                     .on_press(msg(|s| {
                         shared(s, |p| {
                             p.assistant.system_prompt = Assistant::default().system_prompt
@@ -2558,9 +2780,7 @@ impl Settings {
         let terms = self.area(
             "assistant.dictionary",
             &a.dictionary.join("\n"),
-            text()
-                .hint(t("One per line, such as product names"))
-                .rows(3, 12),
+            text().hint(t("automation.terms_hint")).rows(3, 12),
             |s, text| {
                 let terms: Vec<String> = text.split('\n').map(str::to_string).collect();
                 shared(s, |p| p.assistant.dictionary = terms.clone());
@@ -2573,34 +2793,28 @@ impl Settings {
             |s, text| shared(s, |p| p.assistant.explain_changes_prompt = text.clone()),
         );
         ui::section()
-            .title(t("How models are asked"))
-            .description(t(
-                "For every automation; a block has its own prompt and can pick its own model.",
-            ))
+            .title(t("automation.how_models_asked"))
+            .description(t("automation.how_models_asked_about"))
             .push(
-                ui::row(t("Default model"))
-                    .description(t("A block can pick its own model"))
+                ui::row(t("automation.default_model"))
+                    .description(t("automation.default_model_about"))
                     .wide(model),
             )
             .push(
                 ui::block()
-                    .push(heading("Common prompt", restore))
-                    .push(ui::note(t(
-                        "Sent with every block that asks a model, before the block's own prompt.",
-                    )))
+                    .push(heading("automation.common_prompt", restore))
+                    .push(ui::note(t("automation.common_prompt_about")))
                     .push(system),
             )
             .push(
                 ui::block()
-                    .push(heading("Never change these terms", None))
+                    .push(heading("automation.terms", None))
                     .push(terms),
             )
             .push(
                 ui::block()
-                    .push(heading("Explain changes", None))
-                    .push(ui::note(t(
-                        "{original} is the text before the change, and {text} the text after it.",
-                    )))
+                    .push(heading("common.explain_changes", None))
+                    .push(ui::note(t("automation.explain_changes_about")))
                     .push(explain),
             )
     }
@@ -2636,23 +2850,15 @@ impl Settings {
             shared(s, |p| p.assistant.structured_output = on)
         });
         ui::section()
-            .title(t("Generation"))
+            .title(t("automation.generation"))
             .push(
-                ui::row(t("Strict reply format"))
-                    .description(t(
-                        "Models must answer as JSON, so a confused model can't add chatter. Turn off for models that reject it.",
-                    ))
+                ui::row(t("automation.strict_reply_format"))
+                    .description(t("automation.strict_reply_format_about"))
                     .control(strict),
             )
-            .push(
-                ui::row(t("Temperature")).control(temperature),
-            )
-            .push(
-                ui::row(t("Max output tokens")).control(tokens),
-            )
-            .push(
-                ui::row(t("Max input characters")).control(chars),
-            )
+            .push(ui::row(t("automation.temperature")).control(temperature))
+            .push(ui::row(t("automation.max_output_tokens")).control(tokens))
+            .push(ui::row(t("automation.max_input_characters")).control(chars))
     }
 
     /// Changes a date, time, or random text block's format or options.
@@ -2708,11 +2914,11 @@ impl Settings {
             .iter()
             .map(|known| (known.to_string(), made(known)))
             .collect();
-        choices.push((String::new(), t("My own").into()));
+        choices.push((String::new(), t("automation.my_own").into()));
         let shown = if known {
             made(format)
         } else {
-            t("My own").into()
+            t("automation.my_own").into()
         };
         let pick = self
             .select(
@@ -2733,7 +2939,7 @@ impl Settings {
                 },
             )
             .width(Length::Fill);
-        let mut controls = vec![ui::field(t("Looks like"), pick)];
+        let mut controls = vec![ui::field(t("automation.looks_like"), pick)];
         if !known {
             let hint = if date { "yyyy-MM-dd" } else { "HH:mm" };
             let own = self
@@ -2745,7 +2951,7 @@ impl Settings {
                 )
                 .font(ui::mono_font())
                 .size(13);
-            controls.push(ui::field(t("Format"), own));
+            controls.push(ui::field(t("automation.format"), own));
             controls.push(ui::note(t(FORMAT_LETTERS)).into());
             controls.push(ui::note(format!("→ {}", made(format))).into());
         }
@@ -2765,13 +2971,13 @@ impl Settings {
                 )
                 .font(ui::mono_font())
                 .size(13);
-            let again = ui::button(t("Pick the options again")).on_press(msg(move |s| {
+            let again = ui::button(t("automation.pick_options_again")).on_press(msg(move |s| {
                 s.set_made(spot, |options| {
                     *options = random_options(&snippet::Random::default())
                 })
             }));
             return vec![
-                ui::field(t("Options"), field),
+                ui::field(t("automation.options"), field),
                 ui::error(t(BAD_OPTIONS)).into(),
                 again.into(),
             ];
@@ -2782,10 +2988,10 @@ impl Settings {
             })
         };
         let kinds = Row::with_children([
-            kind("Capitals", r.upper, |r, on| r.upper = on),
-            kind("Small letters", r.lower, |r, on| r.lower = on),
-            kind("Digits", r.digits, |r, on| r.digits = on),
-            kind("Symbols", r.symbols, |r, on| r.symbols = on),
+            kind("automation.capitals", r.upper, |r, on| r.upper = on),
+            kind("automation.small_letters", r.lower, |r, on| r.lower = on),
+            kind("automation.digits", r.digits, |r, on| r.digits = on),
+            kind("automation.symbols", r.symbols, |r, on| r.symbols = on),
         ])
         .spacing(20)
         .wrap();
@@ -2822,18 +3028,18 @@ impl Settings {
         let digits = least("min-digits", r.min_digits, |r, v| r.min_digits = v);
         let symbols = least("min-symbols", r.min_symbols, |r, v| r.min_symbols = v);
         let clear = ui::checkbox(
-            format!("{} (0 O o 1 l I)", t("Leave out look-alike characters")),
+            format!("{} (0 O o 1 l I)", t("automation.unambiguous")),
             r.clear,
             move |on| msg(move |s| s.set_random(spot, |_, r| r.clear = on)),
         );
         let options = random_written(&length, &r);
         let mut controls = vec![
-            ui::field(t("Length"), length_field),
-            ui::note(t("A number, or a variable such as {n}.")).into(),
-            ui::field(t("Characters"), kinds),
+            ui::field(t("automation.length"), length_field),
+            ui::note(t("automation.length_about")).into(),
+            ui::field(t("automation.characters"), kinds),
             pair(
-                ui::when_on(r.digits, ui::field(t("Digits at least"), digits)),
-                ui::when_on(r.symbols, ui::field(t("Symbols at least"), symbols)),
+                ui::when_on(r.digits, ui::field(t("automation.min_digits"), digits)),
+                ui::when_on(r.symbols, ui::field(t("automation.min_symbols"), symbols)),
             ),
             clear,
         ];
@@ -2876,22 +3082,20 @@ fn escape(name: &str) -> String {
 /// What makes a profile or input method block work, or why it doesn't.
 fn place_note<'a>(panel: ui::Panel<'a, Msg>, automation: &Automation) -> ui::Panel<'a, Msg> {
     match automation.rule_problem() {
-        Some(why) => panel.push(ui::error(t(why.label()))),
-        None => panel.push(ui::note(t(
-            "With a program trigger it applies when you come into the program. With a key trigger it applies from that key on, until another key changes it.",
-        ))),
+        Some(why) => panel.push(ui::error(t(place_problem(why)))),
+        None => panel.push(ui::note(t("automation.place_about"))),
     }
 }
 
 fn empty_automation<'a>() -> ui::Row<'a, Msg> {
-    let add = ui::button(t("Add")).on_press(msg(|s| {
+    let add = ui::button(t("common.add")).on_press(msg(|s| {
         s.add_automation(Automation {
-            name: t("New automation").into(),
+            name: t("automation.new_automation").into(),
             ..Automation::default()
         })
     }));
-    ui::row(t("Empty automation"))
-        .description(t("Pick what starts it and what it does yourself."))
+    ui::row(t("automation.empty_automation"))
+        .description(t("automation.empty_automation_about"))
         .control(add)
 }
 
@@ -2903,8 +3107,8 @@ fn item_title(item: Item, automation: &Automation) -> String {
             .steps
             .get(i)
             .map(|step| format!("{} {}", i + 1, t(block_label(step.kind())))),
-        List::Conditions => Some(t("Condition").into()),
-        List::Scope => Some(t("Profiles").into()),
+        List::Conditions => Some(t("automation.condition").into()),
+        List::Scope => Some(t("automation.profiles").into()),
         _ => automation
             .triggers
             .get(i)
@@ -2934,7 +3138,7 @@ const DATE_FORMATS: [&str; 6] = [
 
 const TIME_FORMATS: [&str; 4] = ["HH:mm", "HH:mm:ss", "h:mm AM/PM", "오전/오후 h:mm"];
 
-const FORMAT_LETTERS: &str = "yyyy year · M or MM month · d or dd day · H or HH hour · h or hh 12-hour hour · m or mm minutes after an hour, otherwise the month · s or ss seconds · AM/PM · 오전/오후 · ddd or dddd weekday · aaa or aaaa 요일. Text in 'single quotes' stays as written.";
+const FORMAT_LETTERS: &str = "automation.format_letters";
 
 /// A random text block's options as the page shows them: the length as
 /// written, which may be a variable, and the rest.

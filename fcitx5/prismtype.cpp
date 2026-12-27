@@ -115,7 +115,11 @@ Key keyForTyped(char c) {
 }
 
 // How long to wait for a client to report that it applied forwarded keys.
+constexpr uint64_t kSecondSwitchUsec = 300000;
 constexpr uint64_t kAfterKeysUsec = 100000;
+// The same for a client whose reports will show it: only a busy one takes
+// longer than a moment.
+constexpr uint64_t kAfterKeysReportedUsec = 400000;
 
 bool isAscii(const std::string &text) {
     return std::all_of(text.begin(), text.end(),
@@ -327,7 +331,15 @@ PrismType::PrismType(Instance *instance)
     handlers_.emplace_back(instance_->watchEvent(
         EventType::InputContextFocusOut, EventWatcherPhase::PreInputMethod, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
-            flushAfterKeys(ic->propertyFor(&factory_), "focus out");
+            auto *state = ic->propertyFor(&factory_);
+            if (prism_combo_clear(state->session)) {
+                typeComboKeys(ic, state);
+            }
+            finishSwitch(ic, state);
+            // Nothing waits past the field it was typed in.
+            while (state->after.run) {
+                flushAfterKeys(state, "focus out");
+            }
         }));
     resetOn(EventType::InputContextFocusOut, "focus out");
     resetOn(EventType::InputContextReset, "client reset");
@@ -392,6 +404,7 @@ PrismType::PrismType(Instance *instance)
             if (!why) {
                 return;
             }
+            state->after.done = true;
             // The Wayland frontend reports surrounding text before the done
             // event that raises its serial, and wlroots drops a commit sent
             // with the old one. Flush once the batch has been handled.
@@ -451,7 +464,11 @@ PrismType::PrismType(Instance *instance)
                                reason == InputMethodSwitchedReason::Activate ||
                                reason == InputMethodSwitchedReason::Deactivate;
             debugLog(byKey ? "manual input method switch" : "input method switched by a program");
-            prism_session_mode_switched(ic->propertyFor(&factory_)->session, byKey);
+            auto *state = ic->propertyFor(&factory_);
+            // The mode was chosen another way meanwhile.
+            state->switchWaits = false;
+            state->switchTimer.reset();
+            prism_session_mode_switched(state->session, byKey);
         }));
 
     aiEvent_ = instance_->eventLoop().addIOEvent(
@@ -554,10 +571,26 @@ void PrismType::copyToClipboard(const std::string &text) {
     }
 }
 
+// The automation a hotkey's action starts, or "" for the palette.
+static std::string presetOf(const std::string &action) {
+    static const std::string prefix = "preset:";
+    return action.rfind(prefix, 0) == 0 ? action.substr(prefix.size()) : std::string();
+}
+
 bool PrismType::isLanguageKey(const Key &key) const {
     return key.sym() == FcitxKey_Hangul || key.sym() == FcitxKey_Zenkaku_Hankaku ||
            key.sym() == FcitxKey_Eisu_toggle ||
            key.checkKeyList(instance_->globalConfig().triggerKeys());
+}
+
+bool PrismType::isSwitchKey(const KeyEvent &event) {
+    if (isLanguageKey(event.key())) {
+        return true;
+    }
+    auto *ic = event.inputContext();
+    const int hotkey =
+        findHotkey(event, prism_engine_select(engine_, ic->program().c_str(), capsOf(ic)));
+    return hotkey >= 0 && presetOf(hotkeys_[hotkey].action) == PRISM_SWITCH_KEY;
 }
 
 int PrismType::modeOf(InputContext *ic) {
@@ -669,15 +702,12 @@ int PrismType::findHotkey(const KeyEvent &event, int profile) {
     return -1;
 }
 
-// The automation a hotkey's action starts, or "" for the palette.
-static std::string presetOf(const std::string &action) {
-    static const std::string prefix = "preset:";
-    return action.rfind(prefix, 0) == 0 ? action.substr(prefix.size()) : std::string();
-}
-
 void PrismType::runHotkey(KeyEvent &event, const std::string &action) {
     auto *ic = event.inputContext();
-    prism_session_reset(ic->propertyFor(&factory_)->session);
+    // The switch key needs what the session knows of the word before.
+    if (presetOf(action) != PRISM_SWITCH_KEY) {
+        prism_session_reset(ic->propertyFor(&factory_)->session);
+    }
     if (action == "toggle_conversion") {
         const bool on = prism_engine_toggle_pause(engine_);
         showInfo(ic, on ? "Prism: auto conversion on" : "Prism: auto conversion paused");
@@ -689,6 +719,10 @@ void PrismType::runHotkey(KeyEvent &event, const std::string &action) {
 
 void PrismType::start(InputContext *ic, const std::string &preset, const std::string &instruction,
                       const std::string &typed) {
+    if (preset == PRISM_SWITCH_KEY) {
+        pressSwitchKey(ic);
+        return;
+    }
     const std::string values = startValues(ic, typed);
     if (prism_engine_popup_in_panel(engine_, preset.c_str())) {
         startPanel(ic, preset, instruction, values);
@@ -700,15 +734,16 @@ void PrismType::start(InputContext *ic, const std::string &preset, const std::st
 // The key goes on, and typing with it, so the run stays in the background.
 // The palette, and one that asks for text, opens once the key is through.
 void PrismType::startByKey(InputContext *ic, const std::string &preset) {
-    if (!preset.empty() && !prism_engine_preset_asks(engine_, preset.c_str())) {
+    const bool here = preset.empty() || preset == PRISM_SWITCH_KEY;
+    if (!here && !prism_engine_preset_asks(engine_, preset.c_str())) {
         runInBackground(preset, capture(ic), startValues(ic), {});
         return;
     }
-    dispatcher_.schedule([this, ref = ic->watch(), preset, values = startValues(ic)]() {
+    dispatcher_.schedule([this, ref = ic->watch(), here, preset, values = startValues(ic)]() {
         auto *target = ref.get();
         if (target && target->hasFocus() &&
             prism_engine_select(engine_, target->program().c_str(), capsOf(target)) >= 0) {
-            if (preset.empty()) {
+            if (here) {
                 start(target, preset);
             } else {
                 startPanel(target, preset, {}, values);
@@ -780,25 +815,299 @@ std::string PrismType::preeditText(InputContext *ic) const {
     return text;
 }
 
+bool PrismType::handleCombo(KeyEvent &event, State *state) {
+    auto *ic = event.inputContext();
+    const uint32_t physical = physicalChar(event.rawKey(), event.key());
+    if (event.isRelease()) {
+        if (physical == 0) {
+            return false;
+        }
+        const bool taken = endCombo(ic, state, physical);
+        if (taken) {
+            event.filterAndAccept();
+        }
+        return taken;
+    }
+    const int profile = prism_engine_select(engine_, ic->program().c_str(), capsOf(ic));
+    const uint32_t delay = profile < 0 ? 0 : prism_engine_combo_ms(engine_);
+    if (delay == 0 && state->comboKeys.empty()) {
+        return false;
+    }
+    const KeyStates mods{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper,
+                         KeyState::Shift};
+    // Not in our own windows, whose fields record keys, nor while the panel
+    // reads them.
+    const bool usable = delay != 0 && !event.rawKey().states().testAny(mods) &&
+                        ic->program() != "prism-type-gui" && !isPrivateField(ic) &&
+                        inline_.stage == InlineRun::Stage::Hidden;
+    bool flush = false;
+    const uint32_t step =
+        prism_combo_press(engine_, state->session, usable ? physical : 0, ic->program().c_str(),
+                          capsOf(ic), languageOf(ic), &flush);
+    std::string shown;
+    if (flush) {
+        debugLog("combo: another key, types " + std::to_string(state->comboKeys.size()));
+        shown = typeComboKeys(ic, state);
+    }
+    switch (step) {
+    case PRISM_COMBO_HOLD:
+        state->comboKeys.push_back(event.origKey());
+        // The word goes on: no pause conversion before the key is typed.
+        state->pauseTimer.reset();
+        if (state->comboKeys.size() == 1) {
+            state->comboTimer = instance_->eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + uint64_t{delay} * 1000, 0,
+                [this, ref = ic->watch(), state,
+                 generation = ++state->comboGeneration](EventSourceTime *, uint64_t) {
+                    if (auto *target = ref.get();
+                        target && state->comboGeneration == generation) {
+                        endCombo(target, state, 0);
+                    }
+                    return true;
+                });
+        }
+        break;
+    case PRISM_COMBO_SWALLOW:
+        break;
+    case PRISM_COMBO_FIRE:
+        runCombo(ic, state);
+        state->after.key = keyId(event.rawKey());
+        break;
+    default:
+        if (!flush || event.key().isModifier()) {
+            return false;
+        }
+        // It follows the held keys the way they went.
+        typeKey(ic, state, event.origKey(), shown);
+        break;
+    }
+    event.filterAndAccept();
+    return true;
+}
+
+bool PrismType::endCombo(InputContext *ic, State *state, uint32_t released) {
+    bool flush = false;
+    const uint32_t step = prism_combo_release(engine_, state->session, released, &flush);
+    if (flush) {
+        typeComboKeys(ic, state);
+    }
+    if (step == PRISM_COMBO_FIRE) {
+        runCombo(ic, state);
+    }
+    return step != PRISM_COMBO_PASS;
+}
+
+void PrismType::runCombo(InputContext *ic, State *state) {
+    state->comboKeys.clear();
+    state->comboGeneration++;
+    state->pauseTimer.reset();
+    state->learnPending = false;
+    hideSuggestions();
+    const char *text = nullptr;
+    const std::string preset = prism_combo_action(state->session, &text);
+    debugLog("combo: " + (preset.empty()                ? "palette"
+                          : preset == PRISM_SWITCH_KEY ? "switch key"
+                                                       : preset));
+    if (text && *text) {
+        insertAtCursor(ic, text, false);
+    } else if (preset == PRISM_SWITCH_KEY) {
+        pressSwitchKey(ic);
+    } else {
+        flushAfterKeys(state, "combo");
+        prism_session_reset(state->session);
+        start(ic, preset);
+    }
+}
+
+std::string PrismType::typeComboKeys(InputContext *ic, State *state) {
+    const auto keys = std::move(state->comboKeys);
+    state->comboKeys.clear();
+    state->comboGeneration++;
+    std::string shown;
+    for (const auto &key : keys) {
+        typeKey(ic, state, key, shown);
+    }
+    return shown;
+}
+
+bool PrismType::onSwitchKey(InputContext *ic, State *state, const Key &key) {
+    const bool second = state->switchWaits;
+    state->switchWaits = false;
+    state->switchTimer.reset();
+    if (!prism_engine_undo_enabled(engine_)) {
+        return false;
+    }
+    if (!second && prism_session_sure(engine_, state->session)) {
+        waitForSecondSwitch(ic, state, key);
+        return true;
+    }
+    PrismAction action{};
+    if (!prism_session_undo(engine_, state->session, &action)) {
+        debugLog("language key: nothing to undo");
+        return false;
+    }
+    debugLog("language key: undo");
+    apply(ic, state, action);
+    // The key again brings the conversion back; the note says so.
+    if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
+        showInfo(ic, hint);
+    }
+    return true;
+}
+
+void PrismType::pressSwitchKey(InputContext *ic) {
+    auto *state = ic->propertyFor(&factory_);
+    if (state->after.run) {
+        if (!state->after.done) {
+            state->ic = ic;
+            state->waiting.emplace_back();
+            return;
+        }
+        flushAfterKeys(state, "switch key");
+    }
+    if (modeOf(ic) == kInactive || !onSwitchKey(ic, state, Key())) {
+        instance_->toggle();
+    }
+}
+
+void PrismType::waitForSecondSwitch(InputContext *ic, State *state, const Key &key) {
+    debugLog("language key: after a sure conversion, waits for a second press");
+    state->switchWaits = true;
+    state->switchKey = key;
+    state->switchTimer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kSecondSwitchUsec, 0,
+        [this, ref = ic->watch()](EventSourceTime *, uint64_t) {
+            if (auto *target = ref.get()) {
+                finishSwitch(target, target->propertyFor(&factory_));
+            }
+            return true;
+        });
+}
+
+void PrismType::finishSwitch(InputContext *ic, State *state) {
+    if (!state->switchWaits) {
+        return;
+    }
+    const Key key = state->switchKey;
+    state->switchWaits = false;
+    const int mode = modeOf(ic);
+    PrismAction action{};
+    if (mode != kInactive && prism_session_switch(engine_, state->session,
+                                                  static_cast<uint32_t>(mode), &action)) {
+        debugLog(action.kind == PRISM_NONE ? "language key: the mode is right already"
+                                           : "language key: types the word again");
+        if (action.kind != PRISM_NONE) {
+            apply(ic, state, action);
+        }
+        return;
+    }
+    debugLog("language key: switches");
+    if (!key.isValid()) {
+        instance_->toggle();
+        return;
+    }
+    state->switchPasses = true;
+    KeyEvent press(ic, key);
+    if (!ic->keyEvent(press)) {
+        ic->forwardKey(key, false);
+    }
+    KeyEvent release(ic, key, true);
+    if (!ic->keyEvent(release)) {
+        ic->forwardKey(key, true);
+    }
+    state->switchPasses = false;
+}
+
+void PrismType::typeKey(InputContext *ic, State *state, const Key &key, std::string &shown) {
+    // Only the press: the release still comes from the keyboard.
+    KeyEvent press(ic, key);
+    state->comboDone = true;
+    const bool handled = ic->keyEvent(press);
+    state->comboDone = false;
+    if (handled) {
+        return;
+    }
+    const Key &typed = press.rawKey();
+    const auto ch = Key::keySymToUnicode(typed.sym());
+    if (ch >= 0x20 && ch != 0x7f &&
+        !typed.states().testAny(
+            KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super, KeyState::Hyper})) {
+        const std::string text = utf8::UCS4ToUTF8(ch);
+        commit(ic, state, text);
+        shown += text;
+        return;
+    }
+    // Enter could reach the client before the text it follows.
+    auto forward = [ic, key]() {
+        ic->forwardKey(key, false);
+        ic->forwardKey(key, true);
+    };
+    if (shown.empty()) {
+        forward();
+    } else {
+        afterCommit(state, shown, forward);
+    }
+}
+
 void PrismType::onKey(KeyEvent &event) {
     auto *ic = event.inputContext();
     auto *state = ic->propertyFor(&factory_);
     if (state->replaying) {
         return;
     }
+    const bool combo = !state->comboDone && handleCombo(event, state);
+    if (combo && !event.isRelease()) {
+        return;
+    }
     // A key is released well after the client handled keys forwarded at its press.
     if (event.isRelease()) {
         const uint32_t id = keyId(event.rawKey());
-        std::erase_if(state->down, [id](const Key &k) { return keyId(k) == id; });
-        prism_session_release(state->session, id);
-        if (state->after.shows.empty()) {
+        if (!combo) {
+            std::erase_if(state->down, [id](const Key &k) { return keyId(k) == id; });
+            prism_session_release(state->session, id);
+        }
+        // A fast typist lets go of the key before after pressing this one,
+        // which says nothing; nor does any release while the client's
+        // report is still to come.
+        if (state->after.done ||
+            (state->after.shows.empty() && !state->after.known && id == state->after.key)) {
             flushAfterKeys(state, "key release");
         }
         return;
     }
     const uint64_t pressed = now(CLOCK_MONOTONIC);
-    if (!event.key().isModifier()) {
+    state->ic = ic;
+    if (state->switchWaits && !event.key().isModifier() && !isSwitchKey(event)) {
+        // The switch comes first, and the key is typed again after it: this
+        // event has the layout of the input method before.
+        finishSwitch(ic, state);
+        if (state->after.run) {
+            state->after.key = keyId(event.rawKey());
+            state->waiting.push_back(event.origKey());
+        } else {
+            std::string shown;
+            typeKey(ic, state, event.origKey(), shown);
+        }
+        event.filterAndAccept();
+        return;
+    }
+    if (state->after.run && !state->typingWaiting && !event.key().isModifier()) {
+        // A chord keyboard reads when its keys go down and up: no key of
+        // those can wait.
+        const bool chords =
+            languageOf(ic) == PRISM_HANGUL && prism_engine_hangul_chords(engine_);
+        if (!state->after.done && !chords) {
+            debugLog("a key waits for the client");
+            state->waiting.push_back(event.origKey());
+            state->lastKey = pressed;
+            event.filterAndAccept();
+            return;
+        }
+        flushAfterKeys(state, "next key");
+    }
+    if (!event.key().isModifier() && !state->typingWaiting) {
         const uint32_t id = keyId(event.rawKey());
+        state->after.key = id;
         if (std::none_of(state->down.begin(), state->down.end(),
                          [id](const Key &k) { return keyId(k) == id; })) {
             // A release that went to another field leaves its key here.
@@ -816,7 +1125,6 @@ void PrismType::onKey(KeyEvent &event) {
     dropCommits_ = {};
     state->pauseTimer.reset();
     state->ignore.clear();
-    flushAfterKeys(state, "next key");
     if (handleSuggestionKey(event)) {
         return;
     }
@@ -917,18 +1225,8 @@ void PrismType::onKey(KeyEvent &event) {
         }
     }
     if (isLanguageKey(key)) {
-        PrismAction action{};
-        if (prism_engine_undo_enabled(engine_) &&
-            prism_session_undo(engine_, state->session, &action)) {
-            debugLog("language key: undo");
-            apply(ic, state, action);
-            // The key again brings the conversion back; the note says so.
-            if (const char *hint = prism_session_undo_hint(engine_, state->session)) {
-                showInfo(ic, hint);
-            }
+        if (!state->switchPasses && onSwitchKey(ic, state, event.origKey())) {
             event.filterAndAccept();
-        } else {
-            debugLog("language key: nothing to undo");
         }
         return;
     }
@@ -1218,11 +1516,12 @@ bool PrismType::deleteAround(InputContext *ic, int before, int after, bool ascii
 }
 
 void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
-                          std::function<void()> work) {
+                          std::function<void()> work, const std::string &expect) {
     flushAfterKeys(state, "more keys");
     auto &pending = state->after;
     pending.run = std::move(work);
     pending.shows.clear();
+    pending.done = false;
     const uint64_t generation = ++pending.generation;
     const auto &surrounding = ic->surroundingText();
     pending.known =
@@ -1231,14 +1530,29 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     if (pending.known) {
         const size_t cursor = surrounding.cursor();
         const size_t length = utf8::length(surrounding.text());
-        pending.known = pending.byCursor ? cursor >= static_cast<size_t>(before)
-                                         : length >= static_cast<size_t>(after);
+        // The report may lag behind and show only the start of what goes, or
+        // not be about the text here at all.
+        if (!expect.empty()) {
+            const std::string text = textBeforeCursor(ic).value_or("");
+            size_t shown = utf8::length(expect);
+            std::string_view start = expect;
+            while (!start.empty() && !std::string_view(text).ends_with(start)) {
+                shown--;
+                start = std::string_view(expect).substr(
+                    0, utf8::nextNChar(expect.begin(), shown) - expect.begin());
+            }
+            pending.known = shown > 0;
+            before = static_cast<int>(shown);
+        }
+        pending.known = pending.known && (pending.byCursor ? cursor >= static_cast<size_t>(before)
+                                                           : length >= static_cast<size_t>(after));
         pending.cursor = cursor - std::min<size_t>(cursor, before);
         pending.length = length - std::min<size_t>(length, after);
     }
     // Clients that don't report, or report something else, get a moment.
     pending.timer = instance_->eventLoop().addTimeEvent(
-        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + kAfterKeysUsec, 0,
+        CLOCK_MONOTONIC,
+        now(CLOCK_MONOTONIC) + (pending.known ? kAfterKeysReportedUsec : kAfterKeysUsec), 0,
         [this, state, generation](EventSourceTime *, uint64_t) {
             if (state->after.generation == generation) {
                 flushAfterKeys(state, "timeout");
@@ -1256,6 +1570,7 @@ void PrismType::afterCommit(State *state, const std::string &text, std::function
     auto &pending = state->after;
     pending.run = std::move(work);
     pending.known = false;
+    pending.done = false;
     pending.shows = text;
     const uint64_t generation = ++pending.generation;
     // A separate timer: this may run inside the callback of the other one.
@@ -1276,12 +1591,36 @@ void PrismType::flushAfterKeys(State *state, const char *why) {
     auto run = std::move(state->after.run);
     state->after.run = nullptr;
     state->after.shows.clear();
+    state->after.done = false;
     debugLog(std::string("after forwarded keys: ") + why);
+    state->committed.clear();
     run();
+    typeWaitingKeys(state);
+}
+
+// Types the keys that came during a wait, in order, until one of them
+// makes the next wait.
+void PrismType::typeWaitingKeys(State *state) {
+    if (state->typingWaiting) {
+        return;
+    }
+    std::string shown = state->committed;
+    while (!state->waiting.empty() && !state->after.run) {
+        const Key key = state->waiting.front();
+        state->waiting.erase(state->waiting.begin());
+        if (!key.isValid()) {
+            pressSwitchKey(state->ic);
+            continue;
+        }
+        state->typingWaiting = true;
+        typeKey(state->ic, state, key, shown);
+        state->typingWaiting = false;
+    }
 }
 
 void PrismType::commit(InputContext *ic, State *state, const std::string &text) {
     state->ignore.push_back(text);
+    state->committed = text;
     ic->commitString(text);
 }
 
@@ -1483,6 +1822,7 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
         }
         return false;
     }
+    const std::string expected = action.expect ? action.expect : "";
     // The key would reach the client before the held text, so it waits too.
     if (action.pass_key && passed) {
         afterKeys(ic, state, remove, 0, [this, ic, state, rest, enter, enterAfter, key = *passed]() {
@@ -1492,10 +1832,10 @@ bool PrismType::apply(InputContext *ic, State *state, const PrismAction &action,
             } else {
                 resend(ic, state, key);
             }
-        });
+        }, expected);
         return true;
     }
-    afterKeys(ic, state, remove, 0, std::move(rest));
+    afterKeys(ic, state, remove, 0, std::move(rest), expected);
     return false;
 }
 
@@ -2250,6 +2590,11 @@ void PrismType::schedulePause(InputContext *ic, State *state) {
                 return true;
             }
             auto *state = target->propertyFor(&factory_);
+            // The client hasn't caught up with the last conversion.
+            if (state->after.run) {
+                schedulePause(target, state);
+                return true;
+            }
             PrismAction action{};
             if (prism_session_pause(engine_, state->session, static_cast<uint32_t>(mode), false,
                                     &action)) {

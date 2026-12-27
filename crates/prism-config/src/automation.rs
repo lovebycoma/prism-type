@@ -120,6 +120,14 @@ pub enum On {
     Hotkey { keys: String },
     /// Keys that start it and still reach the program.
     Key { keys: Vec<String> },
+    /// Keys pressed together. Each is the character it types without Shift
+    /// in Latin mode (`r`, `;`, `space`) or a jamo, so the combo is the same
+    /// keys in every input mode. They are held back for the combo delay
+    /// (`Assistant::combo_ms`), and typed when no combo comes of them.
+    Combo {
+        #[serde(default)]
+        keys: Vec<String>,
+    },
     /// Picked from the list in the input panel.
     Panel,
     /// Focus comes into a program from another one. A pattern like a
@@ -130,15 +138,60 @@ pub enum On {
     },
 }
 
+/// The physical keys (US QWERTY, without Shift) of a combo, in no order.
+/// `None` when it is none: fewer than two keys, or one that types no
+/// character.
+pub fn combo_keys(keys: &[String], layouts: &prism_core::Layouts) -> Option<Vec<char>> {
+    let mut physical = Vec::with_capacity(keys.len());
+    for name in keys {
+        let key = combo_key(name, layouts)?;
+        if !physical.contains(&key) {
+            physical.push(key);
+        }
+    }
+    physical.sort_unstable();
+    (physical.len() >= 2).then_some(physical)
+}
+
+/// The physical key a combo names.
+pub fn combo_key(name: &str, layouts: &prism_core::Layouts) -> Option<char> {
+    let name = if name.eq_ignore_ascii_case("space") {
+        " "
+    } else {
+        name.trim()
+    };
+    let mut chars = name.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let typed = match c {
+        ' ' => return Some(' '),
+        _ => layouts.latin.keys_for(name),
+    };
+    // One the Latin layout doesn't type is a jamo.
+    let typed = if typed.is_ascii() {
+        typed
+    } else {
+        layouts.korean.decompose(name)
+    };
+    let mut keys = typed.chars();
+    let (Some(key), None) = (keys.next(), keys.next()) else {
+        return None;
+    };
+    key.is_ascii_graphic()
+        .then(|| prism_core::layout::unshifted(key).unwrap_or(key))
+}
+
 impl On {
     /// The kinds, as the file names them.
-    pub const KINDS: [&str; 5] = ["snippet", "hotkey", "key", "panel", "program"];
+    pub const KINDS: [&str; 6] = ["snippet", "hotkey", "key", "combo", "panel", "program"];
 
     pub fn kind(&self) -> &'static str {
         match self {
             On::Snippet { .. } => "snippet",
             On::Hotkey { .. } => "hotkey",
             On::Key { .. } => "key",
+            On::Combo { .. } => "combo",
             On::Panel => "panel",
             On::Program { .. } => "program",
         }
@@ -155,6 +208,7 @@ impl On {
                 keys: String::new(),
             },
             "key" => On::Key { keys: Vec::new() },
+            "combo" => On::Combo { keys: Vec::new() },
             "program" => On::Program {
                 program: String::new(),
             },
@@ -186,17 +240,6 @@ impl Test {
         Test::Empty,
         Test::NotEmpty,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Test::Is => "is",
-            Test::IsNot => "is not",
-            Test::Contains => "contains",
-            Test::Matches => "matches",
-            Test::Empty => "is empty",
-            Test::NotEmpty => "is not empty",
-        }
-    }
 
     /// Whether the test compares with a second value.
     pub fn compares(self) -> bool {
@@ -240,6 +283,10 @@ impl Condition {
         }
     }
 }
+
+/// Stands for the switch key where the addon gets the name of an automation
+/// (`PRISM_SWITCH_KEY` in its header). No name holds a control character.
+pub const SWITCH_KEY: &str = "\u{1}";
 
 /// One block of an automation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -305,6 +352,9 @@ pub enum Step {
     /// Lists the automations the input panel offers, to pick one. It
     /// stands alone: the addon opens the list instead of running blocks.
     Palette,
+    /// Does what the switch key (한/영) does, a conversion taken back
+    /// included. It stands alone too: the addon does it.
+    SwitchKey,
     /// Uses a profile from then on: a name, `off`, or empty for the one the
     /// place has otherwise. The addon does it, in rules only.
     Profile {
@@ -325,9 +375,20 @@ pub enum Step {
 
 impl Step {
     /// The kinds, as the file names them.
-    pub const KINDS: [&str; 12] = [
-        "set", "date", "time", "random", "ask", "ai", "command", "only_if", "reply", "palette",
-        "profile", "mode",
+    pub const KINDS: [&str; 13] = [
+        "set",
+        "date",
+        "time",
+        "random",
+        "ask",
+        "ai",
+        "command",
+        "only_if",
+        "reply",
+        "palette",
+        "switch_key",
+        "profile",
+        "mode",
     ];
 
     pub fn kind(&self) -> &'static str {
@@ -341,6 +402,7 @@ impl Step {
             Step::Command { .. } => "command",
             Step::OnlyIf(_) => "only_if",
             Step::Palette => "palette",
+            Step::SwitchKey => "switch_key",
             Step::Profile { .. } => "profile",
             Step::Mode { .. } => "mode",
             Step::Reply { .. } => "reply",
@@ -383,6 +445,7 @@ impl Step {
             },
             "only_if" => Step::OnlyIf(Condition::default()),
             "palette" => Step::Palette,
+            "switch_key" => Step::SwitchKey,
             "profile" => Step::Profile {
                 name: PROFILE_OFF.into(),
             },
@@ -407,6 +470,7 @@ impl Step {
             Step::OnlyIf(_)
             | Step::Reply { .. }
             | Step::Palette
+            | Step::SwitchKey
             | Step::Profile { .. }
             | Step::Mode { .. } => return None,
         };
@@ -522,30 +586,6 @@ pub enum RuleProblem {
     EmptyCondition,
     TwoPrograms,
     TwoFields,
-}
-
-impl RuleProblem {
-    pub fn label(self) -> &'static str {
-        match self {
-            RuleProblem::OtherBlocks => {
-                "Changing the profile or the input method doesn't work together with other actions yet."
-            }
-            RuleProblem::NoTrigger => "Add a trigger: a program or a key.",
-            RuleProblem::OtherTrigger => {
-                "Only a program or a key can change the profile or the input method."
-            }
-            RuleProblem::NoKeys => "Press the keys of the trigger.",
-            RuleProblem::NoPlace => "Name a program, or add a condition on the field.",
-            RuleProblem::OtherCondition => {
-                "Only a program or a field that \"is\" or \"matches\" something can be a condition here."
-            }
-            RuleProblem::EmptyCondition => "A condition has nothing to compare with.",
-            RuleProblem::TwoPrograms => {
-                "Name the program once, in the trigger or in one condition."
-            }
-            RuleProblem::TwoFields => "Only one condition can be on the field.",
-        }
-    }
 }
 
 /// What a rule automation gives the engine.
@@ -677,10 +717,36 @@ impl Automation {
             .filter(|t| matches!(&t.on, On::Hotkey { .. } | On::Key { .. }))
     }
 
+    /// Its triggers of keys pressed together, and the keys.
+    pub fn combos(&self) -> impl Iterator<Item = (&[String], &Trigger)> {
+        self.triggers.iter().filter_map(|t| match &t.on {
+            On::Combo { keys } => Some((keys.as_slice(), t)),
+            _ => None,
+        })
+    }
+
     /// Whether its shortcut opens the list of automations instead of
     /// running blocks.
     pub fn opens_palette(&self) -> bool {
         self.steps.contains(&Step::Palette)
+    }
+
+    /// Whether the addon does it by itself instead of running blocks: the
+    /// list of automations or the switch key.
+    pub fn stands_alone(&self) -> bool {
+        self.opens_palette() || self.steps.contains(&Step::SwitchKey)
+    }
+
+    /// What the addon starts it by: its name, "" for the list of
+    /// automations, or `SWITCH_KEY`.
+    pub fn start_name(&self) -> &str {
+        if self.opens_palette() {
+            ""
+        } else if self.stands_alone() {
+            SWITCH_KEY
+        } else {
+            &self.name
+        }
     }
 
     /// Whether a typed trigger runs as soon as its text is typed in full.

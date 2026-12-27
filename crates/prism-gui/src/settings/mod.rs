@@ -18,7 +18,7 @@ use iced::widget::{self, column, container, mouse_area, space};
 use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task};
 use prism_config::recent::Recent;
 use prism_config::{Config, PROFILE_OFF, Profile, paths};
-use prism_core::{Lang, Learned, TypedWords};
+use prism_core::{Lang, Layouts, Learned, TypedWords};
 
 pub use bind::Msg;
 
@@ -41,11 +41,11 @@ enum Part {
 
 /// A profile's pages. The feature pages show while their feature is on.
 const PARTS: [(Part, &str); 5] = [
-    (Part::Overview, "Overview"),
-    (Part::Conversion, "Auto-conversion"),
-    (Part::Prediction, "Word suggestions"),
-    (Part::Input, "Input method"),
-    (Part::Learning, "Learning"),
+    (Part::Overview, "settings.overview"),
+    (Part::Conversion, "common.auto_conversion"),
+    (Part::Prediction, "common.word_suggestions"),
+    (Part::Input, "common.input_method"),
+    (Part::Learning, "settings.learning"),
 ];
 
 impl Part {
@@ -87,9 +87,9 @@ enum Page {
 }
 
 const SHARED: [(Page, &str); 3] = [
-    (Page::Automations, "Automations"),
-    (Page::Models, "Models"),
-    (Page::Data, "Learned data"),
+    (Page::Automations, "common.automations"),
+    (Page::Models, "common.models"),
+    (Page::Data, "common.learned_data"),
 ];
 
 impl Page {
@@ -177,6 +177,8 @@ pub struct Settings {
     input_methods: Vec<String>,
     /// The keyboard fcitx5-hangul is set to, by its name.
     hangul_layout: Option<String>,
+    /// What the keys type in each mode.
+    layouts: Layouts,
     /// The fcitx5 group in use, read again and again on a thread, since
     /// it changes while the window is open.
     group: Arc<Mutex<Group>>,
@@ -254,9 +256,9 @@ fn initial_page() -> Page {
 
 fn lang_label(lang: Lang) -> &'static str {
     match lang {
-        Lang::Latin => t("English"),
-        Lang::Hangul => t("Korean"),
-        Lang::Kana => t("Japanese"),
+        Lang::Latin => t("settings.english"),
+        Lang::Hangul => t("settings.korean"),
+        Lang::Kana => t("settings.japanese"),
     }
 }
 
@@ -270,7 +272,7 @@ fn clean_lines(list: &mut Vec<String>) {
 /// A program's name for lists; some Wayland apps report none.
 fn recent_name(f: &prism_config::recent::RecentField) -> String {
     if f.program.is_empty() {
-        t("(no name)").to_string()
+        t("settings.no_name").to_string()
     } else {
         f.program.clone()
     }
@@ -290,10 +292,7 @@ impl Settings {
     pub fn new() -> (Self, Task<Msg>) {
         let (config, status) = match Config::load() {
             Ok(c) => (c, String::new()),
-            Err(e) => (
-                Config::default(),
-                tf("Config error, showing defaults: {}", &e),
-            ),
+            Err(e) => (Config::default(), tf("settings.config_error", &e)),
         };
         let learned =
             Learned::parse(&std::fs::read_to_string(paths::learned_file()).unwrap_or_default());
@@ -328,6 +327,7 @@ impl Settings {
             typed,
             input_methods: group.input_methods.clone(),
             hangul_layout: group.hangul.clone(),
+            layouts: group.layouts,
             group: watch_group(group, away.clone()),
             away,
             automation_view: Default::default(),
@@ -465,10 +465,13 @@ impl Settings {
             self.page = Page::Profile(Part::Overview);
         }
         if let Ok(group) = self.group.lock()
-            && (group.input_methods != self.input_methods || group.hangul != self.hangul_layout)
+            && (group.input_methods != self.input_methods
+                || group.hangul != self.hangul_layout
+                || group.layouts != self.layouts)
         {
             self.input_methods.clone_from(&group.input_methods);
             self.hangul_layout.clone_from(&group.hangul);
+            self.layouts = group.layouts;
             // The clock alone doesn't draw the window anew.
             self.screens = self.screens.wrapping_add(1);
         }
@@ -504,28 +507,28 @@ impl Settings {
             for name in names {
                 let key = name.trim().to_lowercase();
                 if key.is_empty() {
-                    return Err(tf("Every {} needs a name.", t(what)));
+                    return Err(tf("settings.needs_name", t(what)));
                 }
                 if !seen.insert(key) {
-                    return Err(tf("Two are named \"{}\".", name.trim()));
+                    return Err(tf("settings.same_name", name.trim()));
                 }
             }
             Ok(())
         };
         unique(
             c.profiles.iter().map(|p| p.name.clone()).collect(),
-            "profile",
+            "settings.a_profile",
         )?;
         unique(
             c.automations.iter().map(|x| x.name.clone()).collect(),
-            "automation",
+            "settings.an_automation",
         )?;
-        unique(model_names(&c), "model")?;
+        unique(model_names(&c), "settings.a_model")?;
         if c.profiles
             .iter()
             .any(|p| p.name.trim().eq_ignore_ascii_case(PROFILE_OFF))
         {
-            return Err(t("\"off\" is reserved; pick another profile name.").into());
+            return Err(t("settings.name_reserved").into());
         }
         Ok(c)
     }
@@ -557,11 +560,11 @@ impl Settings {
                     self.redo.clear();
                 }
                 match self.save_secrets() {
-                    Ok(()) => self.tell(t("Saved"), Back::Save),
+                    Ok(()) => self.tell(t("settings.saved"), Back::Save),
                     Err(e) => self.status = e,
                 }
             }
-            Err(e) => self.status = tf("Not saved: {}", &e),
+            Err(e) => self.status = tf("settings.not_saved", &e),
         }
     }
 
@@ -578,12 +581,12 @@ impl Settings {
         let trial = self.trial.as_ref().filter(|trial| trial.what == what)?;
         Some(match &trial.result {
             None if trial.streamed().is_empty() => {
-                ui::working(t("Waiting for the answer"), trial.turn)
+                ui::working(t("settings.model_waiting"), trial.turn)
             }
             None => ui::quote(trial.streamed().to_string()),
             Some(Ok(done)) => column![
                 ui::success(tf(
-                    "It answered in {} s",
+                    "settings.model_answered",
                     &format!("{:.1}", done.elapsed_ms as f32 / 1000.0)
                 )),
                 ui::quote(done.text.clone())
@@ -621,11 +624,11 @@ impl Settings {
             None => std::fs::remove_file(&path),
         };
         if let Err(e) = done {
-            self.status = tf("Not saved: {}", &e.to_string());
+            self.status = tf("settings.not_saved", &e.to_string());
             return;
         }
         self.read_learned();
-        self.tell(t("Undone"), Back::No);
+        self.tell(t("settings.undone"), Back::No);
     }
 
     /// Reads what was learned from its files.
@@ -680,24 +683,28 @@ impl Settings {
         let Some(config) = from.pop() else { return };
         if let Err(e) = config.save() {
             from.push(config);
-            self.status = tf("Not saved: {}", &e);
+            self.status = tf("settings.not_saved", &e);
             return;
         }
         to.push(std::mem::replace(&mut self.saved, config.clone()));
         self.config = config;
         self.replaced = true;
         let back = if again { Back::No } else { Back::Save };
-        self.tell(t(if again { "Redone" } else { "Undone" }), back);
+        self.tell(
+            t(if again {
+                "settings.redone"
+            } else {
+                "settings.undone"
+            }),
+            back,
+        );
     }
 
     /// Goes back to the saved settings, on the page that is open.
     fn revert(&mut self) {
         let (config, status) = match Config::load() {
             Ok(c) => (c, String::new()),
-            Err(e) => (
-                Config::default(),
-                tf("Config error, showing defaults: {}", &e),
-            ),
+            Err(e) => (Config::default(), tf("settings.config_error", &e)),
         };
         let open = self.open_automation_name();
         self.replaced = true;
@@ -717,7 +724,7 @@ impl Settings {
             (
                 Lang::Latin,
                 has(&|n| n.starts_with("keyboard-")),
-                "a keyboard layout",
+                "common.keyboard_layout",
             ),
             (
                 Lang::Hangul,
@@ -750,7 +757,7 @@ impl Settings {
     fn add_profile(&mut self, from: Option<usize>) {
         let mut n = self.config.profiles.len() + 1;
         let name = loop {
-            let candidate = tf("Profile {}", &n.to_string());
+            let candidate = tf("settings.profile_number", &n.to_string());
             if !self.config.profiles.iter().any(|p| p.name == candidate) {
                 break candidate;
             }
@@ -835,14 +842,14 @@ impl Settings {
             .enumerate()
             .map(|(i, p)| {
                 let name = if p.name.eq_ignore_ascii_case(&default) {
-                    format!("{} · {}", p.name, t("default"))
+                    format!("{} · {}", p.name, t("settings.default"))
                 } else {
                     p.name.clone()
                 };
                 (Some(i), name)
             })
             .collect();
-        choices.push((None, format!("+ {}", t("Add profile"))));
+        choices.push((None, format!("+ {}", t("settings.add_profile"))));
         let shown = self.config.profiles[self.profile].name.clone();
         self.select(
             shown,
@@ -878,8 +885,8 @@ impl Settings {
         let head = widget::row![name, self.sidebar_button(narrow)].align_y(Alignment::Center);
         let mut nav = column![
             container(head).padding(Padding::from([0, 2]).left(10).bottom(8)),
-            self.nav(Page::General, "General"),
-            ui::nav_heading(t("Profile")),
+            self.nav(Page::General, "common.general"),
+            ui::nav_heading(t("common.profile")),
             container(self.profile_select().width(Length::Fill))
                 .padding(Padding::from([0, 2]).bottom(6))
                 .width(Length::Fill),
@@ -889,13 +896,13 @@ impl Settings {
         for (part, text) in self.parts() {
             nav = nav.push(self.nav(Page::Profile(part), text));
         }
-        nav = nav.push(ui::nav_heading(t("All profiles")));
+        nav = nav.push(ui::nav_heading(t("settings.all_profiles")));
         for (page, text) in SHARED {
             nav = nav.push(self.nav(page, text));
         }
         nav = nav
             .push(space().height(18))
-            .push(self.nav(Page::About, "About"));
+            .push(self.nav(Page::About, "settings.about"));
         ui::bar(ui::scroll(nav), p.sidebar)
             .width(ui::SIDEBAR)
             .height(Length::Fill)
@@ -911,9 +918,9 @@ impl Settings {
             !self.sidebar_hidden
         };
         let hint = if open {
-            "Hide the menu"
+            "settings.hide_menu"
         } else {
-            "Show the menu"
+            "settings.show_menu"
         };
         let press = msg(move |s| {
             if narrow {
@@ -928,14 +935,18 @@ impl Settings {
     /// What floats over the page's end: why the settings can't be saved,
     /// a draft's buttons, or what just happened.
     fn notice(&self, dirty: bool) -> Option<Element<'_, Msg>> {
-        let revert = || ui::button(t("Revert")).on_press(msg(|s| s.revert())).into();
+        let revert = || {
+            ui::button(t("settings.revert"))
+                .on_press(msg(|s| s.revert()))
+                .into()
+        };
         if let Some(problem) = self.synced().err() {
             return Some(ui::floating(ui::error(problem), vec![revert()]));
         }
         if dirty && self.drafting() {
-            let save = ui::primary_button(t("Save")).on_press(msg(|s| s.save()));
+            let save = ui::primary_button(t("settings.save")).on_press(msg(|s| s.save()));
             return Some(ui::floating(
-                ui::label(t("Not saved yet")),
+                ui::label(t("settings.not_saved_yet")),
                 vec![revert(), ui::tip(save, "Ctrl+S")],
             ));
         }
@@ -947,7 +958,7 @@ impl Settings {
             Back::Removal if self.erased.is_some() => Some(msg(Settings::restore_file)),
             _ => None,
         };
-        let undo = undo.map(|undo| ui::button(t("Undo")).on_press(undo).into());
+        let undo = undo.map(|undo| ui::button(t("common.undo")).on_press(undo).into());
         Some(ui::floating(
             ui::label(text.as_str()),
             undo.into_iter().collect(),
@@ -993,22 +1004,17 @@ impl Settings {
     fn profile_page<'a>(&self, part: Part) -> ui::Page<'a, Msg> {
         let name = self.config.profiles[self.profile].name.clone();
         let base = self.config.base_index();
-        let follows = (self.profile != base).then(|| {
-            tf(
-                "Follows {}. Settings marked \"Changed here\" are this profile's own; click a mark to follow again.",
-                &self.config.profiles[base].name,
-            )
-        });
+        let follows = (self.profile != base)
+            .then(|| tf("settings.follows", &self.config.profiles[base].name));
         match part {
-            Part::Overview => ui::page(name).subtitle(follows.unwrap_or_else(|| {
-                t("What this profile does. Apps can each use a different profile.").to_string()
-            })),
+            Part::Overview => ui::page(name)
+                .subtitle(follows.unwrap_or_else(|| t("settings.profile_about").to_string())),
             other => {
                 let label = PARTS
                     .iter()
                     .find(|(p, _)| *p == other)
                     .map_or("", |(_, l)| l);
-                let whose = tf("In the {} profile.", &name);
+                let whose = tf("settings.in_profile", &name);
                 ui::page(t(label)).subtitle(match follows {
                     Some(follows) => format!("{whose} {follows}"),
                     None => whose,
@@ -1117,11 +1123,14 @@ impl Settings {
 struct Group {
     input_methods: Vec<String>,
     hangul: Option<String>,
+    layouts: Layouts,
 }
 
 impl Group {
     fn read() -> Self {
-        let input_methods = prism_config::fcitx_input_methods(current_group().as_deref());
+        let group = prism_config::fcitx_group(current_group().as_deref());
+        let layouts = prism_config::group_layouts(&group);
+        let input_methods: Vec<String> = group.into_iter().map(|(name, _)| name).collect();
         // The first of the two in the group is the one conversion follows.
         let korean = (input_methods.iter()).find(|n| *n == "hangul" || *n == "semoe");
         let hangul = if korean.is_some_and(|n| n == "semoe") {
@@ -1131,7 +1140,7 @@ impl Group {
                 std::fs::read_to_string(prism_config::fcitx_semoe_conf()).unwrap_or_default();
             match prism_core::semoe::Options::from_conf(&conf) {
                 Some(_) => None,
-                None => Some(t("Old Hangul: no conversion").to_string()),
+                None => Some(t("settings.old_hangul_no_conversion").to_string()),
             }
         } else {
             Some(prism_config::fcitx_hangul_layout().label().to_string())
@@ -1139,6 +1148,7 @@ impl Group {
         Group {
             input_methods,
             hangul,
+            layouts,
         }
     }
 }

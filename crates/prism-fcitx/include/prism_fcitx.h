@@ -76,6 +76,8 @@ void prism_engine_set_switches(PrismEngine *engine, bool enabled, bool conversio
 /* Path of prism-type-gui next to the addon. Valid until the next call. */
 const char *prism_engine_gui_path(PrismEngine *engine);
 bool prism_engine_undo_enabled(PrismEngine *engine);
+/* Stands for the switch key where the name of an automation is given. */
+#define PRISM_SWITCH_KEY "\x01"
 /* Hotkeys, in the order they are tried. Actions are "toggle_conversion",
    "palette", or "preset:NAME", which starts the automation of that name;
    keys use fcitx5 key syntax. `lang` below is the PRISM_* language of the
@@ -112,6 +114,27 @@ int32_t prism_engine_rule_key(PrismEngine *engine, const char *program, uint64_t
                               uint32_t index);
 /* True when the selected profile shows the input mode at the cursor. */
 bool prism_engine_show_mode(PrismEngine *engine);
+/* Combos: keys pressed together that start an automation. A key one of them
+   uses is held back until the combo is whole, another key comes, it is let
+   go, or the delay is over; then the held keys are typed as they came. */
+enum { PRISM_COMBO_PASS = 0,     /* the key goes on */
+       PRISM_COMBO_HOLD = 1,     /* it waits */
+       PRISM_COMBO_SWALLOW = 2,  /* nobody gets it */
+       PRISM_COMBO_FIRE = 3 };   /* the held keys are a combo: prism_combo_action */
+/* The delay in the selected profile in milliseconds, 0 without combos. */
+uint32_t prism_engine_combo_ms(PrismEngine *engine);
+/* A key went down; `physical` is 0 for one no combo can use here (Enter, or
+   any with Shift or Ctrl). With `flush` the held keys are typed first. */
+uint32_t prism_combo_press(PrismEngine *engine, PrismSession *session, uint32_t physical,
+                           const char *program, uint64_t caps, int32_t lang, bool *flush);
+/* A key went up, or with 0 the delay is over. */
+uint32_t prism_combo_release(PrismEngine *engine, PrismSession *session, uint32_t physical,
+                             bool *flush);
+/* The field lost focus. True when keys were held back. */
+bool prism_combo_clear(PrismSession *session);
+/* The automation the combo starts, "" for the palette, or PRISM_SWITCH_KEY;
+   `text` gets what it types when it only types text, else "". Valid until the next combo. */
+const char *prism_combo_action(PrismSession *session, const char **text);
 const char *prism_engine_hotkey_action(PrismEngine *engine, uint32_t index);
 const char *prism_engine_hotkey_keys(PrismEngine *engine, uint32_t index);
 /* The PRISM_* language an input method types, or -1. */
@@ -185,6 +208,12 @@ void prism_session_release(PrismSession *session, uint32_t code);
 void prism_session_key(PrismEngine *engine, PrismSession *session, uint32_t physical,
                        uint32_t lang, PrismAction *out);
 bool prism_session_undo(PrismEngine *engine, PrismSession *session, PrismAction *out);
+/* The conversion the language key could undo is hardly wrong: the key waits
+ * for a second press, which undoes it. Pressed once, prism_session_switch says
+ * what it does: false to switch as usual, true when it is used up. */
+bool prism_session_sure(PrismEngine *engine, PrismSession *session);
+bool prism_session_switch(PrismEngine *engine, PrismSession *session, uint32_t lang,
+                          PrismAction *out);
 void prism_session_applied(PrismEngine *engine, PrismSession *session);
 /* "dkssud → 안녕 ↶ 한/영" after a conversion, once; NULL otherwise. */
 const char *prism_session_hint(PrismEngine *engine, PrismSession *session);
@@ -214,9 +243,10 @@ bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, bool *insert,
    through prism_ai_poll with the same id. False when nothing will come. */
 bool prism_command_start(PrismEngine *engine, uint64_t id);
 /* The automation a snippet handed over to start like its hotkey does, ""
-   for the palette, or NULL when it runs a command (prism_command_start). `instruction` gets what
-   was typed for the block that asks and `values` the other placeholders; all
-   stay valid until the next call. */
+   for the palette, PRISM_SWITCH_KEY, or NULL when it runs a command
+   (prism_command_start). `instruction` gets what was typed for the block that
+   asks and `values` the other placeholders; all stay valid until the next
+   call. */
 const char *prism_command_preset(PrismEngine *engine, uint64_t id, const char **instruction,
                                  const char **values);
 /* A sentence snippet typed while conversion goes on needs the text before

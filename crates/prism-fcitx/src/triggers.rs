@@ -6,10 +6,12 @@ use std::ffi::{CString, c_char};
 use std::time::{Duration, Instant};
 
 use prism_config::automation::{Automation, Condition, On, Test};
-use prism_config::{Profile, lang_code};
-use prism_core::{Lang, Settings};
+use prism_config::automation::{Typed, combo_keys};
+use prism_config::{Config, Profile, lang_code};
+use prism_core::combo::Step;
+use prism_core::{Lang, Layouts, Settings};
 
-use crate::{PrismEngine, field_kinds, guard, str_arg};
+use crate::{PrismEngine, PrismSession, field_kinds, guard, str_arg};
 
 /// An automation doesn't start again this soon when focus comes into its
 /// program, so two that send focus back and forth can't go on forever.
@@ -153,7 +155,7 @@ fn started_in<'a>(profile: &'a Profile, place: &Place) -> Option<&'a Automation>
     let mut able = profile
         .automations
         .iter()
-        .filter(|a| a.enabled && !a.opens_palette());
+        .filter(|a| a.enabled && !a.stands_alone());
     able.find(|a| {
         a.triggers.iter().any(|t| {
             matches!(&t.on, On::Program { program } if matches(program)) && place.holds(&t.when)
@@ -161,12 +163,13 @@ fn started_in<'a>(profile: &'a Profile, place: &Place) -> Option<&'a Automation>
     })
 }
 
-/// The automations the palette lists there, never one that opens it.
+/// The automations the palette lists there, never one that opens it or is
+/// the switch key.
 fn listed<'a>(profile: &'a Profile, place: &'a Place) -> impl Iterator<Item = &'a Automation> {
     profile
         .automations
         .iter()
-        .filter(|a| profile.assistant.enabled && a.enabled && !a.opens_palette())
+        .filter(|a| profile.assistant.enabled && a.enabled && !a.stands_alone())
         .filter(|a| {
             a.triggers
                 .iter()
@@ -204,6 +207,185 @@ pub unsafe extern "C" fn prism_engine_hotkey_holds(
         e.hotkeys
             .get(index as usize)
             .is_some_and(|h| h.when.is_empty() || Place::new(program, caps, lang).holds(&h.when))
+    })
+}
+
+/// A combo of one profile.
+pub(crate) struct Combo {
+    profile: usize,
+    /// The automation it starts, and what the addon starts it by.
+    name: String,
+    start: String,
+    /// Physical keys without Shift, sorted.
+    keys: Vec<char>,
+    when: Vec<Condition>,
+}
+
+impl Combo {
+    /// The combos of every profile, in the order of the automations.
+    pub(crate) fn all(config: &Config, layouts: &Layouts) -> Vec<Combo> {
+        let mut all = Vec::new();
+        for (profile, p) in config.profiles.iter().enumerate() {
+            if !config.enabled || !p.assistant.enabled {
+                continue;
+            }
+            for a in p.automations.iter().filter(|a| a.enabled) {
+                for (keys, trigger) in a.combos() {
+                    all.extend(combo_keys(keys, layouts).map(|keys| Combo {
+                        profile,
+                        name: a.name.clone(),
+                        start: a.start_name().to_string(),
+                        keys,
+                        when: trigger.when.clone(),
+                    }));
+                }
+            }
+        }
+        all
+    }
+}
+
+/// What the addon does with a key, as `prism_combo_press` returns it.
+fn step_code(e: &PrismEngine, s: &mut PrismSession, step: Step) -> u32 {
+    match step {
+        Step::Pass => 0,
+        Step::Hold => 1,
+        Step::Swallow => 2,
+        Step::Fire(n) => {
+            let Some(combo) = e.combos.get(n) else {
+                return 2;
+            };
+            s.combo_action = CString::new(combo.start.as_str()).unwrap_or_default();
+            s.combo_text = CString::default();
+            // Text that needs no run is typed at once.
+            let automation = e.config.profiles.get(combo.profile);
+            let automation = automation.and_then(|p| p.automation(&combo.name));
+            if let Some(Typed::Text(text)) =
+                automation.filter(|a| !a.stands_alone()).map(|a| a.typed())
+            {
+                let now = e.profiles.first().map(|p| (p.clock)()).unwrap_or_default();
+                let text = prism_core::snippet::render(&text, &now);
+                s.combo_text = CString::new(text).unwrap_or_default();
+            }
+            3
+        }
+    }
+}
+
+/// A key went down in a field whose profile is selected: what combos make
+/// of it (`PRISM_COMBO_*`). `physical` is 0 for a key no combo can use here.
+/// With `flush` the keys held back are typed before this one.
+///
+/// # Safety
+/// `engine` and `session` must be valid pointers from this library, `flush`
+/// a valid pointer, and `program` a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_combo_press(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    physical: u32,
+    program: *const c_char,
+    caps: u64,
+    lang: i32,
+    flush: *mut bool,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, s, program) = unsafe { (&*engine, &mut *session, str_arg(program)) };
+    let (flushed, code) = guard((false, 0), || {
+        let key = char::from_u32(physical)
+            .filter(|c| matches!(c, ' '..='~'))
+            .map(|c| prism_core::layout::unshifted(c).unwrap_or(c));
+        let mine = |c: &Combo| c.profile == e.current;
+        // Most keys are in no combo, and need no conditions checked.
+        let used = key.is_some_and(|k| e.combos.iter().any(|c| mine(c) && c.keys.contains(&k)));
+        let place = used.then(|| Place::new(program, caps, lang));
+        let here: Vec<(usize, &[char])> = (e.combos.iter().enumerate())
+            .filter(|(_, c)| mine(c) && place.as_ref().is_some_and(|p| p.holds(&c.when)))
+            .map(|(n, c)| (n, c.keys.as_slice()))
+            .collect();
+        let (flushed, step) = s.combo.press(key, here.iter().copied());
+        (flushed, step_code(e, s, step))
+    });
+    // SAFETY: a valid pointer from the addon.
+    unsafe { *flush = flushed };
+    code
+}
+
+/// A key went up (`physical`), or with 0 the delay is over: like
+/// `prism_combo_press`.
+///
+/// # Safety
+/// `engine` and `session` must be valid pointers from this library, and
+/// `flush` a valid pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_combo_release(
+    engine: *mut PrismEngine,
+    session: *mut PrismSession,
+    physical: u32,
+    flush: *mut bool,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (e, s) = unsafe { (&*engine, &mut *session) };
+    let (flushed, code) = guard((false, 0), || {
+        let (flushed, step) = match char::from_u32(physical) {
+            Some('\0') | None => s.combo.end(),
+            Some(c) => s
+                .combo
+                .release(prism_core::layout::unshifted(c).unwrap_or(c)),
+        };
+        (flushed, step_code(e, s, step))
+    });
+    // SAFETY: a valid pointer from the addon.
+    unsafe { *flush = flushed };
+    code
+}
+
+/// Forgets the combo keys of a field that lost focus. True when some were
+/// held back.
+///
+/// # Safety
+/// `session` must be a valid pointer from this library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_combo_clear(session: *mut PrismSession) -> bool {
+    // SAFETY: a valid pointer from the addon.
+    let s = unsafe { &mut *session };
+    guard(false, || s.combo.clear())
+}
+
+/// The automation the last combo starts, "" for the palette, `SWITCH_KEY` for
+/// the switch key. `text` gets
+/// what it types when it only types text, else "". Both are valid until the
+/// next combo.
+///
+/// # Safety
+/// `session` must be a valid pointer from this library, and `text` a valid
+/// pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_combo_action(
+    session: *mut PrismSession,
+    text: *mut *const c_char,
+) -> *const c_char {
+    // SAFETY: valid pointers from the addon.
+    let s = unsafe { &*session };
+    unsafe { *text = s.combo_text.as_ptr() };
+    s.combo_action.as_ptr()
+}
+
+/// How long a combo key waits for the others in the selected profile, in
+/// milliseconds; 0 when the profile has no combos.
+///
+/// # Safety
+/// `engine` must be a valid pointer from this library.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_engine_combo_ms(engine: *mut PrismEngine) -> u32 {
+    // SAFETY: a valid pointer from the addon.
+    let e = unsafe { &*engine };
+    guard(0, || {
+        if !e.combos.iter().any(|c| c.profile == e.current) {
+            return 0;
+        }
+        e.current_profile()
+            .map_or(0, |p| p.assistant.combo_ms.clamp(10, 1000))
     })
 }
 
@@ -367,6 +549,23 @@ mod tests {
         assert_eq!(names(&p, TERMINAL), ["Everywhere", "Terminal"]);
         p.assistant.enabled = false;
         assert!(names(&p, 0).is_empty());
+    }
+
+    #[test]
+    fn the_switch_key_stands_alone() {
+        let config = Config::parse(
+            "[[profiles]]\nname = \"Default\"\n[profiles.assistant]\nenabled = true\n\
+             [[profiles.automations]]\nname = \"Switch\"\nsteps = [{ do = \"switch_key\" }]\n\
+             triggers = [{ on = \"combo\", keys = [\"f\", \"j\"] }, { on = \"panel\" }]\n",
+        )
+        .unwrap();
+        let all = Combo::all(&config, &Layouts::default());
+        assert_eq!(all[0].start, prism_config::automation::SWITCH_KEY);
+        assert_eq!(all[0].name, "Switch");
+        assert_eq!(
+            listed(&config.profiles[0], &Place::new("app", 0, 0)).count(),
+            0
+        );
     }
 
     #[test]

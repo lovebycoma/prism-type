@@ -640,27 +640,25 @@ impl<'a, M: Clone + 'a> From<Row<'a, M>> for Element<'a, M> {
             .spacing(8)
             .align_y(Alignment::Center);
         if let Some(reset) = setting.mark {
-            let mark = widget::button(label_text(t("Changed here"), 11.0, p.accent).font(medium()))
-                .padding([2, 7])
-                .on_press(reset)
-                .style(move |_, status| widget::button::Style {
-                    background: Some(Background::Color(match status {
-                        widget::button::Status::Hovered | widget::button::Status::Pressed => {
-                            alpha(p.accent, 0.22)
-                        }
-                        _ => p.accent_soft,
-                    })),
-                    text_color: p.accent,
-                    border: Border {
-                        radius: 9.0.into(),
-                        ..Border::default()
-                    },
-                    ..widget::button::Style::default()
-                });
-            name = name.push(tip(
-                mark,
-                t("This profile sets this itself. Click to follow the default profile again."),
-            ));
+            let mark =
+                widget::button(label_text(t("common.changed_here"), 11.0, p.accent).font(medium()))
+                    .padding([2, 7])
+                    .on_press(reset)
+                    .style(move |_, status| widget::button::Style {
+                        background: Some(Background::Color(match status {
+                            widget::button::Status::Hovered | widget::button::Status::Pressed => {
+                                alpha(p.accent, 0.22)
+                            }
+                            _ => p.accent_soft,
+                        })),
+                        text_color: p.accent,
+                        border: Border {
+                            radius: 9.0.into(),
+                            ..Border::default()
+                        },
+                        ..widget::button::Style::default()
+                    });
+            name = name.push(tip(mark, t("common.changed_here_about")));
         }
         let mut head = column![name].spacing(3).width(Length::Fill);
         if let Some(description) = setting.description {
@@ -905,7 +903,7 @@ pub fn icon_button<'a, M: Clone + 'a>(
 
 /// The remove button at the end of a list's row.
 pub fn remove_button<'a, M: Clone + 'a>(press: M) -> Element<'a, M> {
-    icon_button(Icon::Trash, t("Remove"), Some(press))
+    icon_button(Icon::Trash, t("common.remove"), Some(press))
 }
 
 fn toggle_style(on: bool, off: bool) -> toggler::Style {
@@ -1009,7 +1007,7 @@ pub fn chip<'a, M: Clone + 'a>(content: impl text::IntoFragment<'a>, remove: M) 
                     ..widget::button::Style::default()
                 }
             }),
-        t("Remove"),
+        t("common.remove"),
     )
 }
 
@@ -1418,7 +1416,7 @@ pub fn path<'a, M: Clone + 'a>(
             .font(mono_font())
             .wrapping(text::Wrapping::Glyph)
             .width(Length::Fill),
-        icon_button(Icon::Copy, t("Copy"), Some(copy(shown)))
+        icon_button(Icon::Copy, t("common.copy"), Some(copy(shown)))
     ]
     .spacing(4)
     .align_y(Alignment::Center)
@@ -1649,7 +1647,7 @@ pub fn more<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
             pick: Box::new(move |choice: Choice<T>| pick(choice.value)),
             menu: Box::new(|_| menu_style()),
         }),
-        t("More"),
+        t("common.more"),
     )
 }
 
@@ -1881,7 +1879,7 @@ pub fn path_control<'a, M: Clone + 'a>(
                 .wrapping(text::Wrapping::Glyph)
         )
         .max_width(420),
-        icon_button(Icon::Copy, t("Copy"), Some(copy(shown)))
+        icon_button(Icon::Copy, t("common.copy"), Some(copy(shown)))
     ]
     .spacing(4)
     .align_y(Alignment::Center)
