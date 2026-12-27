@@ -435,6 +435,7 @@ struct Readings {
     ko: Composition,
 }
 
+#[derive(Clone)]
 pub struct Detector<'a> {
     lex: &'a Lexicon,
     layouts: Layouts,
@@ -491,6 +492,38 @@ impl<'a> Detector<'a> {
 
     fn user_word(&self, text: &str, lang: Lang) -> bool {
         self.user.is_some_and(|u| u.get(text) == Some(&lang))
+            && !(lang == Lang::Latin
+                && self.meant_elsewhere(&self.layouts.latin.keys_for(text), lang))
+    }
+
+    /// True for keys that are no word in `typed`, the mode they were typed
+    /// in, and one of the most common ones, or a particle, in another
+    /// (`fmf` as 를). An undo or two never shows that they are a word of
+    /// their own mode, so nothing learned keeps them there.
+    pub fn meant_elsewhere(&self, keys: &str, typed: Lang) -> bool {
+        // What was learned doesn't vouch for itself.
+        let mut d = self.clone();
+        d.user = None;
+        let own = d.is_word(keys, typed)
+            || typed == Lang::Hangul
+                && (d.known_chat(keys)
+                    || d.ko_word_with_particle(&d.layouts.korean.compose(keys).text));
+        let within = |rank: Option<u32>, most| rank.is_some_and(|rank| rank <= most);
+        !own && Lang::ALL.into_iter().any(|to| {
+            to != typed
+                && d.can(typed, to)
+                && match to {
+                    Lang::Latin => within(d.word_rank(keys, to), EN_COMMON_RANK),
+                    Lang::Hangul => {
+                        within(d.word_rank(keys, to), KO_COMMON_RANK) || d.particle_keys(keys)
+                    }
+                    Lang::Kana => {
+                        d.is_word(keys, to)
+                            && (d.kana(keys).complete())
+                                .is_some_and(|k| within(d.ja_rank(keys, &k), JA_COMMON_RANK))
+                    }
+                }
+        })
     }
 
     fn ko_rank(&self, text: &str) -> Option<u32> {

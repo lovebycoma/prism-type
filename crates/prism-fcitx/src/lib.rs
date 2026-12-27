@@ -1879,7 +1879,10 @@ pub unsafe extern "C" fn prism_session_applied(
             .is_some_and(|p| p.conversion.learn_reverts);
         if let Some(keys) = s.session.applied() {
             e.forget_chosen(&keys);
-            if learns {
+            if learns
+                && (e.profiles.get(e.current))
+                    .is_none_or(|settings| s.session.learns_revert(&keys, settings))
+            {
                 e.learned.record(&keys);
                 e.save_learned();
             }

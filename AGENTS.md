@@ -256,6 +256,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - Words in no dictionary that the user types and keeps (confirmed when the
   next word starts) are counted in `typed.tsv` (`TypedWords`); after two they
   join `Settings::user_words`, which the detector treats as dictionary words.
+  Neither these nor undone conversions (`learned.tsv`) keep keys that are no
+  word in the mode they were typed in and a very common word or a particle
+  in another (`Detector::meant_elsewhere`: `fmf` is 를): a switch key pressed
+  twice too fast is likelier than such a name, and three of them once turned
+  를 off for good. They are not recorded, and entries from before are
+  ignored. Words added by hand still win.
 - Each language's word lists load on first use (`Lexicon`), and the detector
   only touches languages in `Langs`, so unused languages cost nothing. A test
   checks this.
@@ -275,7 +281,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   English (`내 github` stays, `내 is` → `so is`), also when the English
   reading is a word of its own, as long as the Korean one is among the
   100 most common (`Detector::sentence_korean`: 내 is `hr` on 세벌식 390). A bridged word flips too only
-  when its Korean reading is a word and it is not common English (`vhs` → `폰`). A mid-word
+  when its Korean reading is a word and it is not common English (`vhs` → `폰`). Held words wait past
+  a number too (`Session::hold_past_digit`: `eh 400 dmfh` → `도 400 으로`),
+  when its keys type the same digits in both modes and they aren't common
+  English that goes before a noun (`of 10`) and no English is bridged yet. A mid-word
   switch to English doesn't decide held words; the word's end does, since a
   Korean particle may follow (`github에서`), and a word switched mid-word
   still splits off a particle at its end (`mac에서는`). Enter and clicks end

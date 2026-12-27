@@ -63,6 +63,7 @@ today; unchecked items are planned or open.
 - [x] A pause turns names in capitals with digits (Y2K, MP3, S26U) into letters as Space does, on Semoe's chords too (KTX); what a pause converted was written twice when a digit or a hyphen followed (`MP`, a pause, `3 ` → MPMP3)
 - [ ] 세벌식: a number typed in Hangul mode right before a space turns into capitals when it is all Shift keys (26 → KU on 최종, 10 → MN on 390); a pause leaves it alone
 - [ ] Pauses in the middle of a word (`eval --pauses`): Japanese in Kana mode that spells an English word so far (`hit`, then o → hito) or Hangul (`so`, then u), and Korean on 세벌식 (`he`, then s → 년)
+- [x] A particle or a very common word (`fmf` → 를) undone three times never converted again and was learned as an English word; such undos teach nothing now. Held words wait past a number (`eh 400 dmfh`)
 - [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
 - [x] Recipe: `!remind 30m` shows a notification later

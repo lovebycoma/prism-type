@@ -1338,26 +1338,31 @@ void run(Instance *instance, const std::string &korean) {
     expect("a sentence snippet goes on past a bracket the editor closed", f.text, "[sqrt(2)*pi]");
 
     // 한/영 right after a word left as typed that is no word there converts
-    // it. Undone three times, dkssud stays as typed; this comes last, since
+    // it. Undone three times, gksrnr stays as typed; this comes last, since
     // the learned revert stays.
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
         std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
             << "[[profiles]]\nname = \"Default\"\n[profiles.conversion]\nenabled = true\n"
                "midword = false\n";
     }
-    for (int i = 0; i < 3; i++) {
-        f.reset("keyboard-us");
-        f.type("dkssud ");
-        f.pressTwice();
+    for (const char *word : {"gksrnr ", "dkssud "}) {
+        for (int i = 0; i < 3; i++) {
+            f.reset("keyboard-us");
+            f.type(word);
+            f.pressTwice();
+        }
     }
     f.reset("keyboard-us");
     f.type("dkssud ");
-    expect("an undone word stays as typed", f.text, "dkssud ");
+    expect("undoing a very common word teaches nothing", f.text, "안녕 ");
+    f.reset("keyboard-us");
+    f.type("gksrnr ");
+    expect("an undone word stays as typed", f.text, "gksrnr ");
     f.press(Key(FcitxKey_Hangul));
-    expect("한/영 converts a word left as typed", f.text, "안녕 ");
+    expect("한/영 converts a word left as typed", f.text, "한국 ");
     expect("and typing goes on in Hangul", instance->inputMethod(ic), "hangul");
     f.type("gksrmf ");
-    expect("the next word in Hangul", f.text, "안녕 한글 ");
+    expect("the next word in Hangul", f.text, "한국 한글 ");
     f.reset("keyboard-us");
     f.type("hello ");
     f.press(Key(FcitxKey_Hangul));
