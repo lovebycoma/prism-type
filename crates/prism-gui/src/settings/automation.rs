@@ -893,13 +893,13 @@ fn read_secrets() -> Vec<(String, String)> {
 
 /// Two fields next to each other.
 fn pair<'a>(a: El<'a>, b: El<'a>) -> El<'a> {
-    row![a, b].spacing(12).width(Length::Fill).into()
+    row![a, b].spacing(ui::GAP_PART).width(Length::Fill).into()
 }
 
 /// Things under each other that belong to one field.
 fn close<'a>(children: Vec<El<'a>>) -> El<'a> {
     Column::with_children(children)
-        .spacing(6)
+        .spacing(ui::GAP_CLOSE)
         .width(Length::Fill)
         .into()
 }
@@ -907,7 +907,7 @@ fn close<'a>(children: Vec<El<'a>>) -> El<'a> {
 /// A name on the left and controls at the line's end.
 fn heading<'a>(title: &'static str, trailing: impl IntoIterator<Item = El<'a>>) -> El<'a> {
     let mut line = Row::new()
-        .spacing(8)
+        .spacing(ui::GAP)
         .align_y(Alignment::Center)
         .push(ui::label(t(title)).width(Length::Fill));
     for control in trailing {
@@ -1515,7 +1515,7 @@ impl Settings {
             },
         );
         let line = row![name.width(Length::Fill), on, more]
-            .spacing(12)
+            .spacing(ui::GAP_PART)
             .align_y(Alignment::Center);
         ui::block().push(ui::field(t("common.name"), line)).into()
     }
@@ -1611,7 +1611,7 @@ impl Settings {
                 add_block,
             ),
         ]
-        .spacing(20)
+        .spacing(ui::GAP_GROUP)
         .into()
     }
 
@@ -1807,7 +1807,7 @@ impl Settings {
                         })
                     })
                     .font(ui::mono_font())
-                    .size(13);
+                    .size(ui::CODE);
                 let mut all: Vec<El<'a>> = vec![field.into()];
                 if let Some(problem) = self.text_problem(at, value) {
                     all.push(ui::error(problem).into());
@@ -2027,7 +2027,7 @@ impl Settings {
             .iter()
             .enumerate()
             .map(|(c, condition)| self.condition(tests, c, condition, known, true));
-        let mut all = Column::with_children(rows).spacing(12);
+        let mut all = Column::with_children(rows).spacing(ui::GAP_PART);
         if trigger.when.len() > 1 {
             all = all.push(ui::note(t("automation.all_must_hold")));
         }
@@ -2068,7 +2068,7 @@ impl Settings {
             move |s, test| change(s, &|condition| condition.test = test),
         );
         let mut line = row![variable.width(Length::Fill), test.width(Length::Fill)]
-            .spacing(8)
+            .spacing(ui::GAP)
             .align_y(Alignment::Center);
         if removable {
             line = line.push(ui::remove_button(msg(move |s| {
@@ -2172,7 +2172,7 @@ impl Settings {
         let first = self.config.profile.clone();
         let line = |name: String, control: El<'a>| -> El<'a> {
             row![ui::label(name).width(Length::Fill), control]
-                .spacing(8)
+                .spacing(ui::GAP)
                 .align_y(Alignment::Center)
                 .into()
         };
@@ -2220,7 +2220,7 @@ impl Settings {
         let field = ui::field(name, self.input(key, value, text().hint(hint), set));
         match prism_config::rule_pattern_error(value) {
             Some(why) => Column::new()
-                .spacing(6)
+                .spacing(ui::GAP_CLOSE)
                 .push(field)
                 .push(ui::tip(ui::error(t(BAD_PATTERN)), why))
                 .into(),
@@ -2331,7 +2331,7 @@ impl Settings {
             name,
             self.step_input(at, "into", value, hint, slot)
                 .font(ui::mono_font())
-                .size(13),
+                .size(ui::CODE),
         );
         if names_variable(value) {
             return field;
@@ -2705,14 +2705,14 @@ impl Settings {
                 |s, name| s.new_secret = name,
             )
             .font(ui::mono_font())
-            .size(13);
+            .size(ui::CODE);
         let add = ui::button(t("common.add"))
             .on_press_maybe(msg_if(self.new_secret_name().is_some(), Self::add_secret));
         section.push(
             ui::block()
                 .push(
                     row![field.width(Length::Fill), add]
-                        .spacing(8)
+                        .spacing(ui::GAP)
                         .align_y(Alignment::Center),
                 )
                 .push(ui::path(&paths::secrets_file(), |path| {
@@ -2742,7 +2742,7 @@ impl Settings {
             s.secrets_edited = true;
         }));
         let control = row![field.width(Length::Fill), remove]
-            .spacing(8)
+            .spacing(ui::GAP)
             .align_y(Alignment::Center);
         let name = ui::mono(name.to_string()).width(Length::Fill);
         let block = ui::block();
@@ -2750,7 +2750,11 @@ impl Settings {
             block.push(name).push(control).into()
         } else {
             block
-                .push(row![name, control].spacing(12).align_y(Alignment::Center))
+                .push(
+                    row![name, control]
+                        .spacing(ui::GAP_PART)
+                        .align_y(Alignment::Center),
+                )
                 .into()
         }
     }
@@ -2950,7 +2954,7 @@ impl Settings {
                     move |s, typed| s.set_made(spot, |format| *format = typed),
                 )
                 .font(ui::mono_font())
-                .size(13);
+                .size(ui::CODE);
             controls.push(ui::field(t("automation.format"), own));
             controls.push(ui::note(t(FORMAT_LETTERS)).into());
             controls.push(ui::note(format!("→ {}", made(format))).into());
@@ -2970,7 +2974,7 @@ impl Settings {
                     move |s, typed| s.set_made(spot, |options| *options = typed),
                 )
                 .font(ui::mono_font())
-                .size(13);
+                .size(ui::CODE);
             let again = ui::button(t("automation.pick_options_again")).on_press(msg(move |s| {
                 s.set_made(spot, |options| {
                     *options = random_options(&snippet::Random::default())
@@ -2993,7 +2997,7 @@ impl Settings {
             kind("automation.digits", r.digits, |r, on| r.digits = on),
             kind("automation.symbols", r.symbols, |r, on| r.symbols = on),
         ])
-        .spacing(20)
+        .spacing(ui::GAP_GROUP)
         .wrap();
         let most = snippet::Random::MAX_LENGTH;
         let length_field = self
@@ -3016,7 +3020,7 @@ impl Settings {
                 },
             )
             .font(ui::mono_font())
-            .size(13);
+            .size(ui::CODE);
         let least = |part: &str, value: usize, set: fn(&mut snippet::Random, usize)| {
             self.number(
                 &self.made_key(spot, part),

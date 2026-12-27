@@ -25,11 +25,27 @@ pub const TITLE: f32 = 22.0;
 pub const HEADING: f32 = 13.0;
 pub const BODY: f32 = 14.0;
 pub const SMALL: f32 = 12.5;
+/// The monospace face, which looks larger than the text around it.
+pub const CODE: f32 = 13.0;
+/// The text of buttons, tabs, and pickers.
+const CONTROL_TEXT: f32 = 13.0;
 
 /// Spacing: between sections, and inside a card.
 pub const SECTION_GAP: f32 = 28.0;
 pub const PAD_X: f32 = 16.0;
 pub const PAD_Y: f32 = 12.0;
+
+/// The room between things, by what they are to each other: entries of a
+/// list, what belongs to one field (its name, its hint), controls next to
+/// each other, things of their own, and groups of things.
+pub const GAP_LIST: f32 = 2.0;
+pub const GAP_CLOSE: f32 = 6.0;
+pub const GAP: f32 = 8.0;
+pub const GAP_PART: f32 = 12.0;
+pub const GAP_GROUP: f32 = 16.0;
+
+/// The room above a group of the sidebar.
+pub const NAV_GAP: f32 = 18.0;
 
 /// The height buttons, pickers, and one-line fields share.
 pub const CONTROL: f32 = 32.0;
@@ -737,7 +753,7 @@ pub fn error<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
 
 /// Text in the monospace face: names typed, commands, keys.
 pub fn mono<'a>(content: impl text::IntoFragment<'a>) -> Text<'a> {
-    label_text(content, 13.0, palette().ink).font(mono_font())
+    label_text(content, CODE, palette().ink).font(mono_font())
 }
 
 /// What a callout says.
@@ -857,7 +873,7 @@ fn text_button<'a, M: Clone + 'a>(
 ) -> Button<'a, M> {
     widget::button(
         text(content)
-            .size(13)
+            .size(CONTROL_TEXT)
             .font(medium())
             .wrapping(text::Wrapping::None),
     )
@@ -944,7 +960,7 @@ pub fn key_field<'a, M: Clone + 'a>(shown: String, recording: bool, empty: bool)
     widget::button(
         container(
             text(shown)
-                .size(13)
+                .size(CONTROL_TEXT)
                 .font(if recording || empty {
                     regular()
                 } else {
@@ -982,7 +998,7 @@ pub fn key_field<'a, M: Clone + 'a>(shown: String, recording: bool, empty: bool)
 pub fn chip<'a, M: Clone + 'a>(content: impl text::IntoFragment<'a>, remove: M) -> Element<'a, M> {
     let p = palette();
     let inside = widget::row![
-        text(content).size(13).font(mono_font()),
+        text(content).size(CODE).font(mono_font()),
         icon(Icon::Close, 12.0, p.muted)
     ]
     .spacing(4)
@@ -1020,7 +1036,7 @@ pub fn tab<'a, M: Clone + 'a>(
     let p = palette();
     let mut inside = widget::row![
         text(content)
-            .size(13)
+            .size(CONTROL_TEXT)
             .font(if selected { medium() } else { regular() })
             .wrapping(text::Wrapping::None)
     ]
@@ -1070,7 +1086,7 @@ pub fn segmented<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
         let selected = value == current;
         widget::button(
             text(name.clone())
-                .size(13)
+                .size(CONTROL_TEXT)
                 .font(if selected { medium() } else { regular() })
                 .wrapping(text::Wrapping::None),
         )
@@ -1487,10 +1503,44 @@ pub fn scrim<'a, M: 'a>() -> Element<'a, M> {
         .into()
 }
 
+/// The top of the sidebar: the program's name and the button that closes it.
+pub fn nav_head<'a, M: 'a>(name: &'a str, button: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    let name = text(name)
+        .size(16)
+        .font(semibold())
+        .color(palette().ink)
+        .width(Length::Fill);
+    container(widget::row![name, button.into()].align_y(Alignment::Center))
+        .padding(Padding::from([0, 2]).left(10).bottom(8))
+        .into()
+}
+
+/// A control among the sidebar's items.
+pub fn nav_control<'a, M: 'a>(control: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(control)
+        .padding(Padding::from([0, 2]).bottom(6))
+        .width(Length::Fill)
+        .into()
+}
+
+/// The room around a page; `beside` is with the sidebar next to it.
+pub fn page_padding(side: f32, beside: bool) -> Padding {
+    Padding::from([0.0, side])
+        .top(if beside { 32 } else { 12 })
+        .bottom(48)
+}
+
+/// The button above a page that brings the sidebar back.
+pub fn page_opener<'a, M: 'a>(button: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    container(button)
+        .padding(Padding::from([8, 10]).bottom(0))
+        .into()
+}
+
 /// A group's heading in the sidebar or in a list on a card's side.
 pub fn nav_heading<'a, M: 'a>(content: impl text::IntoFragment<'a>) -> Element<'a, M> {
     container(label_text(content, 11.5, palette().faint).font(medium()))
-        .padding(Padding::from([0, 10]).top(18).bottom(6))
+        .padding(Padding::from([0, 10]).top(NAV_GAP).bottom(6))
         .into()
 }
 
@@ -1557,7 +1607,7 @@ pub fn field<'a, M: 'a>(
         label_text(name, SMALL, palette().muted).font(medium()),
         control.into()
     ]
-    .spacing(6)
+    .spacing(GAP_CLOSE)
     .width(Length::Fill)
     .into()
 }
@@ -1565,7 +1615,7 @@ pub fn field<'a, M: 'a>(
 /// Controls in a line that wraps.
 pub fn line<'a, M: 'a>(children: Vec<Element<'a, M>>) -> Element<'a, M> {
     widget::Row::with_children(children)
-        .spacing(8)
+        .spacing(GAP)
         .align_y(Alignment::Center)
         .wrap()
         .into()

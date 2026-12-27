@@ -1354,7 +1354,10 @@ so run these locally before merging.
   of entries (words, files) is never drawn as setting rows: `list`, and
   `long_list` for thousands (it builds only the rows in view), put it in a
   box of its own (`list_box`) with a caption line and smaller rows. Pages
-  never style a control themselves.
+  never style a control themselves. Room between things is one of the
+  `ui::GAP*` steps, picked by what the things are to each other, and
+  padding is `PAD_X` or `PAD_Y`: no numbers in `.spacing`, `.padding`, or
+  `.size` outside `ui.rs`.
 - The software renderer draws the whole scene once for every part that
   changed since the last frame, with a clip mask over the rest
   (`iced_tiny_skia::Renderer::draw`), so a new page took 130 to 480 ms on

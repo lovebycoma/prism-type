@@ -469,12 +469,12 @@ impl Popup {
                 .on_press(Msg::Switch(preset.name.clone()))
                 .into()
         });
-        Row::with_children(tabs).spacing(6).wrap().into()
+        Row::with_children(tabs).spacing(ui::GAP).wrap().into()
     }
 
     fn working<'a>(&self, streamed: &'a str) -> Element<'a, Msg> {
         let mut all = Column::new()
-            .spacing(10)
+            .spacing(ui::GAP)
             .width(Length::Fill)
             .push(ui::working(t("popup.working"), self.turn));
         if !streamed.is_empty() {
@@ -497,13 +497,13 @@ impl Popup {
                 ui::success(t("popup.no_changes_needed")),
                 ui::prose(self.source.as_str()).color(muted)
             ]
-            .spacing(10)
+            .spacing(ui::GAP)
             .into(),
             Output::Diff => column![
                 ui::note(t("popup.click_to_accept")),
                 ui::diff(&self.pieces, Msg::Toggle)
             ]
-            .spacing(10)
+            .spacing(ui::GAP)
             .into(),
             Output::Answer => ui::prose(result.text.as_str()).into(),
             Output::None => ui::success(t("popup.done")),
@@ -511,7 +511,10 @@ impl Popup {
                 area(&self.edited, 16).on_action(Msg::Edited).into()
             }
         };
-        let mut all = Column::new().spacing(14).width(Length::Fill).push(body);
+        let mut all = Column::new()
+            .spacing(ui::GAP_PART)
+            .width(Length::Fill)
+            .push(body);
         if self.explanation.is_some() && self.explanation_text.is_empty() {
             all = all.push(ui::divider()).push(self.working(""));
         } else if !self.explanation_text.is_empty() {
@@ -537,7 +540,7 @@ impl Popup {
     fn footer(&self, width: f32) -> Element<'_, Msg> {
         let when = |on: bool, message: Msg| on.then_some(message);
         let mut buttons = Row::new()
-            .spacing(8)
+            .spacing(ui::GAP)
             .push(ui::tip(
                 ui::button(t("popup.close")).on_press(Msg::Close),
                 "Esc",
@@ -564,13 +567,13 @@ impl Popup {
         let status = self.status();
         let all: Element<'_, Msg> = if width >= FOOTER_WIDTH {
             Row::new()
-                .spacing(8)
+                .spacing(ui::GAP)
                 .align_y(Alignment::Center)
                 .push(ui::status_line(status))
                 .push(buttons)
                 .into()
         } else {
-            let mut all = Column::new().spacing(8).width(Length::Fill);
+            let mut all = Column::new().spacing(ui::GAP).width(Length::Fill);
             if !status.is_empty() {
                 all = all.push(ui::status_line(status));
             }
@@ -578,14 +581,14 @@ impl Popup {
                 .into()
         };
         ui::bar(all, ui::palette().sidebar)
-            .padding([10.0, ui::PAD_X])
+            .padding([ui::PAD_Y, ui::PAD_X])
             .width(Length::Fill)
             .into()
     }
 
     /// The text the preset works on: typed here, or shown.
     fn before(&self) -> Element<'_, Msg> {
-        let mut all = Column::new().spacing(10).width(Length::Fill);
+        let mut all = Column::new().spacing(ui::GAP).width(Length::Fill);
         if self.editable {
             let run = (self.can_start() && self.job.is_none()).then_some(Msg::Run);
             all = all
@@ -601,7 +604,7 @@ impl Popup {
                 .push(ui::note(t("popup.pick_above")))
                 .push(ui::prose(self.text.as_str()));
         } else {
-            all = all.spacing(6).push(ui::disclosure(
+            all = all.spacing(ui::GAP_CLOSE).push(ui::disclosure(
                 t("popup.original"),
                 self.show_original,
                 Msg::Original,
@@ -629,7 +632,7 @@ impl Popup {
         });
         let p = ui::palette();
         let mut head = Column::new()
-            .spacing(10)
+            .spacing(ui::GAP_PART)
             .width(Length::Fill)
             .push(self.presets());
         if self.asks {
@@ -640,8 +643,8 @@ impl Popup {
             );
         }
         let mut body = Column::new()
-            .spacing(16)
-            .padding([16.0, ui::PAD_X])
+            .spacing(ui::GAP_GROUP)
+            .padding(ui::PAD_X)
             .width(Length::Fill)
             .push(self.before());
         if let Some(result) = self.result() {

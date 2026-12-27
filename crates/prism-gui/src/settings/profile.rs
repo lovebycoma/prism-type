@@ -58,7 +58,7 @@ impl Settings {
             }
         });
         let name_field = iced::widget::Row::new()
-            .spacing(8)
+            .spacing(ui::GAP)
             .align_y(iced::Alignment::Center)
             .push(name_field)
             .push(more);

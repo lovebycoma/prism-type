@@ -88,7 +88,7 @@ impl Settings {
                 .into()
         });
         widget::Column::with_children(items)
-            .spacing(2)
+            .spacing(ui::GAP_LIST)
             .width(Length::Fill)
             .into()
     }
@@ -142,15 +142,15 @@ impl Settings {
                 self.local_file_picker(i, &m.model),
                 ui::note(t("models.file_about"))
             ]
-            .spacing(6),
+            .spacing(ui::GAP_CLOSE),
         );
         let name = widget::Row::new()
-            .spacing(12)
+            .spacing(ui::GAP_PART)
             .align_y(Alignment::Center)
             .push(name.width(Length::Fill))
             .push(self.model_more());
         let form = column![ui::field(t("common.name"), name), file]
-            .spacing(16)
+            .spacing(ui::GAP_GROUP)
             .width(Length::Fill);
         let form = form.push(self.model_actions());
         match self.trial_of(&format!("model:{}", m.name)) {
@@ -282,7 +282,7 @@ impl Settings {
                     .push(ui::label(t("models.download_link")))
                     .push(
                         widget::row![link.width(Length::Fill), start]
-                            .spacing(8)
+                            .spacing(ui::GAP)
                             .align_y(Alignment::Center),
                     )
                     .push(match &self.link_error {

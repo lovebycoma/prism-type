@@ -612,7 +612,7 @@ impl Settings {
     ) -> Element<'a, Msg> {
         self.editor(key, value, look, set)
             .font(ui::mono_font())
-            .size(13)
+            .size(ui::CODE)
             .into()
     }
 
@@ -640,7 +640,7 @@ impl Settings {
         };
         let width = 34.0 + 9.0 * number.write(number.max).len() as f32;
         let mut line = widget::Row::new()
-            .spacing(4)
+            .spacing(ui::GAP_CLOSE)
             .align_y(Alignment::Center)
             .push(step(-number.step, ui::Icon::Minus, "common.decrease"))
             .push(field.width(width).align_x(Alignment::Center))
@@ -676,7 +676,7 @@ impl Settings {
             set: Arc::clone(&set),
         });
         let mut line = widget::Row::new()
-            .spacing(4)
+            .spacing(ui::GAP_CLOSE)
             .align_y(Alignment::Center)
             .push(field);
         if !value.is_empty() && !recording {

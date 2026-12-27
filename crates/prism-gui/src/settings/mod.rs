@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::widget::{self, column, container, mouse_area, space};
-use iced::{Alignment, Element, Length, Padding, Size, Subscription, Task};
+use iced::{Element, Length, Size, Subscription, Task};
 use prism_config::recent::Recent;
 use prism_config::{Config, PROFILE_OFF, Profile, paths};
 use prism_core::{Lang, Layouts, Learned, TypedWords};
@@ -591,7 +591,7 @@ impl Settings {
                 )),
                 ui::quote(done.text.clone())
             ]
-            .spacing(8)
+            .spacing(ui::GAP)
             .into(),
             Some(Err(e)) => ui::callout(ui::Tone::Danger, e.clone()),
         })
@@ -877,22 +877,14 @@ impl Settings {
 
     fn sidebar(&self, narrow: bool) -> Element<'_, Msg> {
         let p = ui::palette();
-        let name = widget::text("Prism Type")
-            .size(16)
-            .font(ui::semibold())
-            .color(p.ink)
-            .width(Length::Fill);
-        let head = widget::row![name, self.sidebar_button(narrow)].align_y(Alignment::Center);
         let mut nav = column![
-            container(head).padding(Padding::from([0, 2]).left(10).bottom(8)),
+            ui::nav_head("Prism Type", self.sidebar_button(narrow)),
             self.nav(Page::General, "common.general"),
             ui::nav_heading(t("common.profile")),
-            container(self.profile_select().width(Length::Fill))
-                .padding(Padding::from([0, 2]).bottom(6))
-                .width(Length::Fill),
+            ui::nav_control(self.profile_select().width(Length::Fill)),
         ]
-        .spacing(2)
-        .padding([12, 12]);
+        .spacing(ui::GAP_LIST)
+        .padding(ui::PAD_Y);
         for (part, text) in self.parts() {
             nav = nav.push(self.nav(Page::Profile(part), text));
         }
@@ -901,7 +893,7 @@ impl Settings {
             nav = nav.push(self.nav(page, text));
         }
         nav = nav
-            .push(space().height(18))
+            .push(space().height(ui::NAV_GAP))
             .push(self.nav(Page::About, "settings.about"));
         ui::bar(ui::scroll(nav), p.sidebar)
             .width(ui::SIDEBAR)
@@ -1057,16 +1049,10 @@ impl Settings {
         };
         let column = container(container(page).max_width(width))
             .center_x(Length::Fill)
-            .padding(
-                Padding::from([0.0, side])
-                    .top(if beside { 32 } else { 12 })
-                    .bottom(48),
-            );
+            .padding(ui::page_padding(side, beside));
         // Without the sidebar beside it, the page has the button that
         // brings it back above it.
-        let opener = (!beside).then(|| {
-            container(self.sidebar_button(narrow)).padding(Padding::from([8, 10]).bottom(0))
-        });
+        let opener = (!beside).then(|| ui::page_opener(self.sidebar_button(narrow)));
         let content = widget::Column::new().push(opener).push(column![
             ui::scroll(column)
                 .id(PAGE)
@@ -1080,7 +1066,7 @@ impl Settings {
                     container(notice)
                         .center_x(Length::Fill)
                         .align_bottom(Length::Fill)
-                        .padding(16),
+                        .padding(ui::PAD_X),
                 )
                 .into(),
             None => content.into(),
