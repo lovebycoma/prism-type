@@ -316,6 +316,9 @@ PrismType::PrismType(Instance *instance)
                 return;
             }
             auto *state = ic->propertyFor(&factory_);
+            if (prism_engine_debug(engine_)) {
+                debugLog("commit \"" + commit.text() + "\"");
+            }
             state->unreported += commit.text();
             if (!state->after.run && !state->after.wasThere.empty() && state->after.added.empty()) {
                 state->after.added = commit.text();
@@ -1180,6 +1183,11 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     const uint64_t pressed = now(CLOCK_MONOTONIC);
+    if (prism_engine_debug(engine_)) {
+        debugLog("pressed " + event.origKey().toString() +
+                 (state->typingWaiting ? " (had waited)" : "") + " preedit=\"" +
+                 preeditText(ic) + "\"");
+    }
     state->modifier = event.key().isModifier() ? event.origKey() : Key();
     state->modifierAt = pressed;
     state->ic = ic;

@@ -469,13 +469,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   select (Shift+movement, Ctrl+A, `State::selecting`) or the primary
   selection sits right next to the cursor (`prism_hidden_selection`), the
   addon uses the primary selection and only commits, which replaces it.
-- `debug_log = true` makes the addon log keys, actions, and deletions to
-  `$XDG_RUNTIME_DIR/prism-type/debug.log`. Ask users for it when a bug only
 - Where an input method reads another layout than the group's, fcitx5
   translates each key again with the Shift that is down at that moment, so
   a key the addon sends (a replay, one that waited) once lost its own (갔는데
   came out as 갓는데). Send keys through `PrismType::send` or `typeKey`, which
   put the meant key back (`State::sent`).
+- `debug_log = true` makes the addon log keys (every press as it arrives,
+  Shift too, with the preedit), commits, actions, and deletions to
+  `$XDG_RUNTIME_DIR/prism-type/debug.log`: a letter that got lost shows
+  whether its key ever came. Ask users for it when a bug only
   shows in one app.
 - The daemon exits when its program file is replaced (a package update), and
   clients retry once, so an old daemon never misreads a newer config.

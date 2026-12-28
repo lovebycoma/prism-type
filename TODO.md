@@ -141,7 +141,9 @@ today; unchecked items are planned or open.
 - [ ] The terminal's shorter wait and the acronyms were tried only in the integration test, not in VSCodium itself
 - [x] Shift let go one key late keeps Korean before punctuation too (`있어.` typed `dlTDj.` turned into letters every time; `eval --late-shift`)
 - [x] Keys typed again keep their Shift where an input method reads another layout than the group's (`갔는데` came out as `갓는데`)
+- [ ] A user reports that very fast typing on 두벌식 now and then loses a Shift or a vowel; a test that types in real time (overlapping keys, late clients, pauses) lost nothing in plain Korean, so it waits for a debug log, which now has every press
 - [x] `Text` typed in Hangul mode waited for a pause because its capital is also Shift for ㅆ
+- [ ] A client that handles its keys 60 ms late but commits at once (a busy GTK program) still gets letters in the wrong order around a conversion
 - [ ] Dvorak with `us` for Hangul: `?` types a letter in Latin mode, so `됐어?` turns into letters
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 - [x] An address typed in Hangul mode turns into letters at the key that joins its next part or at a pause (`ghcr.io/`), and takes a particle after it (`www.naver.com에서`)
