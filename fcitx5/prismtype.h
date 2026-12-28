@@ -42,6 +42,9 @@ struct AfterKeys {
     bool byCursor = true;
     size_t cursor = 0;
     size_t length = 0;
+    // The report when the wait began: one of the same text only moves the
+    // cursor, which some editors do back and forth after a key.
+    std::string reported;
     // The text before the cursor that the deletion leaves, and what it
     // deletes, when known.
     std::string left;
@@ -55,6 +58,9 @@ struct AfterKeys {
     std::string shows;
     // A report showed the client is done.
     bool done = false;
+    // A report was about something else: a later one may still show the
+    // deletion, but the wait is as short as for a client that reports none.
+    bool doubted = false;
     // The key pressed when the wait began.
     uint32_t key = 0;
     // Tells a timer of an earlier wait from the current one.
@@ -81,6 +87,9 @@ public:
     std::string lastText;
     unsigned int lastCursor = 0;
     bool reported = false;
+    // A report put the cursor outside the word being typed; `settleMove`
+    // forgets the word unless a later one puts it back.
+    bool moved = false;
     // When the last key was pressed, in microseconds on CLOCK_MONOTONIC.
     uint64_t lastKey = 0;
     // Capability flags last written to the debug log.
@@ -268,6 +277,8 @@ private:
     // The language key was pressed once.
     void finishSwitch(fcitx::InputContext *ic, State *state);
     void flushAfterKeys(State *state, const char *why);
+    void flushSoon(fcitx::InputContext *ic, State *state, const char *why);
+    void settleMove(fcitx::InputContext *ic, State *state);
     void commit(fcitx::InputContext *ic, State *state, const std::string &text);
     void replay(fcitx::InputContext *ic, State *state, const std::string &keys, uint32_t lang);
     void replayChords(fcitx::InputContext *ic, State *state, const std::string &keys);

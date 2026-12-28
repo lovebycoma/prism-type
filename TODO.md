@@ -64,6 +64,10 @@ today; unchecked items are planned or open.
 - [ ] 세벌식: a number typed in Hangul mode right before a space turns into capitals when it is all Shift keys (26 → KU on 최종, 10 → MN on 390); a pause leaves it alone
 - [ ] Pauses in the middle of a word (`eval --pauses`): Japanese in Kana mode that spells an English word so far (`hit`, then o → hito) or Hangul (`so`, then u), and Korean on 세벌식 (`he`, then s → 년)
 - [x] A particle or a very common word (`fmf` → 를) undone three times never converted again and was learned as an English word; such undos teach nothing now. Held words wait past a number (`eh 400 dmfh`)
+- [x] A busy program that moved its cursor late reset the word being typed: one syllable of it turned into English (이 변 → 이 us) or the word stayed unconverted; and a cursor on its way was taken for a deletion (`we ` → ㅈwe)
+- [x] A pause turned the start of common words into another language (`wor` → 재가, `made` for まで), and 도 after an English word turned into `eh`
+- [x] 앱, 탭, 맵, and other words of web text typed in Hangul mode turned into letters before English (`앱 merge` → doq merge)
+- [ ] 변, 폭, 톤, and 뷰 still do: subtitles use them as rarely as 버 and 크, which are mostly letters (qj, zm)
 - [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
 - [x] Recipe: `!remind 30m` shows a notification later

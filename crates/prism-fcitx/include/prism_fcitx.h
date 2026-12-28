@@ -161,6 +161,12 @@ bool prism_session_sentence_move(PrismEngine *engine, PrismSession *session, boo
 void prism_session_focus_in(PrismSession *session);
 /* True while a word is being typed. */
 bool prism_session_typing(PrismSession *session);
+/* Between words, before a key: whether the Hangul engine is composing a
+ * syllable, which the session forgot. The word is then left alone. */
+void prism_session_goes_on(PrismSession *session, bool composing);
+/* Whether the text before the cursor still ends with the word being typed,
+ * whose last syllable may be in the preedit. */
+bool prism_session_in_place(PrismSession *session, const char *before, const char *preedit);
 /* The debug log, when `debug_log` is on in the config. */
 bool prism_engine_debug(PrismEngine *engine);
 void prism_engine_log(PrismEngine *engine, const char *message);

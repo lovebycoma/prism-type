@@ -2359,6 +2359,26 @@ pub unsafe extern "C" fn prism_session_context(
     guard((), || s.session.seed_context(before, after));
 }
 
+/// See `Session::goes_on`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_goes_on(session: *mut PrismSession, composing: bool) {
+    // SAFETY: valid pointer from the addon.
+    let s = unsafe { &mut *session };
+    guard((), || s.session.goes_on(composing));
+}
+
+/// See `Session::in_place`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_session_in_place(
+    session: *mut PrismSession,
+    before: *const c_char,
+    preedit: *const c_char,
+) -> bool {
+    // SAFETY: valid pointers from the addon.
+    let (s, before, preedit) = unsafe { (&*session, str_arg(before), str_arg(preedit)) };
+    guard(false, || s.session.in_place(before, preedit))
+}
+
 /// Whether the session wants the field's text before the next key
 /// (`prism_session_field_text`): a sentence snippet is being typed.
 #[unsafe(no_mangle)]

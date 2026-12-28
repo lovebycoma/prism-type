@@ -365,13 +365,16 @@ PrismType::PrismType(Instance *instance)
             const bool moved = state->reported && surrounding.text() == state->lastText &&
                                surrounding.cursor() != state->lastCursor;
             const bool afterKey = now(CLOCK_MONOTONIC) - state->lastKey < kKeyEchoUsec;
-            if (moved && !switching_ && !afterKey) {
-                prism_session_reset(state->session);
-                state->learnPending = false;
-                if (suggest_.ic.get() == ic) {
-                    hideSuggestions();
+            if (prism_session_in_place(state->session, textBeforeCursor(ic).value_or("").c_str(),
+                                       preeditText(ic).c_str())) {
+                state->moved = false;
+            } else if (moved && !switching_ && !afterKey) {
+                // A busy editor moves its cursor late, so a word being typed
+                // is kept until the next key: the cursor may come back.
+                state->moved = true;
+                if (!prism_session_typing(state->session)) {
+                    settleMove(ic, state);
                 }
-                debugLog("reset: the cursor moved");
             } else if (moved) {
                 debugLog("cursor moved right after a key; kept");
             }
@@ -399,7 +402,7 @@ PrismType::PrismType(Instance *instance)
                                    after.shows) == 0) {
                     why = "the client committed";
                 }
-            } else if (after.run && after.known) {
+            } else if (after.run && after.known && surrounding.text() != after.reported) {
                 const auto text = textBeforeCursor(ic);
                 const uint32_t shown =
                     text && !after.expect.empty()
@@ -410,27 +413,16 @@ PrismType::PrismType(Instance *instance)
                                     : utf8::length(surrounding.text()) <= after.length)) {
                     why = "the client deleted";
                     state->after.hasty = std::max(0, after.hasty - 1);
-                } else if (shown == PRISM_DELETION_UNKNOWN) {
-                    // Its reports won't show the deletion.
+                } else if (shown == PRISM_DELETION_UNKNOWN && !after.doubted) {
                     debugLog("the client reports something else");
-                    state->after.known = false;
+                    state->after.doubted = true;
                     state->after.timer->setTime(
                         std::max(now(CLOCK_MONOTONIC), after.since + kAfterKeysUsec));
                 }
             }
-            if (!why) {
-                return;
+            if (why) {
+                flushSoon(ic, state, why);
             }
-            state->after.done = true;
-            // The Wayland frontend reports surrounding text before the done
-            // event that raises its serial, and wlroots drops a commit sent
-            // with the old one. Flush once the batch has been handled.
-            dispatcher_.schedule(
-                [this, ref = ic->watch(), state, generation = after.generation, why]() {
-                    if (ref.get() && state->after.generation == generation) {
-                        flushAfterKeys(state, why);
-                    }
-                });
         }));
 
     handlers_.emplace_back(instance_->watchEvent(
@@ -1106,14 +1098,15 @@ void PrismType::onKey(KeyEvent &event) {
         // A fast typist lets go of the key before after pressing this one,
         // which says nothing; nor does any release while the client's
         // report is still to come.
-        if (state->after.done ||
-            (state->after.shows.empty() && !state->after.known && id == state->after.key)) {
+        if (state->after.done || (state->after.shows.empty() && id == state->after.key &&
+                                  (!state->after.known || state->after.doubted))) {
             flushAfterKeys(state, "key release");
         }
         return;
     }
     const uint64_t pressed = now(CLOCK_MONOTONIC);
     state->ic = ic;
+    settleMove(ic, state);
     if (!event.key().isModifier() && !isSwitchKey(event)) {
         state->switchedAt = 0;
     }
@@ -1324,6 +1317,12 @@ void PrismType::onKey(KeyEvent &event) {
         return;
     }
     if (!prism_session_typing(state->session)) {
+        const bool composing = lang == PRISM_HANGUL && !prism_engine_hangul_chords(engine_) &&
+                               !preeditText(ic).empty();
+        if (composing) {
+            debugLog("the word began before a reset; left alone");
+        }
+        prism_session_goes_on(state->session, composing);
         if (const auto before = beforeCursor(ic)) {
             prism_session_context(state->session, before->c_str(), afterCursor(ic).c_str());
         }
@@ -1562,6 +1561,7 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     pending.run = std::move(work);
     pending.shows.clear();
     pending.done = false;
+    pending.doubted = false;
     pending.since = now(CLOCK_MONOTONIC);
     pending.expect.clear();
     const uint64_t generation = ++pending.generation;
@@ -1592,6 +1592,7 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
                                                            : length >= static_cast<size_t>(after));
         pending.cursor = cursor - std::min<size_t>(cursor, before);
         pending.length = length - std::min<size_t>(length, after);
+        pending.reported = surrounding.text();
     }
     // Clients that don't report, or report something else, get a moment.
     pending.timer = instance_->eventLoop().addTimeEvent(
@@ -1600,7 +1601,7 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
             (pending.known && pending.hasty == 0 ? kAfterKeysReportedUsec : kAfterKeysUsec),
         0, [this, state, generation](EventSourceTime *, uint64_t) {
             if (state->after.generation == generation) {
-                if (state->after.run && state->after.known) {
+                if (state->after.run && state->after.known && !state->after.doubted) {
                     state->after.hasty = kHastyWaits;
                 }
                 flushAfterKeys(state, "timeout");
@@ -1631,6 +1632,33 @@ void PrismType::afterCommit(State *state, const std::string &text, std::function
             }
             return true;
         });
+}
+
+// The Wayland frontend reports surrounding text before the done event that
+// raises its serial, and wlroots drops a commit sent with the old one: flushes
+// once the batch has been handled.
+void PrismType::flushSoon(InputContext *ic, State *state, const char *why) {
+    state->after.done = true;
+    dispatcher_.schedule(
+        [this, ref = ic->watch(), state, generation = state->after.generation, why]() {
+            if (ref.get() && state->after.generation == generation) {
+                flushAfterKeys(state, why);
+            }
+        });
+}
+
+// Forgets what was typed where the cursor was, when it moved and didn't
+// come back.
+void PrismType::settleMove(InputContext *ic, State *state) {
+    if (!std::exchange(state->moved, false)) {
+        return;
+    }
+    debugLog("reset: the cursor moved");
+    prism_session_reset(state->session);
+    state->learnPending = false;
+    if (suggest_.ic.get() == ic) {
+        hideSuggestions();
+    }
 }
 
 void PrismType::flushAfterKeys(State *state, const char *why) {
@@ -2640,6 +2668,7 @@ void PrismType::schedulePause(InputContext *ic, State *state) {
                 return true;
             }
             auto *state = target->propertyFor(&factory_);
+            settleMove(target, state);
             // The client hasn't caught up with the last conversion.
             if (state->after.run) {
                 schedulePause(target, state);

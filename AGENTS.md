@@ -371,7 +371,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
   our own edits change the text, so they never count; this works even for
   clients that report the cursor in the wrong unit. Moves within 100 ms of a
   key don't count either: VSCodium (EditContext) rewrites its text and then
-  moves the cursor back and forth after every key.
+  moves the cursor back and forth after every key. A busy one does so later
+  than that, so in the middle of a word a move only counts at the next key or
+  pause (`State::moved`, `settleMove`), and not when the text before the
+  cursor ends with the word (`Session::in_place`).
+- A word whose start the session never saw is left alone: when the Hangul
+  engine still composes a syllable at a word's first key, the session was
+  reset inside it (`Session::goes_on`; the rest of 변 is `us`, of 는 `ms`),
+  as `kana_composing` does for a romaji engine.
 - Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
   byte counts into a different count for multibyte text and deletes too much.
   A deletion right after the addon dropped a preedit uses BackSpace too:
@@ -385,7 +392,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   replaces, so both stay). Whether it does is told by the text
   (`prism_deletion`), never by the cursor's position alone: many clients
   report only what is near the cursor of a long text, where it stays the
-  same, and every conversion there once took the full 400 ms. A client that
+  same, and every conversion there once took the full 400 ms. A report of the
+  same text only moves the cursor and tells nothing (`AfterKeys::reported`),
+  and one about something else shortens the wait (`AfterKeys::doubted`),
+  which a later report that shows the deletion still ends. A client that
   reports nothing, or something else, waits until that same key is
   released, or 100 ms, and so do the next waits of one that let the 400 ms
   pass (`AfterKeys::hasty`). `prismtype-busy` measures how long each kind

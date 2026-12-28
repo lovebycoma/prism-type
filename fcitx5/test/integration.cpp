@@ -368,6 +368,18 @@ struct Field {
         }
     }
 
+    // An editor such as VSCodium moves the cursor back and forth in the
+    // text it reported, which a busy one does long after the key.
+    void wander(bool back) {
+        const auto cursor = static_cast<unsigned>(utf8::length(text));
+        for (const unsigned at : {0U, cursor}) {
+            if (at == 0 || back) {
+                ic->surroundingText().setText(text, at, at);
+                ic->updateSurroundingText();
+            }
+        }
+    }
+
     // Keys pressed together and then let go, as on a chord keyboard; with
     // `space`, Space goes down before they come up.
     void chord(const std::string &physical, bool space = false) {
@@ -1666,6 +1678,83 @@ std::vector<Step> busySteps(Instance *instance) {
          "안녕하세요 반갑습니다 ");
     type("without reports", "keyboard-us", false, "dkssudgktpdy qksrkqtmqslek ", 2,
          "안녕하세요 반갑습니다 ");
+    // A busy editor that moves its cursor long after a key, in the middle of
+    // a word: the rest of 변 is us, and of 는 ms.
+    auto wanders = [&](const char *name, const char *im, const std::string &first,
+                       const std::string &rest, bool back, const std::string &want) {
+        steps.push_back({[im, first] {
+                             Field &f = *field;
+                             f.busy = false;
+                             f.queue.clear();
+                             f.reset(im);
+                             f.ic->setCapabilityFlags(f.ic->capabilityFlags() |
+                                                      CapabilityFlag::SurroundingText);
+                             f.reports = true;
+                             f.type(first);
+                             waits = 0;
+                         },
+                         [] { return ++waits > 7; }, nothing});
+        steps.push_back({[rest, back] {
+                             field->wander(back);
+                             field->type(rest);
+                             waits = 0;
+                         },
+                         [] { return ++waits > 7; },
+                         [name, want] {
+                             expect(name, field->text, want);
+                             field->reports = false;
+                         }});
+    };
+    wanders("a late cursor report in a syllable", "hangul", "dl q", "us ", true, "이 변 ");
+    wanders("one that leaves the cursor elsewhere", "hangul", "dl q", "us ", false, "이 변 ");
+    wanders("and right before a space", "hangul", "dl doq", " there ", false, "이 앱 there ");
+    wanders("in the last syllable of a word", "hangul", "dlrjs", "ms ", true, "이거는 ");
+    wanders("English still converts after it", "hangul", "wat", "chtower ", true, "watchtower ");
+    wanders("and Korean", "keyboard-us", "dkss", "udgktpdy ", true, "안녕하세요 ");
+    // A report of a cursor on its way says nothing about the deletion: the
+    // conversion waits for the one that does, and no longer.
+    steps.push_back({[] {
+                         Field &f = *field;
+                         f.busy = false;
+                         f.queue.clear();
+                         f.reset("hangul");
+                         f.busy = true;
+                         for (const char c : std::string("we")) {
+                             f.half(c, false);
+                             f.half(c, true);
+                             f.catchUp();
+                         }
+                         f.half(' ', false);
+                         f.wander(true);
+                     },
+                     once,
+                     [] {
+                         expect("a cursor on its way is no deletion", field->text, "ㅈ");
+                         field->catchUp();
+                     }});
+    steps.push_back({nothing, once, [] { expect("the next report is", field->text, "we "); }});
+    // After a report about something else, the one that shows the deletion
+    // still ends the wait.
+    steps.push_back({[] {
+                         Field &f = *field;
+                         f.busy = false;
+                         f.reset("hangul");
+                         f.busy = true;
+                         for (const char c : std::string("we")) {
+                             f.half(c, false);
+                             f.half(c, true);
+                             f.catchUp();
+                         }
+                         f.half(' ', false);
+                         f.ic->surroundingText().setText("a hidden buffer", 3, 3);
+                         f.ic->updateSurroundingText();
+                         f.catchUp();
+                     },
+                     once,
+                     [] {
+                         expect("the client's own text ends the wait", field->text, "we ");
+                         field->busy = false;
+                     }});
     // How long a conversion takes to show, for each kind of client.
     auto timed = [&](const char *name, const char *im, const std::string &keys,
                      const std::string &want, size_t window, bool silent, uint64_t most) {
