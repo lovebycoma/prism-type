@@ -881,6 +881,9 @@ pub struct Session {
     stem: usize,
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
+    /// The input method was composing a syllable when the next key came,
+    /// though the session knew of no word.
+    goes_on: bool,
     held: Option<Held>,
     /// Held words set aside when a hyphen splits the token (rm T-), until the
     /// space shows whether the token is Korean (그 T-스팟).
@@ -1463,6 +1466,7 @@ impl Session {
         self.wide_space = false;
         self.attached = false;
         self.kana_composing = false;
+        self.goes_on = false;
         self.held = None;
         self.token_held = None;
         self.prev_lang = None;
@@ -1787,6 +1791,26 @@ impl Session {
         if chars != self.on_screen() {
             self.screen = self.screen.chars().take(chars).collect();
         }
+    }
+
+    /// Between words, before a key: whether the Hangul engine is composing a
+    /// syllable. The key then goes on one the session forgot (a reset inside
+    /// 변, whose other keys spell us), and the word is left alone, since its
+    /// keys are only a part.
+    pub fn goes_on(&mut self, composing: bool) {
+        self.goes_on = composing;
+    }
+
+    /// Whether `before`, the text before the cursor, still ends with the word
+    /// being typed, whose last syllable may be in the engine's `preedit`: a
+    /// cursor reported to have moved is where the word is.
+    pub fn in_place(&self, before: &str, preedit: &str) -> bool {
+        !self.keys.is_empty()
+            && !(self.screen.is_empty() && preedit.is_empty())
+            && before
+                .strip_suffix(preedit)
+                .unwrap_or(before)
+                .ends_with(&self.screen)
     }
 
     /// Reports text the input method committed for this field.
@@ -2855,7 +2879,8 @@ impl Session {
             self.code |= self.attached && settings.protect_code && !self.after_latin_dot;
             self.attached = false;
             // Converting would also discard what the preedit holds before this word.
-            self.dirty |= lang == Lang::Kana && self.kana_composing;
+            self.dirty |=
+                lang == Lang::Kana && self.kana_composing || lang == Lang::Hangul && self.goes_on;
             if self.manual && self.keyed && settings.lock_after_switch {
                 self.fixed = true;
                 self.held = None;
@@ -3092,6 +3117,18 @@ impl Session {
     fn close_acronym(&mut self) {
         self.acronym_open = None;
         self.acronym_tail = None;
+    }
+
+    /// True when the English word before one typed in Hangul mode is no
+    /// reason to read it as English: one such word before chat (OK ㄱㅅ) or
+    /// a particle (main 도) is no English text, nor is one that a Korean
+    /// line borrows.
+    fn borrowed_before(&self, settings: &Settings) -> bool {
+        let d = detector(settings);
+        let line = self.line_before.as_deref().and_then(text_majority);
+        line == Some(Lang::Hangul)
+            || self.doc_lang != Some(Lang::Latin)
+                && (d.known_chat(&self.keys) || d.particle_keys(&self.keys))
     }
 
     /// True for the last keys of a word that went on in letters after a
@@ -3421,7 +3458,9 @@ impl Session {
         if let Some(action) = self.code_name_at_pause(lang, settings, learned) {
             return Some(action);
         }
-        let ends = self.acronym_ends(lang, settings);
+        // One small letter may start a particle (the ㄷ of S26U도).
+        let ends = self.acronym_ends(lang, settings)
+            && (sure || self.acronym_open.is_some() || self.keys.chars().count() > 1);
         let before = self.clone();
         let action = match self.pause_midword(lang, settings, learned) {
             None if sure || self.midline || ends || self.acronym_typed(lang, settings) => {
@@ -3561,6 +3600,10 @@ impl Session {
                 .word_rank(&self.keys, target)
                 .is_some_and(|rank| rank <= PAUSE_COMMON_RANK),
         };
+        // Unless text follows, a pause is seldom the end of such a word.
+        if !self.midline && d.starts_commoner(&self.keys, lang, target) {
+            return true;
+        }
         // The words after the cursor may say what the word before can't.
         let follows = || {
             self.following_alternative(lang, settings)
@@ -4149,10 +4192,7 @@ impl Session {
                 .or(self.doc_lang.filter(|_| self.after_acronym))
             && prev != lang
             && prev != Lang::Kana
-            // One English word before chat (OK ㄱㅅ) is no English text.
-            && !(lang == Lang::Hangul
-                && self.doc_lang != Some(Lang::Latin)
-                && detector(settings).known_chat(&self.keys))
+            && !(lang == Lang::Hangul && self.borrowed_before(settings))
             && let Some(alt) = detector(settings).alternative(&self.keys, lang)
             && alt.lang == prev
         {
@@ -9528,6 +9568,98 @@ mod flow_tests {
             ..Settings::default()
         };
         assert_eq!(typed("AN⏸SI ", &s390).0, "ANSI");
+    }
+
+    #[test]
+    fn the_rest_of_a_syllable_is_no_word() {
+        let settings = Settings::default();
+        let learned = Learned::default();
+        // 변 whose ㅂ came before a reset: the rest spells us.
+        for keys in ["us", "ms", "ml", "ls"] {
+            let mut s = Session::new();
+            s.goes_on(true);
+            s.seed_context("이거 ", "");
+            for ch in keys.chars() {
+                let action = s.key(ch, Lang::Hangul, &settings, &learned);
+                assert_eq!(action.kind, ActionKind::None, "{keys}");
+            }
+            assert!(s.pause(Lang::Hangul, &settings, &learned).is_none());
+            let action = s.key(' ', Lang::Hangul, &settings, &learned);
+            assert_eq!(action.kind, ActionKind::None, "{keys}");
+            // The next word is whole again.
+            s.goes_on(false);
+            let next = type_keys(&mut s, "there ", Lang::Hangul, &settings);
+            assert!(!next.is_empty(), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_word_is_in_place_while_the_text_ends_with_it() {
+        let settings = Settings::default();
+        let mut s = Session::new();
+        assert!(!s.in_place("", ""));
+        type_keys(&mut s, "th", Lang::Latin, &settings);
+        assert!(s.in_place("so th", ""));
+        assert!(!s.in_place("so ", ""));
+        // Some programs report the preedit as text, others don't.
+        let mut s = Session::new();
+        type_keys(&mut s, "dkssu", Lang::Hangul, &settings);
+        s.committed("안");
+        assert!(s.in_place("이 안", "녀"));
+        assert!(s.in_place("이 안녀", "녀"));
+        assert!(!s.in_place("이 ", "녀"));
+    }
+
+    #[test]
+    fn one_english_word_turns_no_korean_after_it() {
+        let settings = Settings::default();
+        for (before, keys) in [
+            // 도 alone, a particle.
+            ("main ", "eh "),
+            ("설정은 git ", "eh "),
+            // 내, 새 on a Korean line.
+            ("오늘 회의에서 linux ", "so "),
+            ("오늘 회의에서 linux ", "to "),
+        ] {
+            let (actions, _) = in_hangul(before, keys, &settings);
+            assert!(actions.is_empty(), "{before}{keys}");
+        }
+        for (before, keys) in [("this is ", "so "), ("I want ", "to ")] {
+            let (actions, _) = in_hangul(before, keys, &settings);
+            assert!(!actions.is_empty(), "{before}{keys}");
+        }
+    }
+
+    #[test]
+    fn a_pause_waits_for_a_commoner_word_of_its_mode() {
+        let settings = Settings {
+            langs: Langs::of(&Lang::ALL),
+            ..Settings::default()
+        };
+        let learned = Learned::default();
+        // On the way to work (잭), being (べい), and まで (made).
+        for (keys, lang) in [
+            ("wor", Lang::Latin),
+            ("bei", Lang::Latin),
+            ("mad", Lang::Kana),
+            ("made", Lang::Kana),
+        ] {
+            let mut s = Session::new();
+            type_keys(&mut s, keys, lang, &settings);
+            let action = s.pause(lang, &settings, &learned);
+            assert!(action.is_none(), "{keys}");
+        }
+        let mut s = Session::new();
+        type_keys(&mut s, "dho", Lang::Latin, &settings);
+        assert!(s.pause(Lang::Latin, &settings, &learned).is_some());
+    }
+
+    #[test]
+    fn a_particle_typed_slowly_after_a_name_stays() {
+        let settings = Settings::default();
+        let (actions, _) = in_hangul("", "S⏸2⏸6⏸U⏸e⏸h⏸ ", &settings);
+        let texts: Vec<_> = actions.iter().map(|a| a.text.as_str()).collect();
+        assert!(!texts.contains(&"e"), "{texts:?}");
     }
 
     #[test]

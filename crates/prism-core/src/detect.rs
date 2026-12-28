@@ -111,6 +111,9 @@ const EN_PREFIX_IMPLAUSIBLE: f32 = -2.2;
 const EN_RARE_RANK: u32 = 20_000;
 /// English beats romaji mid-word when it is this many times more common.
 const EN_OVER_ROMAJI: u32 = 3;
+/// At a pause, a word the keys may still start beats the one they spell in
+/// another language when it is this many times more common.
+const OVER_START: u32 = 3;
 const EN_RAREST_RANK: u32 = 25_000;
 const KO_COMMON_RANK: u32 = 1_000;
 // Thresholds on the morpheme split score (see `Lexicon::ja_segment_score`).
@@ -2572,7 +2575,9 @@ impl<'a> Detector<'a> {
     }
 
     /// True for a short key sequence whose Hangul reading is one rare syllable,
-    /// like `zm` (크): more likely letters, such as an abbreviation.
+    /// like `zm` (크): more likely letters, such as an abbreviation. A word
+    /// web text uses often (앱) is not rare, though it ranks after the
+    /// subtitles' words.
     fn rare_syllable(&self, keys: &str, r: &Readings) -> bool {
         keys.len() <= 3
             && !r.latin_broken
@@ -2582,7 +2587,7 @@ impl<'a> Detector<'a> {
             && self
                 .lex
                 .ko_rank(&r.ko.text)
-                .is_none_or(|rank| rank > KO_RARE_RANK)
+                .is_none_or(|rank| rank > KO_RARE_RANK && !self.lex.ko_web_common(rank))
     }
 
     /// The keys read in `lang`, as that input method would show them.
@@ -2618,6 +2623,26 @@ impl<'a> Detector<'a> {
                     && (reading.kana.is_empty() || self.lex.ja_prefix_count(&reading.kana, 1) > 0)
             }
         }
+    }
+
+    /// True when keys typed so far in `own` start a word there far more
+    /// common than the one they read as in `target` (wor, on the way to work,
+    /// is 잭; made, on the way to まで, is English). Hangul has no such ranks.
+    pub fn starts_commoner(&self, keys: &str, own: Lang, target: Lang) -> bool {
+        let r = self.readings(keys);
+        let start = match own {
+            Lang::Latin if target == Lang::Kana => {
+                return self.english_over_romaji(keys, &self.kana(keys));
+            }
+            Lang::Latin if !r.latin_broken => self.lex.en_prefix_best_rank(&r.lower),
+            Lang::Kana => Some(self.kana(keys))
+                .filter(|reading| reading.invalid == 0)
+                .and_then(|reading| self.ja_start_rank(&reading)),
+            _ => None,
+        };
+        start
+            .zip(self.word_rank(keys, target))
+            .is_some_and(|(start, rank)| start.saturating_mul(OVER_START) < rank)
     }
 
     /// The rank of the word the keys read as in `lang` (not for kana).
@@ -4423,6 +4448,9 @@ mod tests {
         let alt = d.alternative("zm", Lang::Hangul).map(|j| (j.text, j.lang));
         assert_eq!(alt, Some(("zm".into(), Lang::Latin)));
         assert_eq!(d.alternative("rk", Lang::Hangul), None);
+        // 앱 and 탭, words of web text that subtitles lack.
+        assert_eq!(d.alternative("doq", Lang::Hangul), None);
+        assert_eq!(d.alternative("xoq", Lang::Hangul), None);
     }
 
     #[test]

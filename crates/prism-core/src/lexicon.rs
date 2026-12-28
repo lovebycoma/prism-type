@@ -359,6 +359,8 @@ struct English {
 struct Korean {
     ranks: WordTable,
     model: CharModel,
+    /// Ranks from here on belong to web words the other lists lack.
+    web: u32,
     /// Ranks from here on belong to scarce web words.
     scarce: u32,
     /// Where those words start in the table.
@@ -449,8 +451,10 @@ impl Korean {
         }
         let mut scarce = u32::MAX;
         let mut scarce_at = usize::MAX;
+        let mut web = u32::MAX;
         let mut chat = Vec::new();
         if limit.is_none() {
+            web = ranks.words.len() as u32 + 1;
             for line in KO_WEB.lines() {
                 let mut fields = line.split(' ');
                 let (Some(word), Some(count)) = (fields.next(), fields.next()) else {
@@ -483,6 +487,7 @@ impl Korean {
         Korean {
             ranks,
             model,
+            web,
             scarce,
             scarce_at,
             uncounted_at,
@@ -726,6 +731,12 @@ impl Lexicon {
     /// converts like any word, but word suggestions don't count it as one.
     pub fn ko_chat(&self, rank: u32) -> bool {
         self.ko().chat.binary_search(&rank).is_ok()
+    }
+
+    /// True for the rank of a Korean word that web text uses often and the
+    /// other lists lack (앱): it ranks last for its list, not for its use.
+    pub fn ko_web_common(&self, rank: u32) -> bool {
+        (self.ko().web..self.ko().scarce).contains(&rank)
     }
 
     /// True for the rank of a Korean word that web text uses only now and

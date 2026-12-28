@@ -354,6 +354,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - With `convert_on_pause` (on by default), the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
+  Unless text follows on the line, keys typed in Latin or Kana mode wait while
+  they start a word there far more common than what they spell elsewhere
+  (`Detector::starts_commoner`: `wor` for work over 잭, `made` for まで).
+- A word typed in Hangul mode that reads well in English too follows an
+  English word before it only in English text (`Session::borrowed_before`):
+  not on a Korean line, and neither chat nor a particle after one English
+  word (`main 도`, not eh).
 - Actions carry `expect`, the exact text a deletion removes. The addon deletes
   through surrounding text only when the client's report shows `expect` right
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
