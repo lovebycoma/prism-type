@@ -15,6 +15,10 @@
 //! every one-key typo in their own mode, alone and after a word of that
 //! language, and counts those that leave the mode.
 //!
+//! eval --own [N] types the N most common Korean and Japanese words in their
+//! own mode, Korean ones with particles too, on pages that speak for the
+//! English word on the same keys, and lists those that turned.
+//!
 //! eval --paused FILE [N] types N lines of a text, pausing after each key in
 //! turn, and lists the words a pause changed. EVAL_USER=DIR also loads the
 //! words and reverts learned in that folder.
@@ -208,9 +212,11 @@ const SENTENCES: &[&str] = &[
     "내 github에서 무엇을 해야 할까",
     "main 에 merge 하자",
     "품질을 위해서 fastText로 가자",
-    "블로그와 인스타그램 같은 sns 계정",
-    "공식 계정 sns에 사진을 올렸다",
-    "공식 sns에 사진을 올렸다",
+    "단백질과 유전자의 dna 구조",
+    "이번 dna에 유전자를 넣었다",
+    "공식 sns는 여기고 sns를 끊었다",
+    "생일 사진 눈이 온다",
+    "눈나 뭐해",
     "집 으로 가자",
     "so... what is the plan",
     "so, what is the plan",
@@ -1676,6 +1682,107 @@ fn context(path: &str, quiet: bool) {
     }
 }
 
+/// The words that speak most for the English word of each pair in a context
+/// table.
+fn english_context(data: &'static str) -> std::collections::HashMap<&'static str, String> {
+    data.lines()
+        .filter_map(|line| {
+            let mut parts = line.split(' ');
+            let (english, _, _) = (parts.next()?, parts.next()?, parts.next()?);
+            let mut weights: Vec<(i32, &str)> = parts
+                .filter_map(|p| p.rsplit_once(':'))
+                .filter_map(|(word, w)| Some((w.parse().ok()?, word)))
+                .filter(|(_, word)| !word.is_ascii())
+                .collect();
+            weights.sort_unstable_by_key(|(w, _)| -w);
+            let words: Vec<&str> = weights.iter().take(6).map(|(_, word)| *word).collect();
+            Some((english, words.join(" ")))
+        })
+        .collect()
+}
+
+/// `--own [N]`: see the usage above.
+fn own(n: usize, quiet: bool) {
+    const ENDINGS: [&str; 10] = ["", "이", "가", "을", "은", "에", "도", "나", "네", "야"];
+    let layouts = eval_layouts();
+    let ko_context = english_context(include_str!("../../../data/dict/context-ko.txt"));
+    let ja_context = english_context(include_str!("../../../data/dict/context-ja.txt"));
+    for (mode, dict) in [(Lang::Hangul, KO_DICT), (Lang::Kana, JA_DICT)] {
+        let korean = mode == Lang::Hangul;
+        let settings = Settings {
+            langs: Langs::of(&[Lang::Latin, mode]),
+            layouts,
+            ..Settings::default()
+        };
+        let context = if korean { &ko_context } else { &ja_context };
+        let mut words = dict_words(dict, n);
+        words.retain(|w| !korean || w.chars().all(prism_core::hangul::is_syllable));
+        let mut rows: [(&str, usize, Vec<String>); 4] = [
+            ("alone", 0, Vec::new()),
+            ("the page has the English word", 0, Vec::new()),
+            ("the words before speak for it", 0, Vec::new()),
+            ("the words after speak for it", 0, Vec::new()),
+        ];
+        for word in &words {
+            let keys_of = |text: &str| {
+                if korean {
+                    typed_korean(layouts.korean, text)
+                } else {
+                    kana_keys(&layouts, &romaji::romaji(text))
+                }
+            };
+            let english = layouts.latin.text(&keys_of(word)).to_lowercase();
+            let spoken = context.get(english.as_str());
+            for ending in if korean { &ENDINGS[..] } else { &ENDINGS[..1] } {
+                let text = format!("{word}{ending}");
+                let keys = keys_of(&text);
+                let (open, first) = if korean {
+                    ("설정을 바꾸고 ", "설정에서 ")
+                } else {
+                    ("設定を変えて、", "設定で")
+                };
+                for (row, before, next) in [
+                    (0, String::new(), ""),
+                    (1, format!("{first}{english} {open}"), ""),
+                    (2, spoken.map_or(String::new(), |c| format!("{c} ")), ""),
+                    (3, open.to_string(), spoken.map_or("", |c| c.as_str())),
+                ] {
+                    if row >= 2 && spoken.is_none() {
+                        continue;
+                    }
+                    let after: String = next
+                        .split(' ')
+                        .take(if korean { 2 } else { 0 })
+                        .map(|w| keys_of(w) + " ")
+                        .collect();
+                    let shown = type_after(
+                        before.clone(),
+                        &format!("{keys} {after}"),
+                        "",
+                        mode,
+                        &settings,
+                    );
+                    let shown = shown.strip_prefix(before.as_str()).unwrap_or(&shown);
+                    rows[row].1 += 1;
+                    if shown.chars().any(|c| c.is_ascii_alphabetic()) {
+                        rows[row].2.push(format!("{text} → {}", shown.trim()));
+                    }
+                }
+            }
+        }
+        let name = if korean { "Korean" } else { "Japanese" };
+        for (row, total, turned) in rows {
+            println!(
+                "{name} in its own mode, {row}: {} of {total} turned",
+                turned.len()
+            );
+            if !quiet && !turned.is_empty() {
+                println!("  {}", turned.join(", "));
+            }
+        }
+    }
+}
+
 /// Types real sentences straight through: `--text FILE [N]` reads sentence
 /// lines (a Leipzig `*-sentences.txt` or plain lines), keeps up to N that are
 /// only English letters or only Hangul, and types each from every mode with
@@ -2117,6 +2224,11 @@ fn main() {
     }
     if let Some(i) = args.iter().position(|a| a == "--context") {
         context(&args[i + 1], args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--own") {
+        let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(3000);
+        own(n, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--history") {

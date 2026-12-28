@@ -100,6 +100,7 @@ today; unchecked items are planned or open.
 - [x] A word switched mid-word is judged again after BackSpace (the switch was often a typo)
 - [x] Korean with a typo (one stray jamo among common syllables) stays Korean instead of turning into English that is no word
 - [x] Korean typos that leave only a rare English prefix wait for the word's end instead of switching mid-word (뭐 typed as ㅁㅠㅓ → abj)
+- [x] Common words typed in their own mode turned into English: 눈 → sns on a page about sns, 문 → ans, 눈나 → sns나 anywhere, あい → ai (`eval --own`)
 - [ ] Korean typos whose letters are a listed English word still switch mid-word (문 typed as abs, 눈 as sbs); their ranks overlap real words such as curl and fork
 - [x] A particle typed right after English on screen (Magisk|sms → Magisk는), and Hangul mode after English waits while the keys may be a particle
 - [x] A manual 한/영 switch beats the letters next to the cursor

@@ -221,6 +221,11 @@ const TYPO_OVER_JAPANESE: u32 = 300;
 const TYPO_IN_ENGLISH: u32 = 30;
 /// A listed word typed with this many keys is no typo of an English word.
 const TYPO_LISTED_KEYS: usize = 5;
+/// A word this common in the mode it was typed in was meant, whatever the text
+/// around it says.
+const COMMON_OWN_RANK: u32 = 5_000;
+/// Syllables people put after a name or a noun in any form (눈나, 손야).
+const CASUAL_ENDINGS: [&str; 3] = ["나", "네", "야"];
 /// Where a word in no list ranks against such an English word.
 const UNLISTED_RANK: u32 = 100_000;
 /// A letter that is a word of its own ranks this high in English (a, I).
@@ -2667,6 +2672,36 @@ impl<'a> Detector<'a> {
         }
     }
 
+    /// True when the keys, typed in `lang`, are a common word there: the text
+    /// around it is no reason to read it as English (눈 on a page about sns).
+    /// Never for Latin mode.
+    pub fn common_own_word(&self, keys: &str, lang: Lang) -> bool {
+        let common = |rank: u32| rank <= COMMON_OWN_RANK;
+        match lang {
+            Lang::Latin => false,
+            Lang::Hangul => {
+                let ko = self.layouts.korean.compose(keys);
+                ko_clean(&ko)
+                    && (self.ko_word_rank(&ko.text))
+                        .is_some_and(|rank| common(rank) || self.lex.ko_web_common(rank))
+            }
+            Lang::Kana => (self.kana(keys).complete())
+                .and_then(|kana| self.ja_rank(keys, &kana))
+                .is_some_and(common),
+        }
+    }
+
+    /// True for a common Korean word with a casual ending that its form
+    /// doesn't take (눈나, not sns나), or a particle with one (은가).
+    fn casual_korean(&self, text: &str) -> bool {
+        text.char_indices().skip(1).any(|(i, _)| {
+            let (stem, tail) = text.split_at(i);
+            let casual = CASUAL_ENDINGS.contains(&tail);
+            (casual || tail == "가" && PARTICLES.contains(&stem))
+                && (self.ko_word_rank(stem)).is_some_and(|rank| rank <= COMMON_OWN_RANK)
+        })
+    }
+
     /// True when the keys read as a dictionary word in `lang`.
     pub fn is_word(&self, keys: &str, lang: Lang) -> bool {
         if !self.langs.has(lang) {
@@ -3333,6 +3368,9 @@ impl<'a> Detector<'a> {
             if !ko_plausible || (en_rank < 5_000 && ko_score < -1.8) {
                 return to_latin();
             }
+            return None;
+        }
+        if ko_clean(ko) && self.casual_korean(&ko.text) {
             return None;
         }
         if let Some(split) = self.split_particle(keys) {

@@ -768,10 +768,19 @@ packaging/           PKGBUILD, Nix package, desktop entry
   acronym typed in small letters in Hangul mode follows the document.
   This is the general answer to neutral cases: follow the document, never a
   per-word rule.
+- A common word typed in its own mode stays, whatever the text around it
+  says (`Detector::common_own_word`, rank 5000 for Korean and Japanese):
+  눈 on a page about sns, 문 after `ans`, あい after 人工知能. Only what the
+  word itself shows turns it: a particle that can't follow it (sns를, not
+  눈를), but not a casual ending (눈나, 손야, 은가:
+  `Detector::casual_korean`). Rarer words follow the document (cmd, 층).
+  `eval --own [N]` types the common words of both languages with particles
+  on pages that speak for the English word and lists what turned; what is
+  left should be forms nobody writes (내을).
 - The word after a word is its context too: at a word's end, when the
   word before was left as typed and the tables know it (alone or before a
   particle), it is read again with the word just typed and may turn
-  (`Session::fix_by_following`: 눈에 사진을 → sns에 사진을; never a
+  (`Session::fix_by_following`: 움에 유전자를 → dna에 유전자를; never a
   particle typed alone, 집 으로). Only Latin and Hangul: a romaji engine's
   text can't be put back. The tables count the three words after a word
   as features for this (`AFTER` in gen-context.py) and leave out words in
@@ -779,7 +788,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   kinds of text apart).
 - Keys that are an English word and a Korean or Japanese word too follow
   the text before the cursor (`prism_core::context`, `Session::context_lang`):
-  sns after 블로그, 눈 after 겨울; ai after 人工知能, あい after 映画.
+  dna after 단백질, sns typed in Latin mode after 블로그, 눈 after 겨울;
+  ai after 人工知能, あい after 映画.
   `data/dict/context-ko.txt` and `context-ja.txt` hold, per pair, how often
   each is used and the words seen before one more than the other, as log
   odds (`scripts/gen-context.py`, from the sentence files of `data/README.md`; the pairs

@@ -5357,7 +5357,7 @@ impl Session {
         }
         (2..=self.keys.len().saturating_sub(2)).rev().find_map(|i| {
             let particle = d.particle_text(&self.keys[i..])?;
-            self.known_stem(&self.keys[..i], settings)
+            self.known_stem(&self.keys[..i], lang, settings)
                 .then(|| format!("{}{particle}", settings.layouts.latin.text(&self.keys[..i])))
         })
     }
@@ -5382,14 +5382,19 @@ impl Session {
         })
     }
 
-    /// the cursor uses while no word there has their Hangul.
-    fn known_stem(&self, stem: &str, settings: &Settings) -> bool {
+    /// Keys typed in `lang` of a word the user registered as English, or of an
+    /// English word the text before the cursor uses while no word there has
+    /// their Hangul.
+    fn known_stem(&self, stem: &str, lang: Lang, settings: &Settings) -> bool {
         let latin = settings.layouts.latin.text(stem);
         let small = latin.to_lowercase();
         if settings.words.get(&latin) == Some(&Lang::Latin)
             || settings.words.get(&small) == Some(&Lang::Latin)
         {
             return true;
+        }
+        if detector(settings).common_own_word(stem, lang) {
+            return false;
         }
         let hangul = settings.layouts.korean.compose(stem).text;
         // Two letters only when they type jamo alone, which is no word (tv
@@ -5411,8 +5416,9 @@ impl Session {
             return false;
         }
         let d = detector(settings);
-        (2..=keys.len())
-            .any(|i| d.particle_starts(&keys[i..]) && self.known_stem(&keys[..i], settings))
+        (2..=keys.len()).any(|i| {
+            d.particle_starts(&keys[i..]) && self.known_stem(&keys[..i], Lang::Latin, settings)
+        })
     }
 
     /// True for a word typed in English mode after an English word: the
@@ -5449,6 +5455,9 @@ impl Session {
             return None;
         }
         let d = detector(settings);
+        if d.common_own_word(keys, lang) {
+            return None;
+        }
         let at = |to: Lang| match to {
             _ if to == lang => CONTEXT_STAY,
             Lang::Latin => CONTEXT_TO_ENGLISH,
@@ -5522,7 +5531,7 @@ impl Session {
     fn doc_word(&self, lang: Lang, settings: &Settings) -> bool {
         !self.doc_text.is_empty()
             && self.keys.is_ascii()
-            && self.known_stem(&self.keys, settings)
+            && self.known_stem(&self.keys, lang, settings)
             && match lang {
                 Lang::Hangul => {
                     settings.pairs.allows(lang, Lang::Latin)
@@ -6559,7 +6568,7 @@ impl Session {
 
     /// The word before, left as typed, read again with the word just typed
     /// as context: what follows a word says as much as what comes before it
-    /// (눈에 사진을 → sns에 사진을). Only a word the context tables know,
+    /// (움에 유전자를 → dna에 유전자를). Only a word the context tables know,
     /// alone or before a particle, and only when the word after it is
     /// clearly of the mode both were typed in.
     fn fix_by_following(&mut self, ch: char, lang: Lang, settings: &Settings) -> Option<Action> {
@@ -6604,7 +6613,7 @@ impl Session {
         let text = stems.into_iter().find_map(|i| {
             let (stem, tail) = before.keys.split_at(i);
             let english = latin.text(stem);
-            if !english.bytes().all(|b| b.is_ascii_lowercase()) {
+            if !english.bytes().all(|b| b.is_ascii_lowercase()) || d.common_own_word(stem, lang) {
                 return None;
             }
             let native = d.reading(stem, Lang::Hangul);
@@ -8011,12 +8020,12 @@ mod tests {
         };
         let ko = [Lang::Latin, Lang::Hangul];
         let ja = [Lang::Latin, Lang::Kana];
-        // Korean text: sns after 블로그, 눈 after 겨울.
-        let social = "블로그와 인스타그램 같은 ";
+        // Korean text: dna after 단백질, sns after 블로그, 눈 after 겨울.
         assert_eq!(
-            typed(social, "sns ", Lang::Hangul, &ko),
-            Some(("sns".into(), Lang::Latin))
+            typed("단백질과 유전자의 ", "dna ", Lang::Hangul, &ko),
+            Some(("dna".into(), Lang::Latin))
         );
+        let social = "블로그와 인스타그램 같은 ";
         assert_eq!(typed(social, "sns ", Lang::Latin, &ko), None);
         let snow = "겨울 아침에 내린 ";
         assert_eq!(typed(snow, "sns ", Lang::Hangul, &ko), None);
@@ -8026,10 +8035,6 @@ mod tests {
         );
         // Japanese text: ai after 人工知能, あい after 映画.
         let tech = "人工知能の技術を活用した";
-        assert_eq!(
-            typed(tech, "ai ", Lang::Kana, &ja),
-            Some(("ai".into(), Lang::Latin))
-        );
         assert_eq!(typed(tech, "ai ", Lang::Latin, &ja), None);
         let film = "映画の舞台で主演の俳優が";
         assert_eq!(typed(film, "ai ", Lang::Kana, &ja), None);
@@ -8039,6 +8044,36 @@ mod tests {
         );
         // English text says nothing: the tables are about Korean and Japanese.
         assert_eq!(typed("so we went ", "to ", Lang::Latin, &ko), None);
+    }
+
+    #[test]
+    fn common_words_stay_in_their_own_mode() {
+        let learned = Learned::default();
+        let changed = |before: &str, keys: &str, lang| {
+            let settings = Settings {
+                langs: Langs::of(&[Lang::Latin, lang]),
+                ..Settings::default()
+            };
+            let mut s = Session::new();
+            s.seed_context(before, "");
+            keys.chars()
+                .any(|ch| s.key(ch, lang, &settings, &learned).kind != ActionKind::None)
+        };
+        // 눈, 눈이, 눈에, and 문 on pages about sns and ans.
+        for before in ["", "sns에 올렸다. 오늘은 ", "블로그 계정에 생일 사진 "] {
+            for keys in ["sns ", "snsdl ", "snsdp ", "snssk "] {
+                assert!(!changed(before, keys, Lang::Hangul), "{before}{keys}");
+            }
+        }
+        assert!(!changed("ans 파일을 열고 ", "ans ", Lang::Hangul));
+        // What follows says no more than what comes before (눈에 사진을).
+        assert!(!changed("공식 계정 ", "snsdp tkwlsdmf ", Lang::Hangul));
+        // あい in a text about AI.
+        assert!(!changed("人工知能の技術を活用した", "ai ", Lang::Kana));
+        // A particle's form still shows letters (sns를), and rare words
+        // still follow the page (cmd, not 층).
+        assert!(changed("", "snsfmf ", Lang::Hangul));
+        assert!(changed("cmd 창을 열고 ", "cmd ", Lang::Hangul));
     }
 
     #[test]
