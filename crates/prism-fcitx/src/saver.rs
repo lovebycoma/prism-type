@@ -7,10 +7,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
+/// Makes a file's contents, on the saver's thread.
+type Contents = Box<dyn FnOnce() -> Vec<u8> + Send>;
+
 #[derive(Default)]
 struct State {
     /// The latest contents for each file still to write.
-    queue: Vec<(PathBuf, Vec<u8>)>,
+    queue: Vec<(PathBuf, Contents)>,
     writing: bool,
     closed: bool,
     /// The modification time each file had right after our last write.
@@ -34,11 +37,24 @@ impl Saver {
     /// Queues `bytes` as the new contents of `path`; a write of the same
     /// file that has not started yet is replaced.
     pub(crate) fn save(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.queue(path, Box::new(move || bytes));
+    }
+
+    /// The same with contents that take a while to put together.
+    pub(crate) fn save_with(
+        &mut self,
+        path: PathBuf,
+        text: impl FnOnce() -> String + Send + 'static,
+    ) {
+        self.queue(path, Box::new(move || text().into_bytes()));
+    }
+
+    fn queue(&mut self, path: PathBuf, contents: Contents) {
         {
             let mut state = self.shared.state.lock().unwrap();
             match state.queue.iter_mut().find(|(p, _)| *p == path) {
-                Some(entry) => entry.1 = bytes,
-                None => state.queue.push((path, bytes)),
+                Some(entry) => entry.1 = contents,
+                None => state.queue.push((path, contents)),
             }
         }
         self.shared.work.notify_one();
@@ -51,8 +67,8 @@ impl Saver {
             if self.thread.is_none() {
                 // No thread to be had: write here instead of losing the data.
                 let mut state = self.shared.state.lock().unwrap();
-                for (path, bytes) in std::mem::take(&mut state.queue) {
-                    let stamp = write(&path, &bytes);
+                for (path, contents) in std::mem::take(&mut state.queue) {
+                    let stamp = write(&path, &contents());
                     remember(&mut state, path, stamp);
                 }
             }
@@ -116,10 +132,10 @@ fn run(shared: &Shared) {
             state = shared.work.wait(state).unwrap();
             continue;
         }
-        let (path, bytes) = state.queue.remove(0);
+        let (path, contents) = state.queue.remove(0);
         state.writing = true;
         drop(state);
-        let stamp = write(&path, &bytes);
+        let stamp = write(&path, &contents());
         state = shared.state.lock().unwrap();
         remember(&mut state, path, stamp);
         state.writing = false;

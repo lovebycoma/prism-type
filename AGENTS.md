@@ -401,7 +401,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
   surrounding report shows the deletion, or 400 ms pass (a busy client is
   slow to delete, and text committed before that lands in the word it
-  replaces, so both stay). Whether it does is told by the text
+  replaces, so both stay). Keys typed at once after a wait may convert
+  again before any report shows them: the addon keeps what was committed
+  since the last report (`State::unseen`), so that the next deletion knows
+  its text (`AfterKeys::ahead`) and only a report without it ends the wait.
+  A key pressed while keys still wait joins them, even right after the
+  report. Whether the client deleted is told by the text
   (`prism_deletion`), never by the cursor's position alone: many clients
   report only what is near the cursor of a long text, where it stays the
   same, and every conversion there once took the full 400 ms. A report of the
@@ -421,6 +426,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`afterCommit`) until a report shows the commit before the cursor, the
   next key, or 100 ms; a key release doesn't end that wait. The test's
   `lateCommits` field models this order.
+- What the input method still composes when an automation starts is
+  committed first and counts as part of the line (`commitPreedit`), unless
+  the key that started it goes on to the program.
 - Without a selection, automations work on the current line (an answer typed at the cursor, `Output::Insert`, replaces nothing). The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
   text for ASCII), then commits. Some clients (Zen) report no selection
@@ -601,7 +609,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   there does the addon hold the first press for that long
   (`prism_session_switch_waits`, `finishSwitch`), or until another key. A
   conversion that was a guess (both readings are words) is undone by the
-  first press. What follows describes the undo.
+  first press. A switch key that is a modifier alone (the right Alt) counts
+  when it is let go, as fcitx5 does it (`switchesOnRelease`). When the
+  field doesn't show the words to put back, the key switches as usual
+  (`PrismType::refused`). What follows describes the undo.
 - The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
   the current one is typed again in the original mode. The note at the

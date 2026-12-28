@@ -29,7 +29,7 @@ typedef struct {
     const char *text;
     /* The text the deletion removes, or "" when unknown. */
     const char *expect;
-    /* Apply only when the client's report doesn't contradict `expect`
+    /* Apply only when the client reports `expect` before the cursor
        (prism_expect_consistent): the text spans several words. */
     bool strict;
     /* UTF-8 text committed as is before `text`, or "". */
@@ -189,9 +189,11 @@ uint32_t prism_fitting_punctuation(PrismEngine *engine, const char *before, uint
    `expect`; a report a few characters behind still counts. */
 bool prism_expect_consistent(const char *before, const char *expect);
 /* What `text` before the cursor says about deleting `expect` after `left`:
- * PRISM_DELETION_UNKNOWN when it is about something else. */
+ * PRISM_DELETION_UNKNOWN when it is about something else.
+   `ahead`: what goes was committed after the last report, so text on its way
+   there is pending too. */
 enum { PRISM_DELETION_UNKNOWN = 0, PRISM_DELETION_PENDING = 1, PRISM_DELETION_DONE = 2 };
-uint32_t prism_deletion(const char *left, const char *expect, const char *text);
+uint32_t prism_deletion(const char *left, const char *expect, const char *text, bool ahead);
 /* True when `primary`, the last selected text, sits right before or after the
    cursor: a selection the client didn't report. */
 bool prism_hidden_selection(const char *before, const char *after, const char *primary);

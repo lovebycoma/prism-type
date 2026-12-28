@@ -360,7 +360,7 @@ pub unsafe extern "C" fn prism_inline_poll(
 ) -> bool {
     // SAFETY: valid engine pointer.
     let e = unsafe { &mut *engine };
-    let Some(update) = e.ai.runs.updates.lock().unwrap().pop_front() else {
+    let Some(update) = guard(None, || e.ai.runs.updates.lock().unwrap().pop_front()) else {
         return false;
     };
     e.display = Display {

@@ -1042,6 +1042,62 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a held word waits past a paste", f.text, "Claude Code 로 \"mcp add x\" 이거 ");
 
+    // The same far into a text, whose words further up count as well.
+    f.reset("keyboard-us");
+    ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+    std::string page = "cmd 창을 열고 ";
+    for (int i = 0; i < 40; i++) {
+        page += "글을 써서 저장하고 ";
+    }
+    f.text = page;
+    f.reports = true;
+    f.press(Key(FcitxKey_Shift_L));
+    f.type("cmddp ");
+    expect("a word used far up the text", f.text.substr(page.size()), "cmd에 ");
+    f.reset("keyboard-us");
+    f.text = page + "Claude Code ";
+    f.press(Key(FcitxKey_Shift_L));
+    f.type("fh ");
+    f.press(Key(FcitxKey_Shift_L));
+    f.press(Key("Control+V"));
+    f.text += "\"mcp add x\"";
+    f.press(Key(FcitxKey_Shift_L));
+    f.type(" dlrj ");
+    expect("and a paste far down", f.text.substr(page.size()),
+           "Claude Code 로 \"mcp add x\" 이거 ");
+    f.reports = false;
+    ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+
+    // The switch key as a modifier alone counts when it is let go.
+    {
+        RawConfig raw;
+        instance->globalConfig().save(raw);
+        RawConfig altered = raw;
+        altered.setValueByPath("Hotkey/TriggerKeys/0", "Alt+Alt_R");
+        instance->globalConfig().load(altered, true);
+        const Key down(FcitxKey_Alt_R, KeyStates(), 108);
+        const Key up(FcitxKey_Alt_R, KeyState::Alt, 108);
+        const auto tap = [&] {
+            f.sendBatch(down, false);
+            f.sendBatch(up, true);
+        };
+        f.reset("keyboard-us");
+        ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+        f.reports = true;
+        f.type("dkssud ");
+        tap();
+        tap();
+        f.type("s");
+        f.reports = false;
+        ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+        expect("the right Alt twice undoes a conversion", f.text, "dkssud s");
+        expect("with the mode", instance->inputMethod(ic), "keyboard-us");
+        f.reset("keyboard-us");
+        tap();
+        expect("and once it switches", instance->inputMethod(ic), "hangul");
+        instance->globalConfig().load(raw, true);
+    }
+
     // Held words flipped by a word in a Hangul preedit: the preedit is dropped
     // in the same batch, and Chromium then drops a surrounding-text deletion,
     // as the test frontend does.
@@ -1469,6 +1525,14 @@ steps = [
 ]
 
 [[profiles.automations]]
+name = "Quote"
+triggers = [{ on = "hotkey", keys = "F8" }]
+steps = [
+  { do = "command", command = "sed 's/^/</; s/$/>/'", into = "result" },
+  { do = "reply", show = "replace" },
+]
+
+[[profiles.automations]]
 name = "Korean"
 triggers = [{ on = "hotkey", keys = "Control+Alt+m", when = [{ value = "mode", to = "ko" }] }]
 steps = [{ do = "reply", text = "K", show = "insert" }]
@@ -1755,6 +1819,65 @@ std::vector<Step> busySteps(Instance *instance) {
                          expect("the client's own text ends the wait", field->text, "we ");
                          field->busy = false;
                      }});
+    // Keys that waited for a conversion and make another one: that one waits
+    // for its own deletion, and keys pressed meanwhile come after it.
+    for (const bool same : {false, true}) {
+        static const std::string word = "watchtower";
+        static size_t typed = 0;
+        const auto busyFor = [&steps](int turns, std::function<void()> then) {
+            steps.push_back({[] { waits = 0; }, [turns] { return ++waits >= turns; }, std::move(then)});
+        };
+        steps.push_back({[] {
+                             Field &f = *field;
+                             f.busy = false;
+                             f.queue.clear();
+                             f.reset("hangul");
+                             f.ic->setCapabilityFlags(f.ic->capabilityFlags() |
+                                                      CapabilityFlag::SurroundingText);
+                             f.busy = true;
+                             f.catchUp();
+                             // Up to the first BackSpace on its way.
+                             for (typed = 0; typed < word.size();) {
+                                 f.half(word[typed++], false);
+                                 if (std::count(f.queue.begin(), f.queue.end(), "") > 0) {
+                                     break;
+                                 }
+                                 f.half(word[typed - 1], true);
+                                 f.catchUp();
+                             }
+                             for (const char c : word.substr(typed) + " dkssud") {
+                                 f.half(c, false);
+                             }
+                             f.catchUp();
+                         },
+                         once, nothing});
+        if (same) {
+            // Handled together with the report that ends the first wait.
+            steps.back().act = [act = std::move(steps.back().act)] {
+                act();
+                field->half('g', false);
+            };
+        } else {
+            steps.push_back({[] { field->half(word[typed - 1], true); }, once, nothing});
+        }
+        busyFor(8, [same] {
+            field->catchUp();
+            for (const char c : std::string(same ? "ktpdy " : "gktpdy ")) {
+                field->half(c, false);
+            }
+        });
+        steps.push_back({[] { waits = 0; },
+                         [] {
+                             field->catchUp();
+                             return ++waits > 20;
+                         },
+                         [same] {
+                             expect(same ? "a key right after the report keeps its place"
+                                         : "a conversion among waiting keys waits too",
+                                    field->text, "watchtower 안녕하세요 ");
+                             field->busy = false;
+                         }});
+    }
     // How long a conversion takes to show, for each kind of client.
     auto timed = [&](const char *name, const char *im, const std::string &keys,
                      const std::string &want, size_t window, bool silent, uint64_t most) {
@@ -1981,6 +2104,21 @@ std::vector<Step> automationSteps(Instance *instance) {
              expect("an insert reply is typed without Enter", f.text, "abcABC");
              expect("and the panel closes", aux_of(ic), "");
              expect("with nothing selected no arrow is sent", f.arrows, "");
+         }},
+        {[] {
+             f.reset("hangul");
+             ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
+             f.gtk = true;
+             // The last syllable is still composed.
+             f.type("dkssud ehdtod");
+             f.press(Key(FcitxKey_F8));
+         },
+         [idle] { return idle(); },
+         [] { f.press(Key(FcitxKey_Return)); }},
+        {[] {}, [] { return f.text.ends_with(">"); },
+         [] {
+             expect("a run works on what is still composed too", f.text, "<안녕 동생>");
+             f.gtk = false;
          }},
         {[report] {
              f.reset("keyboard-us");

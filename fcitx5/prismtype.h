@@ -49,6 +49,9 @@ struct AfterKeys {
     // deletes, when known.
     std::string left;
     std::string expect;
+    // What goes was committed after the last report, so earlier reports of
+    // the text on its way there may still come.
+    bool ahead = false;
     uint64_t since = 0;
     // Waits ahead that are short, since this client's reports didn't show an
     // earlier deletion in time.
@@ -80,6 +83,9 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
+    // What was committed since the client's last report, by the keys typed
+    // at once after a wait: the next deletion may be of that text.
+    std::string unseen;
     // Keys held down, as the input method pairs a press with its release
     // (`keyId`): a chord keyboard's engine reads which keys are down.
     std::vector<fcitx::Key> down;
@@ -92,6 +98,10 @@ public:
     bool moved = false;
     // When the last key was pressed, in microseconds on CLOCK_MONOTONIC.
     uint64_t lastKey = 0;
+    // The modifier pressed last, while no other key was, and when: it may be
+    // the switch key, which counts when it is let go.
+    fcitx::Key modifier;
+    uint64_t modifierAt = 0;
     // Capability flags last written to the debug log.
     uint64_t loggedCaps = 0;
     AfterKeys after;
@@ -246,6 +256,8 @@ private:
     bool isLanguageKey(const fcitx::Key &key) const;
     // That key, or a shortcut that stands for it.
     bool isSwitchKey(const fcitx::KeyEvent &event);
+    bool switchesOnRelease(const fcitx::KeyEvent &event, State *state);
+    bool refused(fcitx::InputContext *ic, State *state, const PrismAction &action);
     // Returns true when it holds back `passed`, the key that caused the
     // action, to send it after the action's text.
     bool apply(fcitx::InputContext *ic, State *state, const PrismAction &action,
@@ -284,7 +296,12 @@ private:
     void replayChords(fcitx::InputContext *ic, State *state, const std::string &keys);
     void releaseHeld(fcitx::InputContext *ic, State *state);
     std::string preeditText(fcitx::InputContext *ic) const;
-    PendingAi capture(fcitx::InputContext *ic);
+    // Commits what the input method composes, before the text an automation
+    // works on or gives; returns it.
+    std::string commitPreedit(fcitx::InputContext *ic, State *state);
+    // The text an automation works on. While the person is `typing`, what
+    // the input method composes is left alone.
+    PendingAi capture(fcitx::InputContext *ic, bool typing = false);
     void startAi(fcitx::InputContext *ic, const std::string &preset,
                  const std::string &result = {}, const std::string &instruction = {},
                  const std::string &values = {});
@@ -327,7 +344,7 @@ private:
     bool instructing(fcitx::InputContext *ic) const;
     // The text before and after the cursor that conversion reads: the
     // instruction while one is typed, else what the field reports.
-    std::optional<std::string> beforeCursor(fcitx::InputContext *ic) const;
+    std::optional<std::string> beforeCursor(fcitx::InputContext *ic, size_t chars = 200) const;
     std::string afterCursor(fcitx::InputContext *ic) const;
     void processInlineUpdates();
     void finishBackground(BackgroundRun run, uint32_t kind, uint32_t output,

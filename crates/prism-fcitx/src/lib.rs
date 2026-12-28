@@ -104,7 +104,7 @@ pub struct PrismEngine {
     last_start: Option<(String, Option<usize>)>,
     gui_path: CString,
     /// Word pairs for next-word suggestions.
-    pairs: WordPairs,
+    pairs: Arc<WordPairs>,
     pairs_saved: Instant,
     /// The day the learned data last counted as (see `today`).
     today: u32,
@@ -326,7 +326,7 @@ impl PrismEngine {
             last_target: None,
             last_start: None,
             gui_path: CString::default(),
-            pairs: WordPairs::default(),
+            pairs: Arc::default(),
             pairs_saved: Instant::now(),
             today: 0,
             saver: saver::Saver::default(),
@@ -342,20 +342,24 @@ impl PrismEngine {
 
     fn reload(&mut self) {
         let old = std::mem::replace(&mut self.stamps, stamps());
-        // Unsaved pairs stay unless the file changed elsewhere, e.g. the
-        // settings window cleared it.
-        if old.get(PAIRS_STAMP) != self.stamps.get(PAIRS_STAMP) || old.is_empty() {
-            self.pairs = WordPairs::parse(
+        // What is not saved yet stays unless the file changed elsewhere, e.g.
+        // the settings window cleared it.
+        let files = watched_files();
+        let changed = |i: usize| {
+            old.get(i) != self.stamps.get(i) && !self.saver.wrote(&files[i], self.stamps[i])
+                || old.is_empty()
+        };
+        if changed(PAIRS_STAMP) {
+            self.pairs = Arc::new(WordPairs::parse(
                 &std::fs::read_to_string(paths::word_pairs_file()).unwrap_or_default(),
-            );
+            ));
         }
-        // The settings window may have cleared the list.
-        if old.get(RECENT_STAMP) != self.stamps.get(RECENT_STAMP) || old.is_empty() {
+        if changed(RECENT_STAMP) {
             self.recent = Recent::parse(
                 &std::fs::read_to_string(paths::recent_fields_file()).unwrap_or_default(),
             );
         }
-        if old.get(INSTRUCTIONS_STAMP) != self.stamps.get(INSTRUCTIONS_STAMP) || old.is_empty() {
+        if changed(INSTRUCTIONS_STAMP) {
             self.instructions = prism_config::instructions::parse(
                 &std::fs::read_to_string(paths::instructions_file()).unwrap_or_default(),
             );
@@ -635,11 +639,12 @@ impl PrismEngine {
         if self.pairs.changes() == 0 {
             return;
         }
-        self.saver.save(
-            paths::word_pairs_file(),
-            self.pairs.serialize().into_bytes(),
-        );
-        self.pairs.saved();
+        // Tens of thousands of pairs take the saver a while to write out;
+        // one learned meanwhile gets a copy of its own.
+        Arc::make_mut(&mut self.pairs).saved();
+        let pairs = self.pairs.clone();
+        self.saver
+            .save_with(paths::word_pairs_file(), move || pairs.serialize());
     }
 
     /// Tells the learned data what day it is and forgets what went unused
@@ -649,7 +654,7 @@ impl PrismEngine {
         self.today = today();
         self.learned.set_today(self.today);
         self.typed.set_today(self.today);
-        self.pairs.set_today(self.today);
+        Arc::make_mut(&mut self.pairs).set_today(self.today);
         let f = self.config.forget;
         // "Learned" is what the default profile counts as learned.
         let base = self.config.profiles.get(self.config.base_index());
@@ -681,10 +686,10 @@ impl PrismEngine {
         }
         if f.pairs_learning_days > 0 || f.pairs_learned_days > 0 {
             let before = self.pairs.serialize();
-            self.pairs
+            Arc::make_mut(&mut self.pairs)
                 .forget_unused(f.pairs_learning_days, f.pairs_learned_days);
             if self.pairs.serialize() != before {
-                self.pairs.touched();
+                Arc::make_mut(&mut self.pairs).touched();
                 self.save_pairs();
             }
         }
@@ -1524,7 +1529,8 @@ pub unsafe extern "C" fn prism_session_free(session: *mut PrismSession) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_reset(session: *mut PrismSession) {
     // SAFETY: valid session pointer.
-    unsafe { &mut *session }.session.reset();
+    let s = unsafe { &mut *session };
+    guard((), || s.session.reset())
 }
 
 /// The user pasted with `before` the text before the cursor; held words
@@ -1584,14 +1590,15 @@ pub unsafe extern "C" fn prism_session_focus_in(session: *mut PrismSession) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_mode_switched(session: *mut PrismSession, by_key: bool) {
     // SAFETY: valid session pointer.
-    unsafe { &mut *session }.session.mode_switched(by_key);
+    let s = unsafe { &mut *session };
+    guard((), || s.session.mode_switched(by_key))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_committed(session: *mut PrismSession, text: *const c_char) {
     // SAFETY: valid pointers from the addon.
     let (s, text) = unsafe { (&mut *session, str_arg(text)) };
-    s.session.committed(text);
+    guard((), || s.session.committed(text))
 }
 
 #[unsafe(no_mangle)]
@@ -1621,9 +1628,8 @@ pub unsafe extern "C" fn prism_session_on_screen(session: *mut PrismSession) -> 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_session_set_on_screen(session: *mut PrismSession, chars: u32) {
     // SAFETY: valid session pointer.
-    unsafe { &mut *session }
-        .session
-        .set_on_screen(chars as usize);
+    let s = unsafe { &mut *session };
+    guard((), || s.session.set_on_screen(chars as usize))
 }
 
 /// Reports a key press before `prism_session_key`, for keyboards whose
@@ -1818,9 +1824,11 @@ pub unsafe extern "C" fn prism_session_switch_waits(
 pub unsafe extern "C" fn prism_session_before_switch(session: *mut PrismSession) {
     // SAFETY: valid session pointer.
     let s = unsafe { &mut *session };
-    if let Some(before) = s.before_switch.take() {
-        s.session = *before;
-    }
+    guard((), || {
+        if let Some(before) = s.before_switch.take() {
+            s.session = *before;
+        }
+    })
 }
 
 /// The switch key after such a conversion, pressed once. False when it
@@ -2020,7 +2028,7 @@ pub unsafe extern "C" fn prism_ai_poll(
     while unsafe { libc::read(e.ai.fd, drained.as_mut_ptr().cast(), drained.len()) }
         == drained.len() as isize
     {}
-    let Some(reply) = e.ai.replies.lock().unwrap().pop_front() else {
+    let Some(reply) = guard(None, || e.ai.replies.lock().unwrap().pop_front()) else {
         return false;
     };
     e.reply_text = CString::new(reply.text).unwrap_or_default();
@@ -2080,7 +2088,7 @@ pub unsafe extern "C" fn prism_predict_learn(
         let Some(context) = Context::parse(before) else {
             return;
         };
-        e.pairs.learn(&context);
+        Arc::make_mut(&mut e.pairs).learn(&context);
         if e.pairs.changes() >= PAIRS_SAVE_CHANGES || e.pairs_saved.elapsed() >= PAIRS_SAVE_AFTER {
             e.save_pairs();
         }
@@ -2237,21 +2245,36 @@ const PLACE: usize = 32;
 /// Whether `text` before the cursor, which was `left` and then the text to
 /// delete, shows it gone. Positions can't tell: many programs report only
 /// what is near the cursor of a long text, so it stays where it is.
-fn deletion(left: &str, expect: &str, text: &str) -> Deletion {
-    let long = left.chars().count() >= PLACE;
-    let start = left.char_indices().rev().nth(PLACE - 1);
-    let place = &left[start.map_or(0, |(i, _)| i)..];
+/// `ahead`: the last report is older than what goes, so the client may still
+/// report the text on its way there.
+fn deletion(left: &str, expect: &str, text: &str, ahead: bool) -> Deletion {
+    let end_of = |text: &str| {
+        let start = text.char_indices().rev().nth(PLACE - 1);
+        start.map_or(0, |(i, _)| i)
+    };
+    let long = |text: &str| text.chars().count() >= PLACE;
+    let (place, left_long) = (&left[end_of(left)..], long(left));
     let ends = expect.char_indices().map(|(i, _)| i).chain([expect.len()]);
     // The longest first: what is left may end like the text to delete.
     for end in ends.rev() {
         let shown = text.strip_suffix(&expect[..end]);
-        if shown.is_some_and(|t| if long { t.ends_with(place) } else { t == place }) {
+        if shown.is_some_and(|t| {
+            if left_long {
+                t.ends_with(place)
+            } else {
+                t == place
+            }
+        }) {
             return if end > 0 {
                 Deletion::Pending
             } else {
                 Deletion::Done
             };
         }
+    }
+    let there = format!("{left}{expect}");
+    if ahead && (there.starts_with(text) || long(text) && there.contains(&text[end_of(text)..])) {
+        return Deletion::Pending;
     }
     Deletion::Unknown
 }
@@ -2262,10 +2285,11 @@ pub unsafe extern "C" fn prism_deletion(
     left: *const c_char,
     expect: *const c_char,
     text: *const c_char,
+    ahead: bool,
 ) -> u32 {
     // SAFETY: valid pointers from the addon.
     let (left, expect, text) = unsafe { (str_arg(left), str_arg(expect), str_arg(text)) };
-    guard(Deletion::Unknown, || deletion(left, expect, text)) as u32
+    guard(Deletion::Unknown, || deletion(left, expect, text, ahead)) as u32
 }
 
 /// See `expect_consistent`.
@@ -2541,16 +2565,32 @@ mod selection_tests {
         let long = "이 글은 아주 길다 ".repeat(8);
         for left in ["", "나 ", "가", long.as_str()] {
             for (after, told) in [("", Done), ("dk", Pending), ("dkssud", Pending)] {
-                assert_eq!(deletion(left, "dkssud", &format!("{left}{after}")), told);
+                assert_eq!(
+                    deletion(left, "dkssud", &format!("{left}{after}"), false),
+                    told
+                );
             }
             // Partly deleted, or a report from before the last keys.
-            assert_eq!(deletion(left, "가가", &format!("{left}가")), Pending);
-            assert_eq!(deletion(left, "dkssud", "다른 글"), Unknown);
+            assert_eq!(deletion(left, "가가", &format!("{left}가"), false), Pending);
+            assert_eq!(deletion(left, "dkssud", "다른 글", false), Unknown);
+        }
+        // What goes was committed after the last report.
+        for left in ["", "나 ", long.as_str()] {
+            let all = format!("{left}watchtower dkssud");
+            let left = format!("{left}watchtower ");
+            for (cut, told) in [(6, Done), (8, Pending), (0, Pending)] {
+                let text = &all[..all.len() - cut];
+                assert_eq!(deletion(&left, "dkssud", text, true), told);
+            }
+            assert_eq!(deletion(&left, "dkssud", "다른 글", true), Unknown);
         }
         // Only the text near the cursor is reported.
         let near: String = long.chars().skip(20).collect();
-        assert_eq!(deletion(&long, "dkssud", &near), Done);
-        assert_eq!(deletion(&long, "dkssud", &format!("{near}dks")), Pending);
+        assert_eq!(deletion(&long, "dkssud", &near, false), Done);
+        assert_eq!(
+            deletion(&long, "dkssud", &format!("{near}dks"), false),
+            Pending
+        );
     }
 
     #[test]
