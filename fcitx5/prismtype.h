@@ -35,6 +35,8 @@ struct AfterKeys {
     std::function<void()> run;
     std::unique_ptr<fcitx::EventSourceTime> timer;
     std::unique_ptr<fcitx::EventSourceTime> commitTimer;
+    // Asks the client for a report (`PrismType::askForReport`).
+    std::unique_ptr<fcitx::EventSourceTime> askTimer;
     // A surrounding report shows the keys applied once its cursor is at most
     // `cursor` (or, when only text after the cursor goes, its length at most
     // `length`).
@@ -292,6 +294,7 @@ private:
     void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
                    std::function<void()> work, const std::string &expect = "");
     void typeWaitingKeys(State *state);
+    void askForReport(fcitx::InputContext *ic, State *state);
     void learnMute(fcitx::InputContext *ic, State *state);
     void afterCommit(State *state, const std::string &text, std::function<void()> work);
     void waitForSecondSwitch(fcitx::InputContext *ic, State *state, const fcitx::Key &key);

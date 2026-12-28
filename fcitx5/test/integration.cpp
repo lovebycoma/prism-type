@@ -230,6 +230,11 @@ struct Field {
     size_t window = 0;
     // The field reports nothing about what changed.
     bool silent = false;
+    // Like a web view of WebKitGTK on Wayland: a key makes it report the text
+    // from before that key, and so does a commit, even of nothing. It says
+    // nothing about a deletion otherwise. `answer` sends the report owed.
+    bool answers = false;
+    bool owed = false;
     // Like the terminal in VSCodium: it reports a hidden text that commits
     // add to and that keys, BackSpace included, never change.
     bool terminal = false;
@@ -256,6 +261,10 @@ struct Field {
             text += s;
             hidden += s;
             return;
+        }
+        if (answers) {
+            answer();
+            owed = true;
         }
         if (busy) {
             text += s;
@@ -308,7 +317,21 @@ struct Field {
         return sendBatch(key, true) || handled;
     }
 
+    // A commit made before the client got to it is not in the report.
+    void answer() {
+        if (std::exchange(owed, false)) {
+            report(text);
+        }
+    }
+
+    void report(const std::string &shown) {
+        const auto cursor = static_cast<unsigned>(utf8::length(shown));
+        ic->surroundingText().setText(shown, cursor, cursor);
+        ic->updateSurroundingText();
+    }
+
     bool sendBatch(const Key &key, bool release) {
+        const std::string before = text;
         batching = true;
         const bool handled = frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, release);
         batching = false;
@@ -324,6 +347,9 @@ struct Field {
         pendingCommits.clear();
         if (terminal) {
             reportHidden();
+        }
+        if (answers && !release) {
+            report(before);
         }
         if ((gtk || lateCommits || reports) && !silent) {
             const size_t length = utf8::length(text);
@@ -401,9 +427,7 @@ struct Field {
             }
         }
         if (ic->capabilityFlags().test(CapabilityFlag::SurroundingText)) {
-            const auto cursor = static_cast<unsigned>(utf8::length(text));
-            ic->surroundingText().setText(text, cursor, cursor);
-            ic->updateSurroundingText();
+            report(text);
         }
     }
 
@@ -2010,6 +2034,36 @@ std::vector<Step> busySteps(Instance *instance) {
     // A terminal's reports never show a deletion: once that is known, a
     // conversion waits only for the keys to get there first.
     static uint64_t start = 0;
+    // A web view reports the deletion only when asked.
+    const auto inWebView = [&](const char *name, const char *im, const std::string &keys,
+                               const std::string &want) {
+        steps.push_back({[im, keys] {
+                             Field &f = *field;
+                             f.busy = false;
+                             f.queue.clear();
+                             f.reset(im);
+                             f.ic->setCapabilityFlags(f.ic->capabilityFlags() |
+                                                      CapabilityFlag::SurroundingText);
+                             f.gtk = f.silent = f.answers = true;
+                             start = now(CLOCK_MONOTONIC);
+                             f.type(keys);
+                         },
+                         [want] {
+                             field->answer();
+                             return field->text == want;
+                         },
+                         [name, want] {
+                             const uint64_t took = (now(CLOCK_MONOTONIC) - start) / 1000;
+                             std::printf("      %s: %d ms\n", name, static_cast<int>(took));
+                             expect(name, field->text, want);
+                             expect("and it takes no longer than it must",
+                                    took <= 90 ? "soon" : std::to_string(took), "soon");
+                             field->gtk = field->silent = field->answers = field->owed = false;
+                         }});
+    };
+    inWebView("English in a web view", "hangul", "PRISM ", "PRISM ");
+    inWebView("and Korean", "keyboard-us", "dho ", "왜 ");
+    inWebView("and a word with keys after it", "keyboard-us", "dkssudgktpdy ", "안녕하세요 ");
     const auto inTerminal = [&](const char *name, bool fresh, const std::string &keys,
                                 const std::string &want, uint64_t most) {
         steps.push_back({[fresh, keys] {

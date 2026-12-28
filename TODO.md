@@ -142,7 +142,9 @@ today; unchecked items are planned or open.
 - [x] Shift let go one key late keeps Korean before punctuation too (`있어.` typed `dlTDj.` turned into letters every time; `eval --late-shift`)
 - [x] Keys typed again keep their Shift where an input method reads another layout than the group's (`갔는데` came out as `갓는데`)
 - [ ] A user reports that very fast typing on 두벌식 now and then loses a Shift or a vowel; a test that types in real time (overlapping keys, late clients, pauses) lost nothing in plain Korean, so it waits for a debug log, which now has every press
+- [x] Every conversion in a WebKitGTK program (Tauri apps) took 100 to 400 ms: GTK reports a deletion only when the input method sends something, so the addon now asks for the report (about 12 ms, measured in a real WebKitGTK page under niri and KWin)
 - [x] `Text` typed in Hangul mode waited for a pause because its capital is also Shift for ㅆ
+- [ ] With `GTK_IM_MODULE=fcitx` on Wayland, forwarded BackSpaces never reach WebKitGTK and GTK 4, so the word as typed stays before the converted one (`qkR바꾼`)
 - [ ] A client that handles its keys 60 ms late but commits at once (a busy GTK program) still gets letters in the wrong order around a conversion
 - [ ] Dvorak with `us` for Hangul: `?` types a letter in Latin mode, so `됐어?` turns into letters
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함

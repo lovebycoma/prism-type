@@ -125,6 +125,10 @@ constexpr int kHastyWaits = 3;
 // The same for a client known never to show a deletion: the keys only have to
 // reach it before the text that follows.
 constexpr uint64_t kAfterKeysMuteUsec = 25000;
+// When to ask a client that hasn't reported a deletion by itself, and how
+// often while its answer doesn't show it.
+constexpr uint64_t kAskUsec = 12000;
+constexpr uint64_t kAskAgainUsec = 8000;
 // Two presses of the switch key within this time count as a double press.
 constexpr uint64_t kSecondSwitchUsec = 300000;
 // A modifier held longer than this doesn't count as the switch key (fcitx5's
@@ -302,6 +306,10 @@ PrismType::PrismType(Instance *instance)
         [this](Event &event) {
             auto &commit = static_cast<CommitStringEvent &>(event);
             auto *ic = commit.inputContext();
+            // Our question for a report (`askForReport`).
+            if (commit.text().empty()) {
+                return;
+            }
             // What the input method commits while an instruction is typed
             // is the instruction; an accepted commit never reaches the
             // client. Conversion counts it all the same.
@@ -1717,6 +1725,34 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
                     state->after.hasty = kHastyWaits;
                 }
                 flushAfterKeys(state, "timeout");
+            }
+            return true;
+        });
+    askForReport(ic, state);
+}
+
+// On Wayland, GTK reports the text only after a commit or a new preedit, so a
+// web view (WebKitGTK) deletes within a moment but never says so, and every
+// conversion there took the full wait. A commit of nothing makes it report.
+// A client that reports by itself in time is not asked; Chromium and Firefox
+// ignore the question.
+void PrismType::askForReport(InputContext *ic, State *state) {
+    auto &pending = state->after;
+    pending.askTimer.reset();
+    // fcitx5's own modules for GTK and Qt, and IBus's, report in their own way.
+    const auto frontend = ic->frontendName();
+    if (!pending.known || pending.mute || frontend == "dbus" || frontend == "ibus" ||
+        frontend == "fcitx4") {
+        return;
+    }
+    pending.askTimer = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, pending.since + kAskUsec, 0,
+        [ic, state, generation = pending.generation](EventSourceTime *timer, uint64_t) {
+            const auto &after = state->after;
+            if (after.generation == generation && after.run && !after.done) {
+                ic->commitString("");
+                timer->setTime(now(CLOCK_MONOTONIC) + kAskAgainUsec);
+                timer->setOneShot();
             }
             return true;
         });

@@ -447,7 +447,12 @@ packaging/           PKGBUILD, Nix package, desktop entry
   hidden text that BackSpace never changes: when a report 400 ms after a
   deletion still shows the deleted text before what was committed after it
   (`prism_deletion_shown`), waits there take 25 ms until focus leaves
-  (`AfterKeys::mute`), and deletions always use BackSpace. `prismtype-busy` measures how long each kind
+  (`AfterKeys::mute`), and deletions always use BackSpace. On Wayland, GTK
+  reports only after a commit or a new preedit, so a web view (WebKitGTK:
+  Tauri apps, Epiphany) never says that forwarded BackSpaces were applied:
+  12 ms after them, and every 8 ms from then on, the addon commits nothing
+  (`askForReport`), which such a client answers with a report and others
+  ignore (Chromium, Firefox, Qt) or never need. `prismtype-busy` measures how long each kind
   takes; the debug log ends each wait with why and its length. Keys pressed meanwhile wait too
   (`State::waiting`) and are typed after it in order. The integration test's `gtk` field models this order. A
   report ends the wait only on the dispatcher: fcitx5's Wayland frontend
