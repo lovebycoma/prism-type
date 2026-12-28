@@ -374,6 +374,16 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - One-syllable words that are common on the web but missing from the other
   lists (뭐, 헐; `Lexicon::ko_web_common`) also convert from Latin mode,
   except after an English word.
+- A name in no list (one capital, then small letters: Aspakta) takes a
+  particle at its end when the particle's keys don't go on like English
+  (`Detector::name_stem`, `particle_odds`: log10 of the letters as a name
+  and a particle over one longer name), so a name is never cut where its
+  end types a particle by chance (Persoted, whose end types 읻 with
+  Gallium), and a pause in the middle of one doesn't take it back to Hangul
+  as a typo (`Session::midword_retake`). Capitals that type a digit or a
+  mark before Korean are no name (5년차 as Khesof on 세벌식 390).
+  `eval --names [N]` types such names in both modes, with a particle and
+  with pauses; run it on every layout combination.
 - Letters typed in Latin mode that spell a Korean or Japanese word stay when
   a far more common English word is one typo away (`Detector::english_typo`:
   `anf` is and, `rhe` is the; 100 times more common than the Korean word, 300

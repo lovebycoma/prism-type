@@ -98,6 +98,10 @@ pub struct Judgement {
 const EN_PLAUSIBLE: f32 = -1.6;
 const EN_IMPLAUSIBLE: f32 = -1.8;
 const EN_PLAUSIBLE_UNKNOWN: f32 = -1.9;
+/// How much likelier (log10) a name in no list and a particle must be than
+/// one longer name: while the word is typed, and at its end.
+const NAME_PARTICLE_ALIVE: f32 = 3.0;
+const NAME_PARTICLE: f32 = 1.7;
 const KO_PLAUSIBLE: f32 = -2.2;
 const KO_IMPLAUSIBLE: f32 = -2.3;
 const KO_UNSEEN_FLOOR: f32 = -2.6;
@@ -2765,7 +2769,7 @@ impl<'a> Detector<'a> {
     }
 
     /// True when a key was shifted to type a different Korean letter, like ㄸ.
-    fn korean_shift(&self, keys: &str) -> bool {
+    pub fn korean_shift(&self, keys: &str) -> bool {
         let korean = self.layouts.korean;
         keys.chars()
             .any(|k| unshifted(k).is_some() && korean.is_jamo_key(k) && korean.shift_matters(k))
@@ -3762,6 +3766,11 @@ impl<'a> Detector<'a> {
         };
         let unlikely = ended && !self.ko_plausible(&self.readings(keys));
         let loose = |i: usize| unlikely || ended && self.particle_misfit(&keys[..i], &keys[i..]);
+        let name_odds = if ended {
+            NAME_PARTICLE
+        } else {
+            NAME_PARTICLE_ALIVE
+        };
         // A stem that is a word or an acronym first (GUI + 에는), then one
         // that only looks English by its case (GUIdp + 는 would be wrong).
         (2..=len.saturating_sub(2))
@@ -3773,6 +3782,10 @@ impl<'a> Detector<'a> {
                     particle_at(i)
                         && !self.acronym_then_korean(stem)
                         && (self.particle_stem_word(stem, ended, loose(i))
+                            && (self.solid_stem(stem, ended, loose(i))
+                                || self.english_then_acronym(stem, ended)
+                                || self.particle_odds(stem, keys, ended) > name_odds)
+                            || ended && self.name_stem(stem, keys)
                             || self.en_compound(stem, &self.readings(stem))
                             || ended && self.tech_stem(stem, keys)
                             || ended && self.broken_stem(stem, keys))
@@ -3897,6 +3910,53 @@ impl<'a> Detector<'a> {
         self.stem_rank_ok(stem, &r, ended, loose)
             || (self.has_english_case(stem) && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN)
             || self.english_then_acronym(stem, ended)
+    }
+
+    /// True for one capital and then small letters, as names are written.
+    pub fn name_case(&self, keys: &str) -> bool {
+        let latin = self.layouts.latin.text(keys);
+        let mut letters = latin.chars();
+        letters.next().is_some_and(|c| c.is_ascii_uppercase())
+            && latin.len() >= 2
+            && letters.all(|c| c.is_ascii_lowercase())
+            && !self.mark_then_korean(keys)
+    }
+
+    /// True when the first key types a digit or a mark in Hangul mode and
+    /// the rest reads as Korean (5년차 as Khesof on 세벌식 390).
+    fn mark_then_korean(&self, keys: &str) -> bool {
+        keys.chars().next().is_some_and(|first| {
+            let rest = &keys[first.len_utf8()..];
+            !self.layouts.korean.is_jamo_key(first)
+                && (self.is_word(rest, Lang::Hangul) || self.ko_plausible(&self.readings(rest)))
+        })
+    }
+
+    /// How much likelier (log10) the letters of `keys` are as `stem` and a
+    /// Korean particle than as English that goes on after it: Persoted is
+    /// one name, though its last keys type 읻 with Gallium.
+    fn particle_odds(&self, stem: &str, keys: &str, ended: bool) -> f32 {
+        let total = |keys: &str, complete: bool| {
+            let letters = self.layouts.latin.text(keys).to_lowercase();
+            let n = letters.chars().count() + usize::from(complete);
+            self.lex.en_score(&letters, complete) * n as f32
+        };
+        total(stem, true) - total(keys, ended)
+    }
+
+    /// True for a name in no list (Prismtype) that a particle follows at the
+    /// word's end: one capital and small letters that look English, while the
+    /// particle's keys don't go on like English and the whole is no Korean.
+    fn name_stem(&self, stem: &str, keys: &str) -> bool {
+        let r = self.readings(stem);
+        self.name_case(stem)
+            && !self.mark_then_korean(keys)
+            && r.latin.len() >= 4
+            && self.en_score(&r, true) > EN_PLAUSIBLE_UNKNOWN
+            && self.particle_odds(stem, keys, true) > NAME_PARTICLE
+            && !self.ko_plausible(&self.readings(keys))
+            && !self.korean_typo(&self.layouts.korean.compose(keys))
+            && self.near_korean(keys).is_none()
     }
 
     /// True for English in small letters that ends in an acronym

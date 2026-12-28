@@ -3406,7 +3406,10 @@ impl Session {
                 && !english
                 // The end of a word on screen (Ky|oto).
                 && !self.continues_english(&self.keys, settings, true)
-                && (d.is_word(&self.keys, from) || d.looks_like_korean_typo(&self.keys)))
+                && (d.is_word(&self.keys, from)
+                    // A name in no list (Aspakta) is no slip of the mode.
+                    || !(d.name_case(&self.keys) && !d.korean_shift(&self.keys))
+                        && d.looks_like_korean_typo(&self.keys)))
             .then(|| (d.displayed_hangul(&self.keys), from)),
         }
     }
@@ -9998,6 +10001,80 @@ mod flow_tests {
         let (actions, _) = in_hangul("", "KTXRkwl ", &settings);
         let text: String = actions.iter().map(|a| a.text.as_str()).collect();
         assert_eq!(text.trim_end(), "KTX");
+    }
+
+    #[test]
+    fn a_name_in_no_list_stays_in_letters() {
+        use crate::{KoreanLayout::*, LatinLayout};
+        for (latin, korean) in [
+            (LatinLayout::Qwerty, Dubeolsik),
+            (LatinLayout::Qwerty, Sebeolsik390),
+            (LatinLayout::Qwerty, SebeolsikFinal),
+            (LatinLayout::Dvorak, Dubeolsik),
+            (LatinLayout::Colemak, Dubeolsik),
+            (LatinLayout::Workman, Dubeolsik),
+        ] {
+            let settings = Settings {
+                layouts: Layouts {
+                    latin,
+                    korean,
+                    ..Layouts::default()
+                },
+                ..Settings::default()
+            };
+            let learned = Learned::default();
+            for name in ["Aspakta", "Aspekta"] {
+                let keys = latin.keys_for(name);
+                // A pause anywhere in it changes nothing back to Hangul.
+                for at in 1..=name.len() {
+                    let mut s = Session::new();
+                    let mut lang = Lang::Hangul;
+                    for (i, k) in keys.chars().enumerate() {
+                        let action = s.key(k, lang, &settings, &learned);
+                        if action.kind != ActionKind::None {
+                            lang = action.lang;
+                            s.applied();
+                        }
+                        if i + 1 == at
+                            && let Some(action) = s.pause(lang, &settings, &learned)
+                        {
+                            lang = action.lang;
+                            s.applied();
+                        }
+                    }
+                    let action = s.key(' ', lang, &settings, &learned);
+                    let end = if action.kind == ActionKind::None {
+                        lang
+                    } else {
+                        action.lang
+                    };
+                    assert_eq!(end, Lang::Latin, "{name} {at} on {latin:?} {korean:?}");
+                }
+                // A particle after it turns, whichever keys type it.
+                let d = detector(&settings);
+                let whole = format!("{keys}{}", korean.decompose("에서"));
+                let split = d.particle_split(&whole).map(|j| j.text);
+                assert_eq!(split, Some(format!("{name}에서")), "{latin:?} {korean:?}");
+            }
+            // The end of a name is no particle (en types 이 on Dvorak).
+            let d = detector(&settings);
+            for name in ["Persoted", "Finanent"] {
+                assert_eq!(
+                    d.particle_split(&latin.keys_for(name)),
+                    None,
+                    "{name} {latin:?}"
+                );
+            }
+        }
+        // Shift types a digit on 세벌식 390, so this is 5년차.
+        let settings = Settings {
+            layouts: Layouts {
+                korean: Sebeolsik390,
+                ..Layouts::default()
+            },
+            ..Settings::default()
+        };
+        assert_eq!(detector(&settings).particle_split("Khesof"), None);
     }
 
     #[test]

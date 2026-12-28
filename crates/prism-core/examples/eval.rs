@@ -19,6 +19,10 @@
 //! own mode, Korean ones with particles too, on pages that speak for the
 //! English word on the same keys, and lists those that turned.
 //!
+//! eval --names [N] types N capitalized names in no list in Latin and in
+//! Hangul mode, alone and with a particle, and with a pause after each
+//! letter in turn, and lists those that don't come out as typed.
+//!
 //! eval --paused FILE [N] types N lines of a text, pausing after each key in
 //! turn, and lists the words a pause changed. EVAL_USER=DIR also loads the
 //! words and reverts learned in that folder.
@@ -679,6 +683,7 @@ fn sentences(quiet: bool) -> usize {
 }
 
 static EN_DICT: &str = include_str!("../../../data/dict/en.txt");
+static EN_MORE_DICT: &str = include_str!("../../../data/dict/en-more.txt");
 static KO_DICT: &str = include_str!("../../../data/dict/ko.txt");
 static JA_DICT: &str = include_str!("../../../data/dict/ja.txt");
 
@@ -1287,6 +1292,91 @@ fn pauses(n: usize, quiet: bool) {
         if !quiet {
             for line in bad.iter().take(200) {
                 println!("      {line}");
+            }
+        }
+    }
+}
+
+/// Types capitalized names in no list (a real few, and ones made of the
+/// halves of two English words) in Latin and in Hangul mode, alone and with
+/// a particle, at once and with a pause after each letter in turn, and
+/// counts those that don't come out as typed.
+fn names(n: usize, quiet: bool) {
+    let layouts = eval_layouts();
+    let known: std::collections::HashSet<String> = [EN_DICT, EN_MORE_DICT]
+        .iter()
+        .flat_map(|d| dict_words(d, usize::MAX))
+        .collect();
+    let parts: Vec<String> = (dict_words(EN_DICT, 6000).into_iter().skip(500))
+        .filter(|w| (5..=9).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_lowercase()))
+        .collect();
+    let half = |w: &str| w.len() / 2 + 1;
+    let made = (0..parts.len()).map(|i| {
+        let (a, b) = (&parts[i], &parts[(i * 7919 + 13) % parts.len()]);
+        format!("{}{}", &a[..half(a)], &b[half(b)..])
+    });
+    let names: Vec<String> = (["aspakta", "aspekta", "prismtype", "vscodium"].iter())
+        .map(ToString::to_string)
+        .chain(made)
+        .filter(|w| w.len() >= 5 && !known.contains(w))
+        .take(n)
+        .map(|w| format!("{}{}", w[..1].to_uppercase(), &w[1..]))
+        .collect();
+    let two = Langs::of(&[Lang::Latin, Lang::Hangul]);
+    for (langs, label) in [(two, "en+ko"), (Langs::of(&Lang::ALL), "en+ko+ja")] {
+        let settings = &Settings {
+            langs,
+            layouts,
+            ..Settings::default()
+        };
+        for mode in [Lang::Latin, Lang::Hangul] {
+            for particle in ["", "에"] {
+                let (mut wrong, mut paused, mut total) = (0, 0, 0);
+                let mut bad = Vec::new();
+                for name in &names {
+                    for before in ["", "네 "] {
+                        let keys = layouts.latin.keys_for(name);
+                        let end = typed_korean(layouts.korean, particle);
+                        let want = format!("{name}{particle}");
+                        let right = |keys: &str| {
+                            let line = format!("{keys}{end} ");
+                            let shown = type_after(before.into(), &line, "", mode, settings);
+                            let shown = shown.strip_prefix(before).unwrap_or(&shown).trim();
+                            (shown == want, shown.to_string())
+                        };
+                        let (ok, shown) = right(&keys);
+                        wrong += usize::from(!ok);
+                        if !ok {
+                            bad.push(format!("{before}{want} -> {shown}"));
+                        }
+                        for at in 1..=keys.chars().count() {
+                            let mut keys: Vec<char> = keys.chars().collect();
+                            keys.insert(at, PAUSE);
+                            let keys: String = keys.into_iter().collect();
+                            let (fine, shown) = right(&keys);
+                            total += 1;
+                            paused += usize::from(ok && !fine);
+                            if ok && !fine {
+                                let keys = keys.replace(PAUSE, "⏸");
+                                bad.push(format!("{before}{want}: {keys} -> {shown}"));
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "{label}: names{} in {mode:?} mode: {wrong} of {} wrong, {paused} of {total} made wrong by a pause",
+                    if particle.is_empty() {
+                        ""
+                    } else {
+                        " with a particle"
+                    },
+                    names.len() * 2,
+                );
+                if !quiet {
+                    for line in bad.iter().take(200) {
+                        println!("      {line}");
+                    }
+                }
             }
         }
     }
@@ -2267,6 +2357,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--slips") {
         let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(1000);
         slips(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--names") {
+        let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(500);
+        names(n, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--pauses") {

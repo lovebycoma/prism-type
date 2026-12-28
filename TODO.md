@@ -134,7 +134,9 @@ today; unchecked items are planned or open.
 - [ ] Use the previous word's language to decide an ambiguous current word
 - [x] A Korean word followed by an acronym in one token (`캐시OS`, `감사OS에`) converts in both modes
 - [x] English that ends in an acronym takes a particle (`postmarketOS라고`, `webOS에`), also after a mid-word switch to English
+- [x] A name in no list (`Aspakta`) stays in letters after a pause, takes a particle (`Prismtype에`), and is not cut where its end types a particle (`Persoted` with Gallium), on every layout (`eval --names`)
 - [x] Acronyms (`PRISM`, `KTX`) turn into letters while they are typed, without a pause
+- [ ] Not on Romaja, where such a name with a particle still stays whole; on Semoe's sequential style one in five does; and names whose end types a particle are still cut now and then (about one in 25 on Dvorak and Colemak)
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 - [x] An address typed in Hangul mode turns into letters at the key that joins its next part or at a pause (`ghcr.io/`), and takes a particle after it (`www.naver.com에서`)
 - [ ] Later, low priority (addresses are mostly autocompleted, not typed): a list of top-level domains from Wikidata (CC0; not the Public Suffix List, MPL 2.0; IANA's CC0 covers only protocol registries). Country codes and the original gTLDs only, since new gTLDs are common words (run, love, app). Uses: a particle after a domain typed in Latin mode (`www.naver.comdptj` → `www.naver.com에서`, now left alone as code), and a two-letter TLD as evidence of an address in Hangul mode (`toss.im`, `abc.kr`). Also `github.com/user에서`, where a mid-word switch takes another path
