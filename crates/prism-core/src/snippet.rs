@@ -283,6 +283,12 @@ pub fn render_with(template: &str, now: &LocalTime, source: &mut dyn FnMut(&mut 
             return out;
         };
         let inner = &after[..end];
+        // The brace before was no variable ({ return {date} }).
+        if let Some(next) = inner.rfind('{') {
+            out.push_str(&rest[start..=start + next]);
+            rest = &after[next..];
+            continue;
+        }
         let (name, fmt) = match inner.split_once(':') {
             Some((name, fmt)) => (name.trim(), Some(fmt)),
             None => (inner.trim(), None),
@@ -831,13 +837,32 @@ pub fn best_match<'a>(
 /// Puts placeholder values in a snippet's text: `{format}` and
 /// `{format:word}` both take the value of `format`.
 pub fn fill(template: &str, values: &[(String, String)]) -> String {
-    let mut out = template.to_string();
-    for (name, value) in values {
-        out = out.replace(&format!("{{{name}}}"), value);
-        for kind in KINDS {
-            out = out.replace(&format!("{{{name}:{kind}}}"), value);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        // What a value holds is not read again.
+        let found = after.split_once('}').and_then(|(inner, next)| {
+            let name = match inner.split_once(':') {
+                Some((name, kind)) if KINDS.contains(&kind) => name,
+                _ => inner,
+            };
+            let (_, value) = values.iter().find(|(n, _)| n == name)?;
+            Some((value, next))
+        });
+        match found {
+            Some((value, next)) => {
+                out.push_str(value);
+                rest = next;
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
         }
     }
+    out.push_str(rest);
     out
 }
 
@@ -851,15 +876,24 @@ pub fn command_script(
     now: &LocalTime,
     source: &mut dyn FnMut(&mut [u8]),
 ) -> (String, Vec<String>) {
-    #[derive(PartialEq)]
+    #[derive(PartialEq, Clone, Copy)]
     enum Quote {
         None,
         Single,
         Double,
     }
+    /// What ends a command inside another one.
+    enum End {
+        /// The parenthesis of `$(`, with those open inside it.
+        Paren(u32),
+        Backtick,
+    }
     let mut script = String::with_capacity(template.len());
     let mut args = Vec::new();
     let mut quote = Quote::None;
+    // Commands inside `$(…)` and backticks have quotes of their own; each
+    // entry keeps the quote around one.
+    let mut outer: Vec<(End, Quote)> = Vec::new();
     let mut chars = template.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         match c {
@@ -870,6 +904,45 @@ pub fn command_script(
                 }
                 continue;
             }
+            // A comment runs to the end of its line; its quotes mean nothing.
+            '#' if quote == Quote::None
+                && !template[..i].ends_with(|c: char| {
+                    !(c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
+                }) =>
+            {
+                script.push(c);
+                while let Some((_, next)) = chars.next_if(|&(_, next)| next != '\n') {
+                    script.push(next);
+                }
+                continue;
+            }
+            '(' if quote != Quote::Single && template[..i].ends_with('$') => {
+                outer.push((End::Paren(0), quote));
+                quote = Quote::None;
+            }
+            '(' if quote == Quote::None => {
+                if let Some((End::Paren(open), _)) = outer.last_mut() {
+                    *open += 1;
+                }
+            }
+            ')' if quote == Quote::None => match outer.last_mut() {
+                Some((End::Paren(0), around)) => {
+                    quote = *around;
+                    outer.pop();
+                }
+                Some((End::Paren(open), _)) => *open -= 1,
+                _ => {}
+            },
+            '`' if quote != Quote::Single => match outer.last() {
+                Some((End::Backtick, around)) => {
+                    quote = *around;
+                    outer.pop();
+                }
+                _ => {
+                    outer.push((End::Backtick, quote));
+                    quote = Quote::None;
+                }
+            },
             '\'' if quote != Quote::Double => {
                 quote = if quote == Quote::Single {
                     Quote::None
@@ -1090,6 +1163,42 @@ mod tests {
         let values = [("format".to_string(), "yyyymmdd".to_string())];
         let text = fill("{date:{format}} ({format})", &values);
         assert_eq!(render(&text, &NOW), "20240305 (yyyymmdd)");
+    }
+
+    #[test]
+    fn values_and_other_braces_are_not_read_as_variables() {
+        assert_eq!(
+            render("f() { return '{date}'; }", &NOW),
+            "f() { return '2024-03-05'; }"
+        );
+        let values = [
+            ("a".to_string(), "{b}".to_string()),
+            ("b".to_string(), "x".to_string()),
+        ];
+        assert_eq!(fill("{a} {b} {c}", &values), "{b} x {c}");
+    }
+
+    #[test]
+    fn quotes_inside_a_nested_command_are_its_own() {
+        let values = [("x".to_string(), "a b".to_string())];
+        let mut zero = |b: &mut [u8]| b.fill(0);
+        for (template, script) in [
+            (
+                "echo \"$(cat '{x}')\" {x}",
+                "echo \"$(cat ''\"${1}\"'')\" \"${2}\"",
+            ),
+            ("echo \"$(cat {x}) {x}\"", "echo \"$(cat \"${1}\") ${2}\""),
+            (
+                "echo $( (cat \"{x}\") ) '{x}'",
+                "echo $( (cat \"${1}\") ) ''\"${2}\"''",
+            ),
+            ("echo \"`cat {x}` {x}\"", "echo \"`cat \"${1}\"` ${2}\""),
+            ("# it's {x}\necho {x}", "# it's {x}\necho \"${1}\""),
+            ("echo a#'{x}'", "echo a#''\"${1}\"''"),
+        ] {
+            let (got, _) = command_script(template, &values, &NOW, &mut zero);
+            assert_eq!(got, script);
+        }
     }
 
     #[test]
