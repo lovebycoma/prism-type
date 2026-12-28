@@ -249,7 +249,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   The addon ignores its own commits through a per-field queue.
 - Mid-word, Hangul mode switches to English once the keys spell English and
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
-  so `the` waits for 소다 but `ther` switches). A complete particle after an
+  so `the` waits for 소다 but `ther` switches). A capital first that is
+  also Shift for ㅆ or ㄸ holds this back until the letters are a known
+  English word (`capitalized_english`: `Text`, not only at a pause). A complete particle after an
   English word switches only the particle's keys, even in a locked word.
   In Latin mode, romaji waits while an English word is followed by the start
   of a particle (`dataf` on the way to data를), unless the stem is also a

@@ -4485,12 +4485,28 @@ impl<'a> Detector<'a> {
             && self.prefix_sure(&keys[..3], false)
     }
 
+    /// True for a known English word with a capital first whose Hangul starts
+    /// no Korean word, with that Shift or without (Text as ㅆㄷㅌㅅ).
+    fn capitalized_english(&self, keys: &str, r: &Readings) -> bool {
+        let mut plain = keys.chars();
+        let Some(first) = plain.next().and_then(unshifted) else {
+            return false;
+        };
+        let rest = plain.as_str();
+        rest.chars().all(|k| unshifted(k).is_none())
+            && self.en_rank(r).is_some_and(|rank| rank < EN_SURE_RANK)
+            && !self.ko_keys_alive(&format!("{first}{rest}"))
+            && self
+                .judge_word(keys, Lang::Hangul)
+                .is_some_and(|j| j.lang == Lang::Latin && j.text == r.latin)
+    }
+
     fn prefix_sure(&self, keys: &str, wait: bool) -> bool {
         let r = self.readings(keys);
-        // Shift for ㄲ, ㄸ, or ㅆ says Korean; a capital may also start a sentence.
+        // Shift for ㄲ, ㄸ, or ㅆ says Korean, unless it starts a sentence.
         if r.latin_broken
             || self.jamo_chat_typed(keys)
-            || self.korean_shift(keys)
+            || self.korean_shift(keys) && !self.capitalized_english(keys, &r)
             || self.chat_then_korean(keys, &r)
             || (wait && self.chat_then_consonant(keys, &r))
         {
@@ -4787,6 +4803,22 @@ mod tests {
         assert_eq!(d.judge_prefix("thr", Lang::Latin), None);
         assert_eq!(d.judge_prefix("hel", Lang::Hangul), Some(Lang::Latin));
         assert_eq!(d.judge_prefix("dks", Lang::Hangul), None);
+    }
+
+    #[test]
+    fn a_capitalized_word_switches_like_a_small_one() {
+        let d = Detector::default();
+        for word in ["Text", "Test", "Then", "Tree"] {
+            assert_eq!(
+                d.judge_prefix(word, Lang::Hangul),
+                Some(Lang::Latin),
+                "{word}"
+            );
+        }
+        // 쏘다 may follow, and Shift for ㄲ or ㅆ is Korean.
+        for keys in ["The", "Rk", "Rkw", "Tkd", "EJr"] {
+            assert_eq!(d.judge_prefix(keys, Lang::Hangul), None, "{keys}");
+        }
     }
 
     #[test]

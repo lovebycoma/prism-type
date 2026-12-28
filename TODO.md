@@ -138,6 +138,7 @@ today; unchecked items are planned or open.
 - [x] Acronyms (`PRISM`, `KTX`) turn into letters while they are typed, without a pause
 - [ ] Not on Romaja, where such a name with a particle still stays whole; on Semoe's sequential style one in five does; and names whose end types a particle are still cut now and then (about one in 25 on Dvorak and Colemak)
 - [x] Shift let go one key late keeps Korean before punctuation too (`있어.` typed `dlTDj.` turned into letters every time; `eval --late-shift`)
+- [x] `Text` typed in Hangul mode waited for a pause because its capital is also Shift for ㅆ
 - [ ] Dvorak with `us` for Hangul: `?` types a letter in Latin mode, so `됐어?` turns into letters
 - [x] Enter that sends a form (a web comment box) waits until the field shows the conversion, so `vusgoka` is no longer posted instead of 편함
 - [x] An address typed in Hangul mode turns into letters at the key that joins its next part or at a pause (`ghcr.io/`), and takes a particle after it (`www.naver.com에서`)
