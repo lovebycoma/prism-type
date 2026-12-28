@@ -15,6 +15,10 @@
 //! every one-key typo in their own mode, alone and after a word of that
 //! language, and counts those that leave the mode.
 //!
+//! eval --paused FILE [N] types N lines of a text with a pause after each key
+//! in turn and lists the words a pause changed; EVAL_USER=DIR adds the words
+//! and reverts learned there.
+//!
 //! On Semoe's chord keyboard, EVAL_SEMOE_ROLL and EVAL_SEMOE_MISS (percent)
 //! type with overlapping letters and with keys too late for their chord.
 
@@ -463,14 +467,33 @@ fn type_after(screen: String, keys: &str, after: &str, mode: Lang, settings: &Se
 const PAUSE: char = '\u{1}';
 
 fn type_until(
+    screen: String,
+    keys: &str,
+    after: &str,
+    mode: Lang,
+    settings: &Settings,
+    pause: bool,
+) -> String {
+    type_learned(
+        screen,
+        keys,
+        after,
+        mode,
+        settings,
+        pause,
+        &Learned::default(),
+    )
+}
+
+fn type_learned(
     mut screen: String,
     keys: &str,
     after: &str,
     mut mode: Lang,
     settings: &Settings,
     pause: bool,
+    learned: &Learned,
 ) -> String {
-    let learned = Learned::default();
     let layouts = settings.layouts;
     let mut session = Session::new();
     let mut typed = String::new();
@@ -500,8 +523,8 @@ fn type_until(
             session.seed_context(&screen, after);
         }
         let action = match ch {
-            Some(ch) => session.key(ch, mode, settings, &learned),
-            None => match session.pause(mode, settings, &learned) {
+            Some(ch) => session.key(ch, mode, settings, learned),
+            None => match session.pause(mode, settings, learned) {
                 Some(action) => action,
                 None => continue,
             },
@@ -1220,6 +1243,116 @@ fn pauses(n: usize, quiet: bool) {
         if !quiet {
             for line in bad.iter().take(200) {
                 println!("      {line}");
+            }
+        }
+    }
+}
+
+/// Types each line of `path` from every mode of English and Korean with a
+/// pause after one key in turn, and after every key, and lists the words a
+/// pause changed. `EVAL_USER=DIR` adds the words and reverts learned there
+/// (`~/.local/share/prism-type`). The lines before stay on the page.
+fn paused(path: &str, limit: usize, quiet: bool) {
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{path}: {e}");
+        std::process::exit(1);
+    });
+    let layouts = eval_layouts();
+    let user = std::env::var("EVAL_USER").ok();
+    let read = |name: &str| {
+        (user.as_ref())
+            .and_then(|dir| std::fs::read_to_string(format!("{dir}/{name}")).ok())
+            .unwrap_or_default()
+    };
+    let typed = prism_core::TypedWords::parse(&read("typed.tsv"));
+    let learned = Learned::parse(&read("learned.tsv"));
+    let lines: Vec<&str> = (data.lines())
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.chars().count() <= 120)
+        .take(limit)
+        .collect();
+    for (name, langs) in [
+        ("en+ko", Langs::of(&[Lang::Latin, Lang::Hangul])),
+        ("en+ko+ja", Langs::of(&Lang::ALL)),
+    ] {
+        let settings = &Settings {
+            layouts,
+            langs,
+            user_words: typed.known(3),
+            words: typed.chosen(),
+            ..Settings::default()
+        };
+        for mode in [Lang::Hangul, Lang::Latin] {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+            let (typed, learned, lines) = (&settings, &learned, &lines);
+            let work = |t: usize| {
+                let mut found = (0, 0, std::collections::BTreeMap::<String, usize>::new());
+                for i in (t..lines.len()).step_by(threads) {
+                    let page = lines[i.saturating_sub(5)..i].join("\n") + "\n";
+                    let keys: Vec<char> = sentence_keys(lines[i], &layouts).chars().collect();
+                    let shown = |keys: &str| -> Vec<String> {
+                        let all = type_learned(page.clone(), keys, "", mode, typed, false, learned);
+                        (all.strip_prefix(page.as_str()).unwrap_or(&all))
+                            .split(' ')
+                            .map(str::to_string)
+                            .collect()
+                    };
+                    let plain = shown(&keys.iter().collect::<String>());
+                    for at in 1..=keys.len() + 1 {
+                        let mut paused = String::new();
+                        for (k, &key) in keys.iter().enumerate() {
+                            paused.push(key);
+                            let gap = key != JOIN && keys.get(k + 1) != Some(&JOIN);
+                            if gap && (k + 1 == at || at > keys.len()) {
+                                paused.push(PAUSE);
+                            }
+                        }
+                        let got = shown(&paused);
+                        found.0 += 1;
+                        if got == plain {
+                            continue;
+                        }
+                        found.1 += 1;
+                        let want: Vec<&str> = lines[i].split(' ').collect();
+                        for (n, word) in got.iter().enumerate() {
+                            let (was, want) = (plain.get(n), want.get(n));
+                            if was != Some(word) && want != Some(&word.as_str()) {
+                                let every = if at > keys.len() { " (every key)" } else { "" };
+                                let want = want.unwrap_or(&"");
+                                *found
+                                    .2
+                                    .entry(format!("{want} → {word}{every}"))
+                                    .or_default() += 1;
+                            }
+                        }
+                    }
+                }
+                found
+            };
+            let work = &work;
+            let parts: Vec<_> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..threads).map(|t| s.spawn(move || work(t))).collect();
+                all.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let mut bad = std::collections::BTreeMap::<String, usize>::new();
+            let (mut total, mut changed) = (0, 0);
+            for (t, c, words) in parts {
+                total += t;
+                changed += c;
+                for (word, n) in words {
+                    *bad.entry(word).or_default() += n;
+                }
+            }
+            let words: usize = bad.values().sum();
+            println!(
+                "{name}, {mode:?} mode: {total} pauses, {changed} changed the line, {words} words made wrong"
+            );
+            if !quiet {
+                let mut bad: Vec<_> = bad.into_iter().collect();
+                bad.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+                for (word, n) in bad.iter().take(150) {
+                    println!("      {n}x {word}");
+                }
             }
         }
     }
@@ -1988,6 +2121,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--pauses") {
         let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(2000);
         pauses(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--paused") {
+        let limit = args.get(i + 2).and_then(|n| n.parse().ok()).unwrap_or(200);
+        paused(&args[i + 1], limit, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--typos") {

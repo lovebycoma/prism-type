@@ -1174,6 +1174,9 @@ ended by a space or with a pause inside, and counts those that leave it.
 `eval --pauses [N]` types common words in their own mode, and names in
 capitals in Hangul mode, with a pause after each key in turn and after every
 key, and lists what a pause changed; it takes a second or two.
+`eval --paused FILE [N]` does the same with the lines of a text, typed from
+Hangul and Latin mode (`EVAL_USER=DIR` adds the words and reverts learned in
+`~/.local/share/prism-type`).
 `eval --readme` (also run at the end of the plain `eval`) types the three
 READMEs as someone would write them, without watching the mode: their
 text without code blocks, inline code (keys shown typed in the wrong mode),
