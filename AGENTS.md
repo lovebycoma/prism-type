@@ -1161,6 +1161,14 @@ instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
 romaji engine registered as `mozc`. `prismtype-inline` and `prismtype-automations` (triggers, conditions, and blocks in the new syntax; the other tests keep configs with presets and snippets, so they test the move too) also run a mock
 CLI tool (`fcitx5/test/mock_tool.py`, needs python3) and a private daemon
 socket. Never restart or reconfigure the user's running fcitx5 to test.
+Its private folders sit in the build folder, whose path must be short: a
+socket's path has at most 107 bytes.
+
+`crates/prism-core/tests/field.rs` types into a model of a field with its
+input method and checks that every action deletes the text it means to. It
+also types random mixes of words, marks, pauses, BackSpace, and the switch
+key; after a change to the session, look further than `cargo test` does with
+`FIELD_RUNS=40000 FIELD_SEED=7` (about 10 s; several seeds at once).
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
