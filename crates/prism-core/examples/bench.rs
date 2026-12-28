@@ -36,10 +36,10 @@ rm T-tmvkt akfrh www.naver.com wjqthrgktpdy arigatou gozaimasu dkssud qksrkqtmqs
     println!("first pass over the text: {:?}", once.elapsed());
     // As the addon types: each word starts by reading the text before the
     // cursor, here a long document.
-    // The addon passes the last 200 characters before the cursor.
+    // The addon passes the last 3000 characters before the cursor.
     let page = "회의 끝나고 github 에 올린 build 로그를 확인했는데 the test is green now. \
 오늘은 서버 설정을 바꾸고 cmd 창에서 다시 실행해 봤습니다. 映画を見てから帰ります。 "
-        .repeat(2);
+        .repeat(40);
     let mut keys = Vec::new();
     let mut starts = Vec::new();
     for _ in 0..20 {
@@ -48,7 +48,7 @@ rm T-tmvkt akfrh www.naver.com wjqthrgktpdy arigatou gozaimasu dkssud qksrkqtmqs
             let mut before = page.clone();
             for word in text.split_inclusive(' ') {
                 let t = Instant::now();
-                let from = before.char_indices().rev().nth(199).map_or(0, |(i, _)| i);
+                let from = before.char_indices().rev().nth(2999).map_or(0, |(i, _)| i);
                 s.seed_context(&before[from..], "");
                 starts.push(t.elapsed());
                 for ch in word.chars() {

@@ -318,8 +318,8 @@ It follows the layouts you chose in fcitx5, with nothing to set: any English key
 
 | What | Time |
 | --- | --- |
-| Handling one key | about 3 µs on average, 12 µs for 99% of keys, about 1 ms at worst |
-| Reading the text before the cursor when a word starts | about 16 µs |
+| Handling one key | about 4 µs on average, 17 µs for 99% of keys, about 1 ms at worst |
+| Reading the text before the cursor when a word starts | about 30 µs |
 | Loading the word lists (once, when fcitx5 starts, in the background) | about 70 ms, 46 MB of memory for all three languages |
 | Starting the `prism-type` command | under 1 ms |
 
