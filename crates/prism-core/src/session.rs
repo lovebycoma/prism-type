@@ -187,6 +187,11 @@ impl Learned {
         self.days.touch(keys);
     }
 
+    /// True when a word that starts with `keys` was taken back before.
+    fn any_from(&self, keys: &str) -> bool {
+        self.counts.keys().any(|k| k.starts_with(keys))
+    }
+
     pub fn set_today(&mut self, day: u32) {
         self.days.set_today(day);
     }
@@ -934,6 +939,8 @@ pub struct Session {
     /// The key of the last of them, once small letters follow it: they are
     /// letters too when both spell a word (the Pay of QUICPay).
     acronym_tail: Option<char>,
+    /// The word's keys follow an acronym that already became letters.
+    acronym_led: bool,
     /// The language of the last word on the line, acronyms and unknown
     /// words included: digits and punctuation after a word of their own
     /// mode were meant as typed (Lesson 1.1.1:, LESSON 1.1).
@@ -1214,6 +1221,10 @@ fn token_text(token: &str, lang: Lang, layouts: &Layouts) -> String {
     out.push_str(&layouts.text(&run, lang));
     out
 }
+
+/// Capitals typed in Hangul mode that are enough to tell an acronym while it
+/// is typed. A late release of Shift explains one or two.
+const SURE_ACRONYM_KEYS: usize = 3;
 
 /// True for an acronym such as CLI or API: two or more capitals.
 fn is_acronym(word: &str) -> bool {
@@ -2764,6 +2775,9 @@ impl Session {
             }
             self.token.push(physical);
         }
+        if let Some(action) = self.mark_after_acronym(physical, lang, settings) {
+            return action;
+        }
         let mut class = classify(physical, lang, &settings.layouts);
         if matches!(class, KeyClass::Digit) && self.latin_mark_meant(physical, lang, settings) {
             class = KeyClass::Other(settings.layouts.latin.output(physical));
@@ -3179,6 +3193,9 @@ impl Session {
             return self.particle(ch, stem, settings);
         }
         self.keys.push(ch);
+        if let Some(action) = self.sure_acronym(lang, settings, learned) {
+            return action;
+        }
         if counts_now {
             let shown = typed(ch, lang, &settings.layouts);
             // It lands after the syllable that this key makes the engine
@@ -3189,6 +3206,51 @@ impl Session {
             }
         }
         Action::none()
+    }
+
+    /// The third capital or a later one of an acronym typed in Hangul mode
+    /// (PRISM) that Hangul would not be typed with: the letters at once, as
+    /// a pause would make them. The key itself is swallowed.
+    fn sure_acronym(
+        &mut self,
+        lang: Lang,
+        settings: &Settings,
+        learned: &Learned,
+    ) -> Option<Action> {
+        if lang != Lang::Hangul
+            || !settings.midword
+            || self.keys.chars().count() < SURE_ACRONYM_KEYS
+            || self.keys != self.token
+            || settings.layouts.korean.commits_all()
+            || !detector(settings).acronym(&self.keys)
+            // A mark in Hangul mode may stand before the letters (the W of
+            // WESC> on Dvorak is <).
+            || self.keys.chars().next().is_some_and(|k| {
+                let korean = settings.layouts.korean;
+                !korean.is_jamo_key(k) && korean.symbol(k).is_ascii_punctuation()
+            })
+            || self.phrase_ahead(settings)
+            // The whole may be one the user took back.
+            || learned.any_from(&self.keys)
+        {
+            return None;
+        }
+        let before = self.clone();
+        let action = self.pause_typed(lang, settings, learned);
+        let letters = settings.layouts.latin.text(&before.keys);
+        if !action
+            .as_ref()
+            .is_some_and(|a| a.text == letters && !a.pass_key)
+        {
+            *self = before;
+            return None;
+        }
+        // Three capitals say more than a pause after two: what follows goes
+        // on spelling it.
+        if self.acronym_open.is_some() {
+            self.acronym_open = Some(1);
+        }
+        action
     }
 
     /// A capital typed in Hangul mode right after an acronym that a pause
@@ -3208,6 +3270,7 @@ impl Session {
         {
             let tail = self.last.as_ref().and_then(|l| l.keys.chars().next_back());
             self.close_acronym();
+            self.acronym_led = true;
             self.acronym_tail = tail.filter(|_| went_on > 0 && lang == Lang::Hangul);
             return None;
         }
@@ -3271,6 +3334,7 @@ impl Session {
     fn close_acronym(&mut self) {
         self.acronym_open = None;
         self.acronym_tail = None;
+        self.acronym_led = false;
     }
 
     /// True when an English word before one typed in Hangul mode doesn't mean
@@ -3935,6 +3999,45 @@ impl Session {
                 .all(|c| c.is_ascii_alphabetic())
     }
 
+    /// The same right after an acronym that became letters while it was
+    /// typed: the mark, since the key itself would type another one.
+    fn mark_after_acronym(
+        &mut self,
+        physical: char,
+        lang: Lang,
+        settings: &Settings,
+    ) -> Option<Action> {
+        let Layouts { latin, korean, .. } = settings.layouts;
+        let mark = latin.output(physical);
+        if lang != Lang::Hangul
+            || !self.keys.is_empty()
+            || self.acronym_open.is_none_or(|went_on| went_on == 0)
+            || self.snippet
+            || !self.converting(settings)
+            || !mark.is_ascii_punctuation()
+            || korean.is_jamo_key(physical)
+            || korean.symbol(physical) == mark
+        {
+            return None;
+        }
+        self.last = None;
+        self.undone = None;
+        self.late = None;
+        self.close_acronym();
+        self.forget_token();
+        Some(Action {
+            kind: ActionKind::Commit,
+            lang,
+            text: mark.to_string(),
+            delete: None,
+            expect: String::new(),
+            strict: false,
+            prefix: String::new(),
+            pass_key: false,
+            on_screen_after: None,
+        })
+    }
+
     fn hangul_symbol_meant(&self, physical: char, lang: Lang, settings: &Settings) -> bool {
         let korean = settings.layouts.korean;
         // A digit right after a digit is a number (26 on 세벌식 390 is
@@ -4181,6 +4284,10 @@ impl Session {
                 || self.acronym_open.is_some()
                     && lang == Lang::Hangul
                     && detector(settings).capitals_as_jamo(&self.keys));
+        let after_acronym = self.acronym_open.is_some() || self.acronym_led;
+        let acronym_rest = (convertible && lang == Lang::Hangul && after_acronym)
+            .then(|| detector(settings).acronym_rest(&self.keys))
+            .flatten();
         self.close_acronym();
         let mut user = None;
         // The text already decided the word: the next word adds nothing.
@@ -4234,6 +4341,8 @@ impl Session {
             self.snippet_text(settings).map(|text| (text, lang))
         } else if acronym_end {
             Some((self.text_in(Lang::Latin, settings), lang))
+        } else if let Some(text) = acronym_rest {
+            Some((text, lang))
         } else if let Some(text) = self.dashed_option(lang, settings) {
             user = Some(Lang::Latin);
             by_context = true;
@@ -9646,7 +9755,11 @@ mod flow_tests {
             Lang::Hangul,
             &on(crate::KoreanLayout::SebeolsikFinal),
         );
-        assert!(a.iter().any(|a| a.text == "NOTE:" && !a.pass_key), "{a:?}");
+        let shown: String = a.iter().map(|a| a.text.as_str()).collect();
+        assert!(
+            shown == "NOTE:" && a.iter().all(|a| !a.pass_key || a.text.is_empty()),
+            "{a:?}"
+        );
         // Shift for a final after a syllable is Korean typing (결과값도).
         let dubeol = crate::KoreanLayout::SebeolsikDubeol;
         let keys = format!("{} ", dubeol.decompose("결과값도"));
@@ -9724,7 +9837,11 @@ mod flow_tests {
         };
         let mut s = Session::new();
         let a = type_keys(&mut s, "NOTE> ", Lang::Hangul, &settings);
-        assert!(a.iter().any(|a| a.text == "NOTE:" && !a.pass_key), "{a:?}");
+        let shown: String = a.iter().map(|a| a.text.as_str()).collect();
+        assert!(
+            shown == "NOTE:" && a.iter().all(|a| !a.pass_key || a.text.is_empty()),
+            "{a:?}"
+        );
     }
 
     #[test]
@@ -9838,6 +9955,49 @@ mod flow_tests {
             ..Settings::default()
         };
         assert_eq!(typed("AN⏸SI ", &s390).0, "ANSI");
+    }
+
+    #[test]
+    fn an_acronym_changes_while_it_is_typed() {
+        for (korean, last) in [
+            (crate::KoreanLayout::Dubeolsik, "PRIS"),
+            (crate::KoreanLayout::Sebeolsik390, "KTX"),
+            (crate::KoreanLayout::SebeolsikFinal, "KTX"),
+        ] {
+            let settings = Settings {
+                layouts: Layouts {
+                    korean,
+                    ..Layouts::default()
+                },
+                ..Settings::default()
+            };
+            let typed = |keys: &str| {
+                let (actions, s) = in_hangul("네 ", keys, &settings);
+                let texts = actions.iter().filter(|a| a.kind != ActionKind::None);
+                (texts.map(|a| a.text.clone()).collect::<Vec<_>>(), s)
+            };
+            let name = if last == "KTX" { "KTXSM" } else { "PRISM" };
+            let (texts, mut s) = typed(name);
+            assert_eq!(texts[0], last, "{korean:?}");
+            assert_eq!(texts.concat(), name, "{korean:?}");
+            // Undo takes back all of it.
+            let undo = s.undo(&settings).expect("an undo");
+            assert_eq!(undo.expect, name, "{korean:?}");
+            // Its last capital, which types ㄸ on 두벌식, and a particle.
+            let keys = format!("README{} ", korean.decompose("는"));
+            let text = typed(&keys).0.concat();
+            let end = if korean == crate::KoreanLayout::Dubeolsik {
+                "README는"
+            } else {
+                "README"
+            };
+            assert_eq!(text.trim_end(), end, "{korean:?}");
+        }
+        // Korean needs these capitals.
+        let settings = Settings::default();
+        let (actions, _) = in_hangul("", "KTXRkwl ", &settings);
+        let text: String = actions.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(text.trim_end(), "KTX");
     }
 
     #[test]
@@ -10327,7 +10487,7 @@ mod flow_tests {
         assert_eq!(texts("U ", Lang::Hangul), ["U"]);
         assert_eq!(texts("R ", Lang::Hangul), Vec::<String>::new());
         // A file name's ending after capitals that became letters at a dot.
-        assert_eq!(texts("AGENTS.mddp ", Lang::Hangul), ["AGENTS", "md에"]);
+        assert_eq!(texts("AGENTS.mddp ", Lang::Hangul).concat(), "AGENTSmd에");
         assert_eq!(texts("TODO.dkssud ", Lang::Hangul), ["TODO"]);
         // A particle after a digit, in a word that switched to English:
         // only the particle's keys are replaced.

@@ -813,7 +813,7 @@ impl<'a> Detector<'a> {
     /// On 세벌식, where Shift changes nearly every key, capitals whose
     /// Hangul is no Korean typing count too: symbols among them or a final
     /// consonant standing alone (KTX as 5;ㅄ, OS as 9ㄶ on 390).
-    fn acronym(&self, keys: &str) -> bool {
+    pub fn acronym(&self, keys: &str) -> bool {
         self.capitals(keys)
             && (self.stray_capital(keys) || self.capitals_not_korean(keys))
             && !self.hangul_digits(keys)
@@ -1064,6 +1064,32 @@ impl<'a> Detector<'a> {
         (capitals - shifted..=capitals)
             .rev()
             .find(|&stem| self.acronym_stem_at(keys, &latin, stem))
+    }
+
+    /// Keys typed in Hangul mode right after an acronym that already became
+    /// letters: its last capitals and a Korean word or particle (the E는 of
+    /// README는), when the Hangul of the whole is broken (ㄸ는, not 까지).
+    pub fn acronym_rest(&self, keys: &str) -> Option<String> {
+        let (latin, korean) = (self.layouts.latin, self.layouts.korean);
+        if !self.can(Lang::Hangul, Lang::Latin) || ko_clean(&korean.compose(keys)) {
+            return None;
+        }
+        let capitals = keys
+            .char_indices()
+            .take_while(|&(_, k)| latin.output(k).is_ascii_uppercase() && korean.is_jamo_key(k))
+            .map(|(i, k)| i + k.len_utf8());
+        let mut ends: Vec<usize> = capitals.collect();
+        ends.reverse();
+        ends.into_iter().find_map(|at| {
+            let (head, rest) = keys.split_at(at);
+            let word = korean.compose(rest);
+            let known = ko_clean(&word)
+                && word.syllables > 0
+                && (PARTICLES.contains(&word.text.as_str())
+                    || self.ko_rank(&word.text).is_some()
+                    || self.ko_particle_rank(&word.text).is_some());
+            known.then(|| format!("{}{}", latin.text(head), word.text))
+        })
     }
 
     /// Keys typed in Hangul mode right after a colon that starts the token

@@ -585,6 +585,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   shows `rt` must not turn the next ㄱㅅ. Capitals are letters (RT). On other
   layouts than QWERTY with 두벌식 the list decides only when the letters
   are in no list.
+- An acronym typed in Hangul mode turns into letters at its third capital
+  or a later one, without a pause (`Session::sure_acronym`: KTX, PRIS of
+  PRISM), once Hangul would not be typed with those keys, and undo takes all
+  of it back. Not when its first key types a mark in Hangul mode (`<` of
+  `<ESC>` on Dvorak), nor on chord keyboards. What follows letters made
+  that way is read with them: more capitals, a last capital Hangul needs
+  Shift for and a particle (`Detector::acronym_rest`: README는, not KTX까지),
+  and a mark that key types otherwise (`Session::mark_after_acronym`:
+  NOTE: on 최종).
 - A pause turns capitals typed in Hangul mode into letters (AS), and the
   capitals after it are letters at once, each with its key
   (`Session::acronym_goes_on`: AS⏸DF), so an acronym never changes piece by
