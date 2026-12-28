@@ -366,9 +366,28 @@ struct Field {
         if (isShifted(c)) {
             states |= KeyState::Shift;
         }
-        const Key key(Key::keySymFromUnicode(static_cast<unsigned char>(c)), states, codeFor(c));
+        const std::string typed = latin ? latin(c) : std::string(1, c);
+        const Key key(Key::keySymFromUnicode(static_cast<unsigned char>(typed[0])), states,
+                      codeFor(c));
         if (!frontend->call<ITestFrontend::sendKeyEvent>(uuid, key, release) && !release) {
-            queue.emplace_back(1, c);
+            queue.push_back(typed);
+        }
+    }
+
+    // Keys with Shift as a key of its own, which fcitx5 follows where an
+    // input method reads another layout than the group's.
+    void typeWithShift(const std::string &physical) {
+        const Key shift(FcitxKey_Shift_L, KeyStates(), 50);
+        for (char c : physical) {
+            if (isShifted(c)) {
+                sendBatch(shift, false);
+            }
+            half(c, false);
+            catchUp();
+            half(c, true);
+            if (isShifted(c)) {
+                sendBatch(shift, true);
+            }
         }
     }
 
@@ -607,7 +626,9 @@ void semoeSteps(Instance *instance, bool sequential) {
 
 void run(Instance *instance, const std::string &korean) {
     const bool semoe = korean.rfind("semoe", 0) == 0;
+    // An earlier run may have saved another layout.
     auto group = instance->inputMethodManager().currentGroup();
+    group.setDefaultLayout("us");
     group.inputMethodList().clear();
     group.inputMethodList().push_back(InputMethodGroupItem("keyboard-us"));
     group.inputMethodList().push_back(InputMethodGroupItem(semoe ? "semoe" : "hangul"));
@@ -1900,6 +1921,48 @@ std::vector<Step> busySteps(Instance *instance) {
                              field->busy = false;
                          }});
     }
+    // fcitx5-hangul reads us while the group types Dvorak (or Gallium), so
+    // fcitx5 translates each key again, with the Shift of that moment: keys
+    // typed again and keys that waited keep their own.
+    static InputMethodGroup before = instance->inputMethodManager().currentGroup();
+    const auto otherLayout = [&](const char *name, const char *im, const std::string &keys,
+                                 const std::string &want) {
+        steps.push_back({[instance, im, keys] {
+                             auto group = before = instance->inputMethodManager().currentGroup();
+                             group.setDefaultLayout("us-dvorak");
+                             group.inputMethodList().clear();
+                             group.inputMethodList().push_back(
+                                 InputMethodGroupItem("keyboard-us-dvorak"));
+                             group.inputMethodList().push_back(
+                                 InputMethodGroupItem("hangul").setLayout("us"));
+                             instance->inputMethodManager().setGroup(group);
+                             Field &f = *field;
+                             f.latin = dvorak;
+                             f.busy = false;
+                             f.queue.clear();
+                             f.reset(im);
+                             f.ic->setCapabilityFlags(
+                                 f.ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
+                             f.busy = true;
+                             f.catchUp();
+                             f.typeWithShift(keys);
+                             waits = 0;
+                         },
+                         [] {
+                             field->catchUp();
+                             return ++waits > 20;
+                         },
+                         [instance, name, want] {
+                             expect(name, field->text, want);
+                             field->busy = false;
+                             field->latin = nullptr;
+                             instance->inputMethodManager().setGroup(before);
+                         }});
+    };
+    otherLayout("Shift in Hangul mode with another layout", "hangul", "dlTsmsep ", "있는데 ");
+    otherLayout("a word typed again keeps its Shift", "keyboard-us-dvorak", "rkTsmsep ", "갔는데 ");
+    otherLayout("and so do the words after it", "keyboard-us-dvorak",
+                "dksgdkTsmsep goTdjTek ", "않았는데 했었다 ");
     // How long a conversion takes to show, for each kind of client.
     auto timed = [&](const char *name, const char *im, const std::string &keys,
                      const std::string &want, size_t window, bool silent, uint64_t most) {

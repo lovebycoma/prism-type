@@ -1089,11 +1089,31 @@ void PrismType::finishSwitch(InputContext *ic, State *state) {
     state->switchPasses = false;
 }
 
-void PrismType::typeKey(InputContext *ic, State *state, const Key &key, std::string &shown) {
+bool PrismType::send(InputContext *ic, State *state, const Key &key, bool release) {
+    const Key outer = std::exchange(state->sent, key);
+    KeyEvent event(ic, key, release);
+    const bool handled = ic->keyEvent(event);
+    state->sent = outer;
+    return handled;
+}
+
+void PrismType::typeKey(InputContext *ic, State *state, const Key &pressed, std::string &shown) {
+    // The key as the current input method reads it, with its own Shift.
+    Key key = pressed;
+    const uint32_t physical = physicalChar(pressed, pressed);
+    const int mode = modeOf(ic);
+    if (mode != kInactive && physical > 0x20 && physical < 0x7f &&
+        !pressed.states().testAny(KeyStates{KeyState::Ctrl, KeyState::Alt, KeyState::Super,
+                                            KeyState::Hyper, KeyState::CapsLock})) {
+        const Key read = keyFor(static_cast<uint32_t>(mode), static_cast<char>(physical));
+        key = Key(read.sym(), pressed.states(), pressed.code());
+    }
     // Only the press: the release still comes from the keyboard.
     KeyEvent press(ic, key);
     state->comboDone = true;
+    const Key outer = std::exchange(state->sent, key);
     const bool handled = ic->keyEvent(press);
+    state->sent = outer;
     state->comboDone = false;
     if (handled) {
         return;
@@ -1123,6 +1143,11 @@ void PrismType::typeKey(InputContext *ic, State *state, const Key &key, std::str
 void PrismType::onKey(KeyEvent &event) {
     auto *ic = event.inputContext();
     auto *state = ic->propertyFor(&factory_);
+    // Where an input method reads another layout than the group's, fcitx5 has
+    // just translated the key again, with the Shift that is down now.
+    if (state->sent.isValid() && event.rawKey().sym() != state->sent.sym()) {
+        event.setRawKey(state->sent);
+    }
     if (state->replaying) {
         return;
     }
@@ -1829,8 +1854,7 @@ void PrismType::replayChords(InputContext *ic, State *state, const std::string &
     state->replaying = true;
     for (size_t i = 0; i < chords.size(); i++) {
         for (const Key &key : chords[i]) {
-            KeyEvent press(ic, key);
-            if (!ic->keyEvent(press)) {
+            if (!send(ic, state, key, false)) {
                 const auto ch = Key::keySymToUnicode(key.sym());
                 if (ch >= 0x20 && ch != 0x7f) {
                     ic->commitString(utf8::UCS4ToUTF8(ch));
@@ -1843,8 +1867,7 @@ void PrismType::replayChords(InputContext *ic, State *state, const std::string &
                 std::any_of(state->down.begin(), state->down.end(),
                             [&key](const Key &k) { return k.code() == key.code(); });
             if (!held) {
-                KeyEvent release(ic, key, true);
-                ic->keyEvent(release);
+                send(ic, state, key, true);
             }
         }
     }
@@ -1872,12 +1895,10 @@ void PrismType::replay(InputContext *ic, State *state, const std::string &keys, 
     for (char c : keys) {
         // Kana replays hold typed characters already.
         const Key key = lang == PRISM_KANA ? keyForTyped(c) : keyFor(lang, c);
-        KeyEvent press(ic, key);
-        if (!ic->keyEvent(press)) {
+        if (!send(ic, state, key, false)) {
             ic->commitString(std::string(1, c));
         }
-        KeyEvent release(ic, key, true);
-        ic->keyEvent(release);
+        send(ic, state, key, true);
     }
     state->replaying = false;
 }
@@ -1896,8 +1917,7 @@ Key PrismType::keyFor(uint32_t lang, char physical) const {
 
 void PrismType::resend(InputContext *ic, State *state, const Key &key) {
     state->replaying = true;
-    KeyEvent press(ic, key);
-    if (!ic->keyEvent(press)) {
+    if (!send(ic, state, key, false)) {
         const auto ch = Key::keySymToUnicode(key.sym());
         if (ch >= 0x20 && ch != 0x7f) {
             ic->commitString(utf8::UCS4ToUTF8(ch));
@@ -1906,8 +1926,7 @@ void PrismType::resend(InputContext *ic, State *state, const Key &key) {
             ic->forwardKey(key, true);
         }
     }
-    KeyEvent release(ic, key, true);
-    ic->keyEvent(release);
+    send(ic, state, key, true);
     state->replaying = false;
 }
 

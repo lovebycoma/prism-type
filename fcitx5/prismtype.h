@@ -93,6 +93,8 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
+    // The key we are sending, as the input method it goes to reads it.
+    fcitx::Key sent;
     // Text committed by queued keys since the client's last report. The next
     // deletion may cover it.
     std::string unreported;
@@ -332,7 +334,10 @@ private:
     std::string typeComboKeys(fcitx::InputContext *ic, State *state);
     // Sends a key on as if it came now. `shown` is text just committed that
     // it must follow.
-    void typeKey(fcitx::InputContext *ic, State *state, const fcitx::Key &key, std::string &shown);
+    void typeKey(fcitx::InputContext *ic, State *state, const fcitx::Key &pressed,
+                 std::string &shown);
+    // Sends a key of ours through the input method; false when it left the key.
+    bool send(fcitx::InputContext *ic, State *state, const fcitx::Key &key, bool release);
     void startByProgram(fcitx::InputContext *ic);
     void runInBackground(const std::string &preset, PendingAi pending, const std::string &values,
                          const std::string &program);
