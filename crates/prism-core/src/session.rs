@@ -2,6 +2,7 @@
 //! commits; the session answers with actions to apply.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::detect::{Detector, Judgement, Lang, Langs, Pairs};
 use crate::layout::Layouts;
@@ -305,11 +306,12 @@ impl TypedWords {
     /// `after` uses.
     pub fn record(&mut self, word: &str, lang: Lang, after: u32) -> bool {
         if !self.counts.contains_key(word) && self.counts.len() >= Self::MAX {
-            // Make room by dropping a word seen once.
+            // Make room by dropping the word seen least.
             if let Some(rare) = self
                 .counts
                 .iter()
-                .find(|(w, (_, n))| *n < after && !self.chosen.contains(*w))
+                .filter(|(w, (_, n))| *n < after && !self.chosen.contains(*w))
+                .min_by_key(|(_, (_, n))| *n)
                 .map(|(w, _)| w.clone())
             {
                 self.counts.remove(&rare);
@@ -360,7 +362,8 @@ impl TypedWords {
 
     /// Marks a word the user chose over another reading of its keys.
     pub fn choose(&mut self, word: &str, lang: Lang) {
-        self.record(word, lang, 1);
+        // Room goes to a choice before a word seen a few times.
+        self.record(word, lang, Self::ADDED);
         if self.counts.get(word).is_some_and(|(l, _)| *l == lang) {
             self.chosen.insert(word.to_string());
         }
@@ -505,6 +508,8 @@ struct Flipped {
     screen: String,
     /// As typed.
     original: String,
+    /// The Hangul engine types it again and commits it before the word.
+    replayed: bool,
 }
 
 /// What the switch key does when it undoes nothing.
@@ -591,6 +596,8 @@ struct Held {
     /// typed (dud, before the space): when the token converts as a whole,
     /// it converts this word too.
     in_token: bool,
+    /// The held words before those of that token.
+    before_token: Option<Box<Held>>,
     /// The cursor sits right after the last bridged word, which the user
     /// skipped with End or pasted: its trailing space is not on screen yet.
     open: bool,
@@ -622,8 +629,12 @@ impl Held {
     fn bridge(self, word: &str, korean: Option<String>, trailing: char) -> Held {
         let alt_word = korean.unwrap_or_else(|| word.to_string());
         let unbridged = Some(Box::new(self.clone()));
+        let in_token = trailing != ' ';
+        let before_token = self.clone().before_word(in_token);
         Held {
             unbridged,
+            in_token,
+            before_token,
             cut: 0,
             shown_text: format!("{}{}{word}", self.shown_text, self.trailing),
             alt: Judgement {
@@ -674,6 +685,23 @@ impl Held {
         self.screen.push(ch);
         if ch == ' ' {
             self.in_token = false;
+            self.before_token = None;
+        }
+    }
+
+    /// `before_token` for these held words with one more, which ends in the
+    /// token being typed or not.
+    fn before_word(self, in_token: bool) -> Option<Box<Held>> {
+        let before = in_token.then(|| self.without_token())?;
+        before.map(Box::new)
+    }
+
+    /// The held words without those of the token still being typed.
+    fn without_token(self) -> Option<Held> {
+        if self.in_token {
+            self.before_token.map(|before| *before)
+        } else {
+            Some(self)
         }
     }
 
@@ -702,6 +730,7 @@ impl Held {
         if !joinable {
             return next;
         }
+        let before_token = self.clone().before_word(next.in_token);
         Held {
             lang: next.lang,
             shown_text: format!("{}{}{}", self.shown_text, self.trailing, next.shown_text),
@@ -717,6 +746,7 @@ impl Held {
             before_nouns: self.before_nouns && next.before_nouns,
             open: false,
             in_token: next.in_token,
+            before_token,
             unbridged: None,
             cut: 0,
             symbols: next.symbols,
@@ -818,9 +848,9 @@ pub struct Session {
     /// The English words among the last words before the cursor, when
     /// Korean words are among them too: jamo chat follows such text.
     doc_english: Option<Vec<String>>,
-    /// Words in the text before the cursor, in small letters: a word the
-    /// text already uses decides a later one that reads well both ways.
-    doc_words: HashSet<String>,
+    /// The text before the cursor: a word it already uses decides a later
+    /// one that reads well both ways.
+    doc_text: DocText,
     /// What `context::features` reads from that text.
     doc_features: Vec<String>,
     /// The previous word was an acronym, which says nothing about language.
@@ -981,6 +1011,14 @@ pub struct Session {
     /// What the engine commits for the words a replay types before the
     /// current one (held words that flipped with it): not this word's.
     replayed_before: String,
+    /// Hangul of held words the engine types again before the current word,
+    /// whose commits are not the word's.
+    flipped_before: String,
+    /// The word a replay types when marks are in it (ㄷ-ㅡ): the engine
+    /// commits only its Hangul.
+    replayed_word: String,
+    /// The key being handled.
+    pressed: char,
 }
 
 /// How many keys back a chord keyboard's key record goes.
@@ -1052,7 +1090,7 @@ fn sentence_words(
     let shown = field.and_then(|(before, preedit)| {
         let line = before.rsplit('\n').next().unwrap_or("");
         let rest = match &s.line {
-            Some(start) => line.strip_prefix(start.as_str())?.strip_prefix(&s.opener)?,
+            Some(start) => added(start, line)?.strip_prefix(&s.opener)?,
             None => &line[line.rfind(&s.opener)? + s.opener.len()..],
         };
         Some((rest.to_string(), preedit.clone()))
@@ -1092,6 +1130,18 @@ fn sentence_words(
         return None;
     }
     Some((words, format!("{}{rest}", s.opener)))
+}
+
+/// What `now` adds to `old`, both the text before the cursor. Of a long text
+/// only the end is known, which starts at another place as it grows, so then
+/// the end of `old` tells.
+fn added<'a>(old: &str, now: &'a str) -> Option<&'a str> {
+    const PLACE: usize = 64;
+    now.strip_prefix(old).or_else(|| {
+        let (at, _) = old.char_indices().rev().nth(PLACE - 1)?;
+        let place = &old[at..];
+        Some(&now[now.rfind(place)? + place.len()..])
+    })
 }
 
 /// The snippets of the character that opened the sentence.
@@ -1264,28 +1314,45 @@ fn rare_english_ahead(keys: &str, settings: &Settings) -> bool {
         && Lexicon::global().en_more_starts(&latin.to_lowercase())
 }
 
-/// How much text before the cursor `doc_words` reads.
+/// How much text before the cursor `DocText` keeps.
 const DOC_CHARS: usize = 3000;
 
-fn doc_words(before: &str) -> HashSet<String> {
-    let start = before
-        .char_indices()
-        .rev()
-        .nth(DOC_CHARS - 1)
-        .map_or(0, |(i, _)| i);
-    let mut words = HashSet::new();
-    for token in before[start..].split(|c: char| !c.is_alphanumeric()) {
-        if token.chars().nth(1).is_some() {
-            words.insert(token.to_lowercase());
-        }
-        // Latin letters joined to Hangul are a word of their own too (AWS에서).
-        for latin in token.split(|c: char| !c.is_ascii_alphanumeric()) {
-            if latin.len() >= 2 && latin.len() < token.len() {
-                words.insert(latin.to_lowercase());
-            }
-        }
+/// The text before the cursor, shared by copies of the session.
+#[derive(Debug, Clone, Default)]
+struct DocText(Arc<str>);
+
+impl DocText {
+    fn of(before: &str) -> Self {
+        let start = before.char_indices().rev().nth(DOC_CHARS - 1);
+        DocText(before[start.map_or(0, |(i, _)| i)..].into())
     }
-    words
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `word`, Latin letters, is a word of the text, in capitals or
+    /// not. Letters joined to Hangul are one too (AWS에서).
+    fn has_word(&self, word: &str) -> bool {
+        let (text, word) = (self.0.as_bytes(), word.as_bytes());
+        let Some(first) = word.first() else {
+            return false;
+        };
+        let letter = |i: Option<usize>| {
+            i.and_then(|i| text.get(i))
+                .is_some_and(u8::is_ascii_alphanumeric)
+        };
+        text.windows(word.len()).enumerate().any(|(i, w)| {
+            w[0].eq_ignore_ascii_case(first)
+                && w.eq_ignore_ascii_case(word)
+                && !letter(i.checked_sub(1))
+                && !letter(Some(i + word.len()))
+        })
+    }
+
+    fn contains(&self, hangul: &str) -> bool {
+        self.0.contains(hangul)
+    }
 }
 
 /// True when a space typed in a romaji engine with nothing to convert should
@@ -1387,6 +1454,14 @@ impl Session {
         self.screen.chars().count() + self.screen_after.chars().count()
     }
 
+    /// Takes the token so far as meant the way it shows.
+    fn settle_token(&mut self) {
+        if !self.token.is_empty() {
+            self.token_converted = true;
+            self.token_latin_from = None;
+        }
+    }
+
     fn settle_screen(&mut self) {
         let after = std::mem::take(&mut self.screen_after);
         self.screen.push_str(&after);
@@ -1436,6 +1511,7 @@ impl Session {
         self.midword_from = None;
         self.midword_flipped = None;
         self.stem = 0;
+        self.replayed_word.clear();
         self.joined = None;
         self.joined_word.clear();
         self.joined_wait = false;
@@ -1491,6 +1567,8 @@ impl Session {
         self.trail = Trail::default();
         self.expected = None;
         self.replayed_before.clear();
+        self.flipped_before.clear();
+        self.replayed_word.clear();
     }
 
     /// Forgets the words before the current one: what the screen shows for
@@ -1679,7 +1757,7 @@ impl Session {
     /// word, so it takes the letter's language.
     pub fn seed_context(&mut self, before: &str, after: &str) {
         if let Some(old) = self.paste_before.take() {
-            match before.strip_prefix(old.as_str()) {
+            match added(&old, before) {
                 Some(pasted) => self.wait_past_paste(pasted),
                 None => self.held = None,
             }
@@ -1690,7 +1768,7 @@ impl Session {
         if self.keys.is_empty() {
             self.doc_lang = text_majority(before);
             self.doc_english = english_in_korean(before);
-            self.doc_words = doc_words(before);
+            self.doc_text = DocText::of(before);
             self.doc_features = crate::context::features(before);
             self.inserting = after.chars().next().is_some_and(|c| !c.is_whitespace());
             self.midline = after
@@ -1810,7 +1888,8 @@ impl Session {
             && before
                 .strip_suffix(preedit)
                 .unwrap_or(before)
-                .ends_with(&self.screen)
+                .strip_suffix(&self.screen_after)
+                .is_some_and(|before| before.ends_with(&self.screen))
     }
 
     /// Reports text the input method committed for this field.
@@ -1832,13 +1911,29 @@ impl Session {
         // syllable, which is before the opener on screen.
         let opened = self.snippet && self.keys.is_empty();
         if self.start_lang == Some(Lang::Hangul) && !opened {
-            self.screen
-                .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
+            for c in text.chars().filter(|&c| crate::hangul::is_composed(c)) {
+                if self.flipped_before.starts_with(c) {
+                    self.flipped_before.drain(..c.len_utf8());
+                } else {
+                    self.flipped_before.clear();
+                    self.screen.push(c);
+                    self.show_replayed_marks();
+                }
+            }
         } else if self.keys.is_empty() && !self.token.is_empty() {
             // The rest of a word the engine flushed at punctuation (www.).
             self.token_screen
                 .extend(text.chars().filter(|&c| crate::hangul::is_composed(c)));
         }
+    }
+
+    /// Counts the marks of a replayed word that come next on screen.
+    fn show_replayed_marks(&mut self) {
+        let Some(rest) = self.replayed_word.strip_prefix(&self.screen) else {
+            return self.replayed_word.clear();
+        };
+        let marks = rest.chars().take_while(|&c| !crate::hangul::is_composed(c));
+        self.screen.extend(marks);
     }
 
     /// A commit of an engine that commits everything it types: the word's
@@ -1894,6 +1989,13 @@ impl Session {
     /// end with the word, all of it is kept if it holds earlier text (losing
     /// text is worse), and none if it holds only this word.
     pub fn preedit_before_word(&self, preedit: &str, layouts: &Layouts) -> String {
+        // An undo after Space: the word converted to Japanese is all of it,
+        // since the mode before it was another.
+        if self.keys.is_empty()
+            && matches!(&self.pending, Some(Pending::Undo { lang, .. }) if *lang != Lang::Kana)
+        {
+            return String::new();
+        }
         let r = romaji::reading(&layouts.romaji(&self.keys));
         let word: Vec<char> = format!("{}{}", r.kana, r.pending).chars().collect();
         let shown: Vec<char> = preedit.chars().collect();
@@ -1936,6 +2038,9 @@ impl Session {
         if !self.keys.is_empty() {
             self.held = None;
         }
+        // The rest of a token begun in the other mode (S26U, then 를) was
+        // meant as it shows.
+        self.settle_token();
         self.prev_lang = None;
         self.kept = None;
         self.missed.clear();
@@ -2006,10 +2111,16 @@ impl Session {
     }
 
     fn backspace_keys(&mut self, lang: Lang, preedit_empty: bool, layouts: &Layouts) {
+        self.settle_screen();
         self.last = None;
         self.undone = None;
         self.late = None;
         if self.keys.is_empty() {
+            // The opener of a snippet went.
+            if self.snippet {
+                self.end_word();
+            }
+            self.missed.clear();
             self.attached = false;
             self.kept = None;
             // Back into English that held words wait past: they keep
@@ -2228,14 +2339,22 @@ impl Session {
             return action;
         }
         if action.kind != ActionKind::None {
+            // What goes of the token itself, before the marks and tokens
+            // the trail takes along.
+            let (gone, new) = (action.expect.clone(), action.text.clone());
             action = self.take_trail(action, !end, settings);
             if kept {
                 // Marks that follow letters are typed as after letters.
                 self.trail.korean &= !self.trail.token.lone();
                 self.trail.token.read = true;
                 let shown = &mut self.trail.token.shown;
-                shown.truncate(shown.len() - action.expect.len());
-                shown.push_str(&action.text);
+                match shown.strip_suffix(gone.as_str()).map(str::len) {
+                    Some(stays) => {
+                        shown.truncate(stays);
+                        shown.push_str(&new);
+                    }
+                    None => self.trail.lost = true,
+                }
             }
             if action.lang != Lang::Hangul {
                 self.trail = Trail::default();
@@ -2431,6 +2550,7 @@ impl Session {
                 *flipped = Some(Flipped {
                     screen: text.to_string(),
                     original: shown.to_string(),
+                    replayed: false,
                 });
             }
             Some(Pending::Boundary { last }) => {
@@ -2495,6 +2615,7 @@ impl Session {
         settings: &Settings,
         learned: &Learned,
     ) -> Action {
+        self.pressed = physical;
         self.undone = None;
         // A paste no report showed: what is on screen is not known.
         if self.paste_before.take().is_some() {
@@ -2692,7 +2813,16 @@ impl Session {
             // A number before a word (100마리, 3時) stands apart, so the word
             // after it is judged alone.
             if self.keys.is_empty() && !self.snippet && !self.code && !self.dirty {
+                // Marks before it are on screen, and so is the digit ($5k).
+                if !(self.token_tail.is_empty() && self.token_screen.is_empty()) {
+                    self.token_tail
+                        .push(typed(physical, lang, &settings.layouts));
+                }
+                self.missed.clear();
+                // Like a mark, it doesn't use up the switch key (4th).
+                let switched = (self.manual, self.keyed);
                 self.end_word();
+                (self.manual, self.keyed) = switched;
                 self.hold_past_digit(physical, lang, settings);
                 self.attached = false;
                 return Action::none();
@@ -2723,6 +2853,12 @@ impl Session {
             self.last = None;
             self.undone = None;
             self.late = None;
+            // Words before it would be replaced with the opener between.
+            self.held = None;
+            self.missed.clear();
+            // On screen before the word, should it be no snippet ('70s).
+            let tail = std::mem::replace(&mut self.token_tail, ch.to_string());
+            self.token_screen.push_str(&tail);
             self.start_lang = Some(lang);
             self.snippet = true;
             self.opener = Some(ch);
@@ -2732,7 +2868,10 @@ impl Session {
         if !matches!(physical, ' ' | '\n' | '\t') {
             let tail = std::mem::take(&mut self.token_tail);
             self.token_screen.push_str(&tail);
-            self.token_screen.push_str(&self.screen);
+            // The opener of a snippet is in the tail already.
+            let opener = self.opener.filter(|_| self.snippet);
+            let shown = opener.and_then(|c| self.screen.strip_prefix(c));
+            self.token_screen.push_str(shown.unwrap_or(&self.screen));
             self.token_tail.push(ch);
         }
         // Punctuation that leads a word doesn't use up the switch key: the
@@ -2783,7 +2922,12 @@ impl Session {
             && h.before_nouns
             && !h.kana_pending)
             || h.awaits_english();
-        if ch != ' ' || lang != Lang::Latin || !waits || h.bridged >= MAX_BRIDGED {
+        if ch != ' '
+            || lang != Lang::Latin
+            || !waits
+            || h.trailing != ' '
+            || h.bridged >= MAX_BRIDGED
+        {
             return None;
         }
         let (text, last, korean) = detector(settings).token_parts(&self.token, lang)?;
@@ -3032,7 +3176,12 @@ impl Session {
         }
         self.keys.push(ch);
         if counts_now {
-            self.screen.push(typed(ch, lang, &settings.layouts));
+            let shown = typed(ch, lang, &settings.layouts);
+            // After the syllable the engine commits at it.
+            match lang {
+                Lang::Hangul => self.screen_after.push(shown),
+                _ => self.screen.push(shown),
+            }
         }
         Action::none()
     }
@@ -3189,7 +3338,7 @@ impl Session {
                 // The end of a word on screen (Ky|oto).
                 && !self.continues_english(&self.keys, settings, true)
                 && (d.is_word(&self.keys, from) || d.looks_like_korean_typo(&self.keys)))
-            .then(|| (self.text_in(from, settings), from)),
+            .then(|| (d.hangul_shown(&self.keys), from)),
         }
     }
 
@@ -3268,12 +3417,13 @@ impl Session {
         {
             // English, marks, and digits may type jamo through the engine
             // (1 on 세벌식).
-            let replays = layouts
+            let types = layouts
                 .korean
                 .compose(&layouts.korean.decompose(&h.alt.text))
                 .text
                 == h.alt.text;
-            if (h.bridged > 0 || !replays) && action.kind == ActionKind::Replay {
+            let replayed = action.kind == ActionKind::Replay && h.bridged == 0 && types;
+            if !replayed {
                 action.prefix = format!("{}{}", h.alt.text, h.trailing);
             } else {
                 action.text = format!(
@@ -3288,6 +3438,7 @@ impl Session {
             flipped = Some(Flipped {
                 screen: format!("{}{}", h.alt.text, h.trailing),
                 original: format!("{}{}", h.shown_text, h.trailing),
+                replayed,
             });
         }
         // Marks typed right before the word that type digits in Hangul mode
@@ -3314,9 +3465,18 @@ impl Session {
             flipped = Some(Flipped {
                 screen: digits,
                 original: shown,
+                replayed: false,
             });
         }
         self.pending_hint = Some(hint);
+        self.replayed_word = if target == Lang::Hangul
+            && !layouts.korean.commits_all()
+            && !keys.chars().all(|k| layouts.korean.composes(k))
+        {
+            layouts.korean.compose(&keys).text
+        } else {
+            String::new()
+        };
         // A Latin commit stays on screen as part of the word; engines commit their own.
         let screen = if action.kind == ActionKind::Commit {
             layouts.latin.text(&keys)
@@ -3417,6 +3577,7 @@ impl Session {
         if self.sentence.is_some() && settings.sentence_pauses_conversion {
             return None;
         }
+        self.settle_screen();
         if let Some(action) = self.address_at_pause(lang, settings) {
             return Some(action);
         }
@@ -3846,7 +4007,16 @@ impl Session {
         }
     }
 
-    /// The current word as shown in `lang`, with an English stem kept.
+    /// What the key being handled, which typed `ch` in `lang`, types in
+    /// `target`: marks sit on other keys there on some layouts.
+    fn key_in(&self, ch: char, lang: Lang, target: Lang, layouts: &Layouts) -> char {
+        if ch.is_ascii_punctuation() && typed(self.pressed, lang, layouts) == ch {
+            typed(self.pressed, target, layouts)
+        } else {
+            ch
+        }
+    }
+
     /// The undo of a word converted mid-word, from its start: `end` is the
     /// key that ended the word, or `None` while the word goes on.
     fn midword_undo(
@@ -3856,7 +4026,8 @@ impl Session {
         settings: &Settings,
     ) -> Option<LastConversion> {
         let from = self.midword_from?;
-        if self.dirty || self.keys.is_empty() {
+        // Digits are not among the keys (python3).
+        if self.dirty || self.code || self.keys.is_empty() {
             return None;
         }
         let layouts = &settings.layouts;
@@ -3872,11 +4043,14 @@ impl Session {
             original_text,
             original_lang: from,
             screen: end.map_or_else(String::new, |ch| shown_after(&shown, lang, ch)),
-            trailing: end.map_or_else(String::new, String::from),
+            trailing: end
+                .map(|ch| self.key_in(ch, lang, from, layouts))
+                .map_or_else(String::new, String::from),
             midword: end.is_none(),
         })
     }
 
+    /// The current word as shown in `lang`, with an English stem kept.
     fn shown(&self, lang: Lang, layouts: &Layouts) -> String {
         let (stem, rest) = self.keys.split_at(self.stem);
         format!("{}{}", layouts.latin.text(stem), layouts.text(rest, lang))
@@ -3915,6 +4089,22 @@ impl Session {
     }
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
+        // BackSpace left what the keys don't say (에ㅅ of 에서, whose keys
+        // are those of 엣): nothing can tell what is on screen.
+        if lang == Lang::Hangul
+            && self.start_lang == Some(Lang::Hangul)
+            && !settings.layouts.korean.commits_all()
+            && self.midword_from.is_none()
+            && !self.snippet
+            && self
+                .keys
+                .chars()
+                .all(|k| settings.layouts.korean.is_jamo_key(k))
+        {
+            let korean = settings.layouts.korean;
+            self.dirty |= !korean.compose(&self.keys).text.starts_with(&self.screen)
+                && !(korean.compose_reordered(&self.keys).text).starts_with(&self.screen);
+        }
         self.last = None;
         self.undone = None;
         self.late = None;
@@ -3942,12 +4132,16 @@ impl Session {
             })
         {
             h.extend(ch);
+            // The punctuation opened a snippet too (so! sig).
+            if self.snippet {
+                self.end_word();
+            }
             self.attached = false;
             return Action::none();
         }
         // A hyphen inside the token: the space decides (그 T-스팟).
         if ch == '-' && !self.keys.is_empty() && self.token_held.is_none() {
-            self.token_held = self.held.take();
+            self.token_held = self.held.take().and_then(Held::without_token);
         }
         if !self.keys.is_empty() {
             self.context_known = true;
@@ -4318,7 +4512,7 @@ impl Session {
         }
         // With `first_word_only` the second word converts only together with
         // a held first word, and is held by nothing.
-        if later {
+        if later && !self.snippet {
             judgement = None;
             self.held = None;
         }
@@ -4401,6 +4595,7 @@ impl Session {
                         },
                         trailing: ' ',
                         in_token: false,
+                        before_token: None,
                         unbridged: None,
                         cut: 0,
                         kana_pending: false,
@@ -4528,7 +4723,7 @@ impl Session {
             original_lang: lang,
             screen: match mark {
                 Some(_) => shown.clone(),
-                None => shown_after(&shown, target, ch),
+                None => shown_after(&shown, target, self.key_in(ch, lang, target, layouts)),
             },
             trailing: trailing.to_string(),
             midword: false,
@@ -5140,7 +5335,7 @@ impl Session {
     /// keys type, followed by a Korean particle (cmd에, even though
     /// 층에 is Korean): the letters and the particle.
     fn user_stem(&self, lang: Lang, settings: &Settings) -> Option<String> {
-        if (settings.words.is_empty() && self.doc_words.is_empty())
+        if (settings.words.is_empty() && self.doc_text.is_empty())
             || lang == Lang::Kana
             || !self.keys.is_ascii()
             || !(lang == Lang::Hangul || settings.pairs.allows(lang, Lang::Hangul))
@@ -5194,9 +5389,9 @@ impl Session {
         let jamo = hangul.chars().all(crate::hangul::is_jamo);
         // The word itself on the page says more than the words around it.
         (stem.len() >= 3 || stem.len() == 2 && jamo)
-            && self.doc_words.contains(&small)
             && detector(settings).is_word(stem, Lang::Latin)
-            && !self.doc_words.iter().any(|w| w.contains(&hangul))
+            && self.doc_text.has_word(&small)
+            && !self.doc_text.contains(&hangul)
             || self.context_lang(stem, Lang::Hangul, settings) == Some(Lang::Latin)
     }
 
@@ -5204,7 +5399,7 @@ impl Session {
     /// the way to cmd에), waits for the word's end instead of switching to
     /// Hangul.
     fn known_stem_alive(&self, keys: &str, settings: &Settings) -> bool {
-        if (settings.words.is_empty() && self.doc_words.is_empty()) || !keys.is_ascii() {
+        if (settings.words.is_empty() && self.doc_text.is_empty()) || !keys.is_ascii() {
             return false;
         }
         let d = detector(settings);
@@ -5317,7 +5512,7 @@ impl Session {
     /// no word with the Hangul the same keys type (cmd again, not 층).
     /// Only against the Korean reading: romaji is not its business.
     fn doc_word(&self, lang: Lang, settings: &Settings) -> bool {
-        !self.doc_words.is_empty()
+        !self.doc_text.is_empty()
             && self.keys.is_ascii()
             && self.known_stem(&self.keys, settings)
             && match lang {
@@ -5607,7 +5802,7 @@ impl Session {
         let token_held = self.token_held.take();
         // A word of this token that waited at its punctuation (dud,) is
         // part of the phrase.
-        self.held.take_if(|h| h.in_token);
+        self.held = self.held.take().and_then(Held::without_token);
         let held = if korean {
             self.take_held(Lang::Hangul).or_else(|| {
                 token_held.filter(|h| {
@@ -5755,6 +5950,7 @@ impl Session {
             },
             trailing: ' ',
             in_token: false,
+            before_token: None,
             unbridged: None,
             cut: 0,
             kana_pending: false,
@@ -5795,6 +5991,7 @@ impl Session {
         if !self.converting(settings)
             || !settings.pairs.allows(lang, other)
             || self.prev_lang == Some(lang)
+            || self.token_converted
             || !capital && self.word_before == Some(lang)
         {
             return None;
@@ -5888,6 +6085,7 @@ impl Session {
             },
             trailing: ' ',
             in_token: false,
+            before_token: None,
             unbridged: None,
             cut: 0,
             kana_pending: false,
@@ -5915,6 +6113,7 @@ impl Session {
             alt,
             trailing: end,
             in_token: end != ' ',
+            before_token: None,
             unbridged: None,
             cut: 0,
             kana_pending: kana,
@@ -6022,7 +6221,7 @@ impl Session {
                 layouts.text(&self.keys, self.midword_from.unwrap_or(lang))
             ),
             original_lang: self.midword_from.unwrap_or(lang),
-            screen: shown_after(&text, target, ch),
+            screen: shown_after(&text, target, self.key_in(ch, lang, target, layouts)),
             trailing: ch.to_string(),
             midword: false,
             hint: String::new(),
@@ -6143,6 +6342,7 @@ impl Session {
     }
 
     fn undo_typed(&mut self, settings: &Settings) -> Option<Action> {
+        self.settle_screen();
         if let Some(undone) = self.undone.take() {
             return Some(self.redo(undone));
         }
@@ -6649,10 +6849,15 @@ impl Session {
                 self.keys.extend(key);
                 self.stem = stem;
                 self.midword_from = Some(last.original_lang);
+                if let Some(f) = flipped.as_ref().filter(|f| f.replayed) {
+                    self.flipped_before = f.screen.clone();
+                    self.flipped_before.retain(crate::hangul::is_composed);
+                }
                 self.midword_flipped = flipped;
                 self.start_lang = Some(lang);
                 self.locked = true;
                 self.screen = screen;
+                self.show_replayed_marks();
                 self.last = Some(last);
                 None
             }
@@ -6670,11 +6875,13 @@ impl Session {
                 self.start_lang = Some(lang);
                 self.screen = screen;
                 self.dirty = true;
+                self.settle_token();
                 self.undone = redo;
                 Some(keys)
             }
             Pending::Undo { keys, lang, redo } => {
                 self.reverted_in = Some(lang);
+                self.settle_token();
                 if self.keys.is_empty() {
                     self.end_word();
                 } else {
@@ -9118,17 +9325,12 @@ mod flow_tests {
 
     #[test]
     fn letters_joined_to_hangul_are_words_of_the_text() {
-        let words = super::doc_words("배포는 AWS에서, GitHub를 v2로");
-        for w in [
-            "aws",
-            "aws에서",
-            "github",
-            "github를",
-            "v2",
-            "v2로",
-            "배포는",
-        ] {
-            assert!(words.contains(w), "{w}: {words:?}");
+        let text = super::DocText::of("배포는 AWS에서, GitHub를 v2로");
+        for word in ["aws", "github", "v2"] {
+            assert!(text.has_word(word), "{word}");
+        }
+        for word in ["ws", "git", "v", "hub", ""] {
+            assert!(!text.has_word(word), "{word}");
         }
     }
 
@@ -9854,6 +10056,12 @@ mod flow_tests {
         let s = pasted("Claude Code fh ", "other text");
         assert!(!s.holding());
         let s = pasted("Claude Code fh ", "Claude Code fh a\nb");
+        assert!(!s.holding());
+        // Of a long text only the end is known, from another place on.
+        let long = "The next line. ".repeat(10) + "Claude Code fh ";
+        let s = pasted(&long, &format!("{}\"mcp add x\"", &long[11..]));
+        assert!(s.holding());
+        let s = pasted(&long, "The next line. \"mcp add x\"");
         assert!(!s.holding());
         // The text before the cursor must end with the held word.
         let s = pasted("Claude Code ", "Claude Code x");

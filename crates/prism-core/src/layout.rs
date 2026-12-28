@@ -650,6 +650,27 @@ impl KoreanLayout {
         hangul::compose(keys)
     }
 
+    /// What fcitx5-hangul shows for the keys with its auto reorder, on by
+    /// default: a vowel typed before its initial still makes the syllable
+    /// (kgs is 한). `compose` keeps the order typed, which tells letters
+    /// from Hangul (it is ㅑㅅ, not 샤).
+    pub fn compose_reordered(self, keys: &str) -> Composition {
+        if let KoreanLayout::Remapped(r) = self {
+            return r.kind.compose_reordered(&r.keys(keys));
+        }
+        match (self, self.libhangul_kind()) {
+            (KoreanLayout::Semoe(_), _) => self.compose(keys),
+            (_, Some(kind)) => {
+                let mut c = libhangul::Context::new(kind, self.combinations()).reordering();
+                for k in keys.chars() {
+                    c.process(k, self.code(k));
+                }
+                c.finish()
+            }
+            _ => hangul::compose_reordered(keys),
+        }
+    }
+
     /// Converts Hangul text back to the physical keys that type it.
     pub fn decompose(self, text: &str) -> String {
         match self {

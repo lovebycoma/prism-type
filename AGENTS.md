@@ -235,6 +235,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   counts only once committed, as conjoining jamo (`hangul::is_composed`);
   the eval's engine model keeps the syllable in progress in the preedit
   (`Composition::pending`).
+- fcitx5-hangul's AutoReorder (on by default) puts jamo of one syllable
+  typed out of order right (한국 as `kgsrnr`). The strict composition
+  (`KoreanLayout::compose`) stays the evidence for judging, and
+  `compose_reordered` is what the engine shows. Such keys stay Korean in
+  Hangul mode when only one syllable is out of order and what comes out is a
+  listed word (`Detector::korean_out_of_order`). When the screen shows
+  neither composition of a word's jamo keys, the word is left alone.
   The addon ignores its own commits through a per-field queue.
 - Mid-word, Hangul mode switches to English once the keys spell English and
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
@@ -357,6 +364,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   Unless text follows on the line, keys typed in Latin or Kana mode wait while
   they start a word there far more common than what they spell elsewhere
   (`Detector::starts_commoner`: `wor` for work over 잭, `made` for まで).
+- Kana mode doesn't leave for English mid-word while a Japanese word starts
+  with the kana (`webusaito`): the word's end decides.
+- A one-syllable word that only web text has often (뭐, 헐,
+  `Lexicon::ko_web_common`) converts from Latin mode too, but not after an
+  English word.
 - A word typed in Hangul mode that reads well in English too follows an
   English word before it only in English text (`Session::borrowed_before`):
   not on a Korean line, and neither chat nor a particle after one English
@@ -719,7 +731,7 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - A word the user registered as English takes a particle even when the
   keys type a Korean word (`Session::user_stem`: cmd에 with `cmd = "en"`).
 - The text before the cursor decides words that read well both ways
-  (`Session::doc_words`, the last 3000 characters, read at each word's
+  (`Session::doc_text`, the last 3000 characters, read at each word's
   start): an English word of three letters or more that the text uses,
   while no word there has the Hangul its keys type, stays English, alone or
   with a particle (`known_stem`: cmd, cmd에 after `cmd 창을`; 층에 once 층

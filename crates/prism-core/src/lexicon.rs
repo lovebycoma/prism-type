@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
+use crate::Lang;
 use crate::hangul;
 use crate::layout::KoreanLayout;
 
@@ -420,12 +421,12 @@ impl English {
                 ranks.add(word, tech + i as u32);
             }
         }
-        add_more(&mut ranks, "", EN_EXTRA, |word, _, new| {
-            if new {
-                sorted.push(word);
-            }
+        // Those en-more.txt has too are in no prefix index yet (gitlab).
+        add_more(&mut ranks, "", EN_EXTRA, |word, _, _| {
+            sorted.push(word);
         });
         sorted.sort_unstable();
+        sorted.dedup();
         English {
             ranks,
             main,
@@ -537,9 +538,6 @@ impl Japanese {
     }
 }
 
-/// Adds words from a `-more` list (`word rank`) and a hand-kept `-extra` list
-/// (one word per line) that `ranks` lacks. Hand-kept words also rank at least
-/// `EXTRA_RANK`. `added` sees each new or changed word with its rank.
 /// Hand-kept Korean entries made of Hangul syllables only; the others are
 /// phrases (see `Lexicon::ko_phrases`).
 fn ko_extra_words() -> &'static str {
@@ -570,6 +568,9 @@ fn extra_lines(extra: &'static str) -> impl Iterator<Item = &'static str> {
         .filter(|w| !w.is_empty() && !w.starts_with('#'))
 }
 
+/// Adds words from a `-more` list (`word rank`) and a hand-kept `-extra` list
+/// (one word per line) that `ranks` lacks. Hand-kept words also rank at least
+/// `EXTRA_RANK`. `added` sees each new or changed word with its rank.
 fn add_more(
     ranks: &mut WordTable,
     more: &'static str,
@@ -664,6 +665,12 @@ impl Lexicon {
             }
             for &layout in korean {
                 self.ko_keys_alive(layout, "");
+            }
+            // What decides words of two languages needs both.
+            for (on, lang) in [(!korean.is_empty(), Lang::Hangul), (japanese, Lang::Kana)] {
+                if english && on {
+                    s.spawn(move || crate::context::table(lang));
+                }
             }
         });
     }
@@ -831,7 +838,6 @@ impl Lexicon {
         self.ko().model.score(text, complete)
     }
 
-    /// True when every syllable appears somewhere in the Korean word list.
     /// True when some Korean word starts with these physical keys, so they
     /// may still become Korean. A final consonant may still move to the next
     /// syllable: `the` (솓) can become 소다.
@@ -880,6 +886,7 @@ impl Lexicon {
         common.has_prefix(&typed) || scarce && rest.has_prefix(&typed)
     }
 
+    /// True when every syllable appears somewhere in the Korean word list.
     pub fn ko_known_syllables(&self, text: &str) -> bool {
         let ko = self.ko();
         text.chars()

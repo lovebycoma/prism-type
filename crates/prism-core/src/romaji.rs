@@ -96,7 +96,7 @@ const Y_ROWS: [(&str, &str); 13] = [
     ("d", "ぢ"),
 ];
 
-const EXTRA: [(&str, &str, bool); 22] = [
+const EXTRA: &[(&str, &str, bool)] = &[
     ("nn", "ん", false),
     ("n'", "ん", false),
     ("xn", "ん", true),
@@ -119,6 +119,22 @@ const EXTRA: [(&str, &str, bool); 22] = [
     ("twu", "とぅ", true),
     ("dwu", "どぅ", true),
     ("kwa", "くぁ", true),
+    ("wyi", "ゐ", true),
+    ("wye", "ゑ", true),
+    ("hwyu", "ふゅ", true),
+    ("dzu", "づ", true),
+];
+
+/// Rows whose vowels all follow a kana as small ones, `kw` for くぁ.
+const SMALL_ROWS: &[(&str, &str)] = &[
+    ("kw", "く"),
+    ("gw", "ぐ"),
+    ("sw", "す"),
+    ("zw", "ず"),
+    ("tw", "と"),
+    ("dw", "ど"),
+    ("dz", "づ"),
+    ("hw", "ふ"),
 ];
 
 fn table() -> &'static Table {
@@ -159,7 +175,26 @@ fn table() -> &'static Table {
             entries.push((leak(format!("fy{v}")), leak(format!("ふ{small}")), true));
             entries.push((leak(format!("vy{v}")), leak(format!("ゔ{small}")), true));
         }
+        for (v, small) in [("i", "ぃ"), ("e", "ぇ")] {
+            entries.push((leak(format!("jy{v}")), leak(format!("じ{small}")), true));
+            entries.push((leak(format!("vy{v}")), leak(format!("ゔ{small}")), true));
+        }
         entries.extend(EXTRA);
+        for (c, kana) in SMALL_ROWS {
+            for (v, small) in [
+                ("a", "ぁ"),
+                ("i", "ぃ"),
+                ("u", "ぅ"),
+                ("e", "ぇ"),
+                ("o", "ぉ"),
+            ] {
+                entries.push((
+                    leak(format!("{c}{v}")),
+                    leak(format!("{kana}{small}")),
+                    true,
+                ));
+            }
+        }
 
         let mut map = HashMap::new();
         let mut prefixes = std::collections::HashSet::new();
@@ -319,6 +354,27 @@ mod tests {
 
     fn kana(s: &str) -> Option<String> {
         reading(s).complete()
+    }
+
+    #[test]
+    fn small_vowels_follow_their_row() {
+        for (keys, kana) in [
+            ("kwo-ta-", "くぉーたー"),
+            ("gwamu", "ぐぁむ"),
+            ("hwyu", "ふゅ"),
+            ("dzu", "づ"),
+            ("dwa", "どぁ"),
+            ("vye", "ゔぇ"),
+        ] {
+            let r = reading(keys);
+            assert_eq!(
+                (r.complete().as_deref(), r.invalid),
+                (Some(kana), 0),
+                "{keys}"
+            );
+        }
+        // The usual spellings stay the ones written back.
+        assert_eq!(romaji("づとふぁ"), "dutofa");
     }
 
     #[test]

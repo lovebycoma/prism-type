@@ -1,8 +1,9 @@
 //! A port of libhangul's input context (hangulinputcontext.c, 0.2.0), the
 //! automaton fcitx5-hangul composes with, for the keyboards that have no
 //! composer of their own: Dubeolsik Yetgeul, Sebeolsik Dubeol Layout,
-//! Sebeolsik Yetgeul, Romaja, and Ahnmatae. libhangul's options keep their
-//! defaults (all off), as fcitx5-hangul leaves them.
+//! Sebeolsik Yetgeul, Romaja, and Ahnmatae. Words are judged by the jamo in
+//! the order typed; `reorder` is libhangul's auto reorder, which fcitx5-hangul
+//! turns on by default. Its other options are off here, as in its defaults.
 
 use crate::hangul::Composition;
 
@@ -161,6 +162,8 @@ fn jamo_to_cjamo(c: u32) -> Option<char> {
 pub(crate) struct Context<'a> {
     kind: Kind,
     combinations: &'a [(u32, u32, u32)],
+    /// A jamo typed after one that belongs behind it joins its syllable.
+    reorder: bool,
     cho: u32,
     jung: u32,
     jong: u32,
@@ -173,12 +176,19 @@ impl<'a> Context<'a> {
         Self {
             kind,
             combinations,
+            reorder: false,
             cho: 0,
             jung: 0,
             jong: 0,
             stack: Vec::new(),
             out: Composition::default(),
         }
+    }
+
+    /// Turns auto reorder on.
+    pub(crate) fn reordering(mut self) -> Self {
+        self.reorder = true;
+        self
     }
 
     /// Types one key: `ascii` as US QWERTY names it, `ch` what the keyboard maps it to.
@@ -386,7 +396,9 @@ impl<'a> Context<'a> {
                         self.push(ch);
                     }
                 } else {
-                    self.save_commit();
+                    if !self.reorder {
+                        self.save_commit();
+                    }
                     self.push(ch);
                 }
             } else if is_jungseong(ch) {
@@ -427,7 +439,7 @@ impl<'a> Context<'a> {
     fn process_jaso(&mut self, ch: u32) {
         if is_choseong(ch) {
             if self.cho == 0 {
-                if self.has_jung() || self.has_jong() {
+                if !self.reorder && (self.has_jung() || self.has_jong()) {
                     self.save_commit();
                     self.push(ch);
                 } else {
@@ -448,7 +460,7 @@ impl<'a> Context<'a> {
             }
         } else if is_jungseong(ch) {
             if self.jung == 0 {
-                if self.has_jong() {
+                if !self.reorder && self.has_jong() {
                     self.save_commit();
                     self.push(ch);
                 } else {

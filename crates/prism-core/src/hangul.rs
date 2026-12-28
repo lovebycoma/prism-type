@@ -58,11 +58,6 @@ pub fn key_to_jamo(key: char) -> Option<char> {
     })
 }
 
-/// True for uppercase keys whose shifted form differs in dubeolsik.
-pub fn is_shift_jamo_key(key: char) -> bool {
-    matches!(key, 'Q' | 'W' | 'E' | 'R' | 'T' | 'O' | 'P')
-}
-
 fn jamo_to_keys(jamo: char, out: &mut String) {
     let keys = match jamo {
         'ㅂ' => "q",
@@ -134,6 +129,11 @@ pub fn is_consonant(jamo: char) -> bool {
 
 pub fn is_syllable(c: char) -> bool {
     (SYLLABLE_BASE..=SYLLABLE_LAST).contains(&(c as u32))
+}
+
+/// The initial of a syllable as a compatibility jamo (녀 → ㄴ).
+pub fn initial(syllable: char) -> Option<char> {
+    is_syllable(syllable).then(|| CHO[((syllable as u32 - SYLLABLE_BASE) / (21 * 28)) as usize])
 }
 
 /// The vowel of a syllable as a compatibility jamo (녀 → ㅕ).
@@ -241,6 +241,9 @@ pub struct Composer {
     cho: Option<char>,
     jung: Option<char>,
     jong: Option<char>,
+    /// libhangul's auto reorder: a consonant after a lone vowel is its
+    /// initial (ㅏㅎ is 하).
+    reorder: bool,
     out: Composition,
 }
 
@@ -288,6 +291,7 @@ impl Composer {
     fn push_consonant(&mut self, c: char) {
         match (self.cho, self.jung, self.jong) {
             (None, None, _) => self.cho = Some(c),
+            (None, Some(_), None) if self.reorder => self.cho = Some(c),
             (Some(_), Some(_), None) if JONG.contains(&c) => self.jong = Some(c),
             (Some(_), Some(_), Some(t)) => match combine_finals(t, c) {
                 Some(cc) => self.jong = Some(cc),
@@ -344,7 +348,19 @@ impl Composer {
 
 /// Composes QWERTY keys as if typed in dubeolsik. Non-letter keys pass through.
 pub fn compose(keys: &str) -> Composition {
-    let mut composer = Composer::new();
+    compose_with(Composer::new(), keys)
+}
+
+/// `compose` with libhangul's auto reorder on.
+pub(crate) fn compose_reordered(keys: &str) -> Composition {
+    let composer = Composer {
+        reorder: true,
+        ..Composer::default()
+    };
+    compose_with(composer, keys)
+}
+
+fn compose_with(mut composer: Composer, keys: &str) -> Composition {
     for key in keys.chars() {
         composer.push_key(key);
     }

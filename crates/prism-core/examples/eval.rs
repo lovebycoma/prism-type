@@ -926,6 +926,44 @@ fn typos(n: usize, quiet: bool) {
             100.0 * right as f64 / total.max(1) as f64
         );
     }
+    for (name, mode) in [
+        ("Korean out of order in Hangul mode", Lang::Hangul),
+        ("Korean out of order in Latin mode", Lang::Latin),
+    ] {
+        let (mut total, mut right) = (0, 0);
+        for (i, word) in dict_words(KO_DICT, n).iter().enumerate() {
+            let Some(typed) = out_of_order(word, i, layouts.korean) else {
+                continue;
+            };
+            total += 1;
+            let shown = type_sentence(&format!("{typed} "), mode, &settings);
+            let ok = hangul(&shown);
+            right += usize::from(ok);
+            if !ok && !quiet {
+                println!("      {word}: {typed} -> {shown}");
+            }
+        }
+        println!("{name}: {right} of {total} shown in Hangul");
+    }
+}
+
+/// The keys of `word` with the vowel of one syllable before its initial,
+/// which fcitx5-hangul still shows as the word.
+fn out_of_order(word: &str, i: usize, korean: KoreanLayout) -> Option<String> {
+    let at = i % word.chars().count();
+    let typed: String = word
+        .chars()
+        .enumerate()
+        .map(|(j, c)| {
+            let mut keys: Vec<char> = korean.decompose(&c.to_string()).chars().collect();
+            if j == at && keys.len() > 1 {
+                keys.swap(0, 1);
+            }
+            keys.into_iter().collect::<String>()
+        })
+        .collect();
+    (typed != korean.decompose(word) && korean.compose_reordered(&typed).text == word)
+        .then_some(typed)
 }
 
 /// Every single typo in `keys`: two keys swapped, a neighbor in the row
