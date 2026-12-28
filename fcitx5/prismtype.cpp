@@ -122,9 +122,10 @@ constexpr uint64_t kAfterKeysReportedUsec = 400000;
 // After a wait that long, how many reports must show their deletion in time
 // before the client is waited for so long again.
 constexpr int kHastyWaits = 3;
-// How soon a second press of the switch key counts as one of two.
+// Two presses of the switch key within this time count as a double press.
 constexpr uint64_t kSecondSwitchUsec = 300000;
-// A modifier held longer was not pressed as the switch key (fcitx5's default).
+// A modifier held longer than this doesn't count as the switch key (fcitx5's
+// default).
 constexpr uint64_t kModifierSwitchUsec = 250000;
 
 bool isAscii(const std::string &text) {
@@ -210,12 +211,12 @@ std::optional<LineSpan> currentLine(InputContext *ic) {
     return span;
 }
 
-// How much of the text before the cursor a report is compared with, and how
-// much of it the engine reads at a word's start (`DOC_CHARS`).
+// How many characters before the cursor to compare with a report, and how many
+// the engine reads at the start of a word (`DOC_CHARS`).
 constexpr size_t kNearChars = 200;
 constexpr size_t kDocumentChars = 3000;
 
-// The text before the cursor, its last `chars`, when the client reports it
+// The last `chars` characters before the cursor, if the client reports them
 // and nothing is selected.
 std::optional<std::string> textBeforeCursor(InputContext *ic, size_t chars = kNearChars) {
     const auto &surrounding = ic->surroundingText();
@@ -312,7 +313,7 @@ PrismType::PrismType(Instance *instance)
                 return;
             }
             auto *state = ic->propertyFor(&factory_);
-            state->unseen += commit.text();
+            state->unreported += commit.text();
             if (!state->ignore.empty() && state->ignore.front() == commit.text()) {
                 state->ignore.pop_front();
                 return;
@@ -378,8 +379,9 @@ PrismType::PrismType(Instance *instance)
                                        preeditText(ic).c_str())) {
                 state->moved = false;
             } else if (moved && !switching_ && !afterKey) {
-                // A busy editor moves its cursor late, so a word being typed
-                // is kept until the next key: the cursor may come back.
+                // A busy editor may report cursor moves late, so keep the
+                // current word until the next key in case the cursor comes
+                // back.
                 state->moved = true;
                 if (!prism_session_typing(state->session)) {
                     settleMove(ic, state);
@@ -399,8 +401,8 @@ PrismType::PrismType(Instance *instance)
             state->lastText = surrounding.text();
             state->lastCursor = surrounding.cursor();
             state->reported = true;
-            if (textBeforeCursor(ic).value_or("").ends_with(state->unseen)) {
-                state->unseen.clear();
+            if (textBeforeCursor(ic).value_or("").ends_with(state->unreported)) {
+                state->unreported.clear();
             }
             learnPair(ic, state);
             const auto &after = state->after;
@@ -608,8 +610,8 @@ bool PrismType::isLanguageKey(const Key &key) const {
            key.checkKeyList(instance_->globalConfig().triggerKeys());
 }
 
-// fcitx5 takes a trigger that is a modifier alone (the right Alt) when it is
-// let go with no other key pressed meanwhile.
+// fcitx5 acts on a modifier-only trigger (such as right Alt) when it is
+// released without another key having been pressed.
 bool PrismType::switchesOnRelease(const KeyEvent &event, State *state) {
     if (!state->modifier.isValid() || !event.origKey().isReleaseOfModifier(state->modifier)) {
         return false;
@@ -1000,7 +1002,7 @@ bool PrismType::onSwitchKey(InputContext *ic, State *state, const Key &key) {
         return false;
     }
     debugLog("language key: undo");
-    // Nothing to be done here: the key still switches.
+    // There is nothing we can safely undo, so let the key switch as usual.
     if (refused(ic, state, action)) {
         return false;
     }
@@ -1175,7 +1177,7 @@ void PrismType::onKey(KeyEvent &event) {
             return;
         }
         flushAfterKeys(state, "next key");
-        // One of the keys that waited began another wait: this one is next.
+        // A queued key started another wait, so this key joins the queue.
         if (state->after.run && !chords) {
             state->waiting.push_back(event.origKey());
             state->lastKey = pressed;
@@ -1203,10 +1205,11 @@ void PrismType::onKey(KeyEvent &event) {
     dropCommits_ = {};
     state->pauseTimer.reset();
     state->ignore.clear();
-    // The client has this key to handle too, so only the text of keys typed
-    // at once after a wait is known to follow its report.
+    // The client also has to handle this key, so earlier commits no longer
+    // directly follow its last report. Only queued keys, typed all at once,
+    // keep that order.
     if (!state->typingWaiting) {
-        state->unseen.clear();
+        state->unreported.clear();
     }
     if (handleSuggestionKey(event)) {
         return;
@@ -1370,9 +1373,9 @@ void PrismType::onKey(KeyEvent &event) {
         const bool composing = lang == PRISM_HANGUL && !prism_engine_hangul_chords(engine_) &&
                                !preeditText(ic).empty();
         if (composing) {
-            debugLog("the word began before a reset; left alone");
+            debugLog("session was reset mid-syllable; leaving the word alone");
         }
-        prism_session_goes_on(state->session, composing);
+        prism_session_set_composing(state->session, composing);
         if (const auto before = beforeCursor(ic, kDocumentChars)) {
             prism_session_context(state->session, before->c_str(), afterCursor(ic).c_str());
         }
@@ -1615,10 +1618,11 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     pending.since = now(CLOCK_MONOTONIC);
     pending.expect.clear();
     pending.ahead = false;
-    const std::string unseen = std::exchange(state->unseen, {});
+    const std::string unreported = std::exchange(state->unreported, {});
     const uint64_t generation = ++pending.generation;
     const auto &surrounding = ic->surroundingText();
-    // A key that only moves the cursor shows in no text.
+    // A key that only moves the cursor doesn't change the text, so no report
+    // can confirm it.
     pending.known = ic->capabilityFlags().test(CapabilityFlag::SurroundingText) &&
                     surrounding.isValid() && before + after > 0;
     pending.byCursor = before > 0;
@@ -1638,10 +1642,9 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
             }
             pending.expect = expect;
             pending.left = text.substr(0, text.size() - start.size());
-            // The report is older than the text just committed, which is
-            // what goes.
-            if (const std::string all = text + unseen;
-                shown == 0 && !unseen.empty() && all.ends_with(expect)) {
+            // The text to delete was committed after this report.
+            if (const std::string all = text + unreported;
+                shown == 0 && !unreported.empty() && all.ends_with(expect)) {
                 pending.ahead = true;
                 pending.left = all.substr(0, all.size() - expect.size());
             }
@@ -1707,8 +1710,7 @@ void PrismType::flushSoon(InputContext *ic, State *state, const char *why) {
         });
 }
 
-// Forgets what was typed where the cursor was, when it moved and didn't
-// come back.
+// Resets the session if the cursor moved away and didn't come back.
 void PrismType::settleMove(InputContext *ic, State *state) {
     if (!std::exchange(state->moved, false)) {
         return;
@@ -1867,8 +1869,8 @@ void PrismType::resend(InputContext *ic, State *state, const Key &key) {
     state->replaying = false;
 }
 
-// Text spanning several words is replaced only when the field shows it: a
-// wrong count would delete the text before it.
+// Text spanning several words is replaced only if the field shows it, because
+// a wrong count would delete the text before it.
 bool PrismType::refused(InputContext *ic, State *state, const PrismAction &action) {
     if (!action.strict || !action.expect) {
         return false;
@@ -2015,7 +2017,8 @@ PendingAi PrismType::capture(InputContext *ic, bool typing) {
     PendingAi pending;
     pending.ic = ic->watch();
     auto *state = ic->propertyFor(&factory_);
-    // The line as it is before the client has what was composed on it.
+    // Read the line before committing the preedit, which the client will
+    // report later.
     const auto line = currentLine(ic);
     const std::string composed = typing ? "" : commitPreedit(ic, state);
     auto *cb = clipboard();

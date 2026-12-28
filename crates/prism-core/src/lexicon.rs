@@ -360,7 +360,7 @@ struct English {
 struct Korean {
     ranks: WordTable,
     model: CharModel,
-    /// Ranks from here on belong to web words the other lists lack.
+    /// Ranks from here on belong to web words missing from the other lists.
     web: u32,
     /// Ranks from here on belong to scarce web words.
     scarce: u32,
@@ -421,7 +421,8 @@ impl English {
                 ranks.add(word, tech + i as u32);
             }
         }
-        // Those en-more.txt has too are in no prefix index yet (gitlab).
+        // Words that are also in en-more.txt aren't in the prefix index yet
+        // (gitlab).
         add_more(&mut ranks, "", EN_EXTRA, |word, _, _| {
             sorted.push(word);
         });
@@ -666,7 +667,7 @@ impl Lexicon {
             for &layout in korean {
                 self.ko_keys_alive(layout, "");
             }
-            // What decides words of two languages needs both.
+            // The context tables only matter when both languages are in use.
             for (on, lang) in [(!korean.is_empty(), Lang::Hangul), (japanese, Lang::Kana)] {
                 if english && on {
                     s.spawn(move || crate::context::table(lang));
@@ -740,8 +741,9 @@ impl Lexicon {
         self.ko().chat.binary_search(&rank).is_ok()
     }
 
-    /// True for the rank of a Korean word that web text uses often and the
-    /// other lists lack (앱): it ranks last for its list, not for its use.
+    /// True for the rank of a Korean word that is common on the web but
+    /// missing from the other lists (앱). It ranks low because of the list it
+    /// comes from, not because it is rare.
     pub fn ko_web_common(&self, rank: u32) -> bool {
         (self.ko().web..self.ko().scarce).contains(&rank)
     }

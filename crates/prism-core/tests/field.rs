@@ -1,9 +1,10 @@
-//! Types into a model of a text field with its input method, and checks at
-//! every action that the text to delete is the text before the cursor. The
-//! eval counts what comes out; this finds an action that is wrong about the
-//! screen, which deletes text it should not.
+//! Types into a simulated text field with an input method and checks that
+//! every action deletes exactly the text it expects before the cursor. The
+//! eval measures the final text; this catches actions that are wrong about
+//! what is on screen.
 //!
-//! In what is typed, `⇄` is the switch key, `⌫` BackSpace, `⏸` a pause.
+//! In the typed keys, `⇄` is the switch key, `⌫` is BackSpace, and `⏸` is a
+//! pause.
 
 use prism_core::{
     Action, ActionKind, KoreanLayout, Lang, Langs, LatinLayout, Layouts, Learned, Session,
@@ -15,10 +16,10 @@ struct Field {
     learned: Learned,
     session: Session,
     lang: Lang,
-    /// Committed text; what the engine composes is in its preedit.
+    /// Committed text. Text still being composed is in the engine's preedit.
     text: String,
     composing: String,
-    /// Space turned the romaji engine's preedit into kanji.
+    /// Space converted the romaji engine's preedit to kanji.
     converted: bool,
     /// Text after the cursor.
     after: String,
@@ -40,7 +41,7 @@ impl Field {
         }
     }
 
-    /// What the engine has committed of its keys, and its preedit.
+    /// The engine's output for its keys so far: committed text and preedit.
     fn composed(&self) -> (String, String) {
         let layouts = &self.settings.layouts;
         match self.lang {
@@ -117,7 +118,8 @@ impl Field {
         });
     }
 
-    /// Applies an action as the addon does. False when it was refused.
+    /// Applies an action the way the addon does. Returns false if it was
+    /// refused.
     fn apply(&mut self, action: &Action, why: char) -> bool {
         let shown = self.shown();
         let preedit = self.preedit();
@@ -173,7 +175,7 @@ impl Field {
             self.composing.clear();
             self.text.pop();
         } else if self.lang == Lang::Hangul {
-            // The engine takes one jamo back.
+            // The engine removes one jamo.
             self.composing = layouts.korean.decompose(&preedit);
             self.composing.pop();
         } else {
@@ -209,7 +211,7 @@ impl Field {
             key => {
                 if self.session.keys().is_empty() {
                     let composing = self.lang == Lang::Hangul && !self.preedit().is_empty();
-                    self.session.goes_on(composing);
+                    self.session.set_hangul_composing(composing);
                     self.session.seed_context(&self.text, &self.after);
                 }
                 let action = self
@@ -248,7 +250,7 @@ fn settings(latin: LatinLayout, korean: KoreanLayout, opener: Option<char>) -> S
     settings
 }
 
-/// Checks (mode, text before, keys, text after).
+/// Checks cases of (mode, initial text, keys, final text).
 fn check(settings: &Settings, cases: &[(Lang, &str, &str, &str)]) {
     for (lang, before, keys, want) in cases {
         let mut field = Field::new(settings, *lang, before);
@@ -259,7 +261,7 @@ fn check(settings: &Settings, cases: &[(Lang, &str, &str, &str)]) {
 }
 
 #[test]
-fn what_was_typed_right_stays() {
+fn correctly_typed_text_is_unchanged() {
     use Lang::{Hangul, Latin};
     let plain = settings(LatinLayout::Qwerty, KoreanLayout::Dubeolsik, None);
     check(
@@ -269,18 +271,20 @@ fn what_was_typed_right_stays() {
             (Latin, "", "S26U⇄fmf ", "S26U를 "),
             (Latin, "", "e-mail⇄fmf ", "e-mail를 "),
             (Latin, "", "3D⇄fh ", "3D로 "),
-            // A digit after a mark that leads the token.
+            // A digit after leading punctuation.
             (Hangul, "", "$5k ", "$5k "),
             (Hangul, "", "~5kg ", "~5kg "),
             (Hangul, "", "'90s ", "'90s "),
             (Hangul, "", "(2x ", "(2x "),
-            // A digit or BackSpace between a word left as typed and the next.
+            // A digit or BackSpace between an unconverted word and the next
+            // one.
             (Hangul, "", "x 3fmf ", "ㅌ 3를 "),
             (Hangul, "앞.", "z ⌫sms ", "앞.ㅋ는 "),
-            // Digits are no letters of the word undone.
+            // An undo doesn't mistake digits for part of the word.
             (Hangul, "", "python3 ⇄", "python3 "),
             (Hangul, "", "e-mail ", "e-mail "),
-            // The first word after the switch key, a number before it or not.
+            // The first word after the switch key, with or without a number
+            // before it.
             (Hangul, "", "한글 ⇄4th ", "한글 4th "),
             (Latin, "", "so 3x-y dkssud ", "so 3x-y 안녕 "),
         ],
@@ -288,7 +292,7 @@ fn what_was_typed_right_stays() {
 }
 
 #[test]
-fn held_words_come_back_whole() {
+fn held_words_are_restored_in_full() {
     use Lang::Latin;
     let plain = settings(LatinLayout::Qwerty, KoreanLayout::Dubeolsik, None);
     check(
@@ -297,7 +301,7 @@ fn held_words_come_back_whole() {
             (Latin, "the end. ", "go fmf⇄", "the end. go fmf"),
             (Latin, "the end. ", "rm tkf⇄", "the end. rm tkf"),
             (Latin, "", "dw akrPC ", "ㅇㅈ 막PC "),
-            // A word before the token whose own word was held at its comma.
+            // A held word, then a token whose own word was held at the comma.
             (Latin, "", "dla dla, ", "임 임, "),
             (Latin, "", "arigatou ⇄", "arigatou "),
         ],
@@ -305,7 +309,7 @@ fn held_words_come_back_whole() {
 }
 
 #[test]
-fn an_opener_leaves_the_text_around_it() {
+fn an_opener_does_not_affect_surrounding_text() {
     use Lang::Latin;
     let semicolon = settings(LatinLayout::Qwerty, KoreanLayout::Dubeolsik, Some(';'));
     check(
@@ -328,7 +332,7 @@ fn an_opener_leaves_the_text_around_it() {
     );
 }
 
-/// xorshift: the same text every run.
+/// A xorshift generator, so every run types the same text.
 struct Random(u64);
 
 impl Random {
@@ -350,8 +354,8 @@ const ENGLISH: &str = "the so of to go is do in for eh rm sk dh sns cmd github g
 const KOREAN: &str = "안녕 안녕하세요 그 애가 두 이 가 에 에서 를 을 는 이렇게 눈 사진을 겨울 스팟 \
     팝 방 내 새 폰 도 로 마리 ㅋㅋ ㄱㄱ ㅇㅈ ㅌ ㄴㄴ 회의 끝나고 말고 층에 해 층 봐 했다 미리 용 임";
 
-/// Words of both languages with marks, digits, pauses, BackSpace, and the
-/// switch key anywhere, typed into the field.
+/// A random mix of words from both languages with punctuation, digits, pauses,
+/// BackSpace, and the switch key.
 fn random_keys(random: &mut Random, layouts: &Layouts) -> String {
     let english: Vec<&str> = ENGLISH.split_whitespace().collect();
     let korean: Vec<&str> = KOREAN.split_whitespace().collect();
@@ -385,7 +389,7 @@ fn random_keys(random: &mut Random, layouts: &Layouts) -> String {
     keys
 }
 
-/// The keys with every one taken out that the mistake doesn't need.
+/// Removes every key that isn't needed to reproduce the failure.
 fn shortest(settings: &Settings, lang: Lang, keys: &str) -> (String, String) {
     let wrong = |keys: &[char]| {
         let mut field = Field::new(settings, lang, "");
@@ -407,9 +411,9 @@ fn shortest(settings: &Settings, lang: Lang, keys: &str) -> (String, String) {
     (keys.into_iter().collect(), why)
 }
 
-/// `FIELD_RUNS` and `FIELD_SEED` look further than every test run does.
+/// Set `FIELD_RUNS` and `FIELD_SEED` to search further than a normal test run.
 #[test]
-fn deletes_only_what_it_means_to() {
+fn actions_delete_only_the_expected_text() {
     let number = |name: &str, default| {
         std::env::var(name)
             .ok()

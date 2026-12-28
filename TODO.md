@@ -64,13 +64,13 @@ today; unchecked items are planned or open.
 - [ ] 세벌식: a number typed in Hangul mode right before a space turns into capitals when it is all Shift keys (26 → KU on 최종, 10 → MN on 390); a pause leaves it alone
 - [ ] Pauses in the middle of a word (`eval --pauses`): Japanese in Kana mode that spells an English word so far (`hit`, then o → hito) or Hangul (`so`, then u), and Korean on 세벌식 (`he`, then s → 년)
 - [x] A particle or a very common word (`fmf` → 를) undone three times never converted again and was learned as an English word; such undos teach nothing now. Held words wait past a number (`eh 400 dmfh`)
-- [x] A busy program that moved its cursor late reset the word being typed: one syllable of it turned into English (이 변 → 이 us) or the word stayed unconverted; and a cursor on its way was taken for a deletion (`we ` → ㅈwe)
-- [x] A pause turned the start of common words into another language (`wor` → 재가, `made` for まで), and 도 after an English word turned into `eh`
-- [x] 앱, 탭, 맵, and other words of web text typed in Hangul mode turned into letters before English (`앱 merge` → doq merge)
-- [ ] 변, 폭, 톤, and 뷰 still do: subtitles use them as rarely as 버 and 크, which are mostly letters (qj, zm)
-- [x] Engine review by fresh reviewers (composition, detector, session, addon): a second conversion while the program was busy left one letter behind (`watchtower d녕`), a key typed right after overtook the ones before it, conversion read only 200 characters before the cursor instead of 3000, jamo typed out of order (`kgsrnr` for 한국) turned into English, and wrong deletions around digits, marks, openers, and undo
-- [ ] Two rare inputs still delete a wrong text (`tests/field.rs`, about one random text in 500,000): kana, then `'` and `/` right after a pause (`u ihon⏸'/ `), and a number with a comma between capitals and marks on 세벌식 390 (`I,0$ `)
-- [ ] A digit that BackSpace deletes still protects the word as code
+- [x] Late cursor reports from a busy program reset the current word, so one syllable turned into English (이 변 → 이 us) or the word never converted. A plain cursor move was also mistaken for a completed deletion (`we ` → ㅈwe)
+- [x] A pause converted the beginning of common words (`wor` → 재가, `made` for まで), and 도 after an English word became `eh`
+- [x] 앱, 탭, 맵, and other words common on the web turned into letters before an English word when typed in Hangul mode (`앱 merge` → doq merge)
+- [ ] 변, 폭, 톤, and 뷰 still have that problem: in subtitles they are as rare as 버 and 크, which usually stand for letters (qj, zm)
+- [x] Independent review of the engine (composition, detector, session, addon). Fixed: a second conversion in a busy program left a letter behind (`watchtower d녕`), a new key overtook queued ones, conversion saw only 200 characters before the cursor instead of 3000, out-of-order jamo turned into English (`kgsrnr` for 한국), and wrong deletions around digits, punctuation, snippet openers, and undo
+- [ ] Two rare inputs still delete the wrong text (found by `tests/field.rs`, about 1 in 500,000 random texts): kana followed by `'` and `/` right after a pause (`u ihon⏸'/ `), and a number with a comma between capitals and punctuation on 세벌식 390 (`I,0$ `)
+- [ ] A word is still treated as code after its digit is deleted with BackSpace
 - [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
 - [x] Recipe: `!remind 30m` shows a notification later

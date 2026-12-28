@@ -342,8 +342,8 @@ impl PrismEngine {
 
     fn reload(&mut self) {
         let old = std::mem::replace(&mut self.stamps, stamps());
-        // What is not saved yet stays unless the file changed elsewhere, e.g.
-        // the settings window cleared it.
+        // Keep unsaved changes unless something else changed the file, such as
+        // the settings window clearing it.
         let files = watched_files();
         let changed = |i: usize| {
             old.get(i) != self.stamps.get(i) && !self.saver.wrote(&files[i], self.stamps[i])
@@ -639,8 +639,8 @@ impl PrismEngine {
         if self.pairs.changes() == 0 {
             return;
         }
-        // Tens of thousands of pairs take the saver a while to write out;
-        // one learned meanwhile gets a copy of its own.
+        // Serializing tens of thousands of pairs is slow, so the saver thread
+        // does it. A pair learned in the meantime goes into a separate copy.
         Arc::make_mut(&mut self.pairs).saved();
         let pairs = self.pairs.clone();
         self.saver
@@ -2243,10 +2243,10 @@ pub enum Deletion {
 const PLACE: usize = 32;
 
 /// Whether `text` before the cursor, which was `left` and then the text to
-/// delete, shows it gone. Positions can't tell: many programs report only
-/// what is near the cursor of a long text, so it stays where it is.
-/// `ahead`: the last report is older than what goes, so the client may still
-/// report the text on its way there.
+/// delete, shows it gone. Positions can't tell: many programs report only what
+/// is near the cursor of a long text, so it stays where it is. `ahead` means
+/// the text to delete was committed after the last report, so the client may
+/// still report earlier states of the text.
 fn deletion(left: &str, expect: &str, text: &str, ahead: bool) -> Deletion {
     let end_of = |text: &str| {
         let start = text.char_indices().rev().nth(PLACE - 1);
@@ -2383,12 +2383,12 @@ pub unsafe extern "C" fn prism_session_context(
     guard((), || s.session.seed_context(before, after));
 }
 
-/// See `Session::goes_on`.
+/// See `Session::set_hangul_composing`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prism_session_goes_on(session: *mut PrismSession, composing: bool) {
+pub unsafe extern "C" fn prism_session_set_composing(session: *mut PrismSession, composing: bool) {
     // SAFETY: valid pointer from the addon.
     let s = unsafe { &mut *session };
-    guard((), || s.session.goes_on(composing));
+    guard((), || s.session.set_hangul_composing(composing));
 }
 
 /// See `Session::in_place`.
@@ -2574,7 +2574,7 @@ mod selection_tests {
             assert_eq!(deletion(left, "가가", &format!("{left}가"), false), Pending);
             assert_eq!(deletion(left, "dkssud", "다른 글", false), Unknown);
         }
-        // What goes was committed after the last report.
+        // The text to delete was committed after the last report.
         for left in ["", "나 ", long.as_str()] {
             let all = format!("{left}watchtower dkssud");
             let left = format!("{left}watchtower ");

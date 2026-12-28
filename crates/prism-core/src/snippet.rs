@@ -283,7 +283,7 @@ pub fn render_with(template: &str, now: &LocalTime, source: &mut dyn FnMut(&mut 
             return out;
         };
         let inner = &after[..end];
-        // The brace before was no variable ({ return {date} }).
+        // The earlier brace didn't open a variable ({ return {date} }).
         if let Some(next) = inner.rfind('{') {
             out.push_str(&rest[start..=start + next]);
             rest = &after[next..];
@@ -842,7 +842,7 @@ pub fn fill(template: &str, values: &[(String, String)]) -> String {
     while let Some(start) = rest.find('{') {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
-        // What a value holds is not read again.
+        // Values are inserted as they are, never expanded again.
         let found = after.split_once('}').and_then(|(inner, next)| {
             let name = match inner.split_once(':') {
                 Some((name, kind)) if KINDS.contains(&kind) => name,
@@ -882,17 +882,18 @@ pub fn command_script(
         Single,
         Double,
     }
-    /// What ends a command inside another one.
+    /// What ends a nested command.
     enum End {
-        /// The parenthesis of `$(`, with those open inside it.
+        /// The closing parenthesis of `$(`, with the number of parentheses
+        /// open inside it.
         Paren(u32),
         Backtick,
     }
     let mut script = String::with_capacity(template.len());
     let mut args = Vec::new();
     let mut quote = Quote::None;
-    // Commands inside `$(…)` and backticks have quotes of their own; each
-    // entry keeps the quote around one.
+    // Commands inside `$(…)` and backticks have their own quoting, so each
+    // entry saves the quote that was open around one.
     let mut outer: Vec<(End, Quote)> = Vec::new();
     let mut chars = template.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
@@ -904,7 +905,7 @@ pub fn command_script(
                 }
                 continue;
             }
-            // A comment runs to the end of its line; its quotes mean nothing.
+            // Quotes inside a comment have no effect; it ends with the line.
             '#' if quote == Quote::None
                 && !template[..i].ends_with(|c: char| {
                     !(c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
@@ -1166,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn values_and_other_braces_are_not_read_as_variables() {
+    fn values_and_unrelated_braces_are_not_expanded() {
         assert_eq!(
             render("f() { return '{date}'; }", &NOW),
             "f() { return '2024-03-05'; }"
@@ -1179,7 +1180,7 @@ mod tests {
     }
 
     #[test]
-    fn quotes_inside_a_nested_command_are_its_own() {
+    fn nested_commands_have_their_own_quoting() {
         let values = [("x".to_string(), "a b".to_string())];
         let mut zero = |b: &mut [u8]| b.fill(0);
         for (template, script) in [

@@ -131,7 +131,7 @@ pub fn is_syllable(c: char) -> bool {
     (SYLLABLE_BASE..=SYLLABLE_LAST).contains(&(c as u32))
 }
 
-/// The initial of a syllable as a compatibility jamo (녀 → ㄴ).
+/// A syllable's initial consonant as a compatibility jamo (녀 → ㄴ).
 pub fn initial(syllable: char) -> Option<char> {
     is_syllable(syllable).then(|| CHO[((syllable as u32 - SYLLABLE_BASE) / (21 * 28)) as usize])
 }
@@ -241,8 +241,8 @@ pub struct Composer {
     cho: Option<char>,
     jung: Option<char>,
     jong: Option<char>,
-    /// libhangul's auto reorder: a consonant after a lone vowel is its
-    /// initial (ㅏㅎ is 하).
+    /// libhangul's auto-reorder option: a consonant typed after a lone vowel
+    /// becomes its initial (ㅏㅎ is 하).
     reorder: bool,
     out: Composition,
 }
@@ -351,7 +351,7 @@ pub fn compose(keys: &str) -> Composition {
     compose_with(Composer::new(), keys)
 }
 
-/// `compose` with libhangul's auto reorder on.
+/// `compose` with libhangul's auto-reorder option on.
 pub(crate) fn compose_reordered(keys: &str) -> Composition {
     let composer = Composer {
         reorder: true,

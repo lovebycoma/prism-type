@@ -15,9 +15,9 @@
 //! every one-key typo in their own mode, alone and after a word of that
 //! language, and counts those that leave the mode.
 //!
-//! eval --paused FILE [N] types N lines of a text with a pause after each key
-//! in turn and lists the words a pause changed; EVAL_USER=DIR adds the words
-//! and reverts learned there.
+//! eval --paused FILE [N] types N lines of a text, pausing after each key in
+//! turn, and lists the words a pause changed. EVAL_USER=DIR also loads the
+//! words and reverts learned in that folder.
 //!
 //! On Semoe's chord keyboard, EVAL_SEMOE_ROLL and EVAL_SEMOE_MISS (percent)
 //! type with overlapping letters and with keys too late for their chord.
@@ -947,8 +947,8 @@ fn typos(n: usize, quiet: bool) {
     }
 }
 
-/// The keys of `word` with the vowel of one syllable before its initial,
-/// which fcitx5-hangul still shows as the word.
+/// The keys of `word` with one syllable's vowel typed before its initial
+/// consonant. fcitx5-hangul still displays the word correctly.
 fn out_of_order(word: &str, i: usize, korean: KoreanLayout) -> Option<String> {
     let at = i % word.chars().count();
     let typed: String = word
@@ -1286,10 +1286,11 @@ fn pauses(n: usize, quiet: bool) {
     }
 }
 
-/// Types each line of `path` from every mode of English and Korean with a
-/// pause after one key in turn, and after every key, and lists the words a
-/// pause changed. `EVAL_USER=DIR` adds the words and reverts learned there
-/// (`~/.local/share/prism-type`). The lines before stay on the page.
+/// Types each line of `path` starting in English and in Korean mode, pausing
+/// after each key in turn and then after every key, and lists the words a
+/// pause changed. `EVAL_USER=DIR` also loads the words and reverts learned in
+/// that folder (usually `~/.local/share/prism-type`). Earlier lines stay in
+/// the text as context.
 fn paused(path: &str, limit: usize, quiet: bool) {
     let data = std::fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("{path}: {e}");

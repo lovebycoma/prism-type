@@ -161,9 +161,10 @@ bool prism_session_sentence_move(PrismEngine *engine, PrismSession *session, boo
 void prism_session_focus_in(PrismSession *session);
 /* True while a word is being typed. */
 bool prism_session_typing(PrismSession *session);
-/* Between words, before a key: whether the Hangul engine is composing a
- * syllable, which the session forgot. The word is then left alone. */
-void prism_session_goes_on(PrismSession *session, bool composing);
+/* Call before the first key of a word with whether the Hangul engine is already
+ * composing a syllable. If it is, the session was reset mid-syllable, and the
+ * word is left alone. */
+void prism_session_set_composing(PrismSession *session, bool composing);
 /* Whether the text before the cursor still ends with the word being typed,
  * whose last syllable may be in the preedit. */
 bool prism_session_in_place(PrismSession *session, const char *before, const char *preedit);
@@ -190,8 +191,8 @@ uint32_t prism_fitting_punctuation(PrismEngine *engine, const char *before, uint
 bool prism_expect_consistent(const char *before, const char *expect);
 /* What `text` before the cursor says about deleting `expect` after `left`:
  * PRISM_DELETION_UNKNOWN when it is about something else.
-   `ahead`: what goes was committed after the last report, so text on its way
-   there is pending too. */
+ * `ahead` means `expect` was committed after the last report, so reports of
+ * earlier states of the text count as pending too. */
 enum { PRISM_DELETION_UNKNOWN = 0, PRISM_DELETION_PENDING = 1, PRISM_DELETION_DONE = 2 };
 uint32_t prism_deletion(const char *left, const char *expect, const char *text, bool ahead);
 /* True when `primary`, the last selected text, sits right before or after the

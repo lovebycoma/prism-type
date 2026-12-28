@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
 
-/// Makes a file's contents, on the saver's thread.
+/// Produces a file's contents on the saver thread.
 type Contents = Box<dyn FnOnce() -> Vec<u8> + Send>;
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Saver {
         self.queue(path, Box::new(move || bytes));
     }
 
-    /// The same with contents that take a while to put together.
+    /// Like `save`, for contents that are slow to serialize.
     pub(crate) fn save_with(
         &mut self,
         path: PathBuf,

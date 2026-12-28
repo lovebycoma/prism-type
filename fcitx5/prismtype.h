@@ -42,15 +42,16 @@ struct AfterKeys {
     bool byCursor = true;
     size_t cursor = 0;
     size_t length = 0;
-    // The report when the wait began: one of the same text only moves the
-    // cursor, which some editors do back and forth after a key.
+    // The text reported when the wait began. Another report with the same text
+    // is only a cursor move, which some editors send back and forth after a
+    // key.
     std::string reported;
     // The text before the cursor that the deletion leaves, and what it
     // deletes, when known.
     std::string left;
     std::string expect;
-    // What goes was committed after the last report, so earlier reports of
-    // the text on its way there may still come.
+    // The text to delete was committed after the last report, so reports of
+    // earlier states may still arrive.
     bool ahead = false;
     uint64_t since = 0;
     // Waits ahead that are short, since this client's reports didn't show an
@@ -61,8 +62,8 @@ struct AfterKeys {
     std::string shows;
     // A report showed the client is done.
     bool done = false;
-    // A report was about something else: a later one may still show the
-    // deletion, but the wait is as short as for a client that reports none.
+    // A report didn't match the expected text. A later one may still confirm
+    // the deletion, but the wait is cut to that of a client without reports.
     bool doubted = false;
     // The key pressed when the wait began.
     uint32_t key = 0;
@@ -83,9 +84,9 @@ public:
     // Commits we caused that must not count as typed text.
     std::deque<std::string> ignore;
     bool replaying = false;
-    // What was committed since the client's last report, by the keys typed
-    // at once after a wait: the next deletion may be of that text.
-    std::string unseen;
+    // Text committed by queued keys since the client's last report. The next
+    // deletion may cover it.
+    std::string unreported;
     // Keys held down, as the input method pairs a press with its release
     // (`keyId`): a chord keyboard's engine reads which keys are down.
     std::vector<fcitx::Key> down;
@@ -93,13 +94,13 @@ public:
     std::string lastText;
     unsigned int lastCursor = 0;
     bool reported = false;
-    // A report put the cursor outside the word being typed; `settleMove`
-    // forgets the word unless a later one puts it back.
+    // A report placed the cursor outside the current word. `settleMove` resets
+    // the session unless a later report puts it back.
     bool moved = false;
     // When the last key was pressed, in microseconds on CLOCK_MONOTONIC.
     uint64_t lastKey = 0;
-    // The modifier pressed last, while no other key was, and when: it may be
-    // the switch key, which counts when it is let go.
+    // The last modifier pressed, cleared by any other key, and when it was
+    // pressed. It may be a switch key, which acts on release.
     fcitx::Key modifier;
     uint64_t modifierAt = 0;
     // Capability flags last written to the debug log.
@@ -296,11 +297,11 @@ private:
     void replayChords(fcitx::InputContext *ic, State *state, const std::string &keys);
     void releaseHeld(fcitx::InputContext *ic, State *state);
     std::string preeditText(fcitx::InputContext *ic) const;
-    // Commits what the input method composes, before the text an automation
-    // works on or gives; returns it.
+    // Commits the preedit before an automation reads or inserts text. Returns
+    // the committed text.
     std::string commitPreedit(fcitx::InputContext *ic, State *state);
-    // The text an automation works on. While the person is `typing`, what
-    // the input method composes is left alone.
+    // Captures the text an automation works on. The preedit is left alone
+    // while the user is still `typing`.
     PendingAi capture(fcitx::InputContext *ic, bool typing = false);
     void startAi(fcitx::InputContext *ic, const std::string &preset,
                  const std::string &result = {}, const std::string &instruction = {},

@@ -197,8 +197,8 @@ fn apply(
     Some(())
 }
 
-/// The first `word` in `text` that stands alone with `next` after it, and
-/// where that is: files put any space between the two.
+/// Finds the first standalone `word` in `text` followed by `next`, with any
+/// whitespace in between. Returns where the match starts and ends.
 fn find_word(text: &str, word: &str, next: char) -> Option<(usize, usize)> {
     text.match_indices(word).find_map(|(i, _)| {
         let after = &text[i + word.len()..];
@@ -229,7 +229,8 @@ fn read_body(
                 let replaces = rest[..k].trim_end().ends_with("replace");
                 let after = &rest[lt + 1..];
                 let gt = after.find('>')?;
-                // Japanese keyboards name the backslash key by its row.
+                // Japanese layouts name the backslash key by its position in
+                // the row.
                 let name = match after[..gt].trim() {
                     "AC12" => "BKSL".to_string(),
                     name => name.to_string(),
@@ -254,7 +255,7 @@ fn read_body(
                 let lo = syms.first().copied().flatten();
                 let hi = syms.get(1).copied().flatten();
                 let at = keys.iter().position(|(n, _)| *n == name);
-                // A level left out stays as the included layout has it.
+                // An omitted level keeps its value from the included layout.
                 let old = at
                     .filter(|_| !replaces)
                     .map_or([None, None], |at| keys[at].1);
@@ -348,7 +349,7 @@ xkb_symbols "swap" {
     }
 
     #[test]
-    fn reads_what_other_files_write() {
+    fn reads_common_syntax_variants() {
         let odd = r#"
 xkb_symbols "odd" {
 	include  "us(basic)"
@@ -369,7 +370,7 @@ xkb_symbols "odd" {
         assert_eq!((of('w'), of('W')), ('w', 'W'));
         assert_eq!((of('a'), of('A')), ('x', 'X'));
         assert_eq!((of('\\'), of('|')), ('\\', '|'));
-        // A file cut off in the middle is no layout, and no crash.
+        // A truncated file yields no layout and doesn't panic.
         for cut in ["key <AD01 } }", "key <AD01> }", "key <AD01> { [ a }"] {
             let text = format!("xkb_symbols \"a\" {{ {cut} }}");
             read("cut", &|_| Some(text.clone()));

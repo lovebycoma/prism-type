@@ -125,7 +125,7 @@ const EXTRA: &[(&str, &str, bool)] = &[
     ("dzu", "づ", true),
 ];
 
-/// Rows whose vowels all follow a kana as small ones, `kw` for くぁ.
+/// Rows in which every vowel becomes a small kana, such as `kw` for くぁ.
 const SMALL_ROWS: &[(&str, &str)] = &[
     ("kw", "く"),
     ("gw", "ぐ"),
@@ -373,7 +373,7 @@ mod tests {
                 "{keys}"
             );
         }
-        // The usual spellings stay the ones written back.
+        // Converting back to romaji still uses the usual spellings.
         assert_eq!(romaji("づとふぁ"), "dutofa");
     }
 

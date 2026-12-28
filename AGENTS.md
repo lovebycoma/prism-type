@@ -235,13 +235,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   counts only once committed, as conjoining jamo (`hangul::is_composed`);
   the eval's engine model keeps the syllable in progress in the preedit
   (`Composition::pending`).
-- fcitx5-hangul's AutoReorder (on by default) puts jamo of one syllable
-  typed out of order right (한국 as `kgsrnr`). The strict composition
-  (`KoreanLayout::compose`) stays the evidence for judging, and
-  `compose_reordered` is what the engine shows. Such keys stay Korean in
-  Hangul mode when only one syllable is out of order and what comes out is a
-  listed word (`Detector::korean_out_of_order`). When the screen shows
-  neither composition of a word's jamo keys, the word is left alone.
+- fcitx5-hangul's AutoReorder option (on by default) corrects jamo typed out
+  of order within a syllable (`kgsrnr` shows 한국). The detector judges the
+  strict composition (`KoreanLayout::compose`), while `compose_reordered`
+  gives what the engine displays. In Hangul mode, out-of-order keys stay
+  Korean when only one syllable is affected and the result is a listed word
+  (`Detector::korean_out_of_order`). If the text on screen matches neither
+  composition, the word is left alone.
   The addon ignores its own commits through a per-field queue.
 - Mid-word, Hangul mode switches to English once the keys spell English and
   no Korean word is typed with keys starting that way (`Lexicon::ko_keys_alive`,
@@ -361,18 +361,19 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - With `convert_on_pause` (on by default), the addon calls `prism_session_pause` after
   `pause_ms` without a key; `Session::pause` judges the word as Space would
   and converts it like a mid-word switch, so typing goes on in the new mode.
-  Unless text follows on the line, keys typed in Latin or Kana mode wait while
-  they start a word there far more common than what they spell elsewhere
-  (`Detector::starts_commoner`: `wor` for work over 잭, `made` for まで).
-- Kana mode doesn't leave for English mid-word while a Japanese word starts
-  with the kana (`webusaito`): the word's end decides.
-- A one-syllable word that only web text has often (뭐, 헐,
-  `Lexicon::ko_web_common`) converts from Latin mode too, but not after an
-  English word.
-- A word typed in Hangul mode that reads well in English too follows an
-  English word before it only in English text (`Session::borrowed_before`):
-  not on a Korean line, and neither chat nor a particle after one English
-  word (`main 도`, not eh).
+  Unless text follows on the line, keys typed in Latin or Kana mode wait as
+  long as they could become a word in that mode that is far more common than
+  what they already spell in another language
+  (`Detector::starts_more_common`: `wor` for work over 잭, `made` for まで).
+- In Kana mode, a word doesn't switch to English midway while its kana could
+  still become a Japanese word (`webusaito`). The end of the word decides.
+- One-syllable words that are common on the web but missing from the other
+  lists (뭐, 헐; `Lexicon::ko_web_common`) also convert from Latin mode,
+  except after an English word.
+- A word typed in Hangul mode that is also valid English follows the English
+  word before it only if the surrounding text is English
+  (`Session::borrowed_before`). On a Korean line it stays Korean, and so does
+  chat or a particle after a single English word (`main 도`, not eh).
 - Actions carry `expect`, the exact text a deletion removes. The addon deletes
   through surrounding text only when the client's report shows `expect` right
   before the cursor; otherwise it forwards BackSpace. Reports lag behind fast
@@ -383,14 +384,15 @@ packaging/           PKGBUILD, Nix package, desktop entry
   our own edits change the text, so they never count; this works even for
   clients that report the cursor in the wrong unit. Moves within 100 ms of a
   key don't count either: VSCodium (EditContext) rewrites its text and then
-  moves the cursor back and forth after every key. A busy one does so later
-  than that, so in the middle of a word a move only counts at the next key or
-  pause (`State::moved`, `settleMove`), and not when the text before the
-  cursor ends with the word (`Session::in_place`).
-- A word whose start the session never saw is left alone: when the Hangul
-  engine still composes a syllable at a word's first key, the session was
-  reset inside it (`Session::goes_on`; the rest of 변 is `us`, of 는 `ms`),
-  as `kana_composing` does for a romaji engine.
+  moves the cursor back and forth after every key. When busy, it may
+  take longer than that, so a move in the middle of a word only takes effect
+  at the next key or pause (`State::moved`, `settleMove`), and only if the
+  text before the cursor no longer ends with the word (`Session::in_place`).
+- If the Hangul engine is already composing a syllable at the first key of a
+  word, the session was reset mid-syllable and only sees the remaining keys
+  (변 leaves `us`, 는 leaves `ms`), so the word is left alone
+  (`Session::set_hangul_composing`). `kana_composing` does the same for a romaji
+  engine.
 - Deletions of non-ASCII text always use BackSpace: Chromium turns Wayland's
   byte counts into a different count for multibyte text and deletes too much.
   A deletion right after the addon dropped a preedit uses BackSpace too:
@@ -401,18 +403,20 @@ packaging/           PKGBUILD, Nix package, desktop entry
   the commit or replay, and the key that caused it, wait (`AfterKeys`) until a
   surrounding report shows the deletion, or 400 ms pass (a busy client is
   slow to delete, and text committed before that lands in the word it
-  replaces, so both stay). Keys typed at once after a wait may convert
-  again before any report shows them: the addon keeps what was committed
-  since the last report (`State::unseen`), so that the next deletion knows
-  its text (`AfterKeys::ahead`) and only a report without it ends the wait.
-  A key pressed while keys still wait joins them, even right after the
-  report. Whether the client deleted is told by the text
+  replaces, so both stay). Keys queued during a wait are typed all at once
+  and may trigger another conversion before the client reports them. The
+  addon therefore tracks text committed since the last report
+  (`State::unreported`), so the next deletion knows what it removes
+  (`AfterKeys::ahead`), and only a report without that text ends the wait.
+  While keys are queued, new ones join the queue, even right after the
+  report. The addon tells whether the client deleted by the text
   (`prism_deletion`), never by the cursor's position alone: many clients
   report only what is near the cursor of a long text, where it stays the
-  same, and every conversion there once took the full 400 ms. A report of the
-  same text only moves the cursor and tells nothing (`AfterKeys::reported`),
-  and one about something else shortens the wait (`AfterKeys::doubted`),
-  which a later report that shows the deletion still ends. A client that
+  same, and every conversion there once took the full 400 ms. A report with
+  unchanged text is only a cursor move and is ignored
+  (`AfterKeys::reported`). One that doesn't match shortens the wait
+  (`AfterKeys::doubted`), and a later report that confirms the deletion still
+  ends it. A client that
   reports nothing, or something else, waits until that same key is
   released, or 100 ms, and so do the next waits of one that let the 400 ms
   pass (`AfterKeys::hasty`). `prismtype-busy` measures how long each kind
@@ -426,9 +430,9 @@ packaging/           PKGBUILD, Nix package, desktop entry
   (`afterCommit`) until a report shows the commit before the cursor, the
   next key, or 100 ms; a key release doesn't end that wait. The test's
   `lateCommits` field models this order.
-- What the input method still composes when an automation starts is
-  committed first and counts as part of the line (`commitPreedit`), unless
-  the key that started it goes on to the program.
+- When an automation starts, the preedit is committed first and counts as
+  part of the line (`commitPreedit`), unless the key that started it is also
+  passed on to the program.
 - Without a selection, automations work on the current line (an answer typed at the cursor, `Output::Insert`, replaces nothing). The addon checks the
   line is unchanged before replacing it, deletes it with keys (or surrounding
   text for ASCII), then commits. Some clients (Zen) report no selection
@@ -609,10 +613,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   there does the addon hold the first press for that long
   (`prism_session_switch_waits`, `finishSwitch`), or until another key. A
   conversion that was a guess (both readings are words) is undone by the
-  first press. A switch key that is a modifier alone (the right Alt) counts
-  when it is let go, as fcitx5 does it (`switchesOnRelease`). When the
-  field doesn't show the words to put back, the key switches as usual
-  (`PrismType::refused`). What follows describes the undo.
+  first press. A modifier-only switch key (such as right Alt) acts on
+  release, as in fcitx5 (`switchesOnRelease`). If the field doesn't show the
+  text to be replaced, the key just switches the mode (`PrismType::refused`).
+  The next items describe the undo.
 - The switch key undoes the conversion at the end of the previous word while the
   next word is typed (`Session::late`): the previous word comes back and
   the current one is typed again in the original mode. The note at the
@@ -1161,14 +1165,15 @@ instance with the test frontend, the real fcitx5-hangul engine, and a stand-in
 romaji engine registered as `mozc`. `prismtype-inline` and `prismtype-automations` (triggers, conditions, and blocks in the new syntax; the other tests keep configs with presets and snippets, so they test the move too) also run a mock
 CLI tool (`fcitx5/test/mock_tool.py`, needs python3) and a private daemon
 socket. Never restart or reconfigure the user's running fcitx5 to test.
-Its private folders sit in the build folder, whose path must be short: a
-socket's path has at most 107 bytes.
+Its runtime folders live in the build folder, so keep that path short: Unix
+socket paths are limited to 107 bytes.
 
-`crates/prism-core/tests/field.rs` types into a model of a field with its
-input method and checks that every action deletes the text it means to. It
-also types random mixes of words, marks, pauses, BackSpace, and the switch
-key; after a change to the session, look further than `cargo test` does with
-`FIELD_RUNS=40000 FIELD_SEED=7` (about 10 s; several seeds at once).
+`crates/prism-core/tests/field.rs` simulates a text field with an input method
+and checks that every action deletes exactly the text it expects. It also
+types random mixes of words, punctuation, pauses, BackSpace, and the switch
+key. After changing the session, run a wider search than `cargo test` does,
+such as `FIELD_RUNS=40000 FIELD_SEED=7` (about 10 s per seed; seeds can run in
+parallel).
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
 then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
@@ -1205,9 +1210,9 @@ ended by a space or with a pause inside, and counts those that leave it.
 `eval --pauses [N]` types common words in their own mode, and names in
 capitals in Hangul mode, with a pause after each key in turn and after every
 key, and lists what a pause changed; it takes a second or two.
-`eval --paused FILE [N]` does the same with the lines of a text, typed from
-Hangul and Latin mode (`EVAL_USER=DIR` adds the words and reverts learned in
-`~/.local/share/prism-type`).
+`eval --paused FILE [N]` does the same for the lines of a text file, starting
+in Hangul and in Latin mode. `EVAL_USER=DIR` also loads learned words and
+reverts from a folder, usually `~/.local/share/prism-type`.
 `eval --readme` (also run at the end of the plain `eval`) types the three
 READMEs as someone would write them, without watching the mode: their
 text without code blocks, inline code (keys shown typed in the wrong mode),

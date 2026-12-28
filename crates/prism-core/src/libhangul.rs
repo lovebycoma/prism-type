@@ -1,9 +1,10 @@
 //! A port of libhangul's input context (hangulinputcontext.c, 0.2.0), the
 //! automaton fcitx5-hangul composes with, for the keyboards that have no
 //! composer of their own: Dubeolsik Yetgeul, Sebeolsik Dubeol Layout,
-//! Sebeolsik Yetgeul, Romaja, and Ahnmatae. Words are judged by the jamo in
-//! the order typed; `reorder` is libhangul's auto reorder, which fcitx5-hangul
-//! turns on by default. Its other options are off here, as in its defaults.
+//! Sebeolsik Yetgeul, Romaja, and Ahnmatae. Words are judged by their jamo in
+//! typed order. `reorder` is libhangul's auto-reorder option, which
+//! fcitx5-hangul turns on by default. The other options are off, matching the
+//! defaults.
 
 use crate::hangul::Composition;
 
@@ -162,7 +163,8 @@ fn jamo_to_cjamo(c: u32) -> Option<char> {
 pub(crate) struct Context<'a> {
     kind: Kind,
     combinations: &'a [(u32, u32, u32)],
-    /// A jamo typed after one that belongs behind it joins its syllable.
+    /// Lets a jamo join a syllable even when it was typed too late in the
+    /// order.
     reorder: bool,
     cho: u32,
     jung: u32,
@@ -185,7 +187,7 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// Turns auto reorder on.
+    /// Turns on auto-reorder.
     pub(crate) fn reordering(mut self) -> Self {
         self.reorder = true;
         self

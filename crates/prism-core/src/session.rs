@@ -306,7 +306,7 @@ impl TypedWords {
     /// `after` uses.
     pub fn record(&mut self, word: &str, lang: Lang, after: u32) -> bool {
         if !self.counts.contains_key(word) && self.counts.len() >= Self::MAX {
-            // Make room by dropping the word seen least.
+            // Drop the least-used word to make room.
             if let Some(rare) = self
                 .counts
                 .iter()
@@ -362,7 +362,7 @@ impl TypedWords {
 
     /// Marks a word the user chose over another reading of its keys.
     pub fn choose(&mut self, word: &str, lang: Lang) {
-        // Room goes to a choice before a word seen a few times.
+        // An explicit choice outranks a word seen only a few times.
         self.record(word, lang, Self::ADDED);
         if self.counts.get(word).is_some_and(|(l, _)| *l == lang) {
             self.chosen.insert(word.to_string());
@@ -508,7 +508,8 @@ struct Flipped {
     screen: String,
     /// As typed.
     original: String,
-    /// The Hangul engine types it again and commits it before the word.
+    /// The Hangul engine retypes these words and commits them before the
+    /// current one.
     replayed: bool,
 }
 
@@ -596,7 +597,7 @@ struct Held {
     /// typed (dud, before the space): when the token converts as a whole,
     /// it converts this word too.
     in_token: bool,
-    /// The held words before those of that token.
+    /// The held words that came before that token.
     before_token: Option<Box<Held>>,
     /// The cursor sits right after the last bridged word, which the user
     /// skipped with End or pasted: its trailing space is not on screen yet.
@@ -630,7 +631,7 @@ impl Held {
         let alt_word = korean.unwrap_or_else(|| word.to_string());
         let unbridged = Some(Box::new(self.clone()));
         let in_token = trailing != ' ';
-        let before_token = self.clone().before_word(in_token);
+        let before_token = self.clone().chain_before_token(in_token);
         Held {
             unbridged,
             in_token,
@@ -689,14 +690,14 @@ impl Held {
         }
     }
 
-    /// `before_token` for these held words with one more, which ends in the
-    /// token being typed or not.
-    fn before_word(self, in_token: bool) -> Option<Box<Held>> {
+    /// The `before_token` value after adding a word to these. `in_token` says
+    /// whether the new word belongs to the token being typed.
+    fn chain_before_token(self, in_token: bool) -> Option<Box<Held>> {
         let before = in_token.then(|| self.without_token())?;
         before.map(Box::new)
     }
 
-    /// The held words without those of the token still being typed.
+    /// The held words, minus any that belong to the token being typed.
     fn without_token(self) -> Option<Held> {
         if self.in_token {
             self.before_token.map(|before| *before)
@@ -730,7 +731,7 @@ impl Held {
         if !joinable {
             return next;
         }
-        let before_token = self.clone().before_word(next.in_token);
+        let before_token = self.clone().chain_before_token(next.in_token);
         Held {
             lang: next.lang,
             shown_text: format!("{}{}{}", self.shown_text, self.trailing, next.shown_text),
@@ -848,8 +849,8 @@ pub struct Session {
     /// The English words among the last words before the cursor, when
     /// Korean words are among them too: jamo chat follows such text.
     doc_english: Option<Vec<String>>,
-    /// The text before the cursor: a word it already uses decides a later
-    /// one that reads well both ways.
+    /// The text before the cursor. When a word is valid in two languages, the
+    /// reading already used in this text wins.
     doc_text: DocText,
     /// What `context::features` reads from that text.
     doc_features: Vec<String>,
@@ -911,9 +912,9 @@ pub struct Session {
     stem: usize,
     /// A romaji input method may still hold earlier text in its preedit.
     kana_composing: bool,
-    /// The input method was composing a syllable when the next key came,
-    /// though the session knew of no word.
-    goes_on: bool,
+    /// The Hangul engine was composing a syllable when a key arrived, even
+    /// though the session had no current word.
+    hangul_composing: bool,
     held: Option<Held>,
     /// Held words set aside when a hyphen splits the token (rm T-), until the
     /// space shows whether the token is Korean (그 T-스팟).
@@ -1011,11 +1012,11 @@ pub struct Session {
     /// What the engine commits for the words a replay types before the
     /// current one (held words that flipped with it): not this word's.
     replayed_before: String,
-    /// Hangul of held words the engine types again before the current word,
-    /// whose commits are not the word's.
+    /// Hangul from held words that the engine is about to retype before the
+    /// current word. Those commits must not count toward the current word.
     flipped_before: String,
-    /// The word a replay types when marks are in it (ㄷ-ㅡ): the engine
-    /// commits only its Hangul.
+    /// The full text of a replayed word that contains punctuation (ㄷ-ㅡ), since
+    /// the engine only reports commits for the Hangul.
     replayed_word: String,
     /// The key being handled.
     pressed: char,
@@ -1132,9 +1133,9 @@ fn sentence_words(
     Some((words, format!("{}{rest}", s.opener)))
 }
 
-/// What `now` adds to `old`, both the text before the cursor. Of a long text
-/// only the end is known, which starts at another place as it grows, so then
-/// the end of `old` tells.
+/// The text `now` adds to `old`, both being text before the cursor. For long
+/// text we only see a sliding window near the cursor, so when `old` isn't a
+/// prefix, its last characters are used to find the place.
 fn added<'a>(old: &str, now: &'a str) -> Option<&'a str> {
     const PLACE: usize = 64;
     now.strip_prefix(old).or_else(|| {
@@ -1314,7 +1315,7 @@ fn rare_english_ahead(keys: &str, settings: &Settings) -> bool {
         && Lexicon::global().en_more_starts(&latin.to_lowercase())
 }
 
-/// How much text before the cursor `DocText` keeps.
+/// How many characters before the cursor `DocText` keeps.
 const DOC_CHARS: usize = 3000;
 
 /// The text before the cursor, shared by copies of the session.
@@ -1331,8 +1332,8 @@ impl DocText {
         self.0.is_empty()
     }
 
-    /// Whether `word`, Latin letters, is a word of the text, in capitals or
-    /// not. Letters joined to Hangul are one too (AWS에서).
+    /// Whether the text contains `word`, which is in Latin letters, ignoring
+    /// case. Letters attached to Hangul count as a word (AWS에서).
     fn has_word(&self, word: &str) -> bool {
         let (text, word) = (self.0.as_bytes(), word.as_bytes());
         let Some(first) = word.first() else {
@@ -1454,7 +1455,7 @@ impl Session {
         self.screen.chars().count() + self.screen_after.chars().count()
     }
 
-    /// Takes the token so far as meant the way it shows.
+    /// Accepts the token typed so far exactly as it appears on screen.
     fn settle_token(&mut self) {
         if !self.token.is_empty() {
             self.token_converted = true;
@@ -1542,7 +1543,7 @@ impl Session {
         self.wide_space = false;
         self.attached = false;
         self.kana_composing = false;
-        self.goes_on = false;
+        self.hangul_composing = false;
         self.held = None;
         self.token_held = None;
         self.prev_lang = None;
@@ -1871,17 +1872,17 @@ impl Session {
         }
     }
 
-    /// Between words, before a key: whether the Hangul engine is composing a
-    /// syllable. The key then goes on one the session forgot (a reset inside
-    /// 변, whose other keys spell us), and the word is left alone, since its
-    /// keys are only a part.
-    pub fn goes_on(&mut self, composing: bool) {
-        self.goes_on = composing;
+    /// Call before the first key of a word with whether the Hangul engine is
+    /// already composing a syllable. If it is, the session was reset
+    /// mid-syllable and only sees the remaining keys (변 leaves us), so the
+    /// word is left alone.
+    pub fn set_hangul_composing(&mut self, composing: bool) {
+        self.hangul_composing = composing;
     }
 
     /// Whether `before`, the text before the cursor, still ends with the word
-    /// being typed, whose last syllable may be in the engine's `preedit`: a
-    /// cursor reported to have moved is where the word is.
+    /// being typed. If so, a reported cursor move didn't leave the word. The
+    /// last syllable may still be in the engine's `preedit`.
     pub fn in_place(&self, before: &str, preedit: &str) -> bool {
         !self.keys.is_empty()
             && !(self.screen.is_empty() && preedit.is_empty())
@@ -1927,7 +1928,7 @@ impl Session {
         }
     }
 
-    /// Counts the marks of a replayed word that come next on screen.
+    /// Adds any punctuation that comes next in the replayed word to `screen`.
     fn show_replayed_marks(&mut self) {
         let Some(rest) = self.replayed_word.strip_prefix(&self.screen) else {
             return self.replayed_word.clear();
@@ -1989,8 +1990,8 @@ impl Session {
     /// end with the word, all of it is kept if it holds earlier text (losing
     /// text is worse), and none if it holds only this word.
     pub fn preedit_before_word(&self, preedit: &str, layouts: &Layouts) -> String {
-        // An undo after Space: the word converted to Japanese is all of it,
-        // since the mode before it was another.
+        // After Space, the undo covers the whole preedit: the previous mode
+        // was a different one, so nothing before the word can be in it.
         if self.keys.is_empty()
             && matches!(&self.pending, Some(Pending::Undo { lang, .. }) if *lang != Lang::Kana)
         {
@@ -2038,8 +2039,8 @@ impl Session {
         if !self.keys.is_empty() {
             self.held = None;
         }
-        // The rest of a token begun in the other mode (S26U, then 를) was
-        // meant as it shows.
+        // The part of the token typed in the previous mode was meant as shown
+        // (S26U, then 를).
         self.settle_token();
         self.prev_lang = None;
         self.kept = None;
@@ -2116,7 +2117,7 @@ impl Session {
         self.undone = None;
         self.late = None;
         if self.keys.is_empty() {
-            // The opener of a snippet went.
+            // The snippet's opener was deleted.
             if self.snippet {
                 self.end_word();
             }
@@ -2339,8 +2340,8 @@ impl Session {
             return action;
         }
         if action.kind != ActionKind::None {
-            // What goes of the token itself, before the marks and tokens
-            // the trail takes along.
+            // The part of the deletion that belongs to this token, not
+            // counting earlier marks and tokens added by the trail.
             let (gone, new) = (action.expect.clone(), action.text.clone());
             action = self.take_trail(action, !end, settings);
             if kept {
@@ -2813,13 +2814,14 @@ impl Session {
             // A number before a word (100마리, 3時) stands apart, so the word
             // after it is judged alone.
             if self.keys.is_empty() && !self.snippet && !self.code && !self.dirty {
-                // Marks before it are on screen, and so is the digit ($5k).
+                // The digit is on screen along with the marks before it ($5k).
                 if !(self.token_tail.is_empty() && self.token_screen.is_empty()) {
                     self.token_tail
                         .push(typed(physical, lang, &settings.layouts));
                 }
                 self.missed.clear();
-                // Like a mark, it doesn't use up the switch key (4th).
+                // Like punctuation, a digit doesn't use up the switch key
+                // (4th).
                 let switched = (self.manual, self.keyed);
                 self.end_word();
                 (self.manual, self.keyed) = switched;
@@ -2853,10 +2855,12 @@ impl Session {
             self.last = None;
             self.undone = None;
             self.late = None;
-            // Words before it would be replaced with the opener between.
+            // Converting earlier words now would have to replace the opener
+            // too.
             self.held = None;
             self.missed.clear();
-            // On screen before the word, should it be no snippet ('70s).
+            // The opener is on screen before the word, which matters if this
+            // turns out not to be a snippet ('70s).
             let tail = std::mem::replace(&mut self.token_tail, ch.to_string());
             self.token_screen.push_str(&tail);
             self.start_lang = Some(lang);
@@ -2868,7 +2872,7 @@ impl Session {
         if !matches!(physical, ' ' | '\n' | '\t') {
             let tail = std::mem::take(&mut self.token_tail);
             self.token_screen.push_str(&tail);
-            // The opener of a snippet is in the tail already.
+            // A snippet's opener is already in the tail.
             let opener = self.opener.filter(|_| self.snippet);
             let shown = opener.and_then(|c| self.screen.strip_prefix(c));
             self.token_screen.push_str(shown.unwrap_or(&self.screen));
@@ -3023,8 +3027,8 @@ impl Session {
             self.code |= self.attached && settings.protect_code && !self.after_latin_dot;
             self.attached = false;
             // Converting would also discard what the preedit holds before this word.
-            self.dirty |=
-                lang == Lang::Kana && self.kana_composing || lang == Lang::Hangul && self.goes_on;
+            self.dirty |= lang == Lang::Kana && self.kana_composing
+                || lang == Lang::Hangul && self.hangul_composing;
             if self.manual && self.keyed && settings.lock_after_switch {
                 self.fixed = true;
                 self.held = None;
@@ -3177,7 +3181,8 @@ impl Session {
         self.keys.push(ch);
         if counts_now {
             let shown = typed(ch, lang, &settings.layouts);
-            // After the syllable the engine commits at it.
+            // It lands after the syllable that this key makes the engine
+            // commit.
             match lang {
                 Lang::Hangul => self.screen_after.push(shown),
                 _ => self.screen.push(shown),
@@ -3268,10 +3273,10 @@ impl Session {
         self.acronym_tail = None;
     }
 
-    /// True when the English word before one typed in Hangul mode is no
-    /// reason to read it as English: one such word before chat (OK ㄱㅅ) or
-    /// a particle (main 도) is no English text, nor is one that a Korean
-    /// line borrows.
+    /// True when an English word before one typed in Hangul mode doesn't mean
+    /// the new word is English too. A single English word before chat (OK ㄱㅅ)
+    /// or a particle (main 도) doesn't make the text English, nor does one
+    /// borrowed in a Korean line.
     fn borrowed_before(&self, settings: &Settings) -> bool {
         let d = detector(settings);
         let line = self.line_before.as_deref().and_then(text_majority);
@@ -3338,7 +3343,7 @@ impl Session {
                 // The end of a word on screen (Ky|oto).
                 && !self.continues_english(&self.keys, settings, true)
                 && (d.is_word(&self.keys, from) || d.looks_like_korean_typo(&self.keys)))
-            .then(|| (d.hangul_shown(&self.keys), from)),
+            .then(|| (d.displayed_hangul(&self.keys), from)),
         }
     }
 
@@ -3619,7 +3624,8 @@ impl Session {
         if let Some(action) = self.code_name_at_pause(lang, settings, learned) {
             return Some(action);
         }
-        // One small letter may start a particle (the ㄷ of S26U도).
+        // A single lowercase letter could be the start of a particle (the ㄷ of
+        // S26U도).
         let ends = self.acronym_ends(lang, settings)
             && (sure || self.acronym_open.is_some() || self.keys.chars().count() > 1);
         let before = self.clone();
@@ -3761,8 +3767,9 @@ impl Session {
                 .word_rank(&self.keys, target)
                 .is_some_and(|rank| rank <= PAUSE_COMMON_RANK),
         };
-        // Unless text follows, a pause is seldom the end of such a word.
-        if !self.midline && d.starts_commoner(&self.keys, lang, target) {
+        // Unless text follows the cursor, a pause rarely means the word is
+        // finished.
+        if !self.midline && d.starts_more_common(&self.keys, lang, target) {
             return true;
         }
         // The words after the cursor may say what the word before can't.
@@ -4007,8 +4014,8 @@ impl Session {
         }
     }
 
-    /// What the key being handled, which typed `ch` in `lang`, types in
-    /// `target`: marks sit on other keys there on some layouts.
+    /// What the current key, which typed `ch` in `lang`, would type in
+    /// `target`. Some layouts put punctuation on different keys in each mode.
     fn key_in(&self, ch: char, lang: Lang, target: Lang, layouts: &Layouts) -> char {
         if ch.is_ascii_punctuation() && typed(self.pressed, lang, layouts) == ch {
             typed(self.pressed, target, layouts)
@@ -4026,7 +4033,7 @@ impl Session {
         settings: &Settings,
     ) -> Option<LastConversion> {
         let from = self.midword_from?;
-        // Digits are not among the keys (python3).
+        // `keys` doesn't include digits (python3).
         if self.dirty || self.code || self.keys.is_empty() {
             return None;
         }
@@ -4050,7 +4057,7 @@ impl Session {
         })
     }
 
-    /// The current word as shown in `lang`, with an English stem kept.
+    /// The current word as it appears in `lang`, keeping an English stem.
     fn shown(&self, lang: Lang, layouts: &Layouts) -> String {
         let (stem, rest) = self.keys.split_at(self.stem);
         format!("{}{}", layouts.latin.text(stem), layouts.text(rest, lang))
@@ -4089,8 +4096,8 @@ impl Session {
     }
 
     fn boundary(&mut self, ch: char, lang: Lang, settings: &Settings, learned: &Learned) -> Action {
-        // BackSpace left what the keys don't say (에ㅅ of 에서, whose keys
-        // are those of 엣): nothing can tell what is on screen.
+        // BackSpace can leave text that doesn't match the keys (에서 becomes 에ㅅ,
+        // but its keys spell 엣), so we no longer know what is on screen.
         if lang == Lang::Hangul
             && self.start_lang == Some(Lang::Hangul)
             && !settings.layouts.korean.commits_all()
@@ -4132,7 +4139,7 @@ impl Session {
             })
         {
             h.extend(ch);
-            // The punctuation opened a snippet too (so! sig).
+            // The punctuation also opened a snippet (so! sig).
             if self.snippet {
                 self.end_word();
             }
@@ -4540,13 +4547,14 @@ impl Session {
         }
         // A word left as typed that no list knows (thhe, a name) doesn't end
         // the sentence it is in: the word before it still counts.
-        let goes_on = ch == ' '
+        let hangul_composing = ch == ' '
             && judgement.is_none()
             && !acronym
             && !self.dirty
             && self.prev_lang == Some(lang)
             && detector(settings).alternative(&self.keys, lang).is_none();
-        let prev_lang = (ch == ' ' && (confident || goes_on) && !acronym).then_some(final_lang);
+        let prev_lang =
+            (ch == ' ' && (confident || hangul_composing) && !acronym).then_some(final_lang);
         let after_acronym = ch == ' ' && acronym;
         let held = match user {
             // A learned word can still be flipped by the next word.
@@ -9773,13 +9781,13 @@ mod flow_tests {
     }
 
     #[test]
-    fn the_rest_of_a_syllable_is_no_word() {
+    fn a_syllable_fragment_is_left_alone() {
         let settings = Settings::default();
         let learned = Learned::default();
-        // 변 whose ㅂ came before a reset: the rest spells us.
+        // A reset after the ㅂ of 변 leaves the keys us.
         for keys in ["us", "ms", "ml", "ls"] {
             let mut s = Session::new();
-            s.goes_on(true);
+            s.set_hangul_composing(true);
             s.seed_context("이거 ", "");
             for ch in keys.chars() {
                 let action = s.key(ch, Lang::Hangul, &settings, &learned);
@@ -9788,8 +9796,8 @@ mod flow_tests {
             assert!(s.pause(Lang::Hangul, &settings, &learned).is_none());
             let action = s.key(' ', Lang::Hangul, &settings, &learned);
             assert_eq!(action.kind, ActionKind::None, "{keys}");
-            // The next word is whole again.
-            s.goes_on(false);
+            // The next word is complete, so it converts as usual.
+            s.set_hangul_composing(false);
             let next = type_keys(&mut s, "there ", Lang::Hangul, &settings);
             assert!(!next.is_empty(), "{keys}");
         }
@@ -9803,7 +9811,7 @@ mod flow_tests {
         type_keys(&mut s, "th", Lang::Latin, &settings);
         assert!(s.in_place("so th", ""));
         assert!(!s.in_place("so ", ""));
-        // Some programs report the preedit as text, others don't.
+        // Some programs include the preedit in the text they report.
         let mut s = Session::new();
         type_keys(&mut s, "dkssu", Lang::Hangul, &settings);
         s.committed("안");
@@ -9813,13 +9821,13 @@ mod flow_tests {
     }
 
     #[test]
-    fn one_english_word_turns_no_korean_after_it() {
+    fn one_english_word_does_not_turn_the_next_word_english() {
         let settings = Settings::default();
         for (before, keys) in [
-            // 도 alone, a particle.
+            // A lone particle, 도.
             ("main ", "eh "),
             ("설정은 git ", "eh "),
-            // 내, 새 on a Korean line.
+            // 내 and 새 on a Korean line.
             ("오늘 회의에서 linux ", "so "),
             ("오늘 회의에서 linux ", "to "),
         ] {
@@ -9833,13 +9841,13 @@ mod flow_tests {
     }
 
     #[test]
-    fn a_pause_waits_for_a_commoner_word_of_its_mode() {
+    fn a_pause_waits_for_a_more_common_word_in_the_same_mode() {
         let settings = Settings {
             langs: Langs::of(&Lang::ALL),
             ..Settings::default()
         };
         let learned = Learned::default();
-        // On the way to work (잭), being (べい), and まで (made).
+        // These could still become work (잭), being (べい), and まで (made).
         for (keys, lang) in [
             ("wor", Lang::Latin),
             ("bei", Lang::Latin),
@@ -10057,7 +10065,7 @@ mod flow_tests {
         assert!(!s.holding());
         let s = pasted("Claude Code fh ", "Claude Code fh a\nb");
         assert!(!s.holding());
-        // Of a long text only the end is known, from another place on.
+        // In long text only a sliding window near the cursor is reported.
         let long = "The next line. ".repeat(10) + "Claude Code fh ";
         let s = pasted(&long, &format!("{}\"mcp add x\"", &long[11..]));
         assert!(s.holding());

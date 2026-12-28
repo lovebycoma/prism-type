@@ -368,8 +368,8 @@ struct Field {
         }
     }
 
-    // An editor such as VSCodium moves the cursor back and forth in the
-    // text it reported, which a busy one does long after the key.
+    // Editors such as VSCodium move the cursor back and forth in the reported
+    // text, sometimes long after the key when busy.
     void wander(bool back) {
         const auto cursor = static_cast<unsigned>(utf8::length(text));
         for (const unsigned at : {0U, cursor}) {
@@ -1042,7 +1042,8 @@ void run(Instance *instance, const std::string &korean) {
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
     expect("a held word waits past a paste", f.text, "Claude Code 로 \"mcp add x\" 이거 ");
 
-    // The same far into a text, whose words further up count as well.
+    // The same works deep in a long text, and earlier words still count as
+    // context.
     f.reset("keyboard-us");
     ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
     std::string page = "cmd 창을 열고 ";
@@ -1053,7 +1054,7 @@ void run(Instance *instance, const std::string &korean) {
     f.reports = true;
     f.press(Key(FcitxKey_Shift_L));
     f.type("cmddp ");
-    expect("a word used far up the text", f.text.substr(page.size()), "cmd에 ");
+    expect("a word used much earlier in the text counts", f.text.substr(page.size()), "cmd에 ");
     f.reset("keyboard-us");
     f.text = page + "Claude Code ";
     f.press(Key(FcitxKey_Shift_L));
@@ -1063,12 +1064,12 @@ void run(Instance *instance, const std::string &korean) {
     f.text += "\"mcp add x\"";
     f.press(Key(FcitxKey_Shift_L));
     f.type(" dlrj ");
-    expect("and a paste far down", f.text.substr(page.size()),
+    expect("a held word waits past a paste in a long text", f.text.substr(page.size()),
            "Claude Code 로 \"mcp add x\" 이거 ");
     f.reports = false;
     ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
 
-    // The switch key as a modifier alone counts when it is let go.
+    // A modifier-only switch key acts on release.
     {
         RawConfig raw;
         instance->globalConfig().save(raw);
@@ -1090,11 +1091,11 @@ void run(Instance *instance, const std::string &korean) {
         f.type("s");
         f.reports = false;
         ic->setCapabilityFlags(ic->capabilityFlags().unset(CapabilityFlag::SurroundingText));
-        expect("the right Alt twice undoes a conversion", f.text, "dkssud s");
-        expect("with the mode", instance->inputMethod(ic), "keyboard-us");
+        expect("pressing right Alt twice undoes a conversion", f.text, "dkssud s");
+        expect("and restores the mode", instance->inputMethod(ic), "keyboard-us");
         f.reset("keyboard-us");
         tap();
-        expect("and once it switches", instance->inputMethod(ic), "hangul");
+        expect("pressing it once switches the mode", instance->inputMethod(ic), "hangul");
         instance->globalConfig().load(raw, true);
     }
 
@@ -1742,8 +1743,8 @@ std::vector<Step> busySteps(Instance *instance) {
          "안녕하세요 반갑습니다 ");
     type("without reports", "keyboard-us", false, "dkssudgktpdy qksrkqtmqslek ", 2,
          "안녕하세요 반갑습니다 ");
-    // A busy editor that moves its cursor long after a key, in the middle of
-    // a word: the rest of 변 is us, and of 는 ms.
+    // A busy editor moves its cursor long after a key, in the middle of a
+    // word. A reset there would leave us from 변 and ms from 는.
     auto wanders = [&](const char *name, const char *im, const std::string &first,
                        const std::string &rest, bool back, const std::string &want) {
         steps.push_back({[im, first] {
@@ -1769,14 +1770,14 @@ std::vector<Step> busySteps(Instance *instance) {
                              field->reports = false;
                          }});
     };
-    wanders("a late cursor report in a syllable", "hangul", "dl q", "us ", true, "이 변 ");
-    wanders("one that leaves the cursor elsewhere", "hangul", "dl q", "us ", false, "이 변 ");
-    wanders("and right before a space", "hangul", "dl doq", " there ", false, "이 앱 there ");
-    wanders("in the last syllable of a word", "hangul", "dlrjs", "ms ", true, "이거는 ");
-    wanders("English still converts after it", "hangul", "wat", "chtower ", true, "watchtower ");
-    wanders("and Korean", "keyboard-us", "dkss", "udgktpdy ", true, "안녕하세요 ");
-    // A report of a cursor on its way says nothing about the deletion: the
-    // conversion waits for the one that does, and no longer.
+    wanders("a late cursor move in the middle of a syllable", "hangul", "dl q", "us ", true, "이 변 ");
+    wanders("a late cursor move that doesn't come back", "hangul", "dl q", "us ", false, "이 변 ");
+    wanders("a late cursor move right before a space", "hangul", "dl doq", " there ", false, "이 앱 there ");
+    wanders("a late cursor move in the last syllable", "hangul", "dlrjs", "ms ", true, "이거는 ");
+    wanders("English still converts after a late cursor move", "hangul", "wat", "chtower ", true, "watchtower ");
+    wanders("Korean still converts after a late cursor move", "keyboard-us", "dkss", "udgktpdy ", true, "안녕하세요 ");
+    // A report that only moves the cursor doesn't confirm the deletion. The
+    // conversion waits for the report that does, and no longer.
     steps.push_back({[] {
                          Field &f = *field;
                          f.busy = false;
@@ -1793,12 +1794,12 @@ std::vector<Step> busySteps(Instance *instance) {
                      },
                      once,
                      [] {
-                         expect("a cursor on its way is no deletion", field->text, "ㅈ");
+                         expect("a cursor move doesn't count as a deletion", field->text, "ㅈ");
                          field->catchUp();
                      }});
-    steps.push_back({nothing, once, [] { expect("the next report is", field->text, "we "); }});
-    // After a report about something else, the one that shows the deletion
-    // still ends the wait.
+    steps.push_back({nothing, once, [] { expect("the next report confirms it", field->text, "we "); }});
+    // A report that confirms the deletion ends the wait even after an
+    // unrelated one.
     steps.push_back({[] {
                          Field &f = *field;
                          f.busy = false;
@@ -1816,11 +1817,11 @@ std::vector<Step> busySteps(Instance *instance) {
                      },
                      once,
                      [] {
-                         expect("the client's own text ends the wait", field->text, "we ");
+                         expect("a matching report ends the wait after an unrelated one", field->text, "we ");
                          field->busy = false;
                      }});
-    // Keys that waited for a conversion and make another one: that one waits
-    // for its own deletion, and keys pressed meanwhile come after it.
+    // Queued keys can trigger a second conversion. It waits for its own
+    // deletion, and keys pressed in the meantime stay in order.
     for (const bool same : {false, true}) {
         static const std::string word = "watchtower";
         static size_t typed = 0;
@@ -1836,7 +1837,7 @@ std::vector<Step> busySteps(Instance *instance) {
                                                       CapabilityFlag::SurroundingText);
                              f.busy = true;
                              f.catchUp();
-                             // Up to the first BackSpace on its way.
+                             // Type until the first BackSpace is queued.
                              for (typed = 0; typed < word.size();) {
                                  f.half(word[typed++], false);
                                  if (std::count(f.queue.begin(), f.queue.end(), "") > 0) {
@@ -1852,7 +1853,8 @@ std::vector<Step> busySteps(Instance *instance) {
                          },
                          once, nothing});
         if (same) {
-            // Handled together with the report that ends the first wait.
+            // This key arrives in the same batch as the report that ends the
+            // first wait.
             steps.back().act = [act = std::move(steps.back().act)] {
                 act();
                 field->half('g', false);
@@ -1872,8 +1874,8 @@ std::vector<Step> busySteps(Instance *instance) {
                              return ++waits > 20;
                          },
                          [same] {
-                             expect(same ? "a key right after the report keeps its place"
-                                         : "a conversion among waiting keys waits too",
+                             expect(same ? "a key pressed right after the report stays in order"
+                                         : "a conversion triggered by queued keys waits too",
                                     field->text, "watchtower 안녕하세요 ");
                              field->busy = false;
                          }});
@@ -2109,7 +2111,7 @@ std::vector<Step> automationSteps(Instance *instance) {
              f.reset("hangul");
              ic->setCapabilityFlags(ic->capabilityFlags() | CapabilityFlag::SurroundingText);
              f.gtk = true;
-             // The last syllable is still composed.
+             // The last syllable is still in the preedit.
              f.type("dkssud ehdtod");
              f.press(Key(FcitxKey_F8));
          },
@@ -2117,7 +2119,7 @@ std::vector<Step> automationSteps(Instance *instance) {
          [] { f.press(Key(FcitxKey_Return)); }},
         {[] {}, [] { return f.text.ends_with(">"); },
          [] {
-             expect("a run works on what is still composed too", f.text, "<안녕 동생>");
+             expect("an automation includes the preedit", f.text, "<안녕 동생>");
              f.gtk = false;
          }},
         {[report] {
