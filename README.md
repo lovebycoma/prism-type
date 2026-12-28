@@ -188,6 +188,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Press the switch key | Does what 한/영 does, so a combo or a shortcut can be your switch key. |
 | Use a profile, Select an input method | Changes the profile or the input mode where you are ([Profiles](#profiles)). |
 | Give the answer | Ends with its text: typed at the cursor, or shown first as changes, a replacement, or an answer. |
+| Show a note | Ends with a line shown next to the cursor for a moment. It types nothing. |
 
 ![An Ask a model block](docs/screens/en/ask.avif)
 

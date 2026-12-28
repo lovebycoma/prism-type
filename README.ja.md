@@ -188,6 +188,7 @@ i18n.inputMethod = {
 | Press the switch key | 切り替えキーを押したのと同じです。コンボやショートカットを切り替えキーにできます。 |
 | Use a profile、Select an input method | いまいる場所のプロファイルや入力モードを変えます([プロファイル](#プロファイル))。 |
 | Give the answer | 文章を渡して終えます。カーソルの位置に入力するか、変更、置き換える文章、答えのどれかとして先に見せます。 |
+| Show a note | カーソルのそばに文章を少しの間見せて終えます。何も入力しません。 |
 
 ![Ask a model ブロック](docs/screens/en/ask.avif)
 
