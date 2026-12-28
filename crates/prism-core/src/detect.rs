@@ -211,6 +211,18 @@ fn particle_keys(layout: KoreanLayout) -> &'static [ParticleKeys] {
 const TYPO_EN_RANK: u32 = 5_000;
 /// The same for Korean.
 const TYPO_KO_RANK: u32 = 10_000;
+/// Letters typed in Latin mode that spell a Korean word stay when an English
+/// word this many times more common is one typo away: slips in English are
+/// that much rarer than words typed in the wrong mode. Japanese takes more,
+/// since a word that stayed can't be put back by the next one.
+const TYPO_OVER_KOREAN: u32 = 100;
+const TYPO_OVER_JAPANESE: u32 = 300;
+/// The same for either, right after an English word.
+const TYPO_IN_ENGLISH: u32 = 30;
+/// A listed word typed with this many keys is no typo of an English word.
+const TYPO_LISTED_KEYS: usize = 5;
+/// Where a word in no list ranks against such an English word.
+const UNLISTED_RANK: u32 = 100_000;
 /// A letter that is a word of its own ranks this high in English (a, I).
 const LONE_LETTER_RANK: u32 = 50;
 
@@ -2397,64 +2409,14 @@ impl<'a> Detector<'a> {
                 lang: Lang::Hangul,
             });
         }
+        if current == Lang::Latin {
+            return self
+                .leaves_latin(keys)
+                .filter(|j| !self.english_typo(keys, j));
+        }
         let has = |l| self.can(current, l);
         match current {
-            Lang::Latin => {
-                if has(Lang::Hangul)
-                    && let Some(text) = self.hangul_number_word(&keys.chars().collect::<Vec<_>>())
-                {
-                    return Some(Judgement {
-                        text,
-                        lang: Lang::Hangul,
-                    });
-                }
-                // A mark that leads letters (:q, :wq with : on a letter key
-                // on Dvorak) makes a command, not jamo chat; syllables may
-                // still be meant (봐 as ;/f on 세벌식 390).
-                if has(Lang::Hangul)
-                    && let Some(j) = self.latin_to_hangul(keys)
-                    && !(self
-                        .layouts
-                        .latin
-                        .text(keys)
-                        .starts_with(|c: char| c.is_ascii_punctuation())
-                        && !j.text.chars().any(hangul::is_syllable))
-                {
-                    return Some(j);
-                }
-                if has(Lang::Kana) {
-                    let kana = self.to_kana(keys)?;
-                    // Marks that lead a word make no long vowels alone (--->
-                    // on 세벌식 순아래, where - is a jamo key).
-                    if self
-                        .layouts
-                        .latin
-                        .text(keys)
-                        .starts_with(|c: char| c.is_ascii_punctuation())
-                        && kana.text.chars().all(|c| c == 'ー' || c.is_ascii())
-                    {
-                        return None;
-                    }
-                    // One real syllable (덤) beats kana that is no word (えじゃ).
-                    let r = self.readings(keys);
-                    let syllable = has(Lang::Hangul)
-                        && ko_clean(&r.ko)
-                        && r.ko.syllables == 1
-                        && self.lex.ko_known_syllables(&r.ko.text)
-                        && self
-                            .ja_rank(keys, &self.reading(keys, Lang::Kana))
-                            .is_none();
-                    return Some(if syllable {
-                        Judgement {
-                            text: r.ko.text.clone(),
-                            lang: Lang::Hangul,
-                        }
-                    } else {
-                        kana
-                    });
-                }
-                None
-            }
+            Lang::Latin => None,
             Lang::Hangul => {
                 let r = self.readings(keys);
                 // An acronym in capitals: the letters, with typing still in
@@ -2588,6 +2550,17 @@ impl<'a> Detector<'a> {
             }
             _ => None,
         }
+    }
+
+    /// The Korean word that keys typed in Latin mode spell when they were
+    /// left as typed only because they may be an English typo (anf, 물).
+    /// Korean after them says they were that word.
+    pub fn korean_or_typo(&self, keys: &str) -> Option<Judgement> {
+        if !self.can(Lang::Latin, Lang::Hangul) {
+            return None;
+        }
+        self.latin_to_hangul(keys)
+            .filter(|j| self.english_typo(keys, j))
     }
 
     /// The Korean reading of an English word between held words, when it is
@@ -3012,6 +2985,113 @@ impl<'a> Detector<'a> {
             return latin();
         }
         None
+    }
+
+    /// The word of another language that keys typed in Latin mode spell.
+    fn leaves_latin(&self, keys: &str) -> Option<Judgement> {
+        let has = |l| self.can(Lang::Latin, l);
+        if has(Lang::Hangul)
+            && let Some(text) = self.hangul_number_word(&keys.chars().collect::<Vec<_>>())
+        {
+            return Some(Judgement {
+                text,
+                lang: Lang::Hangul,
+            });
+        }
+        // A mark that leads letters (:q, :wq with : on a letter key
+        // on Dvorak) makes a command, not jamo chat; syllables may
+        // still be meant (봐 as ;/f on 세벌식 390).
+        if has(Lang::Hangul)
+            && let Some(j) = self.latin_to_hangul(keys)
+            && !(self
+                .layouts
+                .latin
+                .text(keys)
+                .starts_with(|c: char| c.is_ascii_punctuation())
+                && !j.text.chars().any(hangul::is_syllable))
+        {
+            return Some(j);
+        }
+        if has(Lang::Kana) {
+            let kana = self.to_kana(keys)?;
+            // Marks that lead a word make no long vowels alone (--->
+            // on 세벌식 순아래, where - is a jamo key).
+            if self
+                .layouts
+                .latin
+                .text(keys)
+                .starts_with(|c: char| c.is_ascii_punctuation())
+                && kana.text.chars().all(|c| c == 'ー' || c.is_ascii())
+            {
+                return None;
+            }
+            // One real syllable (덤) beats kana that is no word (えじゃ).
+            let r = self.readings(keys);
+            let syllable = has(Lang::Hangul)
+                && ko_clean(&r.ko)
+                && r.ko.syllables == 1
+                && self.lex.ko_known_syllables(&r.ko.text)
+                && self
+                    .ja_rank(keys, &self.reading(keys, Lang::Kana))
+                    .is_none();
+            return Some(if syllable {
+                Judgement {
+                    text: r.ko.text.clone(),
+                    lang: Lang::Hangul,
+                }
+            } else {
+                kana
+            });
+        }
+        None
+    }
+
+    /// True when keys typed in Latin mode are likelier a typo of a common
+    /// English word than the word `to` they spell (anf is and, not 물).
+    /// Text in the other language around them says they are that word.
+    fn english_typo(&self, keys: &str, to: &Judgement) -> bool {
+        let latin = self.layouts.latin;
+        if self.after_korean
+            || self.after_japanese
+            || !keys.chars().all(|k| latin.output(k).is_ascii_lowercase())
+        {
+            return false;
+        }
+        let (rank, ratio) = match to.lang {
+            // The web list comes after the others however common its words are.
+            Lang::Hangul => (
+                self.ko_rank(&to.text).map(|rank| {
+                    if self.lex.ko_web_common(rank) {
+                        KO_COMMON_RANK
+                    } else {
+                        rank
+                    }
+                }),
+                TYPO_OVER_KOREAN,
+            ),
+            Lang::Kana => (
+                self.ja_rank(keys, &self.reading(keys, Lang::Kana)),
+                TYPO_OVER_JAPANESE,
+            ),
+            Lang::Latin => return false,
+        };
+        // A typo rarely spells a longer word that a list has, and chat
+        // people send (ㅋㅋ, ㅇㅋ) is typed far more than its letters.
+        let repeated =
+            to.text.chars().all(hangul::is_jamo) && to.text.chars().all(|c| to.text.starts_with(c));
+        if rank.is_some() && keys.chars().count() >= TYPO_LISTED_KEYS
+            || to.lang == Lang::Hangul && (repeated || self.known_chat(keys))
+        {
+            return false;
+        }
+        let ratio = if self.after_english {
+            TYPO_IN_ENGLISH
+        } else {
+            ratio
+        };
+        let rank = rank.unwrap_or(UNLISTED_RANK);
+        self.near_english(keys)
+            .is_some_and(|en| en.saturating_mul(ratio) <= rank)
     }
 
     fn latin_to_hangul(&self, keys: &str) -> Option<Judgement> {
@@ -3945,17 +4025,24 @@ impl<'a> Detector<'a> {
         match current {
             Lang::Latin => {
                 let kana = has(Lang::Kana) && self.kana_prefix(keys, false);
+                let typo = |lang| {
+                    let text = self.reading(keys, lang);
+                    self.english_typo(keys, &Judgement { text, lang })
+                };
                 if has(Lang::Hangul) {
                     // When both readings are plausible, wait for the word to end.
                     if self.hangul_prefix(keys, true) {
-                        return (!kana).then_some(Lang::Hangul);
+                        return (!kana && !typo(Lang::Hangul)).then_some(Lang::Hangul);
                     }
                     if self.hangul_prefix(keys, false) {
                         return None;
                     }
                 }
-                (kana && self.kana_prefix(keys, true) && !self.particle_ahead(keys))
-                    .then_some(Lang::Kana)
+                (kana
+                    && self.kana_prefix(keys, true)
+                    && !self.particle_ahead(keys)
+                    && !typo(Lang::Kana))
+                .then_some(Lang::Kana)
             }
             Lang::Hangul => {
                 // Capitals alone are an acronym in a Korean sentence (CPU온도,

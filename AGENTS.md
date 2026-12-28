@@ -36,6 +36,10 @@ properly, what they will write next. Judge every change by that.
   do it for English, Korean, and Japanese alike, in every mode a word can
   be typed in, and test them together: a benchmark or a rule that covers
   only one or two of them is not done.
+- Native speakers of every language use it, also those who write English all
+  day and Korean or Japanese now and then. English typed in Latin mode, typos
+  included, is not the price of a gain elsewhere: keep its `--slips` rows
+  from rising.
 - Improve the engine in general (the document, the context, frequencies),
   never a rule for one word.
 - Text typed the way it was meant must never be damaged; that comes before
@@ -370,6 +374,14 @@ packaging/           PKGBUILD, Nix package, desktop entry
 - One-syllable words that are common on the web but missing from the other
   lists (뭐, 헐; `Lexicon::ko_web_common`) also convert from Latin mode,
   except after an English word.
+- Letters typed in Latin mode that spell a Korean or Japanese word stay when
+  a far more common English word is one typo away (`Detector::english_typo`:
+  `anf` is and, `rhe` is the; 100 times more common than the Korean word, 300
+  than the Japanese one, 30 right after an English word), at the word's end
+  and mid-word. Not after Korean or Japanese, for listed words of five keys
+  or more, or for chat (ㅋㅋ). The Korean word is held
+  (`Detector::korean_or_typo`), so Korean after it turns both (`anf aktu` →
+  물 마셔); a Japanese one can't be put back, hence its higher ratio.
 - A word typed in Hangul mode that is also valid English follows the English
   word before it only if the surrounding text is English
   (`Session::borrowed_before`). On a Korean line it stays Korean, and so does

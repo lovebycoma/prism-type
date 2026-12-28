@@ -6107,7 +6107,12 @@ impl Session {
 
     /// Holds the current word when another language reads it as a common word too.
     fn hold(&self, end: char, lang: Lang, settings: &Settings) -> Option<Held> {
-        let alt = detector(settings).alternative(&self.keys, lang)?;
+        let d = detector(settings);
+        let alt = d.alternative(&self.keys, lang).or_else(|| {
+            (lang == Lang::Latin && !self.after_latin_dot)
+                .then(|| d.korean_or_typo(&self.keys))
+                .flatten()
+        })?;
         let shown_text = settings.layouts.text(&self.keys, lang);
         let kana = lang == Lang::Kana;
         Some(Held {
@@ -8772,7 +8777,27 @@ mod flow_tests {
         // 내일 starts with `so` + 이, but the whole word reads as Korean.
         let mut s = Session::new();
         let actions = type_keys(&mut s, "sodlf ", Lang::Latin, &Settings::default());
-        assert_eq!(actions[0].text, "sodl", "{actions:?}");
+        assert_eq!(actions[0].text, "sodlf", "{actions:?}");
+    }
+
+    #[test]
+    fn english_typos_wait_for_the_next_word() {
+        let settings = Settings::default();
+        let texts = |keys: &str| {
+            let mut s = Session::new();
+            let actions = type_keys(&mut s, keys, Lang::Latin, &settings);
+            actions.iter().map(|a| a.text.clone()).collect::<Vec<_>>()
+        };
+        // A slip in and, the, or with also spells 물, 곧, or 쟈고.
+        for keys in ["anf ", "rhe ", "wirh ", "the anf ", "anf the ", "rhe same "] {
+            assert_eq!(texts(keys), Vec::<String>::new(), "{keys}");
+        }
+        // Korean after it says it was Korean.
+        assert_eq!(texts("anf aktutj ").first().unwrap(), "anf aktutj");
+        assert_eq!(texts("rhe rkfrp ").first().unwrap(), "rhe rkf");
+        // Words people use far more than such slips convert at once.
+        assert_eq!(texts("anj "), ["뭐"]);
+        assert_eq!(texts("rmfo ").first().unwrap(), "rmfo");
     }
 
     #[test]
