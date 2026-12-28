@@ -2292,6 +2292,46 @@ pub unsafe extern "C" fn prism_deletion(
     guard(Deletion::Unknown, || deletion(left, expect, text, ahead)) as u32
 }
 
+/// What `text` before the cursor, reported well after `expect` was deleted
+/// behind `left` and `added` typed, says about the client's reports: `Done`
+/// when the text is gone, `Pending` when it still stands there. Then they
+/// never show deletions (a terminal, whose hidden text field only grows).
+fn deletion_shown(left: &str, expect: &str, added: &str, text: &str) -> Deletion {
+    if expect.is_empty() || added.is_empty() {
+        return Deletion::Unknown;
+    }
+    let start = left.char_indices().rev().nth(PLACE - 1).map(|(i, _)| i);
+    let place = &left[start.unwrap_or(0)..];
+    let has = |there: String| match start {
+        Some(_) => text.contains(&there),
+        None => text.starts_with(&there),
+    };
+    if has(format!("{place}{expect}{added}")) {
+        Deletion::Pending
+    } else if has(format!("{place}{added}")) {
+        Deletion::Done
+    } else {
+        Deletion::Unknown
+    }
+}
+
+/// See `deletion_shown`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_deletion_shown(
+    left: *const c_char,
+    expect: *const c_char,
+    added: *const c_char,
+    text: *const c_char,
+) -> u32 {
+    // SAFETY: valid pointers from the addon.
+    let (left, expect) = unsafe { (str_arg(left), str_arg(expect)) };
+    // SAFETY: the same.
+    let (added, text) = unsafe { (str_arg(added), str_arg(text)) };
+    guard(Deletion::Unknown, || {
+        deletion_shown(left, expect, added, text)
+    }) as u32
+}
+
 /// See `expect_consistent`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_expect_consistent(
@@ -2557,6 +2597,25 @@ mod selection_tests {
         // At the end of the field nothing after the cursor counts.
         assert!(!hidden_selection("위 줄\n", "", long));
         assert!(!hidden_selection("위 줄\n", "저리 다른", long));
+    }
+
+    #[test]
+    fn tells_clients_that_never_report_deletions() {
+        use super::{Deletion::*, deletion_shown};
+        let long = "이 글은 아주 길다 ".repeat(6);
+        for left in ["", "이 글은 ", &long] {
+            let shown = |text: String| deletion_shown(left, "꼐냐", "PRISM", &text);
+            assert_eq!(shown(format!("{left}꼐냐PRISM은")), Pending);
+            assert_eq!(shown(format!("{left}PRISM은")), Done);
+            assert_eq!(shown(format!("{left}꼐냐")), Unknown);
+            assert_eq!(shown("다른 글".into()), Unknown);
+            assert_eq!(deletion_shown(left, "", "PRISM", left), Unknown);
+            assert_eq!(deletion_shown(left, "꼐냐", "", left), Unknown);
+        }
+        // Only what is near the cursor of a long text.
+        let near: String = long.chars().skip(8).collect();
+        let text = format!("{near}꼐냐PRISM");
+        assert_eq!(deletion_shown(&long, "꼐냐", "PRISM", &text), Pending);
     }
 
     #[test]

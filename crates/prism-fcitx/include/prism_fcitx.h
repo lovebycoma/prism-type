@@ -195,6 +195,12 @@ bool prism_expect_consistent(const char *before, const char *expect);
  * earlier states of the text count as pending too. */
 enum { PRISM_DELETION_UNKNOWN = 0, PRISM_DELETION_PENDING = 1, PRISM_DELETION_DONE = 2 };
 uint32_t prism_deletion(const char *left, const char *expect, const char *text, bool ahead);
+/* What `text` before the cursor, reported well after `expect` was deleted
+   behind `left` and `added` committed, says about the client's reports:
+   PRISM_DELETION_DONE when they show deletions, PRISM_DELETION_PENDING when
+   they never do (a terminal's hidden text field). */
+uint32_t prism_deletion_shown(const char *left, const char *expect, const char *added,
+                              const char *text);
 /* True when `primary`, the last selected text, sits right before or after the
    cursor: a selection the client didn't report. */
 bool prism_hidden_selection(const char *before, const char *after, const char *primary);

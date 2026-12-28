@@ -443,7 +443,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   ends it. A client that
   reports nothing, or something else, waits until that same key is
   released, or 100 ms, and so do the next waits of one that let the 400 ms
-  pass (`AfterKeys::hasty`). `prismtype-busy` measures how long each kind
+  pass (`AfterKeys::hasty`). A terminal in an editor (xterm.js) reports a
+  hidden text that BackSpace never changes: when a report 400 ms after a
+  deletion still shows the deleted text before what was committed after it
+  (`prism_deletion_shown`), waits there take 25 ms until focus leaves
+  (`AfterKeys::mute`), and deletions always use BackSpace. `prismtype-busy` measures how long each kind
   takes; the debug log ends each wait with why and its length. Keys pressed meanwhile wait too
   (`State::waiting`) and are typed after it in order. The integration test's `gtk` field models this order. A
   report ends the wait only on the dispatcher: fcitx5's Wayland frontend

@@ -122,6 +122,9 @@ constexpr uint64_t kAfterKeysReportedUsec = 400000;
 // After a wait that long, how many reports must show their deletion in time
 // before the client is waited for so long again.
 constexpr int kHastyWaits = 3;
+// The same for a client known never to show a deletion: the keys only have to
+// reach it before the text that follows.
+constexpr uint64_t kAfterKeysMuteUsec = 25000;
 // Two presses of the switch key within this time count as a double press.
 constexpr uint64_t kSecondSwitchUsec = 300000;
 // A modifier held longer than this doesn't count as the switch key (fcitx5's
@@ -314,6 +317,9 @@ PrismType::PrismType(Instance *instance)
             }
             auto *state = ic->propertyFor(&factory_);
             state->unreported += commit.text();
+            if (!state->after.run && !state->after.wasThere.empty() && state->after.added.empty()) {
+                state->after.added = commit.text();
+            }
             if (!state->ignore.empty() && state->ignore.front() == commit.text()) {
                 state->ignore.pop_front();
                 return;
@@ -353,6 +359,10 @@ PrismType::PrismType(Instance *instance)
             while (state->after.run) {
                 flushAfterKeys(state, "focus out");
             }
+            // The next field may be another one in the same program.
+            state->after.mute = false;
+            state->after.wasThere.clear();
+            state->after.added.clear();
         }));
     resetOn(EventType::InputContextFocusOut, "focus out");
     resetOn(EventType::InputContextReset, "client reset");
@@ -405,6 +415,7 @@ PrismType::PrismType(Instance *instance)
                 state->unreported.clear();
             }
             learnPair(ic, state);
+            learnMute(ic, state);
             const auto &after = state->after;
             const char *why = nullptr;
             if (after.run && !after.shows.empty()) {
@@ -427,8 +438,9 @@ PrismType::PrismType(Instance *instance)
                                          : utf8::length(surrounding.text()) <= after.length;
                 if (shown == PRISM_DELETION_DONE || (shorter && !after.ahead)) {
                     why = "the client deleted";
+                    state->after.mute = false;
                     state->after.hasty = std::max(0, after.hasty - 1);
-                } else if (shown == PRISM_DELETION_UNKNOWN && !after.doubted) {
+                } else if (shown == PRISM_DELETION_UNKNOWN && !after.doubted && !after.mute) {
                     debugLog("the client reports something else");
                     state->after.doubted = true;
                     state->after.timer->setTime(
@@ -1569,9 +1581,10 @@ bool PrismType::deleteBefore(InputContext *ic, int chars, const std::string &exp
     // Chromium also turns the byte count Wayland sends into a different count
     // for non-ASCII text, deleting too much, so only ASCII goes this way.
     // Chromium also drops a deletion that comes in the same batch as the
-    // preedit we just dropped.
+    // preedit we just dropped. A terminal would delete from its hidden text.
     const auto &surrounding = ic->surroundingText();
-    if (!droppedPreedit && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
+    const bool mute = ic->propertyFor(&factory_)->after.mute;
+    if (!droppedPreedit && !mute && ic->capabilityFlags().test(CapabilityFlag::SurroundingText) && surrounding.isValid() &&
         !expect.empty() && isAscii(expect) && utf8::length(expect) == static_cast<size_t>(chars)) {
         const auto &text = surrounding.text();
         const auto cursor = std::min<size_t>(surrounding.cursor(), utf8::length(text));
@@ -1661,16 +1674,39 @@ void PrismType::afterKeys(InputContext *ic, State *state, int before, int after,
     pending.timer = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC,
         pending.since +
-            (pending.known && pending.hasty == 0 ? kAfterKeysReportedUsec : kAfterKeysUsec),
+            (pending.mute                          ? kAfterKeysMuteUsec
+             : pending.known && pending.hasty == 0 ? kAfterKeysReportedUsec
+                                                   : kAfterKeysUsec),
         0, [this, state, generation](EventSourceTime *, uint64_t) {
             if (state->after.generation == generation) {
-                if (state->after.run && state->after.known && !state->after.doubted) {
+                if (state->after.run && state->after.known && !state->after.doubted &&
+                    !state->after.mute) {
                     state->after.hasty = kHastyWaits;
                 }
                 flushAfterKeys(state, "timeout");
             }
             return true;
         });
+}
+
+// Learns from a report whether this client's reports show deletions. In a busy
+// client the text to delete may stand a moment longer than what follows it,
+// so only a later report counts.
+void PrismType::learnMute(InputContext *ic, State *state) {
+    auto &after = state->after;
+    if (after.run || after.added.empty() ||
+        now(CLOCK_MONOTONIC) - after.ended < kAfterKeysReportedUsec) {
+        return;
+    }
+    const std::string text = textBeforeCursor(ic).value_or("");
+    const uint32_t shown = prism_deletion_shown(after.wasLeft.c_str(), after.wasThere.c_str(),
+                                                after.added.c_str(), text.c_str());
+    if (shown != PRISM_DELETION_UNKNOWN) {
+        after.mute = shown == PRISM_DELETION_PENDING;
+        debugLog(after.mute ? "the client never reports deletions" : "the client reports deletions");
+    }
+    after.wasThere.clear();
+    after.added.clear();
 }
 
 // Enter that follows a commit could reach the client first and send a form
@@ -1733,6 +1769,12 @@ void PrismType::flushAfterKeys(State *state, const char *why) {
     state->after.done = false;
     debugLog(std::string("after forwarded keys: ") + why + ", " +
              std::to_string((now(CLOCK_MONOTONIC) - state->after.since) / 1000) + " ms");
+    if (!state->after.expect.empty()) {
+        state->after.wasLeft = std::exchange(state->after.left, {});
+        state->after.wasThere = std::exchange(state->after.expect, {});
+        state->after.added.clear();
+        state->after.ended = now(CLOCK_MONOTONIC);
+    }
     state->committed.clear();
     run();
     typeWaitingKeys(state);

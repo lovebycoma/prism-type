@@ -136,7 +136,9 @@ today; unchecked items are planned or open.
 - [x] English that ends in an acronym takes a particle (`postmarketOS라고`, `webOS에`), also after a mid-word switch to English
 - [x] A name in no list (`Aspakta`) stays in letters after a pause, takes a particle (`Prismtype에`), and is not cut where its end types a particle (`Persoted` with Gallium), on every layout (`eval --names`)
 - [x] Acronyms (`PRISM`, `KTX`) turn into letters while they are typed, without a pause
+- [x] Conversions in an editor's terminal, whose reports never show a deletion, wait 25 ms instead of 100 to 400
 - [ ] Not on Romaja, where such a name with a particle still stays whole; on Semoe's sequential style one in five does; and names whose end types a particle are still cut now and then (about one in 25 on Dvorak and Colemak)
+- [ ] The terminal's shorter wait and the acronyms were tried only in the integration test, not in VSCodium itself
 - [x] Shift let go one key late keeps Korean before punctuation too (`있어.` typed `dlTDj.` turned into letters every time; `eval --late-shift`)
 - [x] `Text` typed in Hangul mode waited for a pause because its capital is also Shift for ㅆ
 - [ ] Dvorak with `us` for Hangul: `?` types a letter in Latin mode, so `됐어?` turns into letters

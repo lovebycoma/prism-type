@@ -69,6 +69,15 @@ struct AfterKeys {
     uint32_t key = 0;
     // Tells a timer of an earlier wait from the current one.
     uint64_t generation = 0;
+    // What the last deletion left and deleted, and the text committed after
+    // it, until a report tells whether the client's reports show deletions.
+    std::string wasLeft;
+    std::string wasThere;
+    std::string added;
+    uint64_t ended = 0;
+    // They don't (a terminal's hidden text field only grows), so there is
+    // nothing to wait for. Forgotten when focus leaves the field.
+    bool mute = false;
 };
 
 class State : public fcitx::InputContextProperty {
@@ -281,6 +290,7 @@ private:
     void afterKeys(fcitx::InputContext *ic, State *state, int before, int after,
                    std::function<void()> work, const std::string &expect = "");
     void typeWaitingKeys(State *state);
+    void learnMute(fcitx::InputContext *ic, State *state);
     void afterCommit(State *state, const std::string &text, std::function<void()> work);
     void waitForSecondSwitch(fcitx::InputContext *ic, State *state, const fcitx::Key &key);
     // The language key was pressed; true when that was not a plain switch.

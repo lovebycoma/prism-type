@@ -230,6 +230,10 @@ struct Field {
     size_t window = 0;
     // The field reports nothing about what changed.
     bool silent = false;
+    // Like the terminal in VSCodium: it reports a hidden text that commits
+    // add to and that keys, BackSpace included, never change.
+    bool terminal = false;
+    std::string hidden;
     // The text when Enter last reached the client, which may send it away.
     std::string submitted;
     // Arrow keys forwarded to the client: < and >.
@@ -246,6 +250,11 @@ struct Field {
 
     void commit(const std::string &s) {
         if (reporting) {
+            return;
+        }
+        if (terminal) {
+            text += s;
+            hidden += s;
             return;
         }
         if (busy) {
@@ -273,7 +282,9 @@ struct Field {
     }
 
     void backspace() {
-        if (busy) {
+        if (terminal) {
+            popChar(text);
+        } else if (busy) {
             queue.emplace_back();
         } else if (batching) {
             pendingBackspaces++;
@@ -311,6 +322,9 @@ struct Field {
             text += pendingCommits;
         }
         pendingCommits.clear();
+        if (terminal) {
+            reportHidden();
+        }
         if ((gtk || lateCommits || reports) && !silent) {
             const size_t length = utf8::length(text);
             const size_t from = window > 0 && length > window ? length - window : 0;
@@ -322,6 +336,12 @@ struct Field {
             reporting = false;
         }
         return handled;
+    }
+
+    void reportHidden() {
+        const auto cursor = static_cast<unsigned>(utf8::length(hidden));
+        ic->surroundingText().setText(hidden, cursor, cursor);
+        ic->updateSurroundingText();
     }
 
     void type(const std::string &physical) {
@@ -1924,6 +1944,53 @@ std::vector<Step> busySteps(Instance *instance) {
     // One that stopped reporting is waited for once, then only a moment.
     timed("a client that stopped reporting", "keyboard-us", "dho ", "길다 왜 ", 0, true, 450);
     timed("the next time", "keyboard-us", "dho ", "길다 왜 ", 0, true, 150);
+    // A terminal's reports never show a deletion: once that is known, a
+    // conversion waits only for the keys to get there first.
+    static uint64_t start = 0;
+    const auto inTerminal = [&](const char *name, bool fresh, const std::string &keys,
+                                const std::string &want, uint64_t most) {
+        steps.push_back({[fresh, keys] {
+                             Field &f = *field;
+                             if (fresh) {
+                                 f.busy = false;
+                                 f.queue.clear();
+                                 f.reset("hangul");
+                                 f.hidden.clear();
+                                 f.ic->setCapabilityFlags(f.ic->capabilityFlags() |
+                                                          CapabilityFlag::SurroundingText);
+                                 f.terminal = true;
+                                 f.reportHidden();
+                             }
+                             start = now(CLOCK_MONOTONIC);
+                             f.type(keys);
+                         },
+                         [want] { return field->text == want; },
+                         [name, want, most] {
+                             const uint64_t took = (now(CLOCK_MONOTONIC) - start) / 1000;
+                             std::printf("      %s: %d ms\n", name, static_cast<int>(took));
+                             expect(name, field->text, want);
+                             expect("and it takes no longer than it must",
+                                    took <= most ? "soon" : std::to_string(took), "soon");
+                         }});
+    };
+    const auto rest = [&] {
+        steps.push_back({[] { start = now(CLOCK_MONOTONIC); },
+                         [] { return now(CLOCK_MONOTONIC) - start > 450000; }, nothing});
+    };
+    inTerminal("the first conversion in a terminal", true, "PRISM", "PRISM", 450);
+    rest();
+    inTerminal("the next one there", false, " dlqslek PRISM", "PRISM 입니다 PRISM", 80);
+    rest();
+    inTerminal("and English", false, " there ", "PRISM 입니다 PRISM there ", 80);
+    // The hidden text ends in the r of "there" here, by chance.
+    inTerminal("and never deletes from the hidden text", false, "rkatk ",
+               "PRISM 입니다 PRISM there 감사 ", 80);
+    steps.push_back({[] {
+                         field->hidden.clear();
+                         field->reportHidden();
+                         field->terminal = false;
+                     },
+                     once, nothing});
     // 한/영 once after a sure conversion switches the mode at once.
     steps.push_back({[instance] {
                          field->busy = false;
