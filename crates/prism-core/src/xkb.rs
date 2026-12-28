@@ -103,7 +103,7 @@ fn keysym(name: &str) -> Option<char> {
     if let Some(hex) = name.strip_prefix("U").filter(|h| h.len() >= 4) {
         return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
     }
-    if name == "NoSymbol" {
+    if matches!(name, "" | "NoSymbol" | "any") {
         return None;
     }
     Some(
@@ -197,6 +197,17 @@ fn apply(
     Some(())
 }
 
+/// The first `word` in `text` that stands alone with `next` after it, and
+/// where that is: files put any space between the two.
+fn find_word(text: &str, word: &str, next: char) -> Option<(usize, usize)> {
+    text.match_indices(word).find_map(|(i, _)| {
+        let after = &text[i + word.len()..];
+        let at = after.find(|c: char| !c.is_whitespace())?;
+        let alone = !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        (alone && after[at..].starts_with(next)).then_some((i, i + word.len() + at))
+    })
+}
+
 fn read_body(
     body: &str,
     file: &dyn Fn(&str) -> Option<String>,
@@ -205,22 +216,25 @@ fn read_body(
 ) -> Option<()> {
     let mut rest = body;
     loop {
-        let include = rest.find("include");
-        let key = rest.find("key <").or_else(|| rest.find("key<"));
+        let include = find_word(rest, "include", '"');
+        let key = find_word(rest, "key", '<');
         match (include, key) {
-            (Some(i), k) if k.is_none_or(|k| i < k) => {
-                let after = &rest[i + "include".len()..];
-                let q1 = after.find('"')?;
-                let q2 = q1 + 1 + after[q1 + 1..].find('"')?;
-                apply(&after[q1 + 1..q2], file, keys, depth + 1)?;
-                rest = &after[q2 + 1..];
+            (Some((i, quote)), k) if k.is_none_or(|(k, _)| i < k) => {
+                let after = &rest[quote + 1..];
+                let end = after.find('"')?;
+                apply(&after[..end], file, keys, depth + 1)?;
+                rest = &after[end + 1..];
             }
-            (_, Some(k)) => {
-                let after = &rest[k..];
-                let lt = after.find('<')?;
+            (_, Some((k, lt))) => {
+                let replaces = rest[..k].trim_end().ends_with("replace");
+                let after = &rest[lt + 1..];
                 let gt = after.find('>')?;
-                let name = after[lt + 1..gt].to_string();
-                let close = after.find('}')?;
+                // Japanese keyboards name the backslash key by its row.
+                let name = match after[..gt].trim() {
+                    "AC12" => "BKSL".to_string(),
+                    name => name.to_string(),
+                };
+                let close = gt + after[gt..].find('}')?;
                 let inner = &after[gt..close];
                 rest = &after[close..];
                 // The symbols' list, not a group index such as `type[Group1]`.
@@ -238,14 +252,20 @@ fn read_body(
                     .map(|s| keysym(s.trim()))
                     .collect();
                 let lo = syms.first().copied().flatten();
-                let hi = syms
-                    .get(1)
-                    .copied()
-                    .flatten()
-                    .or_else(|| lo.map(|c| c.to_uppercase().next().unwrap_or(c)));
-                match keys.iter_mut().find(|(n, _)| *n == name) {
-                    Some((_, levels)) => *levels = [lo, hi],
-                    None => keys.push((name, [lo, hi])),
+                let hi = syms.get(1).copied().flatten();
+                let at = keys.iter().position(|(n, _)| *n == name);
+                // A level left out stays as the included layout has it.
+                let old = at
+                    .filter(|_| !replaces)
+                    .map_or([None, None], |at| keys[at].1);
+                let upper = || lo.map(|c| c.to_uppercase().next().unwrap_or(c));
+                let hi = hi
+                    .or_else(|| old[1].filter(|_| syms.len() > 1 || lo.is_none()))
+                    .or_else(upper);
+                let levels = [lo.or(old[0]), hi];
+                match at {
+                    Some(at) => keys[at].1 = levels,
+                    None => keys.push((name, levels)),
                 }
             }
             _ => return Some(()),
@@ -324,6 +344,35 @@ xkb_symbols "swap" {
             "gallium" => Some(GALLIUM.into()),
             "us" => Some(US.into()),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn reads_what_other_files_write() {
+        let odd = r#"
+xkb_symbols "odd" {
+	include  "us(basic)"
+	name[Group1] = "includes key";
+	key	<AD01>	{ [ NoSymbol, at ] };
+	key  <AD02> { [ any, any, lstroke, Lstroke ] };
+	replace key <AC01> { [ x, NoSymbol ] };
+	key <AC12> { [ backslash, bar ] };
+};
+"#;
+        let table = read("odd", &|name| match name {
+            "odd" => Some(odd.into()),
+            _ => files(name),
+        })
+        .unwrap();
+        let of = |c: char| table[(c as u8 - b' ') as usize];
+        assert_eq!((of('q'), of('Q')), ('q', '@'));
+        assert_eq!((of('w'), of('W')), ('w', 'W'));
+        assert_eq!((of('a'), of('A')), ('x', 'X'));
+        assert_eq!((of('\\'), of('|')), ('\\', '|'));
+        // A file cut off in the middle is no layout, and no crash.
+        for cut in ["key <AD01 } }", "key <AD01> }", "key <AD01> { [ a }"] {
+            let text = format!("xkb_symbols \"a\" {{ {cut} }}");
+            read("cut", &|_| Some(text.clone()));
         }
     }
 
