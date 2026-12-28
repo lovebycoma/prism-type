@@ -134,6 +134,7 @@ fn command_blocks(
     });
     blocks.push(Step::Command {
         command: command_line(template, &name, &system_name),
+        my_shell: false,
         root: false,
         timeout: TIMEOUT,
         into: into.to_string(),

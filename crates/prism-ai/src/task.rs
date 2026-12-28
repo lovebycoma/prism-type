@@ -493,6 +493,7 @@ pub fn provider_for(
 fn run_command(step: &Step, vars: &Vars) -> Result<String> {
     let Step::Command {
         command,
+        my_shell,
         root,
         timeout,
         into,
@@ -500,14 +501,21 @@ fn run_command(step: &Step, vars: &Vars) -> Result<String> {
     else {
         return Ok(String::new());
     };
+    let plain = |e: String| e.trim_start_matches("Prism: ").to_string();
+    let shell = match my_shell {
+        true => prism_config::exec::my_shell().map_err(plain)?,
+        false => snippet::Shell::default(),
+    };
     let (script, args) = snippet::command_script(
         command,
+        &shell,
         &vars.all,
         &prism_config::local_time(),
         &mut snippet::system_random,
     );
     let run = snippet::Run {
         script,
+        shell,
         args,
         root: *root,
         ..Default::default()
@@ -519,7 +527,7 @@ fn run_command(step: &Step, vars: &Vars) -> Result<String> {
         root: *root,
         timeout: *timeout,
     };
-    prism_config::exec::run(&job).map_err(|e| e.trim_start_matches("Prism: ").to_string())
+    prism_config::exec::run(&job).map_err(plain)
 }
 
 /// What a model answered, with the names of its provider and model.
@@ -869,6 +877,29 @@ show = "insert"
         assert_eq!((done.text.as_str(), done.show), ("", Some(Output::None)));
         let done = run_test(&config, "", &[("program", "Foot")]);
         assert_eq!(done.text, "in Foot");
+    }
+
+    #[test]
+    fn a_command_can_run_in_the_login_shell() {
+        // Written so that every shell reads it the same.
+        let step = |my_shell| Step::Command {
+            command: "printf '%s' {x}".into(),
+            my_shell,
+            root: false,
+            timeout: 30,
+            into: "result".into(),
+        };
+        let vars = Vars {
+            all: vec![("x".into(), "-h $(id) 'a'".into())],
+            built_in: 0,
+        };
+        for mine in [false, true] {
+            let ran = run_command(&step(mine), &vars);
+            match prism_config::exec::my_shell() {
+                Err(why) if mine => assert!(why.contains(&ran.unwrap_err())),
+                _ => assert_eq!(ran.unwrap(), "-h $(id) 'a'"),
+            }
+        }
     }
 
     #[test]

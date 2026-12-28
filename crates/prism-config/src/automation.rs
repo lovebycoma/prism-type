@@ -335,6 +335,9 @@ pub enum Step {
     /// in it reach it as arguments, never as code.
     Command {
         command: String,
+        /// Runs it by the user's login shell instead (`exec::my_shell`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        my_shell: bool,
         /// Runs it as root through polkit (`pkexec`).
         #[serde(default, skip_serializing_if = "is_false")]
         root: bool,
@@ -448,6 +451,7 @@ impl Step {
             },
             "command" => Step::Command {
                 command: String::new(),
+                my_shell: false,
                 root: false,
                 timeout: default_timeout(),
                 into: result(),
@@ -585,6 +589,7 @@ pub enum Typed {
     /// or drops it.
     Command {
         command: String,
+        my_shell: bool,
         printed: Printed,
         root: bool,
         timeout: u32,
@@ -896,6 +901,7 @@ impl Automation {
             [
                 Step::Command {
                     command,
+                    my_shell,
                     root,
                     timeout,
                     into,
@@ -918,6 +924,7 @@ impl Automation {
                 match printed {
                     Some(printed) => Typed::Command {
                         command: command.clone(),
+                        my_shell: *my_shell,
                         printed,
                         root: *root,
                         timeout: *timeout,
@@ -1026,6 +1033,7 @@ impl From<&Preset> for Automation {
         if preset.runs_command() {
             steps.push(Step::Command {
                 command: preset.command.clone(),
+                my_shell: false,
                 root: preset.root,
                 timeout: preset.timeout,
                 into: if preset.output == Output::None {
@@ -1245,6 +1253,7 @@ pub fn from_older(presets: &[Preset], snippets: &Snippets, palette: &str) -> Vec
         }
         let mut steps = vec![Step::Command {
             command: command.command.clone(),
+            my_shell: false,
             root: command.root,
             timeout: command.timeout,
             into: if command.run_only {
@@ -1312,6 +1321,7 @@ mod tests {
                 },
                 Step::Command {
                     command: "date -d '+{days} days' +%F".into(),
+                    my_shell: false,
                     root: false,
                     timeout: 30,
                     into: "due".into(),
@@ -1384,6 +1394,7 @@ mod tests {
     fn one_command_runs_without_the_panel() {
         let command = Step::Command {
             command: "echo {x}".into(),
+            my_shell: false,
             root: false,
             timeout: 30,
             into: "result".into(),
@@ -1412,6 +1423,18 @@ mod tests {
             }
         ));
         assert_eq!(shown.output(), Output::Note);
+        let mut mine = shown.clone();
+        if let Step::Command { my_shell, .. } = &mut mine.steps[0] {
+            *my_shell = true;
+        }
+        assert!(matches!(
+            mine.typed(),
+            Typed::Command { my_shell: true, .. }
+        ));
+        let file = toml::to_string(&mine).unwrap();
+        assert!(file.contains("my_shell = true"));
+        assert_eq!(toml::from_str::<Automation>(&file).unwrap(), mine);
+        assert!(!toml::to_string(&shown).unwrap().contains("my_shell"));
         // A note is never typed, whatever its text is made of.
         let plain = Automation {
             steps: vec![note("done")],

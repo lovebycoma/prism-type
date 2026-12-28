@@ -1184,10 +1184,16 @@ fn command_run(
             ..Default::default()
         };
     }
-    let (script, args) =
-        snippet::command_script(&command.command, values, now, &mut snippet::system_random);
+    let (script, args) = snippet::command_script(
+        &command.command,
+        &command.shell,
+        values,
+        now,
+        &mut snippet::system_random,
+    );
     snippet::Run {
         script,
+        shell: command.shell.clone(),
         args,
         printed: command.printed,
         root: command.root,
@@ -8605,6 +8611,7 @@ mod tests {
             "up".into(),
             snippet::Command {
                 command: "uptime".into(),
+                shell: snippet::Shell::default(),
                 printed: snippet::Printed::Dropped,
                 root: true,
                 timeout: 30,

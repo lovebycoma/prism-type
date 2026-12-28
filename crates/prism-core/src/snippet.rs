@@ -458,12 +458,68 @@ pub enum Printed {
     Dropped,
 }
 
+/// A shell that runs commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    program: String,
+    /// It takes its arguments as `$argv` and quotes in its own way.
+    fish: bool,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Shell {
+            program: "/bin/sh".into(),
+            fish: false,
+        }
+    }
+}
+
+impl Shell {
+    /// The shell at a path, when it is one whose quoting is known: a value
+    /// must never run as code.
+    pub fn new(program: &str) -> Option<Shell> {
+        let name = program.rsplit('/').next().unwrap_or_default();
+        let fish = name == "fish";
+        let sh = ["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "oksh"];
+        (fish || sh.contains(&name)).then(|| Shell {
+            program: program.into(),
+            fish,
+        })
+    }
+
+    /// Its name, such as `fish`.
+    pub fn name(&self) -> &str {
+        self.program.rsplit('/').next().unwrap_or_default()
+    }
+
+    /// Argument `n` as a word of its own.
+    fn argument(&self, n: usize) -> String {
+        if self.fish {
+            format!("\"$argv[{n}]\"")
+        } else {
+            format!("\"${{{n}}}\"")
+        }
+    }
+
+    /// Argument `n` between double quotes.
+    fn quoted_argument(&self, n: usize) -> String {
+        if self.fish {
+            // Between the quotes, a `[` after it would pick characters.
+            format!("\"{}\"", self.argument(n))
+        } else {
+            format!("${{{n}}}")
+        }
+    }
+}
+
 /// A snippet that runs a command instead of inserting text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Command {
-    /// Run by `/bin/sh -c`. Placeholders and variables in it reach the
-    /// shell as arguments, never as code (see `command_script`).
+    /// Run by `shell`. Placeholders and variables in it reach the shell as
+    /// arguments, never as code (see `command_script`).
     pub command: String,
+    pub shell: Shell,
     pub printed: Printed,
     /// Runs it as root through polkit (`pkexec`).
     pub root: bool,
@@ -481,11 +537,12 @@ impl Command {
     }
 }
 
-/// A command ready to start: the script for `sh -c` and its arguments, or
+/// A command ready to start: the script for the shell and its arguments, or
 /// a preset with the values typed for the snippet's placeholders.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Run {
     pub script: String,
+    pub shell: Shell,
     pub args: Vec<String>,
     pub printed: Printed,
     pub root: bool,
@@ -503,7 +560,10 @@ impl Run {
         if self.root {
             argv.push("pkexec".to_string());
         }
-        argv.extend(["/bin/sh", "-c", &self.script, "prism-type"].map(String::from));
+        // What comes before the arguments: `$0`, or in fish, which has none,
+        // the end of its own options.
+        let first = if self.shell.fish { "--" } else { "prism-type" };
+        argv.extend([&self.shell.program, "-c", &self.script, first].map(String::from));
         argv.extend(self.args.iter().cloned());
         argv
     }
@@ -877,12 +937,13 @@ pub fn fill(template: &str, values: &[(String, String)]) -> String {
     out
 }
 
-/// Builds the script for `sh -c` from a command snippet. Each placeholder
+/// Builds the script for `shell` from a command snippet. Each placeholder
 /// and variable (`{date}`, `{random}`) becomes a positional argument, quoted
 /// for where it sits, so a typed value never runs as shell code. Other
 /// braces (`${HOME}`, awk's `{print}`) stay as written.
 pub fn command_script(
     template: &str,
+    shell: &Shell,
     values: &[(String, String)],
     now: &LocalTime,
     source: &mut dyn FnMut(&mut [u8]),
@@ -909,7 +970,8 @@ pub fn command_script(
     let mut chars = template.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         match c {
-            '\\' if quote != Quote::Single => {
+            // In fish it escapes a quote in single quotes too.
+            '\\' if quote != Quote::Single || shell.fish => {
                 script.push(c);
                 if let Some((_, next)) = chars.next() {
                     script.push(next);
@@ -945,7 +1007,7 @@ pub fn command_script(
                 Some((End::Paren(open), _)) => *open -= 1,
                 _ => {}
             },
-            '`' if quote != Quote::Single => match outer.last() {
+            '`' if quote != Quote::Single && !shell.fish => match outer.last() {
                 Some((End::Backtick, around)) => {
                     quote = *around;
                     outer.pop();
@@ -976,9 +1038,11 @@ pub fn command_script(
                         args.push(value);
                         let n = args.len();
                         match quote {
-                            Quote::None => script.push_str(&format!("\"${{{n}}}\"")),
-                            Quote::Double => script.push_str(&format!("${{{n}}}")),
-                            Quote::Single => script.push_str(&format!("'\"${{{n}}}\"'")),
+                            Quote::None => script.push_str(&shell.argument(n)),
+                            Quote::Double => script.push_str(&shell.quoted_argument(n)),
+                            Quote::Single => {
+                                script.push_str(&format!("'{}'", shell.argument(n)));
+                            }
                         }
                         while chars.peek().is_some_and(|&(j, _)| j <= i + 1 + end) {
                             chars.next();
@@ -1163,7 +1227,13 @@ mod tests {
         let values = [("n".to_string(), "16".to_string())];
         assert_eq!(fill("{n} {n:number}", &values), "16 16");
         let mut zero = |b: &mut [u8]| b.fill(0);
-        let (script, args) = command_script("head -c {n:number}", &values, &NOW, &mut zero);
+        let (script, args) = command_script(
+            "head -c {n:number}",
+            &Shell::default(),
+            &values,
+            &NOW,
+            &mut zero,
+        );
         assert_eq!(
             (script.as_str(), args.as_slice()),
             ("head -c \"${1}\"", &["16".to_string()][..])
@@ -1208,7 +1278,7 @@ mod tests {
             ("# it's {x}\necho {x}", "# it's {x}\necho \"${1}\""),
             ("echo a#'{x}'", "echo a#''\"${1}\"''"),
         ] {
-            let (got, _) = command_script(template, &values, &NOW, &mut zero);
+            let (got, _) = command_script(template, &Shell::default(), &values, &NOW, &mut zero);
             assert_eq!(got, script);
         }
     }
@@ -1217,13 +1287,21 @@ mod tests {
     fn commands_take_values_as_arguments() {
         let values = [("x".to_string(), "a; rm -rf ~".to_string())];
         let mut zero = |b: &mut [u8]| b.fill(0);
-        let (script, args) = command_script("echo {x}", &values, &NOW, &mut zero);
+        let (script, args) =
+            command_script("echo {x}", &Shell::default(), &values, &NOW, &mut zero);
         assert_eq!(script, "echo \"${1}\"");
         assert_eq!(args, ["a; rm -rf ~"]);
-        let (script, _) = command_script("echo \"[{x}]\" '{x}'", &values, &NOW, &mut zero);
+        let (script, _) = command_script(
+            "echo \"[{x}]\" '{x}'",
+            &Shell::default(),
+            &values,
+            &NOW,
+            &mut zero,
+        );
         assert_eq!(script, "echo \"[${1}]\" ''\"${2}\"''");
         let (script, args) = command_script(
             "date -d {date:yyyy-MM-dd} ${HOME} {other}",
+            &Shell::default(),
             &[],
             &NOW,
             &mut zero,
@@ -1231,7 +1309,13 @@ mod tests {
         assert_eq!(script, "date -d \"${1}\" ${HOME} {other}");
         assert_eq!(args, ["2024-03-05"]);
         let values = [("f".to_string(), "yyyy".to_string())];
-        let (script, args) = command_script("echo {date:{f}}", &values, &NOW, &mut zero);
+        let (script, args) = command_script(
+            "echo {date:{f}}",
+            &Shell::default(),
+            &values,
+            &NOW,
+            &mut zero,
+        );
         assert_eq!(
             (script.as_str(), args[0].as_str()),
             ("echo \"${1}\"", "2024")
@@ -1248,6 +1332,54 @@ mod tests {
             run.argv(),
             ["pkexec", "/bin/sh", "-c", "id", "prism-type", "a"]
         );
+    }
+
+    #[test]
+    fn every_shell_takes_values_as_arguments() {
+        let value = "-h '\"$(echo no)`echo no`\\; $HOME [1]";
+        let values = [("x".to_string(), value.to_string())];
+        let mut zero = |b: &mut [u8]| b.fill(0);
+        let template = "printf '%s\\n' {x} \"a {x}[1] b\" 'c {x} d' \"$(printf '%s' {x})\"";
+        let expected = format!("{value}\na {value}[1] b\nc {value} d\n{value}\n");
+        for (name, extra) in [
+            ("sh", ""),
+            ("bash", ""),
+            ("zsh", ""),
+            ("dash", ""),
+            // Its own rules: an escaped quote in single quotes, and no
+            // meaning for backticks.
+            (
+                "fish",
+                r"; printf '%s\n' 'it\'s {x}' (printf '%s' {x}) a`{x}`",
+            ),
+        ] {
+            let shell = Shell::new(name).unwrap();
+            let (script, args) = command_script(
+                &format!("{template}{extra}"),
+                &shell,
+                &values,
+                &NOW,
+                &mut zero,
+            );
+            let run = Run {
+                script,
+                shell,
+                args,
+                ..Default::default()
+            };
+            let argv = run.argv();
+            // Not every shell is installed everywhere.
+            let Ok(out) = std::process::Command::new(name).args(&argv[1..]).output() else {
+                continue;
+            };
+            let mut expected = expected.clone();
+            if !extra.is_empty() {
+                expected.push_str(&format!("it's {value}\n{value}\na`{value}`\n"));
+            }
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name}");
+        }
+        assert_eq!(Shell::new("/usr/bin/nu"), None);
+        assert_eq!(Shell::new("/usr/bin/fish").unwrap().name(), "fish");
     }
 
     #[test]

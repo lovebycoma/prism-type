@@ -182,7 +182,7 @@ An automation does something for you when you start it: types a signature, asks 
 | Random text | Saves new random text, such as a password. |
 | Ask for text | Asks you in a line next to the cursor first. |
 | Ask a model | Sends a prompt to a local model ([AI](#ai)). |
-| Run a command | Runs a shell command with `{text}` on its input, and saves its output. |
+| Run a command | Runs a shell command with `{text}` on its input, and saves its output. It is written for `sh`, or for your own shell (bash, zsh, fish) when you pick it. |
 | Only if | Ends the automation when its condition doesn't hold. |
 | List the automations | Opens the list of automations next to the cursor. |
 | Press the switch key | Does what 한/영 does, so a combo or a shortcut can be your switch key. |

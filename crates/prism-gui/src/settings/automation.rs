@@ -809,10 +809,12 @@ fn block_problem(step: &Step, blocks: usize) -> Option<&'static str> {
         Step::Random { options, .. } if !known_options(options) => Some(BAD_OPTIONS),
         Step::OnlyIf(condition) => pattern_problem(condition).map(|_| BAD_PATTERN),
         Step::Palette | Step::SwitchKey if blocks > 1 => Some(NOT_ALONE),
+        Step::Command { my_shell: true, .. } if exec::my_shell().is_err() => Some(NO_SHELL),
         _ => None,
     }
 }
 
+const NO_SHELL: &str = "automation.no_shell";
 const NO_MODEL: &str = "automation.no_model";
 
 /// Names older prompts read that no block makes.
@@ -2428,6 +2430,7 @@ impl Settings {
             }
             Step::Command {
                 command,
+                my_shell,
                 root,
                 timeout,
                 into,
@@ -2440,6 +2443,31 @@ impl Settings {
                         .hint(r#"notify-send "Prism Type" {text}"#),
                     move |s, typed| s.set_step(at, content, typed),
                 );
+                let login = exec::my_shell();
+                let shell_name = |mine: bool| match (mine, &login) {
+                    (false, _) => "sh".to_string(),
+                    (true, Ok(shell)) => tf("automation.my_shell", shell.name()),
+                    (true, Err(_)) => t("automation.my_shell_unknown").to_string(),
+                };
+                let shell = self.select(
+                    shell_name(*my_shell),
+                    Some(*my_shell),
+                    [false, true].map(|mine| (mine, shell_name(mine))).into(),
+                    move |s, mine| {
+                        s.with_step(at, |step| {
+                            if let Step::Command { my_shell, .. } = step {
+                                *my_shell = mine;
+                            }
+                        })
+                    },
+                );
+                let mut shell = vec![ui::field(t("automation.shell"), shell)];
+                if *my_shell {
+                    shell.push(match &login {
+                        Ok(_) => ui::note(t("automation.my_shell_about")).into(),
+                        Err(_) => ui::error(t(NO_SHELL)).into(),
+                    });
+                }
                 let root = self.switch(*root, move |s, on| {
                     s.with_step(at, |step| {
                         if let Step::Command { root, .. } = step {
@@ -2465,6 +2493,7 @@ impl Settings {
                         ui::field(t("automation.command"), command),
                         ui::note(t("automation.command_about")).into(),
                     ]))
+                    .push(close(shell))
                     .push(close(vec![
                         self.step_into(at, t("automation.save_output"), into, "", writes_to),
                         ui::note(t("automation.save_output_about")).into(),
@@ -3240,6 +3269,7 @@ mod tests {
         for after in ["45x", "30", "m", "1m2", "-1m", "$(date)"] {
             let (script, args) = snippet::command_script(
                 &command,
+                &snippet::Shell::default(),
                 &[("after".into(), after.into())],
                 &snippet::LocalTime::from_unix(0),
                 &mut |_| (),

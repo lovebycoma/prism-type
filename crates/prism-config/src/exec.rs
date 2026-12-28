@@ -4,12 +4,62 @@
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+use prism_core::snippet::Shell;
 
 use crate::paths;
 
 /// The most output a command may give back.
 const OUTPUT_LIMIT: usize = 1 << 20;
+
+/// The user's login shell, for commands written for it, or why they can't
+/// run there. Read once: a new login shell counts after the next login.
+pub fn my_shell() -> Result<Shell, String> {
+    static SHELL: OnceLock<Result<Shell, String>> = OnceLock::new();
+    SHELL
+        .get_or_init(|| {
+            let path = login_shell()
+                .or_else(|| std::env::var("SHELL").ok())
+                .filter(|path| !path.is_empty())
+                .unwrap_or_else(|| "/bin/sh".into());
+            Shell::new(&path).ok_or_else(|| {
+                format!("Prism: commands can't run in {path}; use sh, or change your login shell to bash, zsh, or fish")
+            })
+        })
+        .clone()
+}
+
+/// The shell the user database names, whatever `$SHELL` says where fcitx5
+/// was started.
+fn login_shell() -> Option<String> {
+    let mut buffer = vec![0 as libc::c_char; 16 * 1024];
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call, with the buffer's length.
+    let error = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            entry.as_mut_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if error != 0 || found.is_null() {
+        return None;
+    }
+    // SAFETY: the entry was found, and its strings are in the buffer.
+    let shell = unsafe {
+        let shell = (*found).pw_shell;
+        if shell.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(shell)
+    };
+    shell.to_str().ok().map(String::from)
+}
 
 /// A command to run.
 pub struct Job<'a> {

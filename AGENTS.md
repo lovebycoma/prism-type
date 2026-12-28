@@ -1078,7 +1078,10 @@ packaging/           PKGBUILD, Nix package, desktop entry
   panel before the run; `task::run` only checks the answer is there),
   `ai` (a prompt to a model; without `{text}` the text is appended),
   `command` (`sh -c`, the text on stdin, every variable a positional
-  argument, never code; without `into` it is not waited for), `only_if`
+  argument, never code; without `into` it is not waited for; with
+  `my_shell` it runs in the login shell, `exec::my_shell`, which must be
+  one `snippet::Shell` knows how to quote for: sh, bash, zsh, ksh, or
+  fish, whose arguments are `$argv`), `only_if`
   (ends the run when it doesn't hold), `palette` (opens the list of the
   automations with a `panel` trigger; the addon does it, and a run by
   name gives nothing: the default Palette automation,

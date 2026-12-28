@@ -146,7 +146,7 @@ impl Profile {
         allowed: &dyn Fn(&automation::Trigger) -> bool,
     ) -> HashMap<char, prism_core::Snippets> {
         use automation::Typed;
-        use prism_core::snippet::Printed;
+        use prism_core::snippet::{Printed, Shell};
         let mut all: HashMap<char, prism_core::Snippets> = HashMap::new();
         if !self.snippets.enabled {
             return all;
@@ -168,14 +168,25 @@ impl Profile {
                 if table.text.contains_key(name) || table.commands.contains_key(name) {
                     continue;
                 }
-                let command = |command: String, printed, root, timeout, preset: &str| {
+                let command = |command: String, shell, printed, root, timeout, preset: &str| {
                     prism_core::snippet::Command {
                         command,
+                        shell,
                         printed,
                         root,
                         timeout,
                         preset: preset.trim().to_string(),
                     }
+                };
+                let by_name = || {
+                    command(
+                        String::new(),
+                        Shell::default(),
+                        Printed::Typed,
+                        false,
+                        0,
+                        &a.name,
+                    )
                 };
                 if Automation::at_once(trigger) {
                     table.instant.insert(name.to_string());
@@ -184,18 +195,26 @@ impl Profile {
                     Typed::Text(text) => {
                         table.text.insert(name.to_string(), text);
                     }
+                    // The run says why such a shell can't be used.
+                    Typed::Command { my_shell: true, .. } if exec::my_shell().is_err() => {
+                        table.commands.insert(name.to_string(), by_name());
+                    }
                     Typed::Command {
                         command: c,
+                        my_shell,
                         printed,
                         root,
                         timeout,
                     } => {
-                        let c = command(c, printed, root, timeout, "");
+                        let shell = match my_shell {
+                            true => exec::my_shell().unwrap_or_default(),
+                            false => Shell::default(),
+                        };
+                        let c = command(c, shell, printed, root, timeout, "");
                         table.commands.insert(name.to_string(), c);
                     }
                     Typed::Run => {
-                        let c = command(String::new(), Printed::Typed, false, 0, &a.name);
-                        table.commands.insert(name.to_string(), c);
+                        table.commands.insert(name.to_string(), by_name());
                     }
                 }
             }
@@ -2352,6 +2371,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_typed_command_runs_in_the_shell_it_names() {
+        let config = Config::parse(
+            r#"
+            [[automations]]
+            name = "Mine"
+            triggers = [{ on = "snippet", text = ";mine" }]
+            steps = [{ do = "command", command = "true", my_shell = true }]
+            [[automations]]
+            name = "Plain"
+            triggers = [{ on = "snippet", text = ";plain" }]
+            steps = [{ do = "command", command = "true" }]
+            [[profiles]]
+            name = "Default"
+            [profiles.snippets]
+            enabled = true
+            "#,
+        )
+        .unwrap();
+        let commands = &config.profiles[0].typed_snippets(&|_| true)[&';'].commands;
+        assert_eq!(commands["plain"].shell, Default::default());
+        match exec::my_shell() {
+            Ok(shell) => assert_eq!(commands["mine"].shell, shell),
+            Err(_) => assert_eq!(commands["mine"].preset, "Mine"),
+        }
+    }
+
+    #[test]
     fn default_round_trips_through_toml() {
         let config = Config::default();
         let text = config.to_toml().unwrap();
@@ -3359,6 +3405,7 @@ default_route = "Gemma"
                 },
                 Step::Command {
                     command: "claude -p {prompt} < /dev/null".into(),
+                    my_shell: false,
                     root: false,
                     timeout: 300,
                     into: "fixed".into(),
