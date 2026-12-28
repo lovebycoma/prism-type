@@ -595,6 +595,11 @@ packaging/           PKGBUILD, Nix package, desktop entry
   shows `rt` must not turn the next ㄱㅅ. Capitals are letters (RT). On other
   layouts than QWERTY with 두벌식 the list decides only when the letters
   are in no list.
+- Shift let go late after a double consonant (있어 as dlTDj) is Korean
+  typing (`Detector::late_shift`), at a space, before punctuation
+  (`token_parts`), and mid-word while a Korean word starts with the keys
+  (`late_shift_alive`: EKF for 딸이 is no acronym yet). `eval --late-shift
+  [N]` types common words that way; one key late must stay at 0.
 - An acronym typed in Hangul mode turns into letters at its third capital
   or a later one, without a pause (`Session::sure_acronym`: KTX, PRIS of
   PRISM), once Hangul would not be typed with those keys, and undo takes all

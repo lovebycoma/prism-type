@@ -806,6 +806,32 @@ impl<'a> Detector<'a> {
         })
     }
 
+    /// True when Korean typed fast explains the capitals Hangul has no use
+    /// for: Shift for a double consonant let go late (었어 as djTDj, 않았어요
+    /// as dksgdkTDJdy).
+    pub fn late_shift(&self, keys: &str) -> bool {
+        let korean = self.layouts.korean;
+        let (mut held, mut late) = (false, false);
+        for k in keys.chars() {
+            if unshifted(k).is_none() {
+                held = false;
+            } else if korean.shift_matters(k) {
+                held = true;
+            } else if held {
+                late = true;
+            } else {
+                return false;
+            }
+        }
+        late && ko_clean(&korean.compose(keys))
+    }
+
+    /// The same while a Korean word starts with the keys (EKF on the way to
+    /// 딸이).
+    pub fn late_shift_alive(&self, keys: &str) -> bool {
+        self.late_shift(keys) && self.lex.ko_keys_alive(self.layouts.korean, keys)
+    }
+
     /// True for two or more letters, all capitals.
     fn capitals(&self, keys: &str) -> bool {
         let latin = self.layouts.latin.text(keys);
@@ -2219,7 +2245,14 @@ impl<'a> Detector<'a> {
                 if current == Lang::Hangul && self.hangul_number(part).is_some() {
                     return Lang::Latin;
                 }
-                let english = single || self.has_english_case(part) || self.latin_capital(part);
+                // Judged like the word before a space (있어. as dlTDj.), but
+                // capitals between hyphens are letters (BY-SA).
+                let late = current == Lang::Hangul
+                    && (runs.len() == 1 || !self.capitals(part))
+                    && !self.acronym(part)
+                    && self.late_shift(part);
+                let english =
+                    single || !late && (self.has_english_case(part) || self.latin_capital(part));
                 if english && (current == Lang::Latin || self.can(current, Lang::Latin)) {
                     Lang::Latin
                 } else if english {

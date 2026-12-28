@@ -3223,6 +3223,7 @@ impl Session {
             || self.keys != self.token
             || settings.layouts.korean.commits_all()
             || !detector(settings).acronym(&self.keys)
+            || detector(settings).late_shift_alive(&self.keys)
             // A mark in Hangul mode may stand before the letters (the W of
             // WESC> on Dvorak is <).
             || self.keys.chars().next().is_some_and(|k| {
@@ -10001,6 +10002,35 @@ mod flow_tests {
         let (actions, _) = in_hangul("", "KTXRkwl ", &settings);
         let text: String = actions.iter().map(|a| a.text.as_str()).collect();
         assert_eq!(text.trim_end(), "KTX");
+    }
+
+    #[test]
+    fn a_late_shift_release_keeps_korean() {
+        let settings = Settings::default();
+        for keys in [
+            "dlTDj. ",
+            "RUTek. ",
+            "djEJgrp? ",
+            "dksgdkTDJdy, ",
+            "RJ. ",
+            "EKFdl ",
+            "EKFdl. ",
+            "RNAdmf ",
+        ] {
+            for before in ["", "네 "] {
+                let (actions, _) = in_hangul(before, keys, &settings);
+                let texts: Vec<_> = (actions.iter().filter(|a| a.kind != ActionKind::None))
+                    .map(|a| a.text.as_str())
+                    .collect();
+                assert!(texts.is_empty(), "{before}{keys}: {texts:?}");
+            }
+        }
+        // Capitals that are letters still are.
+        for keys in ["QNA. ", "KTX. ", "WiFi. ", "OK. "] {
+            let (actions, _) = in_hangul("", keys, &settings);
+            let text: String = actions.iter().map(|a| a.text.as_str()).collect();
+            assert!(!text.is_empty(), "{keys}");
+        }
     }
 
     #[test]

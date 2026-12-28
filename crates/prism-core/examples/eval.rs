@@ -23,6 +23,10 @@
 //! Hangul mode, alone and with a particle, and with a pause after each
 //! letter in turn, and lists those that don't come out as typed.
 //!
+//! eval --late-shift [N] types the N most common Korean words that need Shift
+//! as a fast typist does, who lets go of it one or two keys late, with each
+//! ending, and lists those that don't stay Korean.
+//!
 //! eval --paused FILE [N] types N lines of a text, pausing after each key in
 //! turn, and lists the words a pause changed. EVAL_USER=DIR also loads the
 //! words and reverts learned in that folder.
@@ -1297,6 +1301,84 @@ fn pauses(n: usize, quiet: bool) {
     }
 }
 
+/// Types common Korean words with Shift held past the key that needed it, over
+/// keys that type the same jamo with it. See the usage above.
+fn late_shift(n: usize, quiet: bool) {
+    let layouts = eval_layouts();
+    let korean = layouts.korean;
+    // `late` is how many keys after a shifted one go down before Shift is up.
+    let held = |keys: &str, late: usize| -> Option<String> {
+        let mut left = 0;
+        let mut changed = false;
+        let out = keys
+            .chars()
+            .map(|k| {
+                if k.is_ascii_uppercase() {
+                    left = late;
+                } else if left > 0
+                    && k.is_ascii_lowercase()
+                    && !korean.shift_matters(k.to_ascii_uppercase())
+                {
+                    left -= 1;
+                    changed = true;
+                    return k.to_ascii_uppercase();
+                } else {
+                    left = 0;
+                }
+                k
+            })
+            .collect();
+        changed.then_some(out)
+    };
+    let words: Vec<(String, String)> = (dict_words(KO_DICT, n).into_iter())
+        .filter(|w| w.chars().all(prism_core::hangul::is_syllable))
+        .map(|w| (typed_korean(korean, &w), w))
+        .collect();
+    let two = Langs::of(&[Lang::Latin, Lang::Hangul]);
+    for (langs, label) in [(two, "en+ko"), (Langs::of(&Lang::ALL), "en+ko+ja")] {
+        let settings = &Settings {
+            langs,
+            layouts,
+            ..Settings::default()
+        };
+        for late in [1, 2] {
+            for end in ["", ".", ",", "?"] {
+                // The key that types the mark in Hangul mode.
+                let mark: String = (end.chars())
+                    .filter_map(|c| {
+                        ('!'..='~').find(|&k| !korean.is_jamo_key(k) && korean.symbol(k) == c)
+                    })
+                    .collect();
+                let (mut total, mut wrong) = (0, 0);
+                let mut bad = Vec::new();
+                for (keys, word) in &words {
+                    let Some(keys) = held(keys, late) else {
+                        continue;
+                    };
+                    for before in ["", "네 "] {
+                        let line = format!("{keys}{mark} ");
+                        let shown = type_after(before.into(), &line, "", Lang::Hangul, settings);
+                        let shown = shown.strip_prefix(before).unwrap_or(&shown).trim();
+                        total += 1;
+                        if shown != format!("{word}{end}") {
+                            wrong += 1;
+                            bad.push(format!("{before}{word}{end}: {keys} -> {shown}"));
+                        }
+                    }
+                }
+                println!(
+                    "{label}: Shift {late} late, ended by \"{end} \": {wrong} of {total} wrong"
+                );
+                if !quiet {
+                    for line in bad.iter().take(100) {
+                        println!("      {line}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Types capitalized names in no list (a real few, and ones made of the
 /// halves of two English words) in Latin and in Hangul mode, alone and with
 /// a particle, at once and with a pause after each letter in turn, and
@@ -2362,6 +2444,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--names") {
         let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(500);
         names(n, args.iter().any(|a| a == "--quiet"));
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--late-shift") {
+        let n = args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(5000);
+        late_shift(n, args.iter().any(|a| a == "--quiet"));
         return;
     }
     if let Some(i) = args.iter().position(|a| a == "--pauses") {
