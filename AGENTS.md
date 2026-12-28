@@ -1084,7 +1084,8 @@ packaging/           PKGBUILD, Nix package, desktop entry
   name gives nothing: the default Palette automation,
   `automation::palette_automation`, is this block behind
   `PALETTE_HOTKEY`, and an older file's `assistant.palette_hotkey`
-  becomes its shortcut), and `reply` (ends the run and
+  becomes its shortcut), `note` (ends the run and shows its text at the
+  cursor, typing nothing), and `reply` (ends the run and
   gives its text as `Output` says: `Insert` types it at the cursor at
   once, the others show it first). Variables are `{name}`
   (`automation::fill`; older prompts' `{{name}}` too), and a name without
@@ -1096,8 +1097,13 @@ packaging/           PKGBUILD, Nix package, desktop entry
   says how the answer is given (`show`): `Output::None` when no reply ran,
   which must never change the user's text. A typed trigger skips all that
   when it can (`Automation::typed`): blocks that only build text become
-  the text prism-core types itself, and one command (typed or not) runs
-  as before without the panel; anything else runs by name.
+  the text prism-core types itself, and one command whose output is typed,
+  shown as a note, or dropped (`snippet::Printed`) runs as before without
+  the panel; anything else runs by name.
+- A note (`PrismType::showText`) stays 3 to 8 seconds by its length, or
+  until the next key. fcitx5 takes its own away after a second, so the
+  addon shows it again before that. Why a command failed is shown the
+  same way.
 - A typed trigger with `at_once` (one word, no `{…}` parts:
   `Automation::at_once`) puts its name in `Snippets::instant`, and
   `Session::expand_at_once` expands it at the key that completes it, read

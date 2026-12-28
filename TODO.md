@@ -73,7 +73,7 @@ today; unchecked items are planned or open.
 - [ ] A word is still treated as code after its digit is deleted with BackSpace
 - [ ] Measure conversions in real programs (Zen, VSCodium, Chromium, kitty): the debug log says how long each one waited for the client
 - [ ] Combos: try them in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend
-- [x] Recipe: `!remind 30m` shows a notification later
+- [x] Recipe: `!remind 30m` shows a notification later, and a note at the cursor that says so or that the time is wrong (the "Show a note" block)
 - [ ] Reminders with a message, and ones that outlive a logout
 - [ ] Semoe: try it in real programs (Wayland, GTK, Chromium): so far only fcitx5's test frontend; after a replay Semoe's chord window starts later than the model's (a mismatch leaves the word alone)
 - [ ] Semoe: an abbreviation that ends in a space, typed in English mode, is not converted; Space pressed inside a chord in English mode splits the word

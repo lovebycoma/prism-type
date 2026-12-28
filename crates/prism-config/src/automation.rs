@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use prism_core::snippet::Printed;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -371,11 +372,17 @@ pub enum Step {
         #[serde(default)]
         show: Output,
     },
+    /// Shows a line at the cursor for a moment and types nothing. It ends
+    /// the run like a reply.
+    Note {
+        #[serde(default = "reply_text")]
+        text: String,
+    },
 }
 
 impl Step {
     /// The kinds, as the file names them.
-    pub const KINDS: [&str; 13] = [
+    pub const KINDS: [&str; 14] = [
         "set",
         "date",
         "time",
@@ -385,6 +392,7 @@ impl Step {
         "command",
         "only_if",
         "reply",
+        "note",
         "palette",
         "switch_key",
         "profile",
@@ -406,6 +414,7 @@ impl Step {
             Step::Profile { .. } => "profile",
             Step::Mode { .. } => "mode",
             Step::Reply { .. } => "reply",
+            Step::Note { .. } => "note",
         }
     }
 
@@ -450,6 +459,7 @@ impl Step {
                 name: PROFILE_OFF.into(),
             },
             "mode" => Step::Mode { lang: "en".into() },
+            "note" => Step::Note { text: reply_text() },
             _ => Step::Reply {
                 text: reply_text(),
                 show: Output::Insert,
@@ -469,12 +479,22 @@ impl Step {
             | Step::Command { into, .. } => into,
             Step::OnlyIf(_)
             | Step::Reply { .. }
+            | Step::Note { .. }
             | Step::Palette
             | Step::SwitchKey
             | Step::Profile { .. }
             | Step::Mode { .. } => return None,
         };
         Some(name.trim()).filter(|name| !name.is_empty())
+    }
+
+    /// The answer it ends the run with, and how that is given.
+    pub fn answer(&self) -> Option<(&str, Output)> {
+        match self {
+            Step::Reply { text, show } => Some((text, *show)),
+            Step::Note { text } => Some((text, Output::Note)),
+            _ => None,
+        }
     }
 
     /// Whether it changes the profile or the input method.
@@ -489,7 +509,7 @@ impl Step {
             Step::Ai { prompt, .. } => vec![prompt],
             Step::Command { command, .. } => vec![command],
             Step::OnlyIf(condition) => vec![&condition.to],
-            Step::Reply { text, .. } => vec![text],
+            Step::Reply { text, .. } | Step::Note { text } => vec![text],
             _ => Vec::new(),
         }
     }
@@ -561,11 +581,11 @@ pub enum Typed {
     /// Types this text at once: only the date, the time, random text, and
     /// the values typed with the snippet are in it.
     Text(String),
-    /// Runs one command without the panel, and types its output unless
-    /// `run_only`.
+    /// Runs one command without the panel, and types or shows its output,
+    /// or drops it.
     Command {
         command: String,
-        run_only: bool,
+        printed: Printed,
         root: bool,
         timeout: u32,
     },
@@ -780,16 +800,13 @@ impl Automation {
         })
     }
 
-    /// How its answer is given: the first reply's way, which ends the run,
-    /// or `None` without one.
+    /// How its answer is given: the way of the first block that gives one,
+    /// which ends the run, or `None` without one.
     pub fn output(&self) -> Output {
         self.steps
             .iter()
-            .find_map(|step| match step {
-                Step::Reply { show, .. } => Some(*show),
-                _ => None,
-            })
-            .unwrap_or(Output::None)
+            .find_map(Step::answer)
+            .map_or(Output::None, |(_, show)| show)
     }
 
     /// Whether it can only run on some text: a block goes on only with
@@ -885,24 +902,23 @@ impl Automation {
                 },
                 rest @ ..,
             ] => {
-                let typed = match rest {
-                    [] => Some(false),
-                    [
-                        Step::Reply {
-                            text,
-                            show: Output::Insert,
-                        },
-                    ] if !into.trim().is_empty()
-                        && text.trim() == format!("{{{}}}", into.trim()) =>
-                    {
-                        Some(true)
-                    }
+                // Only what the command prints, as it is.
+                let whole = |text: &str| {
+                    !into.trim().is_empty() && text.trim() == format!("{{{}}}", into.trim())
+                };
+                let printed = match rest {
+                    [] => Some(Printed::Dropped),
+                    [answer] => match answer.answer() {
+                        Some((text, Output::Insert)) if whole(text) => Some(Printed::Typed),
+                        Some((text, Output::Note)) if whole(text) => Some(Printed::Shown),
+                        _ => None,
+                    },
                     _ => None,
                 };
-                match typed {
-                    Some(typed) => Typed::Command {
+                match printed {
+                    Some(printed) => Typed::Command {
                         command: command.clone(),
-                        run_only: !typed,
+                        printed,
                         root: *root,
                         timeout: *timeout,
                     },
@@ -1379,10 +1395,29 @@ mod tests {
         assert!(matches!(
             typed.typed(),
             Typed::Command {
-                run_only: false,
+                printed: Printed::Typed,
                 ..
             }
         ));
+        let note = |text: &str| Step::Note { text: text.into() };
+        let shown = Automation {
+            steps: vec![command.clone(), note("{result}")],
+            ..Automation::default()
+        };
+        assert!(matches!(
+            shown.typed(),
+            Typed::Command {
+                printed: Printed::Shown,
+                ..
+            }
+        ));
+        assert_eq!(shown.output(), Output::Note);
+        // A note is never typed, whatever its text is made of.
+        let plain = Automation {
+            steps: vec![note("done")],
+            ..Automation::default()
+        };
+        assert_eq!(plain.typed(), Typed::Run);
         let more = Automation {
             steps: vec![command, reply("<{result}>")],
             ..Automation::default()
@@ -1442,7 +1477,7 @@ mod tests {
         assert!(matches!(
             all[3].typed(),
             Typed::Command {
-                run_only: false,
+                printed: Printed::Typed,
                 ..
             }
         ));

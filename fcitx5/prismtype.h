@@ -378,7 +378,11 @@ private:
     void processAiReplies();
     void applyAi(fcitx::InputContext *ic, PendingAi &pending);
     void startCommand(fcitx::InputContext *ic, uint64_t run);
-    void showInfo(fcitx::InputContext *ic, const std::string &message);
+    // A note at the cursor, until the next key or for `us`.
+    void showInfo(fcitx::InputContext *ic, const std::string &message, uint64_t us = 1000000);
+    // A sentence to read there: it stays longer.
+    void showText(fcitx::InputContext *ic, const std::string &text);
+    void endInfo();
     void showHintAfterKey(fcitx::InputContext *ic, const std::string &text);
     void showModeLater(fcitx::InputContext *ic);
     void debugLog(const std::string &message);
@@ -397,8 +401,11 @@ private:
     fcitx::Instance *instance_;
     // Our own: older fcitx5 (5.1.7 in Ubuntu 24.04) has no Instance::eventDispatcher.
     fcitx::EventDispatcher dispatcher_;
-    // Clears a note shown through the input panel on older fcitx5.
+    // Keeps a note shown, or on older fcitx5 clears it: there it is the line
+    // `info_` of the panel at `infoAt_`.
     std::unique_ptr<fcitx::EventSourceTime> infoTimer_;
+    std::string info_;
+    fcitx::TrackableObjectReference<fcitx::InputContext> infoAt_;
     PrismEngine *engine_;
     fcitx::FactoryFor<State> factory_;
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> handlers_;

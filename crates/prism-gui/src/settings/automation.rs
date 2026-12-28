@@ -49,6 +49,7 @@ fn block_label(kind: &str) -> &'static str {
         "switch_key" => "block.switch_key",
         "profile" => "block.profile",
         "mode" => "block.mode",
+        "note" => "block.note",
         _ => "block.reply",
     }
 }
@@ -81,6 +82,7 @@ fn output_label(output: Output) -> &'static str {
         Output::Answer => "output.answer",
         Output::None => "output.none",
         Output::Insert => "output.insert",
+        Output::Note => "block.note",
     }
 }
 
@@ -129,7 +131,7 @@ fn trigger_about(kind: &str) -> &'static str {
 
 /// The kinds of blocks, by what they are for.
 const BLOCK_GROUPS: [(&str, &[&str]); 5] = [
-    ("block_group.result", &["reply", "palette"]),
+    ("block_group.result", &["reply", "note", "palette"]),
     ("block_group.run", &["ai", "command", "ask"]),
     ("block_group.value", &["set", "date", "time", "random"]),
     ("block_group.decide", &["only_if"]),
@@ -150,6 +152,7 @@ fn block_about(kind: &str) -> &'static str {
         "switch_key" => "block.switch_key_about",
         "profile" => "block.profile_about",
         "mode" => "block.mode_about",
+        "note" => "block.note_about",
         _ => "block.reply_about",
     }
 }
@@ -185,6 +188,7 @@ fn writes_to(step: &mut Step) -> Option<&mut String> {
         | Step::Command { into, .. } => Some(into),
         Step::OnlyIf(_)
         | Step::Reply { .. }
+        | Step::Note { .. }
         | Step::Palette
         | Step::SwitchKey
         | Step::Profile { .. }
@@ -202,7 +206,7 @@ fn content(step: &mut Step) -> Option<&mut String> {
         Step::Ai { prompt, .. } => prompt,
         Step::Command { command, .. } => command,
         Step::OnlyIf(condition) => &mut condition.to,
-        Step::Reply { text, .. } => text,
+        Step::Reply { text, .. } | Step::Note { text } => text,
         Step::Profile { name } => name,
         Step::Mode { lang } => lang,
         Step::Palette | Step::SwitchKey => return None,
@@ -359,15 +363,20 @@ fn typed(text: &str) -> On {
     }
 }
 
-/// The command that reminds after a time typed as `{after}`. It checks the
-/// time first, since nobody sees what fails later, and then waits in the
-/// background, so nothing of Prism Type waits with it.
+/// The command that reminds after a time typed as `{after}`, and prints
+/// what the note says: when the reminder comes, or how to write a time. It
+/// waits in the background, so nothing of Prism Type waits with it.
 fn reminder() -> String {
     format!(
-        "echo {{after}} | grep -Eq '^[0-9.]+[smhd]$' || {{ echo \"{}\" >&2; exit 1; }}\n\
-         (sleep {{after}}; notify-send -u critical \"Prism Type\" \"{}\") > /dev/null 2>&1 &",
-        t("recipe.remind_me_bad_time"),
+        "if echo {{after}} | grep -Eq '^[0-9]+[smhd]$'; then\n  \
+         (sleep {{after}}; notify-send -u critical \"Prism Type\" \"{}\") > /dev/null 2>&1 &\n  \
+         echo \"{}\"\n\
+         else\n  \
+         echo \"{}\"\n\
+         fi",
         t("recipe.remind_me_due"),
+        t("recipe.remind_me_set"),
+        t("recipe.remind_me_bad_time"),
     )
 }
 
@@ -385,9 +394,10 @@ fn runs(command: &str, show: Output) -> Vec<Step> {
         *i = into.into();
     }
     if show != Output::None {
-        steps.push(Step::Reply {
-            text: "{result}".into(),
-            show,
+        let text = "{result}".into();
+        steps.push(match show {
+            Output::Note => Step::Note { text },
+            show => Step::Reply { text, show },
         });
     }
     steps
@@ -528,7 +538,7 @@ const RECIPES: &[Recipe] = &[
         many: None,
         secrets: &[],
         on: || typed("!remind {after:word}"),
-        steps: || runs(&reminder(), Output::None),
+        steps: || runs(&reminder(), Output::Note),
     },
     Recipe {
         title: "recipe.date_stamp",
@@ -712,7 +722,7 @@ fn block_summary(step: &Step) -> String {
         Step::Ai { prompt, .. } => first_words(prompt),
         Step::Command { command, .. } => first_words(command),
         Step::OnlyIf(condition) => condition_summary(condition),
-        Step::Reply { text, .. } => first_words(text),
+        Step::Reply { text, .. } | Step::Note { text } => first_words(text),
         Step::Profile { name } => match name.trim() {
             "" => t("automation.usual_profile").into(),
             name if name.eq_ignore_ascii_case(PROFILE_OFF) => t("automation.off").into(),
@@ -850,10 +860,7 @@ fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
     if let Some(why) = block_problem(&steps[index], steps.len()) {
         return Some(t(why).into());
     }
-    if steps[..index]
-        .iter()
-        .any(|step| matches!(step, Step::Reply { .. }))
-    {
+    if steps[..index].iter().any(|step| step.answer().is_some()) {
         return Some(t("automation.after_answer").into());
     }
     let unknown = unknown_names(automation, index);
@@ -866,8 +873,7 @@ fn flow_problem(automation: &Automation, index: usize) -> Option<String> {
 /// list of automations, or another input method.
 fn has_effect(automation: &Automation) -> bool {
     automation.runs_command()
-        || (automation.steps.iter())
-            .any(|step| matches!(step, Step::Reply { .. }) || step.sets_place())
+        || (automation.steps.iter()).any(|step| step.answer().is_some() || step.sets_place())
         || automation.stands_alone()
 }
 
@@ -1428,14 +1434,15 @@ impl Settings {
         self.with_automation(self.selected_automation, |automation| {
             let steps = &mut automation.steps;
             let mut step = Step::new(kind);
-            if let Step::Reply { text, .. } = &mut step
+            let answers = step.answer().is_some();
+            if let Step::Reply { text, .. } | Step::Note { text } = &mut step
                 && let Some(made) = steps.iter().rev().find_map(Step::writes)
             {
                 *text = format!("{{{made}}}");
             }
-            let answered = matches!(steps.last(), Some(Step::Reply { .. }));
+            let answered = steps.last().is_some_and(|last| last.answer().is_some());
             index = steps.len();
-            if answered && kind != "reply" {
+            if answered && !answers {
                 index -= 1;
             }
             steps.insert(index, step);
@@ -2525,6 +2532,17 @@ impl Settings {
                     .push(ui::field(t("automation.show_answer"), show))
                     .push(ui::note(t("automation.show_answer_about")))
             }
+            Step::Note { text: value } => {
+                let area = self.area(
+                    &self.step_key(at, "text"),
+                    value,
+                    text().rows(1, 6).hint("{result}"),
+                    move |s, typed| s.set_step(at, content, typed),
+                );
+                panel
+                    .push(ui::field(t("automation.note"), area))
+                    .push(ui::note(t("automation.note_about")))
+            }
             Step::Profile { name } => {
                 let picker = self.profile_picker(
                     name,
@@ -3186,6 +3204,7 @@ fn random_options(random: &snippet::Random) -> String {
 mod tests {
     use super::*;
     use prism_config::Config;
+    use prism_config::automation::Typed;
 
     #[test]
     fn recipes_are_whole_automations() {
@@ -3205,6 +3224,34 @@ mod tests {
         config.automations = all.clone();
         let back = Config::parse(&config.to_toml().unwrap()).unwrap();
         assert_eq!(back.automations, all);
+    }
+
+    #[test]
+    fn a_reminder_says_when_the_time_is_wrong() {
+        let recipe = RECIPES.iter().find(|r| r.title == "recipe.remind_me");
+        let automation = recipe.unwrap().automations().remove(0);
+        let Typed::Command {
+            command, printed, ..
+        } = automation.typed()
+        else {
+            panic!("it runs without the panel");
+        };
+        assert_eq!(printed, snippet::Printed::Shown);
+        for after in ["45x", "30", "m", "1m2", "-1m", "$(date)"] {
+            let (script, args) = snippet::command_script(
+                &command,
+                &[("after".into(), after.into())],
+                &snippet::LocalTime::from_unix(0),
+                &mut |_| (),
+            );
+            let mut sh = std::process::Command::new("sh");
+            // Nothing to remind with, should a wrong time get through.
+            sh.arg("-c")
+                .arg(format!("notify-send() {{ :; }}; {script}"));
+            let out = sh.arg("prism-type").args(args).output().unwrap();
+            let said = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(said.trim(), t("recipe.remind_me_bad_time"), "{after}");
+        }
     }
 
     #[test]

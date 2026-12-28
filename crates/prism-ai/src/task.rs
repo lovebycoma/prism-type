@@ -660,7 +660,11 @@ pub fn run(
                     return Ok(done(String::new(), Output::None, used));
                 }
             }
-            Step::Reply { text, show } => return Ok(done(vars.fill(text), *show, used)),
+            Step::Reply { .. } | Step::Note { .. } => {
+                if let Some((text, show)) = step.answer() {
+                    return Ok(done(vars.fill(text), show, used));
+                }
+            }
             _ => {}
         }
     }
@@ -865,6 +869,22 @@ show = "insert"
         assert_eq!((done.text.as_str(), done.show), ("", Some(Output::None)));
         let done = run_test(&config, "", &[("program", "Foot")]);
         assert_eq!(done.text, "in Foot");
+    }
+
+    #[test]
+    fn a_note_ends_the_run() {
+        let mut config = Config::default();
+        let note = |text: &str| Step::Note { text: text.into() };
+        config.profiles[0].automations = vec![prism_config::Automation {
+            name: "test".into(),
+            steps: vec![note("in {program}"), note("never")],
+            ..Default::default()
+        }];
+        let done = run_test(&config, "", &[("program", "Foot")]);
+        assert_eq!(
+            (done.text.as_str(), done.show),
+            ("in Foot", Some(Output::Note))
+        );
     }
 
     #[test]

@@ -131,6 +131,7 @@ fn unfocus() -> Task<Msg> {
 fn shown(output: Output) -> Output {
     match output {
         Output::Insert => Output::Replace,
+        Output::Note => Output::Answer,
         other => other,
     }
 }
@@ -386,7 +387,7 @@ impl Popup {
     fn can_apply(&self) -> bool {
         self.result.is_some()
             && self.job.is_none()
-            && !matches!(self.output, Output::Answer | Output::None)
+            && !matches!(self.output, Output::Answer | Output::Note | Output::None)
     }
 
     fn can_explain(&self) -> bool {
@@ -505,7 +506,7 @@ impl Popup {
             ]
             .spacing(ui::GAP)
             .into(),
-            Output::Answer => ui::prose(result.text.as_str()).into(),
+            Output::Answer | Output::Note => ui::prose(result.text.as_str()).into(),
             Output::None => ui::success(t("popup.done")),
             Output::Replace | Output::Insert => {
                 area(&self.edited, 16).on_action(Msg::Edited).into()

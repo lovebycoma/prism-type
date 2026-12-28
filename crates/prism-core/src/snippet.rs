@@ -446,17 +446,28 @@ pub fn format(fmt: &str, now: &LocalTime) -> String {
     out
 }
 
+/// What becomes of what a command prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Printed {
+    /// Typed at the cursor.
+    #[default]
+    Typed,
+    /// Shown at the cursor for a moment.
+    Shown,
+    /// Dropped: the command only does something.
+    Dropped,
+}
+
 /// A snippet that runs a command instead of inserting text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Command {
     /// Run by `/bin/sh -c`. Placeholders and variables in it reach the
     /// shell as arguments, never as code (see `command_script`).
     pub command: String,
-    /// Runs the command and types nothing.
-    pub run_only: bool,
+    pub printed: Printed,
     /// Runs it as root through polkit (`pkexec`).
     pub root: bool,
-    /// Seconds a command whose output is typed may run; 0 is no limit.
+    /// Seconds a command whose output is used may run; 0 is no limit.
     pub timeout: u32,
     /// A preset to run instead of the command. Not empty.
     pub preset: String,
@@ -476,9 +487,9 @@ impl Command {
 pub struct Run {
     pub script: String,
     pub args: Vec<String>,
-    pub run_only: bool,
+    pub printed: Printed,
     pub root: bool,
-    /// Seconds before a command whose output is typed is stopped; 0 never.
+    /// Seconds before a command whose output is used is stopped; 0 never.
     pub timeout: u32,
     /// The preset to run instead, and the values for its placeholders.
     pub preset: Option<String>,
@@ -1228,7 +1239,7 @@ mod tests {
         let run = Run {
             script: "id".into(),
             args: vec!["a".into()],
-            run_only: true,
+            printed: Printed::Dropped,
             root: true,
             timeout: 30,
             ..Default::default()

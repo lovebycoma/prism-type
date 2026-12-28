@@ -597,22 +597,62 @@ static bool showNote(I *instance, InputContext *ic, const std::string &message) 
     }
 }
 
-void PrismType::showInfo(InputContext *ic, const std::string &message) {
-    if (showNote(instance_, ic, message)) {
+// How long a short note stays, as fcitx5 shows its own.
+constexpr uint64_t kInfoUs = 1000000;
+
+static void clearNote(InputContext *ic, const std::string &message) {
+    if (ic && ic->inputPanel().auxUp().toString() == message) {
+        ic->inputPanel().setAuxUp(Text());
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    }
+}
+
+void PrismType::showInfo(InputContext *ic, const std::string &message, uint64_t us) {
+    endInfo();
+    const bool timed = showNote(instance_, ic, message);
+    if (!timed) {
+        ic->inputPanel().setAuxUp(Text(message));
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        info_ = message;
+        infoAt_ = ic->watch();
+    } else if (us <= kInfoUs) {
         return;
     }
-    ic->inputPanel().setAuxUp(Text(message));
-    ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    // fcitx5 takes its note away after a second, so a longer one is shown
+    // again just before that.
+    constexpr uint64_t again = kInfoUs * 9 / 10;
     infoTimer_ = instance_->eventLoop().addTimeEvent(
-        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + 1000000, 0,
-        [this, ref = ic->watch(), message](EventSourceTime *, uint64_t) {
+        CLOCK_MONOTONIC, now(CLOCK_MONOTONIC) + (timed ? again : us), 0,
+        [this, timed, ref = ic->watch(), message, left = us](EventSourceTime *source,
+                                                              uint64_t) mutable {
             auto *target = ref.get();
-            if (target && target->inputPanel().auxUp().toString() == message) {
-                target->inputPanel().setAuxUp(Text());
-                target->updateUserInterface(UserInterfaceComponent::InputPanel);
+            if (!timed) {
+                clearNote(target, message);
+                return true;
+            }
+            left -= again;
+            if (target && target->hasFocus()) {
+                showNote(instance_, target, message);
+                if (left > kInfoUs) {
+                    source->setNextInterval(again);
+                    source->setOneShot();
+                }
             }
             return true;
         });
+}
+
+void PrismType::showText(InputContext *ic, const std::string &text) {
+    if (!text.empty()) {
+        const uint64_t us = kInfoUs * 2 + utf8::length(text) * 60000;
+        showInfo(ic, text, std::clamp(us, kInfoUs * 3, kInfoUs * 8));
+    }
+}
+
+void PrismType::endInfo() {
+    infoTimer_.reset();
+    clearNote(infoAt_.get(), info_);
+    infoAt_.unwatch();
 }
 
 void PrismType::copyToClipboard(const std::string &text) {
@@ -1161,6 +1201,10 @@ void PrismType::onKey(KeyEvent &event) {
     }
     if (state->replaying) {
         return;
+    }
+    // Typing goes on: fcitx5 hides its note, and so does ours.
+    if (!event.isRelease() && !event.key().isModifier()) {
+        endInfo();
     }
     const bool combo = !state->comboDone && handleCombo(event, state);
     if (combo && !event.isRelease()) {
@@ -2195,11 +2239,11 @@ void PrismType::processAiReplies() {
         PendingAi pending = std::move(it->second);
         pending_.erase(it);
         if (!accepted) {
-            // A snippet's command failed: say why where it was typed.
+            // A snippet's command has a note to show, or says why it failed.
             auto *ic = pending.ic.get();
             if (pending.source == "command" && ic && text && *text) {
                 debugLog(std::string("command: ") + text);
-                showInfo(ic, text);
+                showText(ic, text);
             }
             continue;
         }
@@ -2645,11 +2689,15 @@ void PrismType::processInlineUpdates() {
         inline_.failed = kind == PRISM_ERROR;
         inline_.output = output;
         inline_.pending.result = text ? text : "";
-        if (!inline_.failed && (output == PRISM_OUTPUT_NONE || output == PRISM_OUTPUT_INSERT)) {
+        if (!inline_.failed && (output == PRISM_OUTPUT_NONE || output == PRISM_OUTPUT_INSERT ||
+                                output == PRISM_OUTPUT_NOTE)) {
             const std::string result = inline_.pending.result;
             closeInline();
             if (output == PRISM_OUTPUT_INSERT) {
                 insertAtCursor(ic, result, false);
+            } else if (output == PRISM_OUTPUT_NOTE) {
+                debugLog("ai: note shown");
+                showText(ic, result);
             } else {
                 debugLog("ai: done, with nothing to show");
             }
@@ -2682,6 +2730,11 @@ void PrismType::finishBackground(BackgroundRun run, uint32_t kind, uint32_t outp
     }
     if (!failed && output == PRISM_OUTPUT_INSERT) {
         insertAtCursor(ic, text, true);
+        return;
+    }
+    if (!failed && output == PRISM_OUTPUT_NOTE) {
+        debugLog("ai: note shown");
+        showText(ic, text);
         return;
     }
     if (inline_.stage != InlineRun::Stage::Hidden) {
@@ -2719,7 +2772,8 @@ void PrismType::showResult(InputContext *ic) {
 
 // What Enter does while the automation still runs, as the panel says it.
 std::string PrismType::runningHint() const {
-    if (inline_.output == PRISM_OUTPUT_INSERT || inline_.output == PRISM_OUTPUT_NONE) {
+    if (inline_.output == PRISM_OUTPUT_INSERT || inline_.output == PRISM_OUTPUT_NONE ||
+        inline_.output == PRISM_OUTPUT_NOTE) {
         return "Esc cancel";
     }
     const bool answer = inline_.output == PRISM_OUTPUT_ANSWER;

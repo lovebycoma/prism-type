@@ -1189,7 +1189,7 @@ fn command_run(
     snippet::Run {
         script,
         args,
-        run_only: command.run_only,
+        printed: command.printed,
         root: command.root,
         timeout: command.timeout,
         preset: None,
@@ -8605,7 +8605,7 @@ mod tests {
             "up".into(),
             snippet::Command {
                 command: "uptime".into(),
-                run_only: true,
+                printed: snippet::Printed::Dropped,
                 root: true,
                 timeout: 30,
                 preset: String::new(),
@@ -8632,7 +8632,7 @@ mod tests {
             (ActionKind::Commit, ";up", false)
         );
         let run = s.take_run().expect("a command");
-        assert!(run.root && run.run_only);
+        assert!(run.root && run.printed == snippet::Printed::Dropped);
         // A value that starts with - is refused, and the snippet stays.
         for ch in ";say -rf
 "

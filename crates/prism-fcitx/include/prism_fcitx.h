@@ -262,8 +262,8 @@ uint64_t prism_ai_start(PrismEngine *engine, const char *preset, const char *tex
    replaces nothing. `text` stays valid until the next call. */
 bool prism_ai_poll(PrismEngine *engine, uint64_t *id, bool *apply, bool *insert,
                    const char **text);
-/* Starts a snippet's command; its output (apply) or an error to show comes
-   through prism_ai_poll with the same id. False when nothing will come. */
+/* Starts a snippet's command; its output to type (apply), or a note or an
+   error to show, comes through prism_ai_poll with the same id. False when nothing will come. */
 bool prism_command_start(PrismEngine *engine, uint64_t id);
 /* The automation a snippet handed over to start like its hotkey does, ""
    for the palette, PRISM_SWITCH_KEY, or NULL when it runs a command
@@ -280,12 +280,14 @@ void prism_session_field_text(PrismSession *session, const char *before, const c
 /* Automations in the input method's candidate window. */
 enum { PRISM_PROGRESS = 1, PRISM_DONE = 2, PRISM_ERROR = 3 };
 enum { PRISM_OUTPUT_DIFF = 0, PRISM_OUTPUT_REPLACE = 1, PRISM_OUTPUT_ANSWER = 2,
-       PRISM_OUTPUT_NONE = 3, PRISM_OUTPUT_INSERT = 4 };
+       PRISM_OUTPUT_NONE = 3, PRISM_OUTPUT_INSERT = 4,
+       PRISM_OUTPUT_NOTE = 5 };
 enum { PRISM_STYLE_PLAIN = 0, PRISM_STYLE_REMOVED = 1, PRISM_STYLE_ADDED = 2 };
 /* In the calls below `preset` is the name of an automation of the selected
    profile. */
 /* Whether it (or the palette, "") runs in the candidate window instead of a
-   separate window. One that types its answer at the cursor always does. */
+   separate window. One that types its answer at the cursor or shows
+   a note there always does. */
 bool prism_engine_popup_in_panel(PrismEngine *engine, const char *preset);
 /* Lists the automations the palette offers in this field and returns how
    many; the names stay valid until the next listing. */

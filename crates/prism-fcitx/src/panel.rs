@@ -16,6 +16,8 @@ use prism_diff::{Style, lines, runs};
 use crate::{PrismEngine, guard, paths, sibling_binary, str_arg};
 
 const COLUMNS: usize = 46;
+/// How much of a note is shown.
+const NOTE_CHARS: usize = 200;
 const RESULT_LINES: usize = 10;
 const PROGRESS_LINES: usize = 3;
 const PROGRESS_EVERY: Duration = Duration::from_millis(80);
@@ -190,7 +192,8 @@ pub unsafe extern "C" fn prism_engine_instruction(
 }
 
 /// Whether `preset` ("" for the palette) runs in the candidate window. One
-/// that types its answer at the cursor always does: it has nothing to show.
+/// that types its answer at the cursor or shows a note there always does: a
+/// window has nothing to add.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prism_engine_popup_in_panel(
     engine: *mut PrismEngine,
@@ -202,7 +205,7 @@ pub unsafe extern "C" fn prism_engine_popup_in_panel(
         e.current_profile()
             .is_some_and(|p| p.assistant.popup == prism_config::Popup::Panel)
             || e.automation(preset)
-                .is_some_and(|a| a.output() == Output::Insert)
+                .is_some_and(|a| matches!(a.output(), Output::Insert | Output::Note))
     })
 }
 
@@ -213,6 +216,7 @@ fn output_code(output: Output) -> u32 {
         Output::Answer => 2,
         Output::None => 3,
         Output::Insert => 4,
+        Output::Note => 5,
     }
 }
 
@@ -232,6 +236,16 @@ pub unsafe extern "C" fn prism_engine_preset_output(
 /// automation was going to.
 fn given(done: &serde_json::Value, expected: Output) -> Output {
     serde_json::from_value(done["show"].clone()).unwrap_or(expected)
+}
+
+/// A note's text as the one line there is room for at the cursor.
+pub(crate) fn note(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line = words.join(" ");
+    match line.char_indices().nth(NOTE_CHARS) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
 }
 
 /// Runs an automation on a thread, which also starts the program, so a key
@@ -313,7 +327,11 @@ pub unsafe extern "C" fn prism_inline_start(
                         }
                     } else if let Some(text) = event["done"]["text"].as_str() {
                         let given = given(&event["done"], output);
-                        queue.push_update(update(DONE, text.to_string(), given));
+                        let text = match given {
+                            Output::Note => note(text),
+                            _ => text.to_string(),
+                        };
+                        queue.push_update(update(DONE, text, given));
                         finished = true;
                     } else if let Some(message) = event["error"].as_str() {
                         queue.push_update(update(ERROR, message.to_string(), output));
@@ -434,6 +452,17 @@ mod tests {
             Output::Insert
         );
         assert_eq!(given(&done(r#"{"show":null}"#), expected), expected);
+    }
+
+    #[test]
+    fn a_note_is_one_short_line() {
+        assert_eq!(
+            note(" 30m 뒤에\n알림이  옵니다.\n"),
+            "30m 뒤에 알림이 옵니다."
+        );
+        assert_eq!(note("\n"), "");
+        let long = note(&"가".repeat(NOTE_CHARS + 1));
+        assert_eq!(long, format!("{}…", "가".repeat(NOTE_CHARS)));
     }
 
     #[test]

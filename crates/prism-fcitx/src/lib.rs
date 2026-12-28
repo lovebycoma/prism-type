@@ -2554,16 +2554,20 @@ pub unsafe extern "C" fn prism_command_start(engine: *mut PrismEngine, id: u64) 
 
 /// Runs a snippet's command: its output to type, or an error to show.
 fn run_command(run: &prism_core::snippet::Run) -> (bool, String) {
+    use prism_core::snippet::Printed;
     let job = prism_config::exec::Job {
         argv: run.argv(),
         stdin: None,
-        capture: !run.run_only,
+        capture: run.printed != Printed::Dropped,
         root: run.root,
         timeout: run.timeout,
     };
     match prism_config::exec::run(&job) {
-        Ok(_) if run.run_only => (false, String::new()),
-        Ok(out) => (true, out),
+        Ok(out) => match run.printed {
+            Printed::Typed => (true, out),
+            Printed::Shown => (false, panel::note(&out)),
+            Printed::Dropped => (false, String::new()),
+        },
         Err(why) => (false, why),
     }
 }

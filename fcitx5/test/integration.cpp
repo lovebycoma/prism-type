@@ -516,6 +516,16 @@ Field *field = nullptr;
 
 std::string aux_of(InputContext *ic) { return ic->inputPanel().auxUp().toString(); }
 
+// The note at the cursor, which older fcitx5 shows in the panel's line.
+template <typename Panel> std::string noteOn(const Panel &panel) {
+    if constexpr (requires { panel.overlayMessage(); }) {
+        return panel.overlayMessage().toString();
+    } else {
+        return panel.auxUp().toString();
+    }
+}
+std::string note_of(InputContext *ic) { return noteOn(ic->inputPanel()); }
+
 void finishInline(Instance *instance) {
     auto *ic = instance->mostRecentInputContext();
     const auto *list = ic->inputPanel().candidateList().get();
@@ -1652,6 +1662,19 @@ triggers = [{ on = "snippet", text = "!run", at_once = true }]
 steps = [{ do = "command", command = "printf ran", into = "result" }, { do = "reply", show = "insert" }]
 
 [[profiles.automations]]
+name = "Check"
+triggers = [{ on = "snippet", text = "!in {after:word}" }]
+steps = [
+  { do = "command", command = "if echo {after} | grep -q m; then echo in {after}; else echo no time; fi", into = "result" },
+  { do = "note" },
+]
+
+[[profiles.automations]]
+name = "Note"
+triggers = [{ on = "hotkey", keys = "F10" }]
+steps = [{ do = "note", text = "in {program}" }]
+
+[[profiles.automations]]
 name = "Place"
 triggers = [{ on = "snippet", text = "!at", at_once = true }]
 steps = [{ do = "reply", text = "in {program}", show = "insert" }]
@@ -2139,6 +2162,7 @@ std::vector<Step> automationSteps(Instance *instance) {
     static InputContext *other = instance->inputContextManager().findByUUID(otherId);
     static std::string there;
     static int waits = 0;
+    static uint64_t shownAt = 0;
     if (const char *config = std::getenv("XDG_CONFIG_HOME")) {
         std::ofstream(std::filesystem::path(config) / "prism-type/config.toml")
             << automationsConfig;
@@ -2416,6 +2440,42 @@ std::vector<Step> automationSteps(Instance *instance) {
          },
          [] { return f.text.find("in ") != std::string::npos; },
          [] { expect("an automation at once runs by name", f.text, "in testapp"); }},
+        // Notes: what a command says, and how long they stay.
+        {[] {
+             f.reset("keyboard-us");
+             f.type("!in 30x ");
+         },
+         [] { return note_of(ic) == "no time"; },
+         [] {
+             expect("a command's note is shown", note_of(ic), "no time");
+             expect("and not typed", f.text, "");
+             f.type("!in 30m ");
+         }},
+        {[] {}, [] { return note_of(ic) == "in 30m"; },
+         [] {
+             expect("a command answers in a note", note_of(ic), "in 30m");
+             expect("which is not typed either", f.text, "");
+             shownAt = now(CLOCK_MONOTONIC);
+         }},
+        {[] {}, [] { return now(CLOCK_MONOTONIC) > shownAt + 1500000; },
+         [] {
+             expect("it stays long enough to read", note_of(ic), "in 30m");
+             f.type("a");
+             expect("until typing goes on", note_of(ic), "");
+             shownAt = now(CLOCK_MONOTONIC);
+         }},
+        {[] {}, [] { return now(CLOCK_MONOTONIC) > shownAt + 1000000; },
+         [] {
+             expect("and it doesn't come back", note_of(ic), "");
+             f.reset("keyboard-us");
+             f.press(Key(FcitxKey_F10));
+         }},
+        {[] {}, [] { return note_of(ic) == "in testapp"; },
+         [] {
+             expect("a shortcut shows a note", note_of(ic), "in testapp");
+             expect("closes the panel", aux_of(ic), "");
+             expect("and types nothing", f.text, "");
+         }},
         {[report] {
              f.reset("keyboard-us");
              f.text = "some text ";

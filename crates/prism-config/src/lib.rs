@@ -146,6 +146,7 @@ impl Profile {
         allowed: &dyn Fn(&automation::Trigger) -> bool,
     ) -> HashMap<char, prism_core::Snippets> {
         use automation::Typed;
+        use prism_core::snippet::Printed;
         let mut all: HashMap<char, prism_core::Snippets> = HashMap::new();
         if !self.snippets.enabled {
             return all;
@@ -167,10 +168,10 @@ impl Profile {
                 if table.text.contains_key(name) || table.commands.contains_key(name) {
                     continue;
                 }
-                let command = |command: String, run_only, root, timeout, preset: &str| {
+                let command = |command: String, printed, root, timeout, preset: &str| {
                     prism_core::snippet::Command {
                         command,
-                        run_only,
+                        printed,
                         root,
                         timeout,
                         preset: preset.trim().to_string(),
@@ -185,15 +186,15 @@ impl Profile {
                     }
                     Typed::Command {
                         command: c,
-                        run_only,
+                        printed,
                         root,
                         timeout,
                     } => {
-                        let c = command(c, run_only, root, timeout, "");
+                        let c = command(c, printed, root, timeout, "");
                         table.commands.insert(name.to_string(), c);
                     }
                     Typed::Run => {
-                        let c = command(String::new(), false, false, 0, &a.name);
+                        let c = command(String::new(), Printed::Typed, false, 0, &a.name);
                         table.commands.insert(name.to_string(), c);
                     }
                 }
@@ -623,6 +624,8 @@ pub enum Output {
     None,
     /// Typed at the cursor at once, with nothing to accept.
     Insert,
+    /// Shown at the cursor for a moment, and typed nowhere.
+    Note,
 }
 
 impl Output {
@@ -641,6 +644,7 @@ impl Output {
             Output::Answer => "Answer only",
             Output::None => "Only run it",
             Output::Insert => "Type it at the cursor",
+            Output::Note => "Show a note",
         }
     }
 }
