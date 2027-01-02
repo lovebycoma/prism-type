@@ -1339,6 +1339,10 @@ so run these locally before merging.
   hand-kept `-extra.txt` lists (가나다 / ABC order), drops duplicates, and
   drops words the main list already ranks within 5000 (a rarer one may
   stay: the extra list lifts it to rank 5000, like `src` or `csv`).
+- Run `make licenses` (scripts/gen-licenses.py) after `Cargo.lock` changes.
+  It collects the licenses of the icons, the font, and every library built
+  into the programs in `packaging/THIRD-PARTY-LICENSES`, which each package
+  and `install.sh` install; CI fails while it isn't current.
 - Work on the `dev` branch; merge it into `main` at each major version.
 - Commit messages follow Conventional Commits: `type(optional scope):
   summary`, with the types `feat`, `fix`, `docs`, `refactor`, `test`, `perf`,
@@ -1362,10 +1366,6 @@ so run these locally before merging.
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.
   The word lists come from `scripts/gen-wordfreq.py` and
   `scripts/gen-ja-dict.py` (see `data/README.md`).
-- Run `make licenses` (scripts/gen-licenses.py) after `Cargo.lock` changes.
-  It collects the licenses of the icons, the font, and every library built
-  into the programs in `packaging/THIRD-PARTY-LICENSES`, which each package
-  and `install.sh` install; CI fails while it isn't current.
 - Every feature (`assistant`, `conversion`, `snippets`, `prediction`) defaults
   to off; tests turn on what they need.
 - Keep `TODO.md` current: check items off when done, add new ones as found.
