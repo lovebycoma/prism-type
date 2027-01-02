@@ -19,7 +19,7 @@ rustPlatform.buildRustPackage {
   cargoLock = {
     lockFile = ../../Cargo.lock;
     # Changes with Nokmagi's tag in Cargo.toml.
-    outputHashes."nokmagi-0.1.0" = "sha256-7VXRxUl0SGyafjhfbzser+7PTFcHHu/I71SnG7y0pOQ=";
+    outputHashes."nokmagi-0.1.1" = "sha256-My1jRk/rWBAhPeX0aqXJDNPzcNIQK2uP5JZnZOa1KqA=";
   };
 
   nativeBuildInputs = [ cmake pkg-config makeWrapper ];

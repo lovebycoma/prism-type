@@ -126,7 +126,7 @@ impl Settings {
                 |s, lang| s.new_word.1 = lang,
             )
             .into(),
-            ui::primary_button(t("common.add"))
+            ui::add_button(t("common.add"))
                 .on_press_maybe(msg_if(!new.trim().is_empty(), Self::add_word))
                 .into(),
         ]);

@@ -10,6 +10,7 @@ use prism_ai::{catalog, download};
 use prism_config::automation::Step;
 use prism_config::{Config, Model, paths};
 
+use super::automation::{Item, List};
 use super::bind::{msg, text, whole};
 use super::{Download, El, Settings};
 use nokmagi as ui;
@@ -72,24 +73,33 @@ impl Settings {
     }
 
     fn models_card(&self) -> El<'_> {
-        let add = ui::button(t("common.add")).on_press(msg(Self::add_model));
-        let section = ui::section().title(t("common.models")).trailing(add);
+        let list = self.model_list();
         match self.config.models.get(self.selected_model) {
-            Some(m) => section.push(ui::split(self.model_list(), self.model_detail(m))),
-            None => section.push(ui::empty(t("models.no_models"))),
+            Some(m) => ui::split(list, self.model_panel(m)),
+            None => list,
         }
-        .into()
     }
 
     fn model_list(&self) -> El<'_> {
-        let items = self.config.models.iter().enumerate().map(|(i, m)| {
-            ui::side_item(m.name.as_str(), "", i == self.selected_model)
-                .on_press(msg(move |s| s.selected_model = i))
-                .into()
-        });
-        widget::Column::with_children(items)
-            .spacing(ui::GAP_LIST)
-            .width(Length::Fill)
+        let list = List::Models;
+        let mut rows: Vec<El<'_>> = Vec::new();
+        for (index, m) in self.config.models.iter().enumerate() {
+            let entry = ui::entry(
+                m.name.as_str(),
+                m.model.as_str(),
+                msg(move |s| s.selected_model = index),
+            )
+            .icon(ui::Icon::CUBE)
+            .selected(index == self.selected_model);
+            rows.push(self.draggable(Item { list, index }, entry));
+        }
+        if rows.is_empty() {
+            rows.push(ui::empty(t("models.no_models")));
+        }
+        ui::tiles(rows)
+            .title(t("common.models"))
+            .lands(self.landing(list))
+            .adds(ui::add_button(t("models.add_model")).on_press(msg(Self::add_model)))
             .into()
     }
 
@@ -111,24 +121,22 @@ impl Settings {
 
     /// What else is done to the selected model as a whole.
     fn model_more(&self) -> El<'_> {
-        let i = self.selected_model;
-        let mut choices = vec![(0, t("common.duplicate").to_string())];
-        if i > 0 {
-            choices.push((1, t("models.move_up").to_string()));
-        }
-        if i + 1 < self.config.models.len() {
-            choices.push((2, t("models.move_down").to_string()));
-        }
-        choices.push((3, t("common.remove").to_string()));
-        ui::more(choices, |what| match what {
-            0 => msg(Self::duplicate_model),
-            1 => msg(|s| s.move_model(false)),
-            2 => msg(|s| s.move_model(true)),
-            _ => msg(Self::remove_model),
-        })
+        ui::more(
+            vec![
+                (false, t("common.duplicate").to_string()),
+                (true, t("common.remove").to_string()),
+            ],
+            |remove| {
+                if remove {
+                    msg(Self::remove_model)
+                } else {
+                    msg(Self::duplicate_model)
+                }
+            },
+        )
     }
 
-    fn model_detail(&self, m: &Model) -> El<'_> {
+    fn model_panel(&self, m: &Model) -> El<'_> {
         let i = self.selected_model;
         let name = self.input(
             &format!("model-{i}-name"),
@@ -144,20 +152,15 @@ impl Settings {
             ]
             .spacing(ui::GAP_CLOSE),
         );
-        let name = widget::Row::new()
-            .spacing(ui::GAP_PART)
-            .align_y(Alignment::Center)
-            .push(name.width(Length::Fill))
-            .push(self.model_more());
-        let form = column![ui::field(t("common.name"), name), file]
-            .spacing(ui::GAP_GROUP)
-            .width(Length::Fill);
-        let form = form.push(self.model_actions());
-        match self.trial_of(&format!("model:{}", m.name)) {
-            Some(trial) => form.push(trial),
-            None => form,
-        }
-        .into()
+        ui::panel(m.name.as_str())
+            .icon(ui::Icon::CUBE)
+            .about(t("automation.model"))
+            .trailing(self.model_more())
+            .push(ui::field(t("common.name"), name))
+            .push(file)
+            .push(self.model_actions())
+            .push_maybe(self.trial_of(&format!("model:{}", m.name)))
+            .into()
     }
 
     /// Picks a GGUF file from the models folder.
@@ -221,15 +224,6 @@ impl Settings {
             let old = self.config.models.remove(i).name;
             self.selected_model = i.saturating_sub(1);
             retarget(&mut self.config, &old, "");
-        }
-    }
-
-    fn move_model(&mut self, down: bool) {
-        let i = self.selected_model;
-        let to = if down { i + 1 } else { i.wrapping_sub(1) };
-        if i.max(to) < self.config.models.len() {
-            self.config.models.swap(i, to);
-            self.selected_model = to;
         }
     }
 

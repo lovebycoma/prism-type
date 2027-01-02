@@ -54,6 +54,52 @@ fn block_label(kind: &str) -> &'static str {
     }
 }
 
+fn trigger_icon(kind: &str) -> ui::Icon {
+    match kind {
+        "snippet" => ui::Icon::TEXT,
+        "hotkey" => ui::Icon::KEYBOARD,
+        "key" => ui::Icon::SHIFT,
+        "combo" => ui::Icon::SQUARES,
+        "panel" => ui::Icon::LIST,
+        _ => ui::Icon::WINDOW,
+    }
+}
+
+/// What starts an automation, the first of its triggers.
+fn automation_icon(automation: Option<&Automation>) -> ui::Icon {
+    automation
+        .and_then(|automation| automation.triggers.first())
+        .map_or(ui::Icon::LIGHTNING, |first| trigger_icon(first.on.kind()))
+}
+
+/// What a condition looks at (`TESTED`).
+fn tested_icon(value: &str) -> ui::Icon {
+    match value {
+        "program" => ui::Icon::WINDOW,
+        "mode" => ui::Icon::TRANSLATE,
+        _ => ui::Icon::TEXT_BOX,
+    }
+}
+
+fn block_icon(kind: &str) -> ui::Icon {
+    match kind {
+        "set" => ui::Icon::BRACES,
+        "date" => ui::Icon::CALENDAR,
+        "time" => ui::Icon::CLOCK,
+        "random" => ui::Icon::SHUFFLE,
+        "ask" => ui::Icon::QUESTION,
+        "ai" => ui::Icon::CUBE,
+        "command" => ui::Icon::CODE,
+        "only_if" => ui::Icon::BRANCH,
+        "palette" => ui::Icon::LIST,
+        "switch_key" => ui::Icon::SWAP,
+        "profile" => ui::Icon::SLIDERS,
+        "mode" => ui::Icon::TRANSLATE,
+        "note" => ui::Icon::NOTE,
+        _ => ui::Icon::REPLY,
+    }
+}
+
 fn kinds(list: &[&'static str], label: fn(&str) -> &'static str) -> Vec<(&'static str, String)> {
     list.iter().map(|k| (*k, t(label(k)).to_string())).collect()
 }
@@ -242,6 +288,7 @@ pub(super) enum List {
     /// The one entry that says which profiles it runs in.
     Scope,
     Blocks,
+    Models,
 }
 
 /// Whose conditions: a trigger's own, or the automation's.
@@ -254,8 +301,8 @@ enum Tests {
 /// An entry of one of the lists.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Item {
-    list: List,
-    index: usize,
+    pub(super) list: List,
+    pub(super) index: usize,
 }
 
 /// An entry being dragged, and the place in its list it is held over.
@@ -1027,11 +1074,11 @@ impl Settings {
                             t("automation.secrets_about"),
                             msg(|s| s.show(View::Secrets)),
                         )
-                        .opens(),
+                        .plain(),
                     ),
                 ),
             View::Add => screen("common.add")
-                .push(ui::section().push(empty_automation()))
+                .push(ui::tiles(vec![empty_automation()]))
                 .push(self.recipes()),
             View::Editor(selected) => match self.config.automations.get(self.selected_automation) {
                 Some(automation) => self.editor_screen(top(), automation, selected),
@@ -1054,30 +1101,30 @@ impl Settings {
                 };
                 let page = ui::subpage(ui::crumbs(vec![top(), back], t(title)));
                 if triggers {
-                    let section = On::KINDS.iter().fold(ui::section(), |section, kind| {
-                        section.push(
-                            ui::entry(
-                                t(trigger_label(kind)),
-                                t(trigger_about(kind)),
-                                msg(move |s| s.add_trigger(kind)),
-                            )
-                            .opens(),
+                    let kinds = On::KINDS.iter().map(|kind| {
+                        ui::entry(
+                            t(trigger_label(kind)),
+                            t(trigger_about(kind)),
+                            msg(move |s| s.add_trigger(kind)),
                         )
+                        .icon(trigger_icon(kind))
+                        .opens()
+                        .into()
                     });
-                    page.push(section)
+                    page.push(ui::tiles(kinds.collect()))
                 } else {
                     BLOCK_GROUPS.iter().fold(page, |page, (group, kinds)| {
-                        let section = ui::section().title(t(group));
-                        page.push(kinds.iter().fold(section, |section, kind| {
-                            section.push(
-                                ui::entry(
-                                    t(block_label(kind)),
-                                    t(block_about(kind)),
-                                    msg(move |s| s.add_step(kind)),
-                                )
-                                .opens(),
+                        let kinds = kinds.iter().map(|kind| {
+                            ui::entry(
+                                t(block_label(kind)),
+                                t(block_about(kind)),
+                                msg(move |s| s.add_step(kind)),
                             )
-                        }))
+                            .icon(block_icon(kind))
+                            .opens()
+                            .into()
+                        });
+                        page.push(ui::tiles(kinds.collect()).title(t(group)))
                     })
                 }
             }
@@ -1179,33 +1226,24 @@ impl Settings {
         held
     }
 
-    fn automations(&self) -> ui::Section<'_, Msg> {
+    fn automations(&self) -> El<'_> {
         let add =
-            ui::primary_button(t("automation.new_automation")).on_press(msg(|s| s.show(View::Add)));
-        let mut section = ui::section()
-            .title(tf(
-                "automation.count",
-                &self.config.automations.len().to_string(),
-            ))
-            .trailing(add);
+            ui::add_button(t("automation.new_automation")).on_press(msg(|s| s.show(View::Add)));
         let all = &self.config.automations;
-        if all.is_empty() {
-            return section.push(ui::empty(t("automation.no_automations_yet")));
-        }
         let sought = self.sought.get("automations").map_or("", String::as_str);
-        if all.len() > SEARCHED_FROM {
-            let field = self.input(
+        let search = (all.len() > SEARCHED_FROM).then(|| {
+            self.input(
                 "sought.automations",
                 sought,
                 text().hint(t("common.search")),
                 |s, text| {
                     s.sought.insert("automations", text);
                 },
-            );
-            section = section.push(ui::block().push(field.width(Length::Fill)));
-        }
+            )
+            .width(Length::Fill)
+        });
         let wanted = sought.trim().to_lowercase();
-        let mut found = false;
+        let mut rows: Vec<El<'_>> = Vec::new();
         for (index, automation) in all.iter().enumerate() {
             let about = summary(automation, &self.board());
             if !wanted.is_empty()
@@ -1214,7 +1252,6 @@ impl Settings {
             {
                 continue;
             }
-            found = true;
             let on = self.switch(automation.enabled, move |s, on| {
                 s.with_automation(index, |x| x.enabled = on)
             });
@@ -1223,40 +1260,49 @@ impl Settings {
                 about,
                 msg(move |s| s.open_automation(index)),
             )
+            .icon(automation_icon(Some(automation)))
             .opens()
             .problem(self.automation_problem(index, automation))
             .trailing(on);
             let list = List::Automations;
             // A filtered list shows no places to drop on.
-            section = section.push(if wanted.is_empty() {
+            rows.push(if wanted.is_empty() {
                 self.draggable(Item { list, index }, entry)
             } else {
                 entry.into()
             });
         }
-        if !found {
-            section = section.push(ui::empty(t("automation.nothing_found")));
+        if rows.is_empty() {
+            rows.push(ui::empty(t(if all.is_empty() {
+                "automation.no_automations_yet"
+            } else {
+                "automation.nothing_found"
+            })));
         }
-        section
+        ui::tiles(rows)
+            .title(tf("automation.count", &all.len().to_string()))
+            .trailing(add)
+            .search(search)
+            .lands(self.landing(List::Automations))
+            .into()
     }
 
-    /// An entry with a grip. While one of its list is dragged, a line shows
-    /// where that would land.
-    fn draggable<'a>(&self, item: Item, entry: ui::Entry<'a, Msg>) -> El<'a> {
+    /// The gap between a list's entries where the one being dragged would
+    /// land, none while it is over its own place.
+    pub(super) fn landing(&self, list: List) -> Option<usize> {
+        let Drag { item, over } = self.dragged.filter(|drag| drag.item.list == list)?;
+        (over != item.index).then_some(if over < item.index { over } else { over + 1 })
+    }
+
+    /// An entry with a grip.
+    pub(super) fn draggable<'a>(&self, item: Item, entry: ui::Entry<'a, Msg>) -> El<'a> {
         let over = item.index;
         let entry = entry.grip(msg(move |s| s.dragged = Some(Drag { item, over })));
         let Some(drag) = self.dragged.filter(|drag| drag.item.list == item.list) else {
             return entry.into();
         };
-        let from = drag.item.index;
-        let lands = (drag.over == over && over != from).then_some(if over < from {
-            ui::Edge::Top
-        } else {
-            ui::Edge::Bottom
-        });
         ui::drop_place(
             entry.lifted(drag.item == item),
-            lands,
             msg(move |s| {
                 if let Some(drag) = &mut s.dragged {
                     drag.over = over;
@@ -1322,6 +1368,12 @@ impl Settings {
         let all = &mut self.config.automations;
         let moved = if item.list == List::Automations {
             shift(all, from, to)
+        } else if item.list == List::Models {
+            let moved = shift(&mut self.config.models, from, to);
+            if moved {
+                self.selected_model = shifted(self.selected_model, from, to);
+            }
+            moved
         } else {
             all.get_mut(self.selected_automation)
                 .is_some_and(|open| match item.list {
@@ -1478,21 +1530,15 @@ impl Settings {
             let back = (name.to_string(), msg(|s| s.show(View::Editor(None))));
             return ui::subpage(ui::crumbs(vec![top, back], item_title(item, automation)))
                 .push_maybe(commands_off)
-                .push(ui::section().push(ui::block().push(properties)));
+                .push(properties);
         }
         let page = ui::subpage(ui::crumbs(vec![top], name)).push_maybe(commands_off);
-        let section = ui::section().push(self.automation_head(automation));
+        let page = page.push(ui::section().push(self.automation_head(automation)));
         let flow = self.flow(automation, selected);
-        if ui::stacked() {
-            return page.push(section.push(ui::side(flow)));
+        match properties {
+            Some(properties) => page.push(ui::split(flow, properties)),
+            None => page.push(flow),
         }
-        let hint = if automation.triggers.is_empty() && automation.steps.is_empty() {
-            "automation.empty_hint"
-        } else {
-            "automation.pick_hint"
-        };
-        let main = properties.unwrap_or_else(|| ui::note(t(hint)).into());
-        page.push(section.push(ui::split(flow, main)))
     }
 
     /// The name of the open automation, and what is done to it as a whole.
@@ -1554,7 +1600,8 @@ impl Settings {
                     item: index,
                 };
                 let list = List::Triggers;
-                let mut entry = entry(Item { list, index }, trigger_name(&trigger.on), summary);
+                let mut entry = entry(Item { list, index }, trigger_name(&trigger.on), summary)
+                    .icon(trigger_icon(trigger.on.kind()));
                 if !tests.is_empty() {
                     let when = tf("automation.only_when", &tests);
                     entry = entry.sign(ui::Icon::BRANCH, ui::palette().muted, when);
@@ -1562,8 +1609,11 @@ impl Settings {
                 let entry = entry.problem(self.trigger_problem(at, trigger));
                 self.draggable(Item { list, index }, entry)
             });
-        let add_trigger = ui::button(t("automation.add_trigger"))
-            .on_press(msg(|s| s.show(View::Pick(List::Triggers))));
+        let add = |label, press| ui::add_button(t(label)).on_press(press);
+        let add_trigger = add(
+            "automation.add_trigger",
+            msg(|s| s.show(View::Pick(List::Triggers))),
+        );
         let mut triggers: Vec<El<'a>> = triggers.collect();
         if triggers.is_empty() {
             triggers.push(ui::callout(ui::Tone::Info, t(NO_TRIGGER)));
@@ -1572,12 +1622,14 @@ impl Settings {
             let list = List::Blocks;
             let name = t(block_label(step.kind()));
             let entry = entry(Item { list, index }, name, block_summary(step))
-                .number(index + 1)
+                .icon(block_icon(step.kind()))
                 .problem(flow_problem(automation, index).or_else(|| self.model_problem(step)));
             self.draggable(Item { list, index }, entry)
         });
-        let add_block = ui::button(t("automation.add_block"))
-            .on_press(msg(|s| s.show(View::Pick(List::Blocks))));
+        let add_block = add(
+            "automation.add_block",
+            msg(|s| s.show(View::Pick(List::Blocks))),
+        );
         let mut blocks: Vec<El<'a>> = blocks.collect();
         if !has_effect(automation) {
             blocks.push(ui::callout(ui::Tone::Info, t(NO_EFFECT)));
@@ -1588,7 +1640,9 @@ impl Settings {
             _ => t("automation.every_profile").to_string(),
         };
         let list = List::Scope;
-        let scope: El<'a> = entry(Item { list, index: 0 }, t("automation.profiles"), names).into();
+        let scope: El<'a> = entry(Item { list, index: 0 }, t("automation.profiles"), names)
+            .icon(ui::Icon::SLIDERS)
+            .into();
         let tests = automation.conditions.iter().enumerate().map(|(index, c)| {
             let list = List::Conditions;
             let name = TESTED.iter().find(|(name, _)| *name == c.value.trim());
@@ -1598,30 +1652,28 @@ impl Settings {
                 about = format!("{about} {}", c.to.trim());
             }
             let entry = entry(Item { list, index }, name, about)
+                .icon(tested_icon(c.value.trim()))
                 .problem(bad_pattern(c).map(|_| t(BAD_PATTERN).to_string()));
             self.draggable(Item { list, index }, entry)
         });
-        let add_condition =
-            ui::button(t("automation.add_condition")).on_press(msg(Self::add_condition));
+        let add_condition = add("automation.add_condition", msg(Self::add_condition));
         column![
-            ui::side_list(
-                t("automation.when"),
-                t("automation.when_about"),
-                triggers,
-                add_trigger,
-            ),
-            ui::side_list(
-                t("automation.conditions"),
-                t("automation.conditions_about"),
-                std::iter::once(scope).chain(tests).collect(),
-                add_condition,
-            ),
-            ui::side_list(
-                t("automation.do"),
-                t("automation.do_about"),
-                blocks,
-                add_block,
-            ),
+            ui::tiles(triggers)
+                .title(t("automation.when"))
+                .description(t("automation.when_about"))
+                .lands(self.landing(List::Triggers))
+                .adds(add_trigger),
+            ui::tiles(std::iter::once(scope).chain(tests).collect())
+                .title(t("automation.conditions"))
+                .description(t("automation.conditions_about"))
+                // The profiles come first and stay there.
+                .lands(self.landing(List::Conditions).map(|gap| gap + 1))
+                .adds(add_condition),
+            ui::tiles(blocks)
+                .title(t("automation.do"))
+                .description(t("automation.do_about"))
+                .lands(self.landing(List::Blocks))
+                .adds(add_block),
         ]
         .spacing(ui::GAP_GROUP)
         .into()
@@ -1633,11 +1685,17 @@ impl Settings {
             item: item.index,
         };
         match item.list {
-            List::Automations => None,
+            List::Automations | List::Models => None,
             List::Scope => Some(self.scope_panel(automation)),
             List::Conditions => {
                 let condition = automation.conditions.get(item.index)?;
-                let panel = self.item_panel(item, t("automation.condition"));
+                let value = condition.value.trim();
+                let name = TESTED.iter().find(|(name, _)| *name == value);
+                let name = name.map_or(value, |(_, label)| t(label));
+                let panel = self
+                    .item_panel(item, name)
+                    .icon(tested_icon(value))
+                    .about(t("automation.condition"));
                 let tests = Tests::Automation(at.automation);
                 Some(
                     panel
@@ -1804,6 +1862,8 @@ impl Settings {
         };
         let panel = self
             .item_panel(item, trigger_name(&trigger.on))
+            .icon(trigger_icon(kind))
+            .about(t("automation.trigger"))
             .push(ui::field(
                 t("automation.started_by"),
                 picker.width(Length::Fill),
@@ -2020,7 +2080,7 @@ impl Settings {
     fn conditions<'a>(&'a self, at: Place, trigger: &'a Trigger) -> El<'a> {
         let known = tested_at(&trigger.on);
         let tests = Tests::Trigger(at);
-        let add = ui::button(t("automation.add_condition")).on_press(msg(move |s| {
+        let add = ui::add_button(t("automation.add_condition")).on_press(msg(move |s| {
             s.with_tests(tests, |all| {
                 all.push(Condition {
                     value: "program".into(),
@@ -2195,6 +2255,8 @@ impl Settings {
             })
         });
         let mut panel = ui::panel(t("automation.profiles"))
+            .icon(ui::Icon::SLIDERS)
+            .about(t("automation.condition"))
             .push(ui::note(t(if picks {
                 "automation.scope_unused"
             } else {
@@ -2359,7 +2421,8 @@ impl Settings {
         };
         let panel = self
             .item_panel(item, t(block_label(step.kind())))
-            .number(at.item + 1);
+            .icon(block_icon(step.kind()))
+            .about(t("automation.block"));
         let save_as =
             |value: &str| self.step_into(at, t("automation.save_as"), value, "", writes_to);
         let panel = match step {
@@ -2656,10 +2719,11 @@ impl Settings {
         self.select(tf("automation.missing", route), Some(current), choices, set)
     }
 
-    fn has_recipe(&self, recipe: &Recipe) -> bool {
+    /// The automation that a recipe made, or one that is named like it.
+    fn made_by(&self, recipe: &Recipe) -> Option<usize> {
         let made = recipe.automations();
         let mut all = self.config.automations.iter();
-        all.any(|a| made.iter().any(|made| a.name == made.name) || a.name == recipe.title)
+        all.position(|a| made.iter().any(|made| a.name == made.name) || a.name == recipe.title)
     }
 
     fn add_recipe(&mut self, recipe: &Recipe) {
@@ -2680,26 +2744,31 @@ impl Settings {
         }
     }
 
-    fn recipes(&self) -> ui::Section<'_, Msg> {
-        let mut section = ui::section()
-            .title(t("automation.recipes"))
-            .description(t("automation.recipes_about"));
-        for recipe in RECIPES {
-            let added = self.has_recipe(recipe);
-            let add = ui::button(t(if added {
-                "automation.added"
-            } else {
-                "common.add"
-            }))
-            .on_press_maybe(msg_if(!added, move |s| s.add_recipe(recipe)));
+    fn recipes(&self) -> ui::Tiles<'_, Msg> {
+        let entries = RECIPES.iter().map(|recipe| {
             let mut about = t(recipe.about).to_string();
             if !recipe.secrets.is_empty() {
                 about.push('\n');
                 about.push_str(&tf("automation.needs_secrets", &recipe.secrets.join(", ")));
             }
-            section = section.push(ui::row(t(recipe.title)).description(about).control(add));
-        }
-        section
+            let added = self.made_by(recipe);
+            // One that is there already is opened instead.
+            let press = msg(move |s| match added {
+                Some(a) => s.open_automation(a),
+                None => s.add_recipe(recipe),
+            });
+            let entry = ui::entry(t(recipe.title), about, press)
+                .icon(automation_icon(recipe.automations().first()))
+                .opens();
+            match added {
+                Some(_) => entry.trailing(ui::badge(t("automation.added"), false)),
+                None => entry,
+            }
+            .into()
+        });
+        ui::tiles(entries.collect())
+            .title(t("automation.recipes"))
+            .description(t("automation.recipes_about"))
     }
 
     /// Writes the secrets that have a value, once one was changed.
@@ -2756,7 +2825,7 @@ impl Settings {
             )
             .font(ui::mono_font())
             .size(ui::CODE);
-        let add = ui::button(t("common.add"))
+        let add = ui::add_button(t("common.add"))
             .on_press_maybe(msg_if(self.new_secret_name().is_some(), Self::add_secret));
         section.push(
             ui::block()
@@ -3141,16 +3210,21 @@ fn place_note<'a>(panel: ui::Panel<'a, Msg>, automation: &Automation) -> ui::Pan
     }
 }
 
-fn empty_automation<'a>() -> ui::Row<'a, Msg> {
-    let add = ui::button(t("common.add")).on_press(msg(|s| {
+fn empty_automation<'a>() -> El<'a> {
+    let add = msg(|s| {
         s.add_automation(Automation {
             name: t("automation.new_automation").into(),
             ..Automation::default()
         })
-    }));
-    ui::row(t("automation.empty_automation"))
-        .description(t("automation.empty_automation_about"))
-        .control(add)
+    });
+    ui::entry(
+        t("automation.empty_automation"),
+        t("automation.empty_automation_about"),
+        add,
+    )
+    .icon(ui::Icon::LIGHTNING)
+    .opens()
+    .into()
 }
 
 /// A trigger's or block's name, as the way to it shows it.

@@ -629,7 +629,7 @@ impl Popup {
     }
 
     pub fn view(&self) -> Element<'_, Msg> {
-        ui::keys(widget::responsive(move |size| self.window(size)), |event| {
+        ui::keys(ui::responsive(move |size| self.window(size)), |event| {
             let message = self.key(event)?;
             // A field typed in needs its Enter too.
             let ends = !matches!(message, Msg::Enter(_)) || control(event);

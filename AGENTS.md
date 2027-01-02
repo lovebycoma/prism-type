@@ -1399,11 +1399,15 @@ so run these locally before merging.
   (`automation::View`, `ui::subpage` with `ui::crumbs`, the path to the
   screen set where a page's title is and in its type; Esc and a level of
   the path go back): the list of all automations (with a search field past
-  12), then one automation with three lists on the left (`Settings::flow`,
-  `ui::side_list`, `ui::entry`): When (the triggers), Conditions, and Do
-  (the blocks), and the properties of the chosen entry on the right
-  (`ui::panel`); when the page is too narrow for both, the properties are
-  a screen of their own. Conditions holds one entry for the profiles it
+  12), then one automation with three lists on the left (`Settings::flow`):
+  When (the triggers), Conditions, and Do (the blocks), and the properties
+  of the chosen entry on the right (`ui::split`, `ui::panel`), which stay in
+  view while the page scrolls; when the page is too narrow for both, the
+  properties are a screen of their own. Every list of things that are
+  opened, picked, added, or put in order looks the same, here and on the
+  Models page: `ui::tiles` of `ui::entry`, each with the icon of its kind
+  (`trigger_icon`, `block_icon`, `tested_icon`; give a new kind its own) and
+  its grip at the end, and `ui::add_button` for what adds one. Conditions holds one entry for the profiles it
   runs in (`List::Scope`, not shown for a rule) and one for each condition
   that counts for every trigger (`List::Conditions`); a trigger's own
   conditions are among its properties, and both are edited by the same
@@ -1423,11 +1427,11 @@ so run these locally before merging.
   text takes them as variables of those blocks; `{date:…}`, `{time:…}`,
   and `{random:…}` written in a text still work, but the settings offer
   nothing for them. Triggers,
-  conditions, blocks, and automations are reordered by dragging their grip
-  (`Settings::draggable`, `ui::drop_place`; the release comes from a
+  conditions, blocks, automations, and models are reordered by dragging
+  their grip (`Settings::draggable`, `Settings::landing`; the release comes from a
   subscription in a window and from the root `mouse_area` in the
   emulator). What is done to an automation or a model as a whole
-  (Duplicate, Remove, Move) is in a `ui::more` menu, never in a row of
+  (Duplicate, Remove) is in a `ui::more` menu, never in a row of
   buttons. Don't build features around a name
   such as "AI" or "snippet"; add a trigger or a block.
 - Settings save as they change (`Settings::autosave`, after every message):
@@ -1483,10 +1487,10 @@ so run these locally before merging.
   (`use nokmagi as ui`) is the design system and the only
   place a color, a size, or a component's look is set: change it there, for
   every program, never on a page. It has `Frame` (the window with its
-  sidebar), `page`, `section` (a card with a head), `row` (a setting:
+  sidebar), `page`, `section` (a plate with a title), `row` (a setting:
   text on the left, its control on the right, stacked when they don't
-  fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. A list
-  of entries (words, files) is never drawn as setting rows: `list`, and
+  fit), `tiles` and `entry`, `list` and `list_row`, `path`, `callout`,
+  `split`, `panel`, `field`. A list of many small things (words, files) is never drawn as setting rows: `list`, and
   `long_list` for thousands (it builds only the rows in view), put it in a
   box of its own with a caption line and smaller rows; text buttons in them
   are `ui::small`. Room between things is one of the
@@ -1503,6 +1507,7 @@ so run these locally before merging.
   about 10 ms. Keep it when touching the window's style, and never read a
   file in `view`.
 - Buttons and pickers are `ui::button`, `primary_button`, `danger_button`,
+  `add_button` (adds one more to a list),
   `icon_button` (one symbol, named by its tooltip), `remove_button`,
   `toggle`, `chip` (a value that a click removes), `segmented` (a few
   choices, all in view), `select` (a dropdown), `tab`, and `more` (a square

@@ -14,7 +14,7 @@ prism-config = { path = "crates/prism-config" }
 prism-ai = { path = "crates/prism-ai" }
 prism-ipc = { path = "crates/prism-ipc" }
 prism-diff = { path = "crates/prism-diff" }
-nokmagi = { git = "https://github.com/lovebycoma/nokmagi", tag = "v0.1.0" }
+nokmagi = { git = "https://github.com/lovebycoma/nokmagi", tag = "v0.1.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

@@ -971,7 +971,7 @@ impl Settings {
     }
 
     pub fn view(&self) -> Element<'_, Msg> {
-        widget::responsive(move |size| self.window(size)).into()
+        ui::responsive(move |size| self.window(size))
     }
 
     fn window(&self, size: Size) -> Element<'_, Msg> {
