@@ -118,7 +118,7 @@ crates/prism-fcitx   C ABI static library linked into the addon (header in inclu
 fcitx5/              C++ addon shim, CMake, integration test
 data/dict            Frequency word lists (CC BY-SA 4.0) and context tables (CC BY), see data/LICENSE
 scripts/             gen-layouts.py regenerates prism-core/src/layout_tables.rs; gen-context.py the context tables
-packaging/           PKGBUILD, Nix package, desktop entry
+packaging/           PKGBUILD, Nix package, desktop entry, licenses of the libraries
 ```
 
 ### How conversion works
@@ -1362,6 +1362,10 @@ so run these locally before merging.
 - Don't edit `layout_tables.rs` by hand; change `scripts/gen-layouts.py`.
   The word lists come from `scripts/gen-wordfreq.py` and
   `scripts/gen-ja-dict.py` (see `data/README.md`).
+- Run `make licenses` (scripts/gen-licenses.py) after `Cargo.lock` changes.
+  It collects the licenses of the icons, the font, and every library built
+  into the programs in `packaging/THIRD-PARTY-LICENSES`, which each package
+  and `install.sh` install; CI fails while it isn't current.
 - Every feature (`assistant`, `conversion`, `snippets`, `prediction`) defaults
   to off; tests turn on what they need.
 - Keep `TODO.md` current: check items off when done, add new ones as found.

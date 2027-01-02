@@ -1,6 +1,9 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: prism-type
 Source: https://github.com/lovebycoma/prism-type
+Comment:
+ The programs contain libraries, icons, and a font under licenses of their own.
+ See /usr/share/licenses/prism-type/THIRD-PARTY-LICENSES.
 
 Files: *
 Copyright: Prism Type contributors

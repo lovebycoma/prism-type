@@ -423,6 +423,7 @@ A feature of its own in the profile, off by default, Korean only (Japanese has n
 - [ ] GUI: moving the pointer over rows still redraws by parts (a hover is no message); measure it on a large window, and give the result window the same treatment if it needs it
 - [ ] GUI on iced: not built on FreeBSD or OpenBSD yet, nor with Rust 1.88 (`cargo metadata` shows no dependency that asks for more, with `uuid` held at 1.18.1 in `Cargo.lock`); run the CI VMs before a release
 - [ ] GUI on iced: try the windows by hand with a Korean and a Japanese input method (preedit in the fields, shortcut recording while an input method is on); the headless screenshots can't show it
+- [x] Every package and `install.sh` install the licenses of the icons and libraries built into the programs (`packaging/THIRD-PARTY-LICENSES`, written by `make licenses`, checked in CI)
 - [x] Settings in one order on every page (main, sections, Learning, Advanced), Models as a page of its own, and a Learned data page for everything learned from typing, with a switch for each kind of learning (`learn_reverts` and `prediction.learn` are new)
 - [x] Recently used programs (kept in the runtime folder until logout), to pick for a trigger or a condition; the switch and the list are on the Learned data page
 - [x] Settings save as they change, with undo (Ctrl+Z, Ctrl+Y, the notice's button); the automation editor is a draft until Save or until its screen is left, and removed learned data can be brought back

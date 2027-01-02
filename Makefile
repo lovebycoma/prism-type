@@ -4,7 +4,7 @@ DESTDIR ?=
 CARGO ?= cargo
 BUILD := build/fcitx5
 
-.PHONY: all build install test tidy clean
+.PHONY: all build install test tidy licenses clean
 
 all: build
 
@@ -25,6 +25,7 @@ install:
 	install -m644 $(BUILD)/prism-type.desktop $(DESTDIR)$(PREFIX)/share/applications/prism-type.desktop
 	install -m644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/LICENSE
 	install -m644 data/LICENSE $(DESTDIR)$(PREFIX)/share/licenses/prism-type/DATA-LICENSE
+	install -m644 packaging/THIRD-PARTY-LICENSES $(DESTDIR)$(PREFIX)/share/licenses/prism-type/THIRD-PARTY-LICENSES
 
 test:
 	$(CARGO) test --release --workspace
@@ -36,6 +37,10 @@ test:
 # Sorts and dedupes data/dict/*-extra.txt; run before every commit.
 tidy:
 	python3 -I scripts/tidy-extra.py
+
+# Collects the licenses of the libraries; run after Cargo.lock changes.
+licenses:
+	python3 -I scripts/gen-licenses.py
 
 clean:
 	$(CARGO) clean

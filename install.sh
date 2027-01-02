@@ -117,6 +117,9 @@ do_install() {
     put 644 build/fcitx5/prismtype.conf "$DATA_HOME/fcitx5/addon/prismtype.conf"
     sed "s|@BINDIR@|$PREFIX/bin|" packaging/prism-type.desktop.in > build/prism-type.desktop
     put 644 build/prism-type.desktop "$DATA_HOME/applications/prism-type.desktop"
+    put 644 LICENSE "$DATA_HOME/licenses/prism-type/LICENSE"
+    put 644 data/LICENSE "$DATA_HOME/licenses/prism-type/DATA-LICENSE"
+    put 644 packaging/THIRD-PARTY-LICENSES "$DATA_HOME/licenses/prism-type/THIRD-PARTY-LICENSES"
     mv "$MANIFEST.new" "$MANIFEST"
 
     echo
@@ -139,6 +142,7 @@ do_uninstall() {
         done < "$MANIFEST"
         rm -f "$MANIFEST"
         rmdir "$LIBDIR" "$DATA_HOME/fcitx5/addon" 2>/dev/null || true
+        rmdir "$DATA_HOME/licenses/prism-type" "$DATA_HOME/licenses" 2>/dev/null || true
     else
         echo "No install found in $PREFIX."
     fi

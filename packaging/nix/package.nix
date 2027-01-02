@@ -42,6 +42,9 @@ rustPlatform.buildRustPackage {
     cmake --install build/fcitx5
     sed "s|@BINDIR@|$out/bin|" packaging/prism-type.desktop.in > prism-type.desktop
     install -Dm644 prism-type.desktop $out/share/applications/prism-type.desktop
+    install -Dm644 LICENSE $out/share/licenses/prism-type/LICENSE
+    install -Dm644 data/LICENSE $out/share/licenses/prism-type/DATA-LICENSE
+    install -Dm644 packaging/THIRD-PARTY-LICENSES $out/share/licenses/prism-type/THIRD-PARTY-LICENSES
     wrapProgram $out/bin/prism-type-gui \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libxkbcommon wayland xorg.libX11 xorg.libxcb xorg.libXcursor xorg.libXi ]} \
       --prefix PATH : ${lib.makeBinPath [ fontconfig ]}
