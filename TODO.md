@@ -191,7 +191,7 @@ Right from the first day, with no learning period: people don't put up with the 
 
 ### Keyboard layouts
 - [x] Physical-key based, so Latin and Korean layouts combine freely
-- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래, 두벌식 옛글, 세벌식 두벌 배열, 세벌식 옛글, Romaja, 안마태 (a port of libhangul's input context)
+- [x] Korean: 두벌식, 세벌식 390, 세벌식 최종, 세벌식 순아래, 두벌식 옛글, 세벌식 두벌 배열, 세벌식 옛글, Romaja, 안마태 (a composer of our own, which matches libhangul on random keys; its archaic clusters are not modeled)
 - [x] Latin: QWERTY, Dvorak, Programmer Dvorak, Colemak, Colemak-DH, Colemak-DH Wide, Workman
 - [x] Follow the layouts of fcitx5 and fcitx5-hangul always; the layout pickers are gone
 - [x] Tolerate a late Shift release (`RJwnj` → 꺼줘)

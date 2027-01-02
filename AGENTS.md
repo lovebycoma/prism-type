@@ -74,6 +74,11 @@ language. Keep languages pluggable.
   Collection is CC BY-NC; 0.3.1 to 0.3.6 used it by mistake.) Words that
   only the comment corpus supplies are marked in `ko-web.txt`
   (`Lexicon::ko_chat`): they convert, but word suggestions leave them out.
+- **Code licenses.** The code is MIT. Libraries under permissive licenses
+  (MIT, BSD, Apache 2.0, ISC) may be linked; code under the GPL or LGPL
+  (libhangul, fcitx5-hangul, fcitx5) is never copied, translated, or ported,
+  and not read while writing what does the same. Match what such a program
+  does by its output: keys in, text out.
 - **Never touch system settings.** Don't edit fcitx5 profiles, environment
   variables, systemd/OpenRC/dinit services, or autostart entries. fcitx5-hangul's
   config may be *read* to detect the layout, never written. The daemon starts
@@ -146,8 +151,9 @@ packaging/           PKGBUILD, Nix package, desktop entry, licenses of the libra
   letters than the Latin layout types (`kana_differs`), Korean typed in
   Kana mode waits like in Hangul mode while a Korean word starts with
   the keys, since their English reading is chance. 두벌식 composes through `hangul`; the rest
-  through `libhangul`, a port of libhangul 0.2.0's input context that emits
-  compatibility jamo, never fillers. The detector and session use only a
+  through `composer` (three slots a syllable, a `Style` per kind of
+  keyboard), which shows what fcitx5-hangul does in compatibility jamo,
+  never fillers. The detector and session use only a
   layout's properties (`is_jamo_key`, `word_keys`, `shift_matters`), never
   its name. `eval`, `--dict`, `--typos`, and `trace` read `EVAL_LATIN` and
   `EVAL_KOREAN` (layout ids; `EVAL_LATIN` also takes an XKB name such as

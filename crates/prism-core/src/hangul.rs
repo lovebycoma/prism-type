@@ -235,13 +235,13 @@ impl Composition {
     }
 }
 
-/// A dubeolsik automaton that mirrors libhangul's "2" keyboard.
+/// Composes Dubeolsik the way fcitx5-hangul shows it.
 #[derive(Debug, Clone, Default)]
 pub struct Composer {
     cho: Option<char>,
     jung: Option<char>,
     jong: Option<char>,
-    /// libhangul's auto-reorder option: a consonant typed after a lone vowel
+    /// fcitx5-hangul's AutoReorder option: a consonant typed after a lone vowel
     /// becomes its initial (ㅏㅎ is 하).
     reorder: bool,
     out: Composition,
@@ -351,7 +351,7 @@ pub fn compose(keys: &str) -> Composition {
     compose_with(Composer::new(), keys)
 }
 
-/// `compose` with libhangul's auto-reorder option on.
+/// `compose` with fcitx5-hangul's AutoReorder option on.
 pub(crate) fn compose_reordered(keys: &str) -> Composition {
     let composer = Composer {
         reorder: true,

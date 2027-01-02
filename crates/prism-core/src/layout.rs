@@ -2,9 +2,9 @@
 //! the character that position produces on US QWERTY. Each word can then be
 //! read through any Latin layout and any Korean layout.
 
+use crate::composer::{Composer, Style};
 use crate::hangul::{self, Composition};
 use crate::layout_tables as t;
-use crate::libhangul;
 use crate::semoe::Semoe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -268,7 +268,7 @@ const COMPAT_JONG: [char; 27] = [
     'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
 ];
 
-fn compat(code: u32) -> char {
+pub(crate) fn compat(code: u32) -> char {
     match class_of(code) {
         Some(JamoClass::Cho) => COMPAT_CHO[(code - 0x1100) as usize],
         Some(JamoClass::Jung) => char::from_u32(0x314F + code - 0x1161).unwrap_or('?'),
@@ -549,18 +549,18 @@ impl KoreanLayout {
         }
     }
 
-    /// libhangul's automaton for keyboards without a composer of their own.
-    fn libhangul_kind(self) -> Option<libhangul::Kind> {
+    /// How keys make syllables; none for the keyboards composed elsewhere.
+    fn style(self) -> Option<Style> {
         Some(match self {
-            KoreanLayout::Remapped(r) => return r.kind.libhangul_kind(),
-            KoreanLayout::DubeolsikYetgeul => libhangul::Kind::JamoYet,
+            KoreanLayout::Remapped(r) => return r.kind.style(),
+            KoreanLayout::DubeolsikYetgeul => Style::TwoSet,
             KoreanLayout::Sebeolsik390
             | KoreanLayout::SebeolsikFinal
             | KoreanLayout::SebeolsikNoshift
             | KoreanLayout::SebeolsikDubeol
-            | KoreanLayout::Ahnmatae => libhangul::Kind::Jaso,
-            KoreanLayout::SebeolsikYetgeul => libhangul::Kind::JasoYet,
-            KoreanLayout::Romaja => libhangul::Kind::Romaja,
+            | KoreanLayout::SebeolsikYetgeul
+            | KoreanLayout::Ahnmatae => Style::ThreeSet,
+            KoreanLayout::Romaja => Style::Romaja,
             KoreanLayout::Dubeolsik | KoreanLayout::Semoe(_) => return None,
         })
     }
@@ -640,10 +640,10 @@ impl KoreanLayout {
         if let KoreanLayout::Semoe(l) = self {
             return l.compose(keys);
         }
-        if let Some(kind) = self.libhangul_kind() {
-            let mut c = libhangul::Context::new(kind, self.combinations());
+        if let Some(style) = self.style() {
+            let mut c = Composer::new(style, self.combinations());
             for k in keys.chars() {
-                c.process(k, self.code(k));
+                c.push(k, self.code(k));
             }
             return c.finish();
         }
@@ -658,12 +658,12 @@ impl KoreanLayout {
         if let KoreanLayout::Remapped(r) = self {
             return r.kind.compose_reordered(&r.keys(keys));
         }
-        match (self, self.libhangul_kind()) {
+        match (self, self.style()) {
             (KoreanLayout::Semoe(_), _) => self.compose(keys),
-            (_, Some(kind)) => {
-                let mut c = libhangul::Context::new(kind, self.combinations()).reordering();
+            (_, Some(style)) => {
+                let mut c = Composer::new(style, self.combinations()).any_order();
                 for k in keys.chars() {
-                    c.process(k, self.code(k));
+                    c.push(k, self.code(k));
                 }
                 c.finish()
             }
@@ -817,9 +817,9 @@ const ROMAJA_JONG: [&[&str]; 28] = [
 
 impl KoreanLayout {
     /// Keys that type `text` on the Romaja keyboard: each syllable spelled
-    /// the usual way, checked against the automaton, since a final may move
-    /// on to a vowel that follows; a capital then starts the syllable, as
-    /// libhangul commits before one (안아 is anA).
+    /// the usual way, checked by composing it, since a final may move
+    /// on to a vowel that follows; a capital then starts the syllable
+    /// (안아 is anA).
     fn romaja_keys(self, text: &str) -> String {
         let mut keys = String::new();
         let mut done = String::new();
@@ -957,53 +957,6 @@ mod tests {
         let s390 = KoreanLayout::Sebeolsik390.on(LatinLayout::Dvorak);
         let keys = s390.decompose("한글 1.");
         assert_eq!(s390.compose(&keys).text, "한글 1.");
-    }
-
-    /// Random key strings: the port of libhangul's automaton composes what
-    /// the dubeolsik composer does.
-    #[test]
-    fn libhangul_port_matches_the_composers() {
-        let mut seed: u64 = 0x5eed;
-        let mut next = move || {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            (seed >> 33) as u32
-        };
-        let layout = KoreanLayout::Dubeolsik;
-        {
-            for _ in 0..200_000 {
-                let len = 1 + next() % 8;
-                let keys: String = (0..len)
-                    .map(|_| {
-                        // Mostly letters, which carry the jamo.
-                        let k = if next() % 4 == 0 {
-                            0x21 + next() % 94
-                        } else {
-                            u32::from(b'a') + next() % 26
-                        };
-                        let k = char::from_u32(k).unwrap();
-                        if next() % 5 == 0 {
-                            k.to_ascii_uppercase()
-                        } else {
-                            k
-                        }
-                    })
-                    .collect();
-                let mut c = libhangul::Context::new(libhangul::Kind::Jamo, layout.combinations());
-                for k in keys.chars() {
-                    c.process(k, layout.code(k));
-                }
-                let port = c.finish();
-                let ours = layout.compose(&keys);
-                assert_eq!(port.text, ours.text, "{keys:?}");
-                assert_eq!(
-                    (port.syllables, port.lone_consonants, port.lone_vowels),
-                    (ours.syllables, ours.lone_consonants, ours.lone_vowels),
-                    "{keys:?}"
-                );
-            }
-        }
     }
 
     /// Every keyboard types the common Korean words back as they are.

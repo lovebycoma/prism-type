@@ -1,13 +1,13 @@
 //! Offline Korean/English auto-conversion engine.
 
 pub mod combo;
+mod composer;
 pub mod context;
 pub mod detect;
 pub mod hangul;
 pub mod layout;
 mod layout_tables;
 pub mod lexicon;
-mod libhangul;
 pub mod predict;
 pub mod romaji;
 pub mod semoe;
