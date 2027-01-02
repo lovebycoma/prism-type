@@ -615,7 +615,7 @@ impl<'a> Detector<'a> {
             self.kana(&keys).complete().is_some_and(|kana| {
                 let listed = |word: &str| self.lex.ja_rank(word).is_some();
                 listed(&kana)
-                    || (JA_PARTICLES.iter()).any(|p| kana.strip_suffix(p).is_some_and(&listed))
+                    || (JA_PARTICLES.iter()).any(|p| kana.strip_suffix(p).is_some_and(listed))
             })
         };
         self.lex.en_rank(latin).is_some() || self.langs.has(Lang::Kana) && kana()
