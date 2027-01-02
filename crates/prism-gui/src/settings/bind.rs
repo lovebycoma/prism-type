@@ -10,9 +10,9 @@ use iced::widget::{self, text_editor};
 use iced::{Alignment, Element, Length, Task, keyboard};
 
 use super::{Change, Settings};
-use crate::i18n::t;
 use crate::keys;
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::t;
 
 /// Changes the settings.
 pub(super) type Act = Arc<dyn Fn(&mut Settings) + Send + Sync>;
@@ -434,9 +434,7 @@ impl Settings {
             } else if ctrl && (name == "z" || name == "y") {
                 self.settle();
                 self.step_back(name == "y" || modifiers.shift());
-            } else if name == "escape" && self.drawer {
-                self.drawer = false;
-            } else if name == "escape" {
+            } else if name == "escape" && !self.sidebar.close() {
                 self.settle();
                 self.automation_up();
             }
@@ -642,9 +640,9 @@ impl Settings {
         let mut line = widget::Row::new()
             .spacing(ui::GAP_CLOSE)
             .align_y(Alignment::Center)
-            .push(step(-number.step, ui::Icon::Minus, "common.decrease"))
+            .push(step(-number.step, ui::Icon::MINUS, "common.decrease"))
             .push(field.width(width).align_x(Alignment::Center))
-            .push(step(number.step, ui::Icon::Plus, "common.increase"));
+            .push(step(number.step, ui::Icon::PLUS, "common.increase"));
         if !number.unit.is_empty() {
             line = line.push(ui::note(t(number.unit)));
         }
@@ -681,7 +679,7 @@ impl Settings {
             .push(field);
         if !value.is_empty() && !recording {
             line = line.push(ui::icon_button(
-                ui::Icon::Close,
+                ui::Icon::CLOSE,
                 t("common.remove"),
                 Some(msg(move |s| set(s, String::new()))),
             ));

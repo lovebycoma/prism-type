@@ -16,7 +16,11 @@ rustPlatform.buildRustPackage {
   version = "0.3.10";
 
   src = lib.cleanSource ../..;
-  cargoLock.lockFile = ../../Cargo.lock;
+  cargoLock = {
+    lockFile = ../../Cargo.lock;
+    # Changes with Nokmagi's tag in Cargo.toml.
+    outputHashes."nokmagi-0.1.0" = "sha256-7VXRxUl0SGyafjhfbzser+7PTFcHHu/I71SnG7y0pOQ=";
+  };
 
   nativeBuildInputs = [ cmake pkg-config makeWrapper ];
   buildInputs = [ fcitx5 ];

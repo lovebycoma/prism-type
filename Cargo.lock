@@ -1908,6 +1908,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nokmagi"
+version = "0.1.0"
+source = "git+https://github.com/lovebycoma/nokmagi?tag=v0.1.0#441b22a7a0004231959a210645c2478e49330432"
+dependencies = [
+ "iced",
+ "iced_test",
+ "png 0.18.1",
+ "toml",
+]
+
+[[package]]
 name = "nom"
 version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2551,14 +2562,13 @@ dependencies = [
  "elsa",
  "iced",
  "iced_test",
- "png 0.18.1",
+ "nokmagi",
  "prism-ai",
  "prism-config",
  "prism-core",
  "prism-diff",
  "prism-ipc",
  "serde_json",
- "toml",
 ]
 
 [[package]]

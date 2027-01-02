@@ -8,8 +8,8 @@ use prism_core::{Learned, TypedWords};
 
 use super::bind::{msg, msg_if};
 use super::{El, Msg, Settings};
-use crate::i18n::{t, tf};
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::{t, tf};
 
 const REPOSITORY: &str = "https://github.com/lovebycoma/prism-type";
 

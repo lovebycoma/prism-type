@@ -12,8 +12,8 @@ use prism_config::{Config, Model, paths};
 
 use super::bind::{msg, text, whole};
 use super::{Download, El, Settings};
-use crate::i18n::{t, tf};
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::{t, tf};
 
 /// What a model is asked when it is tried.
 const TRIAL_PROMPT: &str = "Reply to this greeting in one short sentence.\n\n{text}";
@@ -300,19 +300,24 @@ impl Settings {
         let row = ui::list_row(name).detail(catalog::human_size(bytes));
         if self.confirm_delete.as_ref() == Some(&id) {
             return row
-                .trailing(ui::button(t("common.keep")).on_press(msg(|s| s.confirm_delete = None)))
                 .trailing(
-                    ui::danger_button(t("models.really_delete")).on_press(msg(move |s| {
-                        if let Err(e) = download::remove_file(&path) {
-                            s.status = e;
-                        }
-                        s.confirm_delete = None;
-                    })),
+                    ui::small(ui::button(t("common.keep")))
+                        .on_press(msg(|s| s.confirm_delete = None)),
+                )
+                .trailing(
+                    ui::small(ui::danger_button(t("models.really_delete"))).on_press(msg(
+                        move |s| {
+                            if let Err(e) = download::remove_file(&path) {
+                                s.status = e;
+                            }
+                            s.confirm_delete = None;
+                        },
+                    )),
                 )
                 .into();
         }
         row.trailing(
-            ui::button(t("models.delete"))
+            ui::small(ui::button(t("models.delete")))
                 .on_press(msg(move |s| s.confirm_delete = Some(id.clone()))),
         )
         .into()
@@ -451,7 +456,8 @@ fn download_row<'a>(file: &str, state: &Arc<Mutex<Download>>) -> El<'a> {
         .detail(amount)
         .trailing(container(ui::progress(s.done as f32 / s.total.max(1) as f32)).width(96))
         .trailing(
-            ui::button(t("models.cancel")).on_press(msg(move |_| lock(&cancelled).cancel = true)),
+            ui::small(ui::button(t("models.cancel")))
+                .on_press(msg(move |_| lock(&cancelled).cancel = true)),
         )
         .into()
 }

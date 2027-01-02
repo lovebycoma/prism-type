@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iced::widget::{self, column, container, mouse_area, space};
+use iced::widget::{self, column, mouse_area, space};
 use iced::{Element, Length, Size, Subscription, Task};
 use prism_config::recent::Recent;
 use prism_config::{Config, PROFILE_OFF, Profile, paths};
@@ -26,8 +26,8 @@ pub use bind::Msg;
 type El<'a> = Element<'a, Msg>;
 use bind::{msg, msg_if};
 
-use crate::i18n::{t, tf};
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::{t, tf};
 
 /// A part of a profile. The overview is the profile's own page.
 #[derive(PartialEq, Clone, Copy)]
@@ -65,11 +65,11 @@ impl Part {
 
     fn icon(self) -> ui::Icon {
         match self {
-            Part::Overview => ui::Icon::Overview,
-            Part::Conversion => ui::Icon::Languages,
-            Part::Prediction => ui::Icon::Lightbulb,
-            Part::Input => ui::Icon::Keyboard,
-            Part::Learning => ui::Icon::GraduationCap,
+            Part::Overview => ui::Icon::GRID,
+            Part::Conversion => ui::Icon::TRANSLATE,
+            Part::Prediction => ui::Icon::LIGHTBULB,
+            Part::Input => ui::Icon::KEYBOARD,
+            Part::Learning => ui::Icon::GRADUATION_CAP,
         }
     }
 }
@@ -95,12 +95,12 @@ const SHARED: [(Page, &str); 3] = [
 impl Page {
     fn icon(self) -> ui::Icon {
         match self {
-            Page::General => ui::Icon::Settings,
+            Page::General => ui::Icon::GEAR,
             Page::Profile(part) => part.icon(),
-            Page::Models => ui::Icon::Boxes,
-            Page::Automations => ui::Icon::Zap,
-            Page::Data => ui::Icon::Database,
-            Page::About => ui::Icon::Info,
+            Page::Models => ui::Icon::CUBE,
+            Page::Automations => ui::Icon::LIGHTNING,
+            Page::Data => ui::Icon::DATABASE,
+            Page::About => ui::Icon::INFO,
         }
     }
 }
@@ -147,10 +147,7 @@ pub struct Settings {
     page: Page,
     /// How often what the window shows changed as a whole.
     screens: u32,
-    /// The sidebar is put away, in a window wide enough to hold it.
-    sidebar_hidden: bool,
-    /// The sidebar is open over the page, in a window too narrow for both.
-    drawer: bool,
+    sidebar: ui::Sidebar,
     profile: usize,
     config: Config,
     saved: Config,
@@ -219,7 +216,7 @@ pub struct Settings {
     model_link: String,
     link_error: Option<String>,
 
-    /// The appearance, and whether PRISM_GUI_THEME fixed it.
+    /// The appearance, and whether NOKMAGI_THEME fixed it.
     dark: bool,
     fixed_look: bool,
     /// The field typed in, the multi-line fields on screen, and the
@@ -284,10 +281,6 @@ fn model_names(config: &Config) -> Vec<String> {
 }
 
 /// A line one pixel thick down the side of a bar.
-fn upright<'a>() -> Element<'a, Msg> {
-    ui::bar(space().width(1).height(Length::Fill), ui::palette().line).into()
-}
-
 impl Settings {
     pub fn new() -> (Self, Task<Msg>) {
         let (config, status) = match Config::load() {
@@ -305,8 +298,7 @@ impl Settings {
         let mut settings = Settings {
             page: initial_page(),
             screens: 0,
-            sidebar_hidden: false,
-            drawer: false,
+            sidebar: ui::Sidebar::default(),
             // PRISM_GUI_PROFILE opens another profile, for screenshots.
             profile: std::env::var("PRISM_GUI_PROFILE")
                 .ok()
@@ -366,18 +358,8 @@ impl Settings {
         ui::theme(self.dark)
     }
 
-    /// The window's background, a shade the eye can't tell apart after
-    /// each click, key, and scroll. The software renderer draws
-    /// the window once for every part that changed, with a mask over
-    /// everything else, which took up to half a second for a new page on
-    /// a 4K screen; a new background makes it draw the window once. It
-    /// also misses parts that changed (text in the same place as before),
-    /// so the shade must differ however many changes come before a frame:
-    /// with two shades, a click followed by a scroll came back to the first.
     pub fn style(&self, theme: &iced::Theme) -> iced::theme::Style {
-        let mut style = iced::theme::Base::base(theme);
-        style.background_color.b -= (self.screens % 64) as f32 * 1e-5;
-        style
+        ui::window_style(theme, self.screens)
     }
 
     /// Keys for shortcuts and Ctrl+S, the system's appearance, and, while
@@ -776,7 +758,7 @@ impl Settings {
 
     fn open(&mut self, page: Page) {
         self.page = page;
-        self.drawer = false;
+        self.sidebar.close();
         self.automation_view = Default::default();
         self.scroll_up();
     }
@@ -789,7 +771,6 @@ impl Settings {
     }
 
     /// Scrolls the page down, for screenshots of the lower part of a page.
-    #[cfg(feature = "screenshot")]
     pub fn scroll_to(offset: f32) -> Msg {
         msg(move |s| {
             s.run(widget::operation::scroll_to(
@@ -802,7 +783,11 @@ impl Settings {
     /// A row for a profile setting (`section.key`), marked when the profile
     /// on screen sets it itself instead of following the default profile.
     fn row<'a>(&self, key: &str, label: &str) -> ui::Row<'a, Msg> {
-        ui::row(label).mark(self.follow(key))
+        ui::row(label).mark(
+            t("common.changed_here"),
+            t("common.changed_here_about"),
+            self.follow(key),
+        )
     }
 
     /// The message that makes the profile on screen follow the default
@@ -857,7 +842,7 @@ impl Settings {
             choices,
             |s, picked| match picked {
                 Some(i) => {
-                    s.drawer = false;
+                    s.sidebar.close();
                     s.profile = i;
                     s.show(Default::default());
                     if !matches!(s.page, Page::Profile(_)) {
@@ -875,53 +860,23 @@ impl Settings {
             .into()
     }
 
-    fn sidebar(&self, narrow: bool) -> Element<'_, Msg> {
-        let p = ui::palette();
-        let mut nav = column![
-            ui::nav_head("Prism Type", self.sidebar_button(narrow)),
+    /// The sidebar's entries.
+    fn entries(&self) -> Vec<Element<'_, Msg>> {
+        let mut nav = vec![
             self.nav(Page::General, "common.general"),
             ui::nav_heading(t("common.profile")),
             ui::nav_control(self.profile_select().width(Length::Fill)),
-        ]
-        .spacing(ui::GAP_LIST)
-        .padding(ui::PAD_Y);
+        ];
         for (part, text) in self.parts() {
-            nav = nav.push(self.nav(Page::Profile(part), text));
+            nav.push(self.nav(Page::Profile(part), text));
         }
-        nav = nav.push(ui::nav_heading(t("settings.all_profiles")));
+        nav.push(ui::nav_heading(t("settings.all_profiles")));
         for (page, text) in SHARED {
-            nav = nav.push(self.nav(page, text));
+            nav.push(self.nav(page, text));
         }
-        nav = nav
-            .push(space().height(ui::NAV_GAP))
-            .push(self.nav(Page::About, "settings.about"));
-        ui::bar(ui::scroll(nav), p.sidebar)
-            .width(ui::SIDEBAR)
-            .height(Length::Fill)
-            .into()
-    }
-
-    /// Opens and closes the sidebar: over the page in a narrow window,
-    /// beside it in a wide one.
-    fn sidebar_button<'a>(&self, narrow: bool) -> Element<'a, Msg> {
-        let open = if narrow {
-            self.drawer
-        } else {
-            !self.sidebar_hidden
-        };
-        let hint = if open {
-            "settings.hide_menu"
-        } else {
-            "settings.show_menu"
-        };
-        let press = msg(move |s| {
-            if narrow {
-                s.drawer = !s.drawer;
-            } else {
-                s.sidebar_hidden = !s.sidebar_hidden;
-            }
-        });
-        ui::icon_button(ui::Icon::PanelLeft, t(hint), Some(press))
+        nav.push(space().height(ui::NAV_GAP).into());
+        nav.push(self.nav(Page::About, "settings.about"));
+        nav
     }
 
     /// What floats over the page's end: why the settings can't be saved,
@@ -1020,20 +975,8 @@ impl Settings {
     }
 
     fn window(&self, size: Size) -> Element<'_, Msg> {
-        let narrow = size.width < ui::NARROW;
-        let beside = !narrow && !self.sidebar_hidden;
-        let side = if narrow { 16.0 } else { 36.0 };
-        let room = if beside {
-            size.width - ui::SIDEBAR - 1.0 - 2.0 * side
-        } else {
-            size.width - 2.0 * side
-        };
-        let width = ui::PAGE_WIDTH;
-        ui::set_look(ui::Look {
-            dark: self.dark,
-            room: room.min(width),
-        });
-        let p = ui::palette();
+        let frame = ui::Frame::new(size, self.dark, self.sidebar);
+        let narrow = frame.narrow();
         let dirty = self.dirty();
         let page = match self.page {
             Page::General => self.general_page(),
@@ -1047,53 +990,16 @@ impl Settings {
             Page::Data => self.data_page(),
             Page::About => self.about_page(),
         };
-        let column = container(container(page).max_width(width))
-            .center_x(Length::Fill)
-            .padding(ui::page_padding(side, beside));
-        // Without the sidebar beside it, the page has the button that
-        // brings it back above it.
-        let opener = (!beside).then(|| ui::page_opener(self.sidebar_button(narrow)));
-        let content = widget::Column::new().push(opener).push(column![
-            ui::scroll(column)
-                .id(PAGE)
-                .on_scroll(|_| Msg::Scrolled)
-                .height(Length::Fill)
-        ]);
-        let content: Element<'_, Msg> = match self.notice(dirty) {
-            Some(notice) => widget::Stack::new()
-                .push(content)
-                .push(
-                    container(notice)
-                        .center_x(Length::Fill)
-                        .align_bottom(Length::Fill)
-                        .padding(ui::PAD_X),
-                )
-                .into(),
-            None => content.into(),
-        };
-        let all: Element<'_, Msg> = if beside {
-            widget::Row::new()
-                .push(self.sidebar(narrow))
-                .push(upright())
-                .push(content)
-                .into()
-        } else if narrow && self.drawer {
-            // The sidebar over the page; a click beside it puts it away.
-            let rest = mouse_area(ui::scrim()).on_press(msg(|s| s.drawer = false));
-            let drawer = widget::Row::new()
-                .push(self.sidebar(narrow))
-                .push(upright())
-                .push(rest);
-            widget::Stack::new().push(content).push(drawer).into()
-        } else {
-            content
-        };
         // A click on nothing leaves the field that was typed in.
-        let window = mouse_area(
-            ui::bar(all, p.page)
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
+        let window = mouse_area(frame.show(ui::Parts {
+            name: "Prism Type",
+            nav: self.entries(),
+            page,
+            notice: self.notice(dirty),
+            toggle: msg(move |s| s.sidebar.toggle(narrow)),
+            id: PAGE.into(),
+            scrolled: Msg::Scrolled,
+        }))
         .on_press(Msg::Settle);
         if self.dragged.is_some() {
             window.on_release(msg(Settings::drop_dragged)).into()

@@ -14,8 +14,8 @@ use prism_core::{Lang, Layouts, snippet};
 
 use super::bind::{Keys, msg, msg_if, text, whole};
 use super::{El, Msg, Part, Settings, model_names};
-use crate::i18n::{t, tf};
 use crate::{keys, ui};
+use nokmagi::i18n::{t, tf};
 
 /// The profile on screen.
 macro_rules! profile {
@@ -1554,9 +1554,12 @@ impl Settings {
                     item: index,
                 };
                 let list = List::Triggers;
-                let entry = entry(Item { list, index }, trigger_name(&trigger.on), summary)
-                    .conditions((!tests.is_empty()).then(|| tf("automation.only_when", &tests)))
-                    .problem(self.trigger_problem(at, trigger));
+                let mut entry = entry(Item { list, index }, trigger_name(&trigger.on), summary);
+                if !tests.is_empty() {
+                    let when = tf("automation.only_when", &tests);
+                    entry = entry.sign(ui::Icon::BRANCH, ui::palette().muted, when);
+                }
+                let entry = entry.problem(self.trigger_problem(at, trigger));
                 self.draggable(Item { list, index }, entry)
             });
         let add_trigger = ui::button(t("automation.add_trigger"))

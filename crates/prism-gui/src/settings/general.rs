@@ -4,8 +4,9 @@
 use prism_core::Lang;
 
 use super::{El, Msg, Page, Part, Settings, lang_label, msg};
-use crate::i18n::t;
-use crate::ui;
+use crate::i18n::LANGUAGES;
+use nokmagi as ui;
+use nokmagi::i18n::t;
 
 impl Settings {
     /// The input method a language is typed with, or the one it would
@@ -71,7 +72,7 @@ impl Settings {
         }
         let mut choices: Vec<(String, String)> =
             vec![("auto".into(), t("general.automatic").into())];
-        choices.extend(crate::i18n::languages().map(|(id, name)| (id.into(), name.into())));
+        choices.extend(LANGUAGES.iter().map(|l| (l.id.into(), l.name.into())));
         let shown = choices
             .iter()
             .find(|(id, _)| *id == self.config.ui_language)

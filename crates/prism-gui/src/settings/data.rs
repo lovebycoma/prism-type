@@ -10,8 +10,8 @@ use prism_core::{Lang, Learned, TypedWords};
 
 use super::bind::{msg, msg_if, text, whole};
 use super::{El, Msg, Pair, Settings, lang_label, recent_name};
-use crate::i18n::{t, tf};
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::{t, tf};
 
 /// Learned word pairs from `pairs.tsv`, most used first.
 fn read_pairs() -> Vec<Pair> {
@@ -139,16 +139,19 @@ impl Settings {
                 let lang = lang_from_code(lang).unwrap_or(Lang::Latin);
                 let (picked, removed) = (word.clone(), word.clone());
                 ui::list_row(word)
-                    .trailing(ui::in_list(self.select(
-                        lang_label(lang),
-                        Some(lang),
-                        lang_choices(),
-                        move |s, lang| {
-                            s.config
-                                .words
-                                .insert(picked.clone(), lang_code(lang).to_string());
-                        },
-                    )))
+                    .trailing(
+                        self.select(
+                            lang_label(lang),
+                            Some(lang),
+                            lang_choices(),
+                            move |s, lang| {
+                                s.config
+                                    .words
+                                    .insert(picked.clone(), lang_code(lang).to_string());
+                            },
+                        )
+                        .in_list(),
+                    )
                     .trailing(ui::remove_button(msg(move |s| {
                         s.config.words.remove(&removed);
                     })))

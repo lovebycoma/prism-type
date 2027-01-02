@@ -13,9 +13,9 @@ use prism_ai::{RunResult, TaskRequest};
 use prism_config::{Output, Profile};
 use prism_diff::{self as diff, Piece};
 
-use crate::i18n::t;
-use crate::ui;
 use crate::worker::Job;
+use nokmagi as ui;
+use nokmagi::i18n::t;
 
 /// What was typed for a preset's placeholders before the popup opened:
 /// the instruction so far, and a snippet's values.
@@ -133,6 +133,17 @@ fn shown(output: Output) -> Output {
         Output::Insert => Output::Replace,
         Output::Note => Output::Answer,
         other => other,
+    }
+}
+
+fn shown_piece(piece: &Piece) -> ui::Piece<'_> {
+    match piece {
+        Piece::Same(text) => ui::Piece::Same(text),
+        Piece::Change { old, new, accepted } => ui::Piece::Change {
+            old,
+            new,
+            accepted: *accepted,
+        },
     }
 }
 
@@ -502,7 +513,7 @@ impl Popup {
             .into(),
             Output::Diff => column![
                 ui::note(t("popup.click_to_accept")),
-                ui::diff(&self.pieces, Msg::Toggle)
+                ui::diff(self.pieces.iter().map(shown_piece), Msg::Toggle)
             ]
             .spacing(ui::GAP)
             .into(),

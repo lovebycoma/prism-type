@@ -87,9 +87,14 @@ language. Keep languages pluggable.
 - **Light and fast.** Rust everywhere except the thin C++ fcitx5 shim. Avoid
   heavy dependencies (no async runtime, no web views). The GUI uses iced
   (drawn in software by tiny-skia, so it needs no GPU and builds on the
-  BSDs; Lucide icons as SVG files in `crates/prism-gui/assets/icons`,
-  ISC; the `-filled` ones, for the sidebar's open page, are drawn here
-  from Lucide's shapes), which only the GUI binary links; the daemon, the CLI, and the addon stay free of it.
+  BSDs) through Nokmagi, a component library in a repository of its own
+  that other programs share (github.com/lovebycoma/nokmagi, its own
+  `AGENTS.md`), pinned to a tag in `Cargo.toml`. To try a change made in
+  `../nokmagi` before it has one, add `--config
+  'patch."https://github.com/lovebycoma/nokmagi".nokmagi.path="../nokmagi"'`
+  to cargo, and don't commit the `Cargo.lock` that leaves. A new tag also
+  needs its hash in `packaging/nix/package.nix`. Only the
+  GUI binary links them; the daemon, the CLI, and the addon stay free of it.
   A key is handled in microseconds on fcitx5's main thread, which serves
   every app: never read or write a file there. The addon's files go through
   `saver::Saver` (prism-fcitx), a thread that writes them, and
@@ -1249,10 +1254,10 @@ such as `FIELD_RUNS=40000 FIELD_SEED=7` (about 10 s per seed; seeds can run in
 parallel).
 
 GUI screenshots for review: `cargo build --release -p prism-gui --features screenshot`,
-then `PRISM_GUI_SCREENSHOT=out.png target/release/prism-type-gui` (add
-`PRISM_GUI_TAB=automation` to pick a page (the Automations page), `PRISM_GUI_PROFILE=Name` a profile, `PRISM_GUI_SIZE=420x900` to check a narrow
-layout, `PRISM_GUI_SCROLL=1200` to scroll down, `PRISM_GUI_FONT=Family` another font, `PRISM_GUI_THEME=dark` the dark appearance,
-`PRISM_GUI_DO="click 300,200; click Add; drag 80,300 80,420; scroll 200; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), scrolls, and keys sent before the picture, and a scratch `XDG_CONFIG_HOME`;
+then `NOKMAGI_SHOT=out.png target/release/prism-type-gui` (add
+`PRISM_GUI_TAB=automation` to pick a page (the Automations page), `PRISM_GUI_PROFILE=Name` a profile, `NOKMAGI_SIZE=420x900` to check a narrow
+layout, `NOKMAGI_SCROLL=1200` to scroll down, `NOKMAGI_FONT=Family` another font, `NOKMAGI_THEME=dark` the dark appearance,
+`NOKMAGI_DO="click 300,200; click Add; drag 80,300 80,420; scroll 200; keys ctrl-alt-k; type hello"` clicks (at a point of the window, or on a text), drags (`hold` stops before the release), scrolls, and keys sent before the picture, `NOKMAGI_TIME=1` to hear how long a frame takes, and a scratch `XDG_CONFIG_HOME`;
 with `popup --preset NAME --result TEXT` and the text on stdin it draws the result window).
 The image is drawn without a display, at twice the size, by running the real program in `iced_test`'s emulator, so a click does what it does in the window: point `XDG_RUNTIME_DIR` and `XDG_CACHE_HOME` at scratch folders too before clicking a button that removes files. Fonts in
 `~/.local/share/fonts` are found through `XDG_DATA_HOME`, so leave that alone or link the folder into a scratch one.
@@ -1366,7 +1371,7 @@ so run these locally before merging.
 - User docs exist in English (`README.md`), Korean (`README.ko.md`), and
   Japanese (`README.ja.md`); update all three. Write each paragraph on one line, without hard wraps, so it is easy
   to edit.
-- GUI text goes through `i18n::t` / `tf` with a key, `t("common.add")`. The
+- GUI text goes through `nokmagi::i18n::t` / `tf` with a key, `t("common.add")`. The
   texts are in `crates/prism-gui/i18n/`, one TOML file per language with the
   same sections and keys; add new text to `en.toml` and `ko.toml`. A line a
   language lacks shows in English. Tests fail on a key that `en.toml` lacks
@@ -1374,7 +1379,8 @@ so run these locally before merging.
   `{}`. A section never has the name of a config table with settings of the
   same names (`conversion_page`, not `conversion`), since controls are
   named by their setting. A new language is one more file and its line in
-  `LANGUAGES`.
+  `LANGUAGES`. What a component says itself (Remove, Copy, More) is in the
+  library.
 - Settings: a profile's page turns features on and off; each feature that is
   on gets a page under it (Auto-conversion, Word suggestions), and pages
   of features that are off are hidden. The Automation switch sets
@@ -1473,24 +1479,25 @@ so run these locally before merging.
   over `Settings`), so nothing is read from a file while drawing
   (`Settings::after` does that after a message). `after` also calls
   `Config::distribute` every time, so the lists made from the automations
-  (each profile's, the rules, the key rules) follow any change. `ui.rs` is the design
-  system and the only
-  place a color, a size, or a component's look is set: the palette (light
-  and dark, `ui::theme`, and `ui::set_look` at the start of each frame), the type
-  scale, and `page`, `section` (a card with a title), `row` (a setting:
+  (each profile's, the rules, the key rules) follow any change. Nokmagi
+  (`use nokmagi as ui`) is the design system and the only
+  place a color, a size, or a component's look is set: change it there, for
+  every program, never on a page. It has `Frame` (the window with its
+  sidebar), `page`, `section` (a card with a head), `row` (a setting:
   text on the left, its control on the right, stacked when they don't
   fit), `list` and `list_row`, `path`, `callout`, `split`, `field`. A list
   of entries (words, files) is never drawn as setting rows: `list`, and
   `long_list` for thousands (it builds only the rows in view), put it in a
-  box of its own (`list_box`) with a caption line and smaller rows. Pages
-  never style a control themselves. Room between things is one of the
+  box of its own with a caption line and smaller rows; text buttons in them
+  are `ui::small`. Room between things is one of the
   `ui::GAP*` steps, picked by what the things are to each other, and
   padding is `PAD_X` or `PAD_Y`: no numbers in `.spacing`, `.padding`, or
-  `.size` outside `ui.rs`.
+  `.size` here. A component that knows what a profile or an automation is
+  stays here, and one that doesn't belongs there.
 - The software renderer draws the whole scene once for every part that
   changed since the last frame, with a clip mask over the rest
   (`iced_tiny_skia::Renderer::draw`), so a new page took 130 to 480 ms on
-  a 4K screen. `Settings::style` gives the window a background a shade
+  a 4K screen. `Settings::style` (`ui::window_style`) gives the window a background a shade
   apart after each click, key, and scroll (`Settings::screens`,
   `Msg::Scrolled`), which makes the damage the whole window: one pass,
   about 10 ms. Keep it when touching the window's style, and never read a
@@ -1501,7 +1508,7 @@ so run these locally before merging.
   choices, all in view), `select` (a dropdown), `tab`, and `more` (a square
   button with a menu, a widget of its own, since a dropdown's menu is only
   as wide as the dropdown). They share one
-  height (`ui::CONTROL`); change a size or padding there, not per page.
+  height (`ui::CONTROL`).
 - Controls that show and write a setting go through `settings/bind.rs`:
   `Settings::switch`, `select`, `segmented`, `input`, `area`, `code`,
   `number`, and `shortcut` take a key and a closure over the config, and
@@ -1510,12 +1517,10 @@ so run these locally before merging.
   (`Typing`, by key), and a field of several lines its editor (`Areas`,
   by key, made while drawing and dropped at the next change elsewhere),
   so keys must be unique and stay with what they edit.
-- Text is set in Pretendard JP or Pretendard when installed (`ui::FONTS`,
-  the static families first), else in the system's face.
 - The GUI must work from about 360 px wide: rows stack, and split views
-  stack by the page's width (`ui::Layout`). The sidebar opens and closes
-  with one button (`Settings::sidebar_button`): beside the page in a wide
-  window (`sidebar_hidden`), and over it under `ui::NARROW` (`drawer`),
+  stack by the page's width. `ui::Frame` has the sidebar, which opens and
+  closes with one button (`Settings::sidebar`): beside the page in a wide
+  window, and over it under `ui::NARROW`,
   where it starts closed and a page picked, a click beside it, or Esc
   closes it. Every page has one width (`ui::PAGE_WIDTH`).
 - The General page shows the input methods of the fcitx5 group in use

@@ -2,8 +2,8 @@
 //! be done with the profile itself.
 
 use super::{El, Page, Part, Settings, msg};
-use crate::i18n::t;
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::t;
 
 use super::bind::text;
 

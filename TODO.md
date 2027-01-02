@@ -415,6 +415,8 @@ A feature of its own in the profile, off by default, Korean only (Japanese has n
 - [x] Settings window in English and Korean, following the system font and theme, responsive down to phone width
 - [x] Bind shortcuts by pressing the keys
 - [x] The settings window and the result window rebuilt on iced (tiny-skia, no GPU needed): one design system in `ui.rs` (palette, type scale, cards, rows, lists, buttons), light and dark from the system, Pretendard when installed, a sidebar that becomes two pickers in a narrow window, and settings a profile changed marked on their rows
+- [x] The design system in a repository of its own, Nokmagi, for other programs too (components, the window with its sidebar, texts, pictures without a display), with a look that gives trust, laid out after Cloudflare's Kumo
+- [ ] The pictures of the settings window in `docs/screens` (and the cover, if it shows one) are from before Nokmagi's look
 - [ ] GUI on iced: it opens its libraries at run time (libwayland-client, libxkbcommon; on X11 libX11, libX11-xcb, libxcb, libXcursor, libXi, libxkbcommon-x11) and no longer needs OpenGL. Arch and Nix list them; Debian and Fedora find none of them through the linker, so check their `Depends`/`Requires`, and build each package in a clean container before a release
 - [x] GUI: a new page took 130 to 480 ms to draw on a 4K screen (the software renderer drew the scene once per changed part); the window is now drawn once after a click, a key, or a scroll
 - [ ] GUI: moving the pointer over rows still redraws by parts (a hover is no message); measure it on a large window, and give the result window the same treatment if it needs it

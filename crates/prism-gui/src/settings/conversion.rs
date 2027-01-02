@@ -3,8 +3,8 @@
 
 use super::bind::{Keys, whole};
 use super::{El, Msg, Part, Settings};
-use crate::i18n::{t, tf};
-use crate::ui;
+use nokmagi as ui;
+use nokmagi::i18n::{t, tf};
 use prism_core::Lang;
 
 /// The conversion settings of the profile on screen.
